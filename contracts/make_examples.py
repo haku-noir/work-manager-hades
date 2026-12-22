@@ -606,7 +606,7 @@ example("run-start.waiting", "依存と、答えを待っている", [r("T3")], 
 example("task-depend.cancelled", "中止したTaskには依存できない", [r("T9")], given={"on": r("T10"), "kind": "done"}, actor="L", env=CLAUDE,
         error=err("blocked", "先のTaskは中止されているため、待っても解けない", rule="WMH-16", refs=[r("T10")]))
 example("task-edit.cycle", "親子の循環になる", [r("T1")], given={"parent": r("T2")}, actor="U", env=H,
-        error=err("blocked", "「撮影日を読み取る」は、このTaskの下にある", rule="WMH-5", refs=[r("T2")]))
+        error=err("blocked", "親にしようとしたTaskは、このTaskの下にある", rule="WMH-5", refs=[r("T2")]))
 example("goal-achieve.unmet", "満たしていない条件がある", [r("G1"), "--expect", "5"], given={}, actor="U", env=H,
         error=err("blocked", "確かめていない条件が2つある", rule="WMH-6", missing=[
             (ulid("c1", 1), "撮影日のない写真も、抜けずに一覧に出る"), (ulid("c2", 1), "試した3人の全員が、目当ての写真を1分以内に見つける")], nxt=["goal assess"]))

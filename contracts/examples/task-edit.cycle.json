@@ -31,7 +31,7 @@
   "op": "01QAP8QZ00EW4B50N1MJ9PNKYE",
   "error": {
    "code": "blocked",
-   "message": "「撮影日を読み取る」は、このTaskの下にある",
+   "message": "親にしようとしたTaskは、このTaskの下にある",
    "rule": "WMH-5",
    "missing": [],
    "next": [],

@@ -36,7 +36,7 @@ VARIABLES
   leave,    \* <<agent, giver, recorder>>: the agent may accept its own result
   accBy, accLeave,   \* who accepted, and whose leave was used
   accRec,            \* who recorded the acceptance (the same actor, or an agent for a person)
-  qAsk, qTo, qBy     \* one question tied to the target: asker, asked, who decided
+  qAsk, qTo, qBy     \* one question tied to the target: who wrote it and for whom (a set), asked, who decided
 
 vars == <<own, par, grants, answers, admins, seen, gave, worker, leave, accBy, accLeave, accRec, qAsk, qTo, qBy>>
 On(rule) == rule \notin Weak
@@ -78,7 +78,7 @@ Init ==
   /\ own = [o \in Nodes |-> NoActor] /\ par = [o \in Nodes |-> {}]
   /\ grants = {} /\ answers = {} /\ admins = {CHOOSE p \in Persons : TRUE}
   /\ seen = {} /\ gave = {} /\ worker = NoActor /\ leave = {}
-  /\ accBy = NoActor /\ accLeave = NoActor /\ accRec = NoActor /\ qAsk = NoActor /\ qTo = NoActor /\ qBy = NoActor
+  /\ accBy = NoActor /\ accLeave = NoActor /\ accRec = NoActor /\ qAsk = {} /\ qTo = NoActor /\ qBy = NoActor
 
 \* a makes a node in the name of q.  Below another node it needs "plan" there.
 Make(a, q, o, p) ==
@@ -175,18 +175,19 @@ GiveAnswer(p, a, b, o, d) ==
   /\ answers' = answers \cup {<<o, p, a, b, d>>}
   /\ UNCHANGED <<own, par, grants, admins, seen, gave, worker, leave, accBy, accLeave, accRec, qAsk, qTo, qBy>>
 
-Ask(a, p) ==
-  /\ "questions" \in Parts /\ own[Target] # NoActor /\ qAsk = NoActor /\ qAsk' = a /\ qTo' = p
+\* a writes the question down for r, who may be a.
+Ask(a, r, p) ==
+  /\ "questions" \in Parts /\ own[Target] # NoActor /\ qAsk = {} /\ qAsk' = {a, r} /\ qTo' = p
   /\ UNCHANGED <<own, par, grants, answers, admins, seen, gave, worker, leave, accBy, accLeave, accRec, qBy>>
 
 \* What the asker passed on does not count for its own question.
-NotThroughAsker(G) == IF On("asker-chain") THEN {g \in G : g[3] # qAsk} ELSE G
+NotThroughAsker(G) == IF On("asker-chain") THEN {g \in G : g[3] \notin qAsk} ELSE G
 
 Decide(a) ==
-  /\ qAsk # NoActor /\ qBy = NoActor
+  /\ qAsk # {} /\ qBy = NoActor
   /\ \/ a = qTo
      \/ /\ \E o \in Up(Target) : Holds(NotThroughAsker(AnswersOn(o, qTo)), qTo, a)
-        /\ On("asker-out") => a # qAsk
+        /\ On("asker-out") => a \notin qAsk
   /\ qBy' = a
   /\ UNCHANGED <<own, par, grants, answers, admins, seen, gave, worker, leave, accBy, accLeave, accRec, qAsk, qTo>>
 
@@ -214,7 +215,7 @@ Next ==
   \/ \E a \in Actors, g \in Actors \cup {NoActor} : Accept(a, g)
   \/ \E e \in Agents, u \in Persons : AcceptFor(e, u) \/ \E w \in Agents : LetFor(e, u, w)
   \/ \E p \in Actors, a \in Actors, b \in Actors, o \in Nodes, d \in BOOLEAN : GiveAnswer(p, a, b, o, d)
-  \/ \E a \in Actors, p \in Actors : Ask(a, p)
+  \/ \E a \in Actors, r \in Actors, p \in Actors : Ask(a, r, p)
   \/ \E a \in Actors : Decide(a)
   \/ \E u \in Actors, v \in Actors : AddAdmin(u, v) \/ DropAdmin(u, v)
 
@@ -230,7 +231,7 @@ TypeOK ==
   /\ answers \subseteq Nodes \X Actors \X Actors \X Actors \X BOOLEAN
   /\ admins \subseteq Actors /\ seen \subseteq Agents \X Agents /\ gave \subseteq Agents \X Agents
   /\ worker \in Actors \cup {NoActor} /\ leave \subseteq Agents \X Actors \X Actors
-  /\ {accBy, accLeave, accRec, qAsk, qTo, qBy} \subseteq Actors \cup {NoActor}
+  /\ {accBy, accLeave, accRec, qTo, qBy} \subseteq Actors \cup {NoActor} /\ qAsk \subseteq Actors
 
 \* A chain of at most three delegations, written out without the recursion above.
 Chain(G, root, a) ==
@@ -253,7 +254,7 @@ WMH9_NothingWithoutTheOwner ==
 WMH21_AskedOneDecides ==
   [][(qBy = NoActor /\ qBy' # NoActor) =>
         \/ qBy' = qTo
-        \/ qBy' # qAsk /\ \E o \in Up(Target) : Chain({g \in AnswersOn(o, qTo) : g[3] # qAsk}, qTo, qBy')]_vars
+        \/ qBy' \notin qAsk /\ \E o \in Up(Target) : Chain({g \in AnswersOn(o, qTo) : g[3] \notin qAsk}, qTo, qBy')]_vars
 
 \* WMH-22: an agent accepts its own result only by leave of someone else who
 \* stands above it, and who has got nothing from it, directly or through others.
