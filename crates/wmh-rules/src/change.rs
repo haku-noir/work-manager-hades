@@ -1,0 +1,177 @@
+//! 一つの操作の結果。保存の側は、これを順に当て、一度に確定する。
+
+use alloc::{string::String, vec::Vec};
+
+use crate::{audience::Audience, ids::*, names::names, refs::Obj, rows::*};
+
+names! {
+    /// `texts` の行が、対象のどの項目か。
+    Field {
+        Title = "title",
+        Summary = "summary",
+        Outcome = "outcome",
+        Purpose = "purpose",
+        Scope = "scope",
+        OutOfScope = "out_of_scope",
+        Criterion = "criterion",
+        Condition = "condition",
+        IntegrateInto = "integrate_into",
+        QuestionText = "text",
+        OptionLabel = "option_label",
+        OptionText = "option_text",
+        RecommendedReason = "recommended_reason",
+        GroupTitle = "group_title",
+        DeferredUntil = "deferred_until",
+        Answer = "answer",
+        Conclusion = "conclusion",
+        ConclusionScope = "conclusion_scope",
+        Body = "body",
+        Checked = "checked",
+        Unchecked = "unchecked",
+        ArtifactKind = "artifact_kind",
+        Place = "place",
+        Digest = "digest",
+        Wait = "wait",
+        Reason = "reason",
+        Note = "note",
+        /// 参照の中の、パスや見出しなど。
+        Reference = "reference",
+    }
+    /// 履歴の種類。
+    EventKind {
+        Created = "created",
+        Version = "version",
+        State = "state",
+        Run = "run",
+        Answer = "answer",
+        Acceptance = "acceptance",
+        Assessment = "assessment",
+        Assignment = "assignment",
+        Rights = "rights",
+        Link = "link",
+        Integration = "integration",
+        Visibility = "visibility",
+        Replaced = "replaced",
+        Redacted = "redacted",
+        Lost = "lost",
+    }
+    /// 知らせの記号。
+    WarningCode {
+        OlderVersion = "older_version",
+        UsedBy = "used_by",
+        NotAccepted = "not_accepted",
+        StricterApplied = "stricter_applied",
+        CiteSource = "cite_source",
+        ValueFileFailed = "value_file_failed",
+        BackupNoteFailed = "backup_note_failed",
+        RevokeSecret = "revoke_secret",
+    }
+}
+
+/// `texts` の行。書いた人、時刻、操作IDは [`Outcome::act`] のもの。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewText {
+    pub id: TextId,
+    pub of: Obj,
+    pub field: Field,
+    pub body: String,
+    /// 添えた文章の値。なければ、対象の値に従う。
+    pub audience: Option<Audience>,
+}
+
+/// 対象の状態。返事と履歴に、名前で書く。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Life(Life),
+    Goal(GoalState),
+    Question(QuestionState),
+    Task(TaskState),
+    Run(RunState),
+    Report(ReportState),
+    Artifact(Availability),
+    Doc(DocState),
+}
+
+impl State {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Life(state) => state.name(),
+            Self::Goal(state) => state.name(),
+            Self::Question(state) => state.name(),
+            Self::Task(state) => state.name(),
+            Self::Run(state) => state.name(),
+            Self::Report(state) => state.name(),
+            Self::Artifact(state) => state.name(),
+            Self::Doc(state) => state.name(),
+        }
+    }
+}
+
+/// 履歴に残す、前と後の値。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Value {
+    State(State),
+    Version(Ver),
+    Text(TextId),
+    Obj(Obj),
+    Audience(Audience),
+    Flag(bool),
+}
+
+/// `events` の行。した人、判断した人、時刻、発端、操作IDは [`Outcome::act`] のもの。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Event {
+    pub kind: EventKind,
+    pub obj: Obj,
+    pub version: Option<Ver>,
+    pub field: Option<Field>,
+    pub from: Option<Value>,
+    pub to: Option<Value>,
+    pub reason: Option<TextId>,
+}
+
+/// 変更。並びの順に当てる。
+///
+/// 対象、文章、参照は互いに指し合うので、指す先の行があるかは、すべてを当ててから確かめる。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Change {
+    Text(NewText),
+    /// 対象を作る。
+    Make(Object),
+    /// 対象の今の状態を置き換える。
+    Put(Row),
+    Add(Fixed),
+    End(End),
+    Link(Edge),
+    Unlink(Edge),
+    Event(Event),
+}
+
+/// 返事に出す、変わった対象。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Item {
+    pub obj: Obj,
+    pub state: State,
+    pub version: Option<Ver>,
+    pub rev: Rev,
+    /// 新しく作ったか。
+    pub made: bool,
+}
+
+/// 知らせ。文は、記号と参照だけから作る。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Warning {
+    pub code: WarningCode,
+    pub obj: Option<(Obj, Option<Ver>)>,
+}
+
+/// 一つの操作の結果。`items`、`grant`、`warnings` は `requests` にも残し、再送の返事を作る。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    pub act: Act,
+    pub changes: Vec<Change>,
+    pub items: Vec<Item>,
+    /// `grant give` で作った権利か許可のID。
+    pub grant: Option<Ulid>,
+    pub warnings: Vec<Warning>,
+}

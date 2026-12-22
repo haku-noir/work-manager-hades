@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use crate::{audience::*, refs::*};
+use crate::{audience::*, change::*, refs::*, rows::*};
 
 /// どの一覧も、名前が重ならず、名前から同じ値に戻る。
 #[test]
@@ -17,4 +17,8 @@ fn names_are_unique_and_read_back() {
     }
     check!(Permission External);
     check!(Kind Foreign Unit);
+    check!(ActorKind Life GoalState QuestionState TaskState RunState ReportState Availability DocState);
+    check!(QuestionKind AnswerKind Assessed Channel Right Role EntrustedBy);
+    check!(Decision Reviewed ReturnKind);
+    check!(Field EventKind WarningCode);
 }
