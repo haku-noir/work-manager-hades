@@ -10,3 +10,7 @@ extern crate alloc;
 
 #[cfg(test)]
 extern crate std;
+
+mod audience;
+
+pub use audience::{Ai, Audience, Conversation, External, Permission, Provider, Reader};

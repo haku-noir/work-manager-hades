@@ -3,6 +3,7 @@
 import contextlib
 import io
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -52,6 +53,12 @@ class Workspace(unittest.TestCase):
         with open(path, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
 
+    def write_only(self, files):
+        """wmh-rules の src を、files だけにする"""
+        shutil.rmtree(os.path.join(self.root, "crates/wmh-rules/src"))
+        for path, text in files.items():
+            self.write("crates/wmh-rules/src/" + path, text)
+
     def found(self, word):
         """規則の部品の確かめが、word を含む誤りを一つだけ返す"""
         problems = check.rules_problems(self.root)
@@ -97,6 +104,49 @@ class Rules(Workspace):
                    + "pub fn differs(env: u8) -> bool {\n    env != 0\n}\n")
         self.assertEqual(check.rules_problems(self.root), [])
 
+    def test_test_files_may_include_text(self):
+        read = 'const A: &str = include_str!("../Cargo.toml");\n'
+        declare = "#[cfg(test)]\nmod tests;\n"
+        for files in [
+            {"lib.rs": LIB + declare, "tests.rs": read},
+            {"lib.rs": LIB + "mod part;\n", "part.rs": declare, "part/tests.rs": "mod deep;\n", "part/tests/deep.rs": read},
+            {"lib.rs": LIB + "mod part;\n", "part/mod.rs": declare, "part/tests.rs": read},
+        ]:
+            with self.subTest(files=files):
+                self.write_only(files)
+                self.assertEqual(check.rules_problems(self.root), [])
+
+    def test_text_is_included_only_below_the_tests_module(self):
+        read = 'const A: &str = include_str!("../Cargo.toml");\n'
+        declare = "#[cfg(test)]\nmod tests;\n"
+        for files in [
+            {"lib.rs": LIB + declare + read, "tests.rs": ""},
+            {"lib.rs": LIB + "#[cfg(test)]\nmod tests {\n    " + read + "}\n"},
+            {"lib.rs": LIB + "#[cfg(test)]\nmod checks;\n", "checks.rs": read},
+            {"lib.rs": LIB + declare + "mod part;\n", "tests.rs": "", "part.rs": "mod tests;\n", "part/tests.rs": read},
+            {"lib.rs": LIB, "tests.rs": read},
+            {"lib.rs": LIB + "// #[cfg(test)] mod tests;\nmod tests;\n", "tests.rs": read},
+            {"lib.rs": LIB + "pub mod tests;\n", "tests.rs": read},
+            {"lib.rs": LIB + "#[cfg(any(test, windows))]\nmod tests;\n", "tests.rs": read},
+            {"lib.rs": LIB + declare + "#[cfg(not(test))]\nmod tests;\n", "tests.rs": read},
+            {"lib.rs": LIB + declare + "#[cfg(not(test))]\nmod r#tests;\n", "tests.rs": read},
+            {"lib.rs": LIB + declare + "#[cfg(not(test))]\nmod tests {\n    mod deep;\n}\n", "tests/deep.rs": read},
+        ]:
+            with self.subTest(files=files):
+                self.write_only(files)
+                self.found("include_str!")
+
+    def test_other_reads_stay_refused_in_test_files(self):
+        for text, word in [
+            ('const A: &str = env!("CARGO_PKG_NAME");\n', "env!"),
+            ('const A: &[u8] = include_bytes!("../Cargo.toml");\n', "include_bytes!"),
+            ('include!("../extra.rs");\n', "include!"),
+            ('#[path = "../extra.rs"]\nmod extra;\n', "#[path"),
+        ]:
+            with self.subTest(text=text):
+                self.write_only({"lib.rs": LIB + "#[cfg(test)]\nmod tests;\n", "tests.rs": text})
+                self.found(word)
+
     def test_std_is_only_for_tests(self):
         for path, text in [
             ("lib.rs", LIB + "extern crate std;\n"),
@@ -127,6 +177,15 @@ class Rules(Workspace):
         self.write("crates/wmh-rules/Cargo.toml", MANIFEST + '[dependencies]\nserde = "1"\n')
         with mock.patch.object(check, "RULES_DEPENDENCIES", frozenset({"serde"})):
             self.assertEqual(check.rules_problems(self.root), [])
+
+    def test_a_test_dependency_passes_only_for_tests(self):
+        with mock.patch.object(check, "RULES_TEST_DEPENDENCIES", frozenset({"serde"})):
+            self.write("crates/wmh-rules/Cargo.toml", MANIFEST + '[dev-dependencies]\nserde = "1"\n')
+            self.assertEqual(check.rules_problems(self.root), [])
+            for table in ["[dependencies]", "[build-dependencies]"]:
+                with self.subTest(table=table):
+                    self.write("crates/wmh-rules/Cargo.toml", MANIFEST + table + '\nserde = "1"\n')
+                    self.found("serde")
 
     def test_a_build_script_is_refused(self):
         self.write("crates/wmh-rules/build.rs", "fn main() {}\n")
