@@ -4,7 +4,9 @@ use std::{convert::Infallible, string::String, vec::Vec};
 
 use crate::{change::*, ids::*, refs::*, reject::*, rows::*, view::Overlay, *};
 
+mod broken;
 mod examples;
+mod flow;
 
 /// 何もない状態。
 pub struct Empty;
@@ -127,6 +129,13 @@ impl World {
             .unwrap_or_else(|stop| panic!("{stop:?} {op:?}"));
         self.apply(&outcome);
         outcome
+    }
+
+    pub fn actor(&self, id: ActorId) -> Actor {
+        match self.now.object(id.into()).unwrap() {
+            Some(Object::Actor(own)) => own,
+            other => panic!("{other:?}"),
+        }
     }
 
     pub fn project(&self, id: ProjectId) -> Project {
