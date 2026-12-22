@@ -1,0 +1,111 @@
+"""検査を順に流す。使い方: python -I -B tools/check.py
+一つでも失敗したら、終了コード1。標準のPythonだけで動く。"""
+import json
+import os
+import re
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LICENSE = "Apache-2.0"
+# wmh-rules が依存してよい部品の名前。std、DB、時刻、ファイル、環境変数に触れないものだけを足す
+RULES_DEPENDENCIES = frozenset()
+
+# 注記（1つ目のまとまり）と、文字列と文字（2つ目）
+COMMENT_OR_TEXT = re.compile(r"""(//[^\n]*|/\*.*?\*/)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])')""", re.S)
+TEST_ONLY_STD = re.compile(r"#\[cfg\(test\)\]\s*extern\s+crate\s+std\b")
+ANY_STD = re.compile(r"\bextern\s+crate\s+(?:r#)?std\b")
+NO_STD = re.compile(r"^\s*#!\[no_std\]", re.M)
+
+
+def members(root):
+    """ワークスペースの crate の一覧（cargo metadata の packages）"""
+    out = subprocess.run(
+        ["cargo", "metadata", "--format-version", "1", "--no-deps",
+         "--manifest-path", os.path.join(root, "Cargo.toml")],
+        cwd=ROOT, check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout
+    return json.loads(out)["packages"]
+
+
+def code_only(source):
+    """注記を除き、文字列と文字の中身を空にする"""
+    return COMMENT_OR_TEXT.sub(lambda m: " " if m[1] else '""', source)
+
+
+def rules_problems(root):
+    """wmh-rules が std とほかの部品に触れられる形になっていないか"""
+    package = next((p for p in members(root) if p["name"] == "wmh-rules"), None)
+    if package is None:
+        return ["wmh-rules がない"]
+    out = ["wmh-rules が、許していない部品に依存している: " + d["name"]
+           for d in package["dependencies"] if d["name"] not in RULES_DEPENDENCIES]
+    lib = None
+    for target in package["targets"]:
+        if "custom-build" in target["kind"]:
+            out.append("wmh-rules にビルドスクリプトがある")
+        if "lib" in target["kind"]:
+            lib = target["src_path"]
+    if lib is None:
+        return out + ["wmh-rules にライブラリがない"]
+    for folder, _, files in os.walk(os.path.dirname(lib)):
+        for name in sorted(f for f in files if f.endswith(".rs")):
+            path = os.path.join(folder, name)
+            with open(path, encoding="utf-8") as fh:
+                code = code_only(fh.read())
+            if os.path.samefile(path, lib) and not NO_STD.search(code):
+                out.append("wmh-rules に #![no_std] がない")
+            if ANY_STD.search(TEST_ONLY_STD.sub("", code)):
+                out.append("wmh-rules が、試験のとき以外にも std を取り込んでいる: " + name)
+    return out
+
+
+def license_problems(root):
+    """ライセンスの記載がないか、違う crate"""
+    return ["%s: license が %s ではない（%s）" % (p["name"], LICENSE, p["license"])
+            for p in members(root) if p["license"] != LICENSE]
+
+
+def command(*args):
+    """命令を流し、失敗を誤りにする手順"""
+    def step():
+        code = subprocess.run(args, cwd=ROOT).returncode
+        return [] if code == 0 else ["終了コード %d: %s" % (code, " ".join(args))]
+    return step
+
+
+def script(path):
+    return command(sys.executable, "-I", "-B", "-X", "utf8", path)
+
+
+STEPS = [
+    ("書式", command("cargo", "fmt", "--check")),
+    ("clippy", command("cargo", "clippy", "--all-targets", "--", "-D", "warnings")),
+    ("試験", command("cargo", "test")),
+    ("約束の例", script("contracts/check.py")),
+    ("約束の例の検査の試験", script("contracts/test_check.py")),
+    ("判断の規則の部品", lambda: rules_problems(ROOT)),
+    ("ライセンスの記載", lambda: license_problems(ROOT)),
+    ("この検査の試験", script("tools/test_check.py")),
+]
+
+
+def run(steps):
+    """手順を順に流し、終了コードを返す。失敗があっても、残りを流す"""
+    failed = []
+    for name, step in steps:
+        print("== " + name, flush=True)
+        try:
+            problems = step()
+        except (OSError, subprocess.CalledProcessError, ValueError) as error:
+            problems = [str(error)]
+        for problem in problems:
+            print("NG", problem, flush=True)
+        if problems:
+            failed.append(name)
+    print("NG: " + "、".join(failed) if failed else "OK", flush=True)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.exit(run(STEPS))
