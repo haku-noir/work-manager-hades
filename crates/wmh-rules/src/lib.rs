@@ -11,6 +11,27 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+// 試験の世界（`tests/world.rs`）を、外から使うのと同じ書き方で書くため
+#[cfg(test)]
+extern crate self as wmh_rules;
+
 mod audience;
+mod caller;
+pub mod change;
+mod decide;
+pub mod ids;
+mod names;
+pub mod refs;
+pub mod reject;
+pub mod rows;
+mod view;
 
 pub use audience::{Ai, Audience, Conversation, External, Permission, Provider, Reader};
+pub use caller::{Caller, Given, caller};
+pub use decide::{
+    ActorAdd, ActorEdit, Ids, Init, Op, Origin, ProjectAdd, ProjectEdit, Request, decide, init,
+};
+pub use view::{TextAudience, View, readable};
+
+#[cfg(test)]
+mod tests;

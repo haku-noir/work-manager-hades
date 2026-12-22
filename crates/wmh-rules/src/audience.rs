@@ -8,13 +8,19 @@ use alloc::{
     vec::Vec,
 };
 
-/// AIのプロバイダの名前。
+use crate::names::names;
+
+/// AIのプロバイダの名前。英小文字、数字、`-`、`_` の、32文字まで。
+///
+/// `texts` の外に残るので、文章を書けない形に限る。
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Provider(String);
 
 impl Provider {
-    pub fn new(name: impl Into<String>) -> Self {
-        Self(name.into())
+    pub fn parse(name: &str) -> Option<Self> {
+        let plain = |b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_');
+        let fits = (1..=32).contains(&name.len()) && name.bytes().all(plain);
+        fits.then(|| Self(name.into()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -22,11 +28,11 @@ impl Provider {
     }
 }
 
-/// 送ってよいか。並びは、厳しい方が小さい。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Permission {
-    Deny,
-    Allow,
+names! {
+    /// 送ってよいか。並びは、厳しい方が小さい。
+    Permission { Deny = "deny", Allow = "allow", }
+    /// 外に出してよい範囲。並びは、厳しい方が小さい。
+    External { None = "none", Limited = "limited", Public = "public", }
 }
 
 impl Permission {
@@ -57,6 +63,11 @@ impl Ai {
         }
     }
 
+    /// どこにでも送ってよい値。
+    pub(crate) fn open() -> Self {
+        Self::new(Permission::Allow, BTreeMap::new())
+    }
+
     pub fn all(&self) -> Permission {
         self.all
     }
@@ -83,14 +94,6 @@ impl Ai {
     }
 }
 
-/// 外に出してよい範囲。並びは、厳しい方が小さい。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum External {
-    None,
-    Limited,
-    Public,
-}
-
 /// 対象か文章の、公開範囲。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Audience {
@@ -102,8 +105,24 @@ impl Audience {
     /// 何も制限しない値。合わせても相手を変えない。
     fn unrestricted() -> Self {
         Self {
-            ai: Ai::new(Permission::Allow, BTreeMap::new()),
+            ai: Ai::open(),
             external: External::Public,
+        }
+    }
+
+    /// 何も指定しないときの値。AIにはすべて送れ、外には出せない。
+    pub(crate) fn unspecified() -> Self {
+        Self {
+            ai: Ai::open(),
+            external: External::None,
+        }
+    }
+
+    /// どこにも送れない値。何を合わせても変わらない。
+    pub(crate) fn closed() -> Self {
+        Self {
+            ai: Ai::new(Permission::Deny, BTreeMap::new()),
+            external: External::None,
         }
     }
 
@@ -165,17 +184,19 @@ pub enum Conversation {
 }
 
 impl Conversation {
-    /// ファイルのすべての行の値を合わせる。1行目には必ず値があるので、1行もなければ読めなかったものとする。
-    pub fn from_lines(lines: impl IntoIterator<Item = Ai>) -> Self {
+    /// ファイルのすべての行の値を合わせる。形の違う行は `None` で渡す。
+    ///
+    /// 1行目には必ず値があるので、1行もないか、形の違う行があれば、読めなかったものとする。
+    pub fn from_lines(lines: impl IntoIterator<Item = Option<Ai>>) -> Self {
         let strictest = |a: Ai, b: Ai| a.merge(&b, Ord::min);
-        let value = lines.into_iter().reduce(strictest);
+        let lines: Option<Vec<Ai>> = lines.into_iter().collect();
+        let value = lines.and_then(|lines| lines.into_iter().reduce(strictest));
         value.map_or(Self::Unreadable, Self::Value)
     }
 }
 
 /// エージェントが書いたものの値（WMH-26、33）。`own` は指定した値、`sources` は内容の元と結ぶ先の値。
 /// 会話の値が読めなければ決められず、`None` を返す。
-#[cfg_attr(not(test), expect(dead_code, reason = "呼ぶ操作がまだない"))]
 pub(crate) fn written<'a>(
     own: &Audience,
     sources: impl IntoIterator<Item = &'a Audience>,
@@ -195,7 +216,6 @@ pub(crate) fn written<'a>(
 ///
 /// 変わった記録だけを返す。間の記録が先に厳しくなっていても、その先まで伝える。
 /// `derived` は直接元にした記録を、`value` は今の値を返す。
-#[cfg_attr(not(test), expect(dead_code, reason = "呼ぶ操作がまだない"))]
 pub(crate) fn spread<K: Ord + Clone, E>(
     root: &K,
     before: &Audience,

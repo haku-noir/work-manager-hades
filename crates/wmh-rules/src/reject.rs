@@ -1,0 +1,158 @@
+//! 断る理由。人が書いた文章は持たず、対象は参照だけで示す（WMH-17）。
+
+use alloc::vec::Vec;
+
+use crate::{ids::*, names::names, refs::Obj};
+
+names! {
+    /// 断る理由の記号。
+    Code {
+        InvalidInput = "invalid_input",
+        NotFound = "not_found",
+        Withheld = "withheld",
+        NotPermitted = "not_permitted",
+        NeedsPerson = "needs_person",
+        Blocked = "blocked",
+        Conflict = "conflict",
+        Unavailable = "unavailable",
+    }
+    /// 足りない項目。
+    Input {
+        As = "as",
+        Source = "source",
+        Name = "name",
+        AdminName = "admin_name",
+        Title = "title",
+        DerivedFrom = "derived_from",
+    }
+    /// 次にできること。
+    Next { AsOption = "--as", Show = "show", }
+}
+
+/// 断る理由。記号、決まりの番号、足りない項目、次にできることは、これで決まる。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    /// 要る項目がない。操作する人がない、題が空、代理の記録に発端がない、など。
+    Missing(Input),
+    /// 環境変数で人が渡された。
+    PersonByEnvironment,
+    /// 環境変数で渡された操作する人を、引数で替えた。
+    OtherActor,
+    /// 環境変数で渡された読む相手を、引数で替えた。
+    OtherReader,
+    /// その種別のActorには使えない読む相手。
+    ReaderNotAllowed,
+    /// 活動を終えたActorが操作したか、その判断を記録しようとした。
+    Retired,
+    /// 代理で記録できるのは、エージェントが、人の判断を記録するときだけ。
+    ProxyNotAllowed,
+    /// 会話の値が読めない。
+    ConversationUnreadable,
+    NotFound,
+    /// 読む相手に送れない。
+    Withheld,
+    /// 形が正しくない `wmh:` の参照を、内容の元に挙げた。
+    MalformedOrigin,
+    /// Actorか実行を、内容の元に挙げた。実行の内容は、報告を挙げる。
+    OriginNotAllowed,
+    /// 人が本人として行う操作。
+    NeedsPerson,
+    /// 自動処理は判断できない。
+    AutomationCannotDecide,
+    /// 管理者だけができる。
+    NotAdmin,
+    /// 読んだ後に変わった。
+    Changed {
+        now: Rev,
+    },
+    /// 管理者は人に限る。
+    AdminNotPerson,
+    /// 管理者がいなくなる。
+    LastAdmin,
+    /// 親子が循環する。
+    Cycle,
+    /// 領域には、もう対象がある。
+    NotEmpty,
+}
+
+impl Reason {
+    fn facts(self) -> (Code, Option<u8>, Option<Next>) {
+        use Code::*;
+        match self {
+            // 発端は、代理の記録のときにだけ必ず要る
+            Self::Missing(Input::Source) => (InvalidInput, Some(25), None),
+            Self::Missing(_) => (InvalidInput, None, None),
+            Self::PersonByEnvironment => (InvalidInput, None, Some(Next::AsOption)),
+            Self::MalformedOrigin | Self::OriginNotAllowed => (InvalidInput, Some(26), None),
+            Self::OtherActor | Self::OtherReader => (NotPermitted, Some(40), None),
+            Self::ReaderNotAllowed => (NotPermitted, Some(17), None),
+            Self::Retired | Self::NotAdmin => (NotPermitted, Some(8), None),
+            Self::ProxyNotAllowed => (NotPermitted, Some(25), None),
+            Self::ConversationUnreadable => (Unavailable, Some(33), None),
+            Self::NotFound => (NotFound, None, None),
+            Self::Withheld => (Withheld, Some(17), None),
+            Self::NeedsPerson => (NeedsPerson, Some(25), None),
+            Self::AutomationCannotDecide => (NotPermitted, Some(23), None),
+            Self::Changed { .. } => (Conflict, Some(11), Some(Next::Show)),
+            Self::AdminNotPerson | Self::LastAdmin => (Blocked, Some(24), None),
+            Self::Cycle => (Blocked, Some(5), None),
+            Self::NotEmpty => (Blocked, None, None),
+        }
+    }
+}
+
+/// 断った結果。何も変えない。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reject {
+    pub reason: Reason,
+    /// 断る原因になった対象。
+    pub refs: Vec<(Obj, Option<Ver>)>,
+}
+
+impl Reject {
+    pub fn code(&self) -> Code {
+        self.reason.facts().0
+    }
+
+    /// `docs/detail.md` の9章の番号。
+    pub fn rule(&self) -> Option<u8> {
+        self.reason.facts().1
+    }
+
+    pub fn missing(&self) -> Option<Input> {
+        match self.reason {
+            Reason::Missing(input) => Some(input),
+            _ => None,
+        }
+    }
+
+    pub fn next(&self) -> Option<Next> {
+        self.reason.facts().2
+    }
+}
+
+/// 操作を終えられなかった理由。どれも、何も変えない。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stop<E> {
+    Reject(Reject),
+    /// 読み出しに失敗した。
+    Read(E),
+    /// 続けられない。保存の内容が壊れているか、渡されたIDが重なっている。
+    Broken(&'static str),
+}
+
+impl<E> From<E> for Stop<E> {
+    fn from(error: E) -> Self {
+        Self::Read(error)
+    }
+}
+
+impl Reason {
+    pub(crate) fn stop<E>(self) -> Stop<E> {
+        self.about(Vec::new())
+    }
+
+    pub(crate) fn about<E>(self, refs: Vec<(Obj, Option<Ver>)>) -> Stop<E> {
+        Stop::Reject(Reject { reason: self, refs })
+    }
+}
