@@ -1,0 +1,47 @@
+{
+ "name": "task-accept.conflict",
+ "op": "task accept",
+ "about": "読んだ後に変わった",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "accept",
+  "wmh:task/01QAP4EMF01XGQQACED87M4S8Q",
+  "--expect",
+  "16",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00PV8STCDKXKQF849S",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "report": "wmh:report/01QAP85N20TS9V05PV3PMFBCVF"
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00PV8STCDKXKQF849S",
+  "error": {
+   "code": "conflict",
+   "message": "読んだ後に変わった。今の更新番号は17",
+   "rule": "WMH-11",
+   "missing": [],
+   "next": [
+    "show"
+   ],
+   "refs": [
+    "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@2"
+   ]
+  }
+ }
+}

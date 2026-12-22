@@ -1,0 +1,50 @@
+{
+ "name": "question-reopen.ok",
+ "op": "question reopen",
+ "about": "終結した決定を考え直す。次の版になる",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "question",
+  "reopen",
+  "wmh:question/01QAP5PXH0KZ2RY6NZ1N7H6HG9",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00E3HY6C6PW9H1PCCJ",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "reason": "使ってみて合わなかった"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00E3HY6C6PW9H1PCCJ",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:question/01QAP5PXH0KZ2RY6NZ1N7H6HG9@2",
+     "state": "open",
+     "version": 2,
+     "rev": 3,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

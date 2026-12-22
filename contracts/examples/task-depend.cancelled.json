@@ -1,0 +1,44 @@
+{
+ "name": "task-depend.cancelled",
+ "op": "task depend",
+ "about": "中止したTaskには依存できない",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "depend",
+  "wmh:task/01QAP4Z3T0F2KRMKM2Q9TYKME5",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00BGPT7BC5WDPCSTYH",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "on": "wmh:task/01QAP50YD0YZQGVRVG66Y1A7R0",
+  "kind": "done"
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00BGPT7BC5WDPCSTYH",
+  "error": {
+   "code": "blocked",
+   "message": "先のTaskは中止されているため、待っても解けない",
+   "rule": "WMH-16",
+   "missing": [],
+   "next": [],
+   "refs": [
+    "wmh:task/01QAP50YD0YZQGVRVG66Y1A7R0"
+   ]
+  }
+ }
+}

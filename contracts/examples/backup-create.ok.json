@@ -1,0 +1,47 @@
+{
+ "name": "backup-create.ok",
+ "op": "backup create",
+ "about": "控えを作り、開けることと件数を確かめる",
+ "env": {
+  "WMH_FOR": "index"
+ },
+ "argv": [
+  "wmh",
+  "backup",
+  "create",
+  "--as",
+  "wmh:actor/01QAP386009DMAPE27ZVD7TV32",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ0007BYY7D2CXYBK21J",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {},
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ0007BYY7D2CXYBK21J",
+  "data": {
+   "backup": {
+    "id": "01QAP8QZ0021Y437ZX1PCGV5ZZ",
+    "at": "2030-04-01T10:40:00.000Z",
+    "by": "wmh:actor/01QAP386009DMAPE27ZVD7TV32",
+    "place": "backups/wmh-20300401-1040.sqlite3",
+    "schema": 1,
+    "position": "01QAP30VM0WSGZ9J9NX2JTGCT9:412",
+    "objects": 68
+   }
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,124 @@
+{
+ "name": "visibility.stricter",
+ "op": "visibility",
+ "about": "人が、Taskをcodexに送れないようにする。下のTask、結んだ問い、報告にも伝わり、変わったものを全部返す",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "visibility",
+  "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00VP0MJ6BRWKP89FM6",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "ai": {
+   "all": "allow",
+   "except": {
+    "codex": "deny"
+   }
+  }
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00VP0MJ6BRWKP89FM6",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93@2",
+     "state": "in_progress",
+     "version": 2,
+     "rev": 13,
+     "made": false
+    },
+    {
+     "ref": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@2",
+     "state": "in_review",
+     "version": 2,
+     "rev": 18,
+     "made": false
+    },
+    {
+     "ref": "wmh:task/01QAP4GF20BQB7YZXSRMMWPA14@1",
+     "state": "in_progress",
+     "version": 1,
+     "rev": 7,
+     "made": false
+    },
+    {
+     "ref": "wmh:task/01QAP4J9N027Q5X6QKXV0DRPQT",
+     "state": "draft",
+     "version": null,
+     "rev": 3,
+     "made": false
+    },
+    {
+     "ref": "wmh:report/01QAP65J90MY8KCVVFC80JAKPW",
+     "state": "returned",
+     "version": null,
+     "rev": 2,
+     "made": false
+    },
+    {
+     "ref": "wmh:report/01QAP85N20TS9V05PV3PMFBCVF",
+     "state": "pending",
+     "version": null,
+     "rev": 2,
+     "made": false
+    },
+    {
+     "ref": "wmh:artifact/01QAP65J902THPX1QPZVAX8SFZ@2",
+     "state": "available",
+     "version": 2,
+     "rev": 4,
+     "made": false
+    },
+    {
+     "ref": "wmh:question/01QAP6SPT06BC37WT8SRVQS363@1",
+     "state": "open",
+     "version": 1,
+     "rev": 2,
+     "made": false
+    },
+    {
+     "ref": "wmh:question/01QAP6JCE0H12RGTZ6SF7JGQ8R@1",
+     "state": "open",
+     "version": 1,
+     "rev": 3,
+     "made": false
+    },
+    {
+     "ref": "wmh:question/01QAP5PXH0KZ2RY6NZ1N7H6HG9@1",
+     "state": "resolved",
+     "version": 1,
+     "rev": 3,
+     "made": false
+    },
+    {
+     "ref": "wmh:question/01QAP6CWN0M2694QZDHZYHE46K@1",
+     "state": "open",
+     "version": 1,
+     "rev": 2,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

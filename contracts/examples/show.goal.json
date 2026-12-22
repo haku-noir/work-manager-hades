@@ -1,0 +1,82 @@
+{
+ "name": "show.goal",
+ "op": "show",
+ "about": "Goalの全体",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "show",
+  "wmh:goal/01QAP3N050933E7M22CJFFDBEA",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:goal/01QAP3N050933E7M22CJFFDBEA",
+     "status": "ok",
+     "title": "取り込みを待たずに写真を見られる",
+     "summary": "取り込みの途中でも一覧を使える",
+     "state": "active",
+     "version": 1,
+     "current_version": 1,
+     "changed": false,
+     "rev": 9,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T10:35:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "detail": {
+      "requester": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+      "owner": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+      "created_by": "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
+      "created_at": "2030-04-01T09:11:00.000Z",
+      "source": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=4",
+      "outcome": "取り込みが終わる前から、写真の一覧を使える",
+      "scope": "取り込み中の一覧",
+      "out_of_scope": "取り込みそのものの高速化",
+      "assignee": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+      "criteria": [
+       {
+        "id": "01QAP32P70FGE9FQRQR1K94J12",
+        "text": "1000枚の取り込み中も、一覧が5秒以内に開く",
+        "requires": [],
+        "result": "met",
+        "evidence": [
+         "wmh:report/01QAP71160XHZ012TZ9M2W8EJK"
+        ],
+        "note": null,
+        "assessed_by": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+        "needs_recheck": []
+       }
+      ],
+      "parents": [],
+      "projects": [
+       "wmh:project/01QAP3A0K0BHHE14DRR1B5Y6XF"
+      ],
+      "achievement": null
+     }
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,46 @@
+{
+ "name": "task-ready.missing",
+ "op": "task ready",
+ "about": "依頼に足りないものがある",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "ready",
+  "wmh:task/01QAP4J9N027Q5X6QKXV0DRPQT",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00RZJDSDF2JM8YA9MG",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {},
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00RZJDSDF2JM8YA9MG",
+  "error": {
+   "code": "blocked",
+   "message": "受入条件がないため、依頼できない",
+   "rule": "WMH-18",
+   "missing": [
+    {
+     "field": "conditions",
+     "message": "受入条件がない"
+    }
+   ],
+   "next": [
+    "task edit"
+   ],
+   "refs": []
+  }
+ }
+}

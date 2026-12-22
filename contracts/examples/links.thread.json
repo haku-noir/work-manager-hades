@@ -1,0 +1,56 @@
+{
+ "name": "links.thread",
+ "op": "links",
+ "about": "ほかの製品の参照も、文字列で引ける。箇所を省くと、そのThreadの全部",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "links",
+  "acz:thread/01QAP30VM0NM418HTA2QJPQM4A",
+  "--limit",
+  "2",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "ref": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A",
+   "items": [
+    {
+     "ref": "wmh:run/01QAP6QW70E4X5QCPHE346GJ9Q",
+     "role": "source",
+     "title": "撮影日を読み取る（2回目）",
+     "state": "succeeded",
+     "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=13",
+     "match": "object",
+     "other_version": false
+    },
+    {
+     "ref": "wmh:question/01QAP6SPT06BC37WT8SRVQS363@1",
+     "role": "source",
+     "title": "撮影日のない写真を、どこに並べるか",
+     "state": "open",
+     "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=13",
+     "match": "object",
+     "other_version": false
+    }
+   ],
+   "restricted": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 9,
+   "withheld": 0,
+   "next": "01QAP6SPT06BC37WT8SRVQS363"
+  }
+ }
+}

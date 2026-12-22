@@ -1,0 +1,58 @@
+{
+ "name": "task-edit.definition",
+ "op": "task edit",
+ "about": "条件を足す。次の版になる",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "edit",
+  "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93",
+  "--source",
+  "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=15",
+  "--decided-by",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--as",
+  "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00BV8RFR9M1FY4DY8J",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "conditions": [
+   "新しい順と古い順を選べる",
+   "撮影日のない写真も一覧に出る",
+   "スマホの幅でも使える"
+  ]
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00BV8RFR9M1FY4DY8J",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93@3",
+     "state": "in_progress",
+     "version": 3,
+     "rev": 13,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,53 @@
+{
+ "name": "goal-add.ok",
+ "op": "goal add",
+ "about": "候補を作る。題だけでよい",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "goal",
+  "add",
+  "--as",
+  "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00M76SZS3W3NWCT864",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "title": "写真を人ごとに探せる",
+  "requester": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "projects": [
+   "wmh:project/01QAP3A0K0BHHE14DRR1B5Y6XF"
+  ]
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00M76SZS3W3NWCT864",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:goal/01QAP8QZ00VJ9GN9P8AVJTW0R9",
+     "state": "candidate",
+     "version": null,
+     "rev": 1,
+     "made": true
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

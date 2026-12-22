@@ -1,0 +1,51 @@
+{
+ "name": "task-depend.ok",
+ "op": "task depend",
+ "about": "先のTaskの完了を待つ",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "depend",
+  "wmh:task/01QAP4Z3T0F2KRMKM2Q9TYKME5",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00MY43MWN1PV1NFAK7",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "on": "wmh:task/01QAP4GF20BQB7YZXSRMMWPA14",
+  "kind": "done"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00MY43MWN1PV1NFAK7",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:task/01QAP4Z3T0F2KRMKM2Q9TYKME5@1",
+     "state": "ready",
+     "version": 1,
+     "rev": 4,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

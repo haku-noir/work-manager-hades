@@ -1,0 +1,43 @@
+{
+ "name": "task-add.no-actor",
+ "op": "task add",
+ "about": "操作する人の指定がない",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "add",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00YV7GZ8GP80JTTRWT",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "title": "題"
+ },
+ "exit": 2,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00YV7GZ8GP80JTTRWT",
+  "error": {
+   "code": "invalid_input",
+   "message": "操作する人の指定がない",
+   "rule": null,
+   "missing": [
+    {
+     "field": "as",
+     "message": "--as か WMH_ACTOR が要る"
+    }
+   ],
+   "next": [],
+   "refs": []
+  }
+ }
+}

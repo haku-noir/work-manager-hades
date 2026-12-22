@@ -1,0 +1,50 @@
+{
+ "name": "actor-edit.retire",
+ "op": "actor edit",
+ "about": "活動を終えた印を付ける。新しい担当や宛先に選べなくなる",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "actor",
+  "edit",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00A97T50PFBKX4Q76Q",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "state": "retired"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00A97T50PFBKX4Q76Q",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+     "state": "retired",
+     "version": null,
+     "rev": 2,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

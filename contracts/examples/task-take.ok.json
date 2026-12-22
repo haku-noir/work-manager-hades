@@ -1,0 +1,48 @@
+{
+ "name": "task-take.ok",
+ "op": "task take",
+ "about": "引き受ける",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "take",
+  "wmh:task/01QAP4Z3T0F2KRMKM2Q9TYKME5",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ005TSC03BWPW448RE0",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {},
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ005TSC03BWPW448RE0",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:task/01QAP4Z3T0F2KRMKM2Q9TYKME5@1",
+     "state": "in_progress",
+     "version": 1,
+     "rev": 4,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

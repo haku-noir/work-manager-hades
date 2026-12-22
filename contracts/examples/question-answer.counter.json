@@ -1,0 +1,51 @@
+{
+ "name": "question-answer.counter",
+ "op": "question answer",
+ "about": "質問を返す。問いは未解決のまま残る",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "question",
+  "answer",
+  "wmh:question/01QAP6SPT06BC37WT8SRVQS363",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ0050H4ZKJX8WCCZAKW",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "kind": "counter",
+  "text": "撮影日のない写真は何枚くらいありますか。"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ0050H4ZKJX8WCCZAKW",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:question/01QAP6SPT06BC37WT8SRVQS363@1",
+     "state": "open",
+     "version": 1,
+     "rev": 2,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

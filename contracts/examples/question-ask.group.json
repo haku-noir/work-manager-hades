@@ -1,0 +1,96 @@
+{
+ "name": "question-ask.group",
+ "op": "question ask",
+ "about": "関係する問いを、一つの組にして尋ねる",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "question",
+  "ask",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ002FGP6VW1Q20HTV1M",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "group_title": "一覧の見せ方",
+  "questions": [
+   {
+    "kind": "decide",
+    "to": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+    "title": "1画面に何枚出すか",
+    "text": "一覧の1画面に出す枚数を決めてください。",
+    "options": [
+     {
+      "label": "20枚"
+     },
+     {
+      "label": "50枚"
+     }
+    ],
+    "recommended": 2,
+    "recommended_reason": "めくる回数が減るため",
+    "links": [
+     "wmh:task/01QAP4GF20BQB7YZXSRMMWPA14"
+    ]
+   },
+   {
+    "kind": "decide",
+    "to": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+    "title": "日付の見出しを付けるか",
+    "text": "日ごとの見出しを付けるかを決めてください。",
+    "options": [
+     {
+      "label": "付ける"
+     },
+     {
+      "label": "付けない"
+     }
+    ],
+    "recommended": 1,
+    "recommended_reason": "区切りが分かるため",
+    "links": [
+     "wmh:task/01QAP4GF20BQB7YZXSRMMWPA14"
+    ]
+   }
+  ]
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ002FGP6VW1Q20HTV1M",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:question/01QAP8QZ00ANR4KG3ANQHF5N51@1",
+     "state": "open",
+     "version": 1,
+     "rev": 1,
+     "made": true
+    },
+    {
+     "ref": "wmh:question/01QAP8QZ004CW77QBRV5MEJKYE@1",
+     "state": "open",
+     "version": 1,
+     "rev": 1,
+     "made": true
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

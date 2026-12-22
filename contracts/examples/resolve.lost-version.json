@@ -1,0 +1,71 @@
+{
+ "name": "resolve.lost-version",
+ "op": "resolve",
+ "about": "控えから戻して失われた版。記録はあるので題は返し、中身は返さない",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "resolve",
+  "wmh:doc/01QAP3ZZQ02A706JGGTDZR1KT1@3",
+  "wmh:doc/01QAP3ZZQ02A706JGGTDZR1KT1@4",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:doc/01QAP3ZZQ02A706JGGTDZR1KT1@3",
+     "status": "lost",
+     "title": "並べ替えの手引き",
+     "summary": "並べ替えの使い方",
+     "state": "current",
+     "version": 3,
+     "current_version": 4,
+     "changed": true,
+     "rev": 9,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:19:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    },
+    {
+     "ref": "wmh:doc/01QAP3ZZQ02A706JGGTDZR1KT1@4",
+     "status": "ok",
+     "title": "並べ替えの手引き",
+     "summary": "並べ替えの使い方",
+     "state": "current",
+     "version": 4,
+     "current_version": 4,
+     "changed": false,
+     "rev": 9,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:19:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

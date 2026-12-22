@@ -1,0 +1,54 @@
+{
+ "name": "doc-add.ok",
+ "op": "doc add",
+ "about": "文書を足す",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "doc",
+  "add",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ0013JMK74499ZGZNAE",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "title": "一覧の見せ方の検討",
+  "body": "# 一覧の見せ方\n\n二つの案を比べる。\n",
+  "state": "draft",
+  "projects": [
+   "wmh:project/01QAP3A0K0BHHE14DRR1B5Y6XF"
+  ]
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ0013JMK74499ZGZNAE",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:doc/01QAP8QZ00XCWHTHPEQWVMB9PQ@1",
+     "state": "draft",
+     "version": 1,
+     "rev": 1,
+     "made": true
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,63 @@
+{
+ "name": "task-add.start",
+ "op": "task add",
+ "about": "小さな仕事を、起票から開始まで一度に行う",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "add",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00CM0BWQZXGW8ZSSQJ",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "title": "見出しの誤字を直す",
+  "requester": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "assignee": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "purpose": "見出しの誤字をなくす",
+  "conditions": [
+   "見出しに誤字がない"
+  ],
+  "start": true
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00CM0BWQZXGW8ZSSQJ",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:task/01QAP8QZ00E1YF54WVGCGAZ0HA@1",
+     "state": "in_progress",
+     "version": 1,
+     "rev": 1,
+     "made": true
+    },
+    {
+     "ref": "wmh:run/01QAP8QZ00CK44ADSEFC9JDK2B",
+     "state": "running",
+     "version": null,
+     "rev": 1,
+     "made": true
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

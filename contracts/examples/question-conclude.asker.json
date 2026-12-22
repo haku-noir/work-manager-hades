@@ -1,0 +1,45 @@
+{
+ "name": "question-conclude.asker",
+ "op": "question conclude",
+ "about": "質問した側は、決める問いの答えを確定できない",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "question",
+  "conclude",
+  "wmh:question/01QAP6SPT06BC37WT8SRVQS363",
+  "--expect",
+  "1",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00SG97X9W0Q2QPB7HZ",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "choice": 2
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00SG97X9W0Q2QPB7HZ",
+  "error": {
+   "code": "not_permitted",
+   "message": "この問いの答えは、宛先か、宛先が認めた相手が確定する",
+   "rule": "WMH-21",
+   "missing": [],
+   "next": [
+    "question withdraw"
+   ],
+   "refs": []
+  }
+ }
+}

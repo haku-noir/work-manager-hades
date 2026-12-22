@@ -1,0 +1,44 @@
+{
+ "name": "backup-verify.ok",
+ "op": "backup verify",
+ "about": "控えが壊れていないかを確かめる",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "backup",
+  "verify",
+  "01QAP4QSE0E3RPH4F6A0RQ3TYJ",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "backup": {
+    "id": "01QAP4QSE0E3RPH4F6A0RQ3TYJ",
+    "at": "2030-04-01T09:30:00.000Z",
+    "by": null,
+    "place": "backups/wmh-20300401-0930.sqlite3",
+    "schema": 1,
+    "position": "01QAP30VM0WSGZ9J9NX2JTGCT9:120",
+    "objects": 41
+   },
+   "good": true,
+   "problems": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

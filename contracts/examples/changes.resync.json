@@ -1,0 +1,38 @@
+{
+ "name": "changes.resync",
+ "op": "changes",
+ "about": "控えから復元した後。全体を読み直す",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "changes",
+  "--after",
+  "01QAP30VM0EQENM13ZDN1N3G4V:350",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": null,
+  "error": {
+   "code": "resync",
+   "message": "渡された位置は、復元する前のもの。全体を読み直してください",
+   "rule": null,
+   "missing": [],
+   "next": [
+    "list",
+    "changes"
+   ],
+   "refs": []
+  }
+ }
+}

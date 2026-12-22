@@ -1,0 +1,56 @@
+{
+ "name": "changes.more",
+ "op": "changes",
+ "about": "上限で切れたとき。position は返した所まで。limited が0になるまで、その位置から続ける",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "changes",
+  "--after",
+  "01QAP30VM0WSGZ9J9NX2JTGCT9:407",
+  "--limit",
+  "2",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "position": "01QAP30VM0WSGZ9J9NX2JTGCT9:409",
+   "items": [
+    {
+     "ref": "wmh:run/01QAP6QW70E4X5QCPHE346GJ9Q",
+     "type": "run",
+     "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=18",
+     "actor": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+     "op": "01QAP85N20NKN7FZC9RZXNGV4C",
+     "at": "2030-04-01T10:30:00.000Z"
+    },
+    {
+     "ref": "wmh:report/01QAP85N20TS9V05PV3PMFBCVF",
+     "type": "created",
+     "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=18",
+     "actor": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+     "op": "01QAP85N20NKN7FZC9RZXNGV4C",
+     "at": "2030-04-01T10:30:00.000Z"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 3,
+   "withheld": 0,
+   "next": "01QAP30VM0WSGZ9J9NX2JTGCT9:409"
+  }
+ }
+}

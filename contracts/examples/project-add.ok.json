@@ -1,0 +1,50 @@
+{
+ "name": "project-add.ok",
+ "op": "project add",
+ "about": "Projectの登録。管理者だけ",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "project",
+  "add",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00KS6GDKDDSRFWKH94",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "title": "家計簿アプリ",
+  "summary": "架空の二つ目のProject"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00KS6GDKDDSRFWKH94",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:project/01QAP8QZ00JFCMXZA2BMP1WF59",
+     "state": "active",
+     "version": null,
+     "rev": 1,
+     "made": true
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

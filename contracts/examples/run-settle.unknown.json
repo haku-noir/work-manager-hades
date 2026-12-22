@@ -1,0 +1,58 @@
+{
+ "name": "run-settle.unknown",
+ "op": "run settle",
+ "about": "担当のエージェントが落ちた実行を「不明」にする",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "run",
+  "settle",
+  "wmh:run/01QAP7KB4030T9KAQERAWWMDXX",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00HK2FGHFGMDSFAWHS",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "to": "unknown",
+  "reason": "会話が止まり、続きが分からない"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00HK2FGHFGMDSFAWHS",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:run/01QAP7KB4030T9KAQERAWWMDXX",
+     "state": "unknown",
+     "version": null,
+     "rev": 2,
+     "made": false
+    },
+    {
+     "ref": "wmh:task/01QAP4QSE0086G3SDS4SVT76BC@1",
+     "state": "in_progress",
+     "version": 1,
+     "rev": 7,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

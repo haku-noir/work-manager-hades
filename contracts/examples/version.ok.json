@@ -1,0 +1,32 @@
+{
+ "name": "version.ok",
+ "op": "version",
+ "about": "製品、約束、DBの形の版を返す",
+ "env": {},
+ "argv": [
+  "wmh",
+  "version",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "product": "0.1.0",
+   "contract": "0.9",
+   "schema": 1
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

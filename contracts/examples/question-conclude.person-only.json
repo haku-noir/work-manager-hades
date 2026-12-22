@@ -1,0 +1,47 @@
+{
+ "name": "question-conclude.person-only",
+ "op": "question conclude",
+ "about": "「本人が答える」問いを、代理で記録しようとした",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "question",
+  "conclude",
+  "wmh:question/01QAP7N5Q0D1KB01R7ND4582T4",
+  "--expect",
+  "1",
+  "--decided-by",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--source",
+  "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=16",
+  "--as",
+  "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00ZMV3V6KWP2DF1J8M",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "choice": 1
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00ZMV3V6KWP2DF1J8M",
+  "error": {
+   "code": "needs_person",
+   "message": "この問いは、宛先の本人が画面かコマンドで答える",
+   "rule": "WMH-25",
+   "missing": [],
+   "next": [],
+   "refs": []
+  }
+ }
+}

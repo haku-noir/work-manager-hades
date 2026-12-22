@@ -1,0 +1,47 @@
+{
+ "name": "diff.task",
+ "op": "diff",
+ "about": "Taskの二つの版の違い",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "diff",
+  "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@1",
+  "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@2",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "from": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@1",
+   "to": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@2",
+   "changes": [
+    {
+     "field": "conditions",
+     "before": [
+      "撮影日のある写真は、その日付を読み取る"
+     ],
+     "after": [
+      "撮影日のある写真は、その日付を読み取る",
+      "撮影日のない写真は、日付なしとして残す"
+     ]
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

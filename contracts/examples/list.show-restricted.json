@@ -1,0 +1,188 @@
+{
+ "name": "list.show-restricted",
+ "op": "list",
+ "about": "--show-restricted を付けると、制限のあるものも題を出す。会話の値が厳しくなる",
+ "env": {
+  "WMH_FOR": "ai:claude",
+  "WMH_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "wmh",
+  "list",
+  "doc",
+  "--state",
+  "current",
+  "--show-restricted",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV",
+     "status": "ok",
+     "title": "撮影日の読み取り方の検討",
+     "summary": "写真の中の記録を先に見て、なければ日付なしとする",
+     "state": "current",
+     "version": 2,
+     "current_version": 2,
+     "changed": false,
+     "rev": 3,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T10:01:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    },
+    {
+     "ref": "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE",
+     "status": "ok",
+     "title": "預かった写真の一覧",
+     "summary": "試すために預かった写真の一覧",
+     "state": "current",
+     "version": 1,
+     "current_version": 1,
+     "changed": false,
+     "rev": 1,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:37:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {
+       "codex": "deny"
+      }
+     },
+     "external": "none"
+    },
+    {
+     "ref": "wmh:doc/01QAP4CSW0NWS8TG6Q9DFGSD9V",
+     "status": "ok",
+     "title": "2回目の試写で気付いた点",
+     "summary": "第2版の映像について",
+     "state": "current",
+     "version": 1,
+     "current_version": 1,
+     "changed": false,
+     "rev": 1,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:24:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    },
+    {
+     "ref": "wmh:doc/01QAP494P0WJ3JT3MHRVEQ50GB",
+     "status": "ok",
+     "title": "1回目の試写で気付いた点",
+     "summary": "第1版の映像について",
+     "state": "current",
+     "version": 1,
+     "current_version": 1,
+     "changed": false,
+     "rev": 1,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:22:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    },
+    {
+     "ref": "wmh:doc/01QAP3ZZQ02A706JGGTDZR1KT1",
+     "status": "ok",
+     "title": "並べ替えの手引き",
+     "summary": "並べ替えの使い方",
+     "state": "current",
+     "version": 4,
+     "current_version": 4,
+     "changed": false,
+     "rev": 9,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:19:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    }
+   ],
+   "restricted": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE@1",
+    "ai": {
+     "all": "allow",
+     "except": {
+      "codex": "deny"
+     }
+    }
+   },
+   {
+    "ref": "wmh:doc/01QAP4CSW0NWS8TG6Q9DFGSD9V@1",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "wmh:doc/01QAP494P0WJ3JT3MHRVEQ50GB@1",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "wmh:doc/01QAP3ZZQ02A706JGGTDZR1KT1@4",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

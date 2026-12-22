@@ -1,0 +1,95 @@
+{
+ "name": "show.conversation-value-failed",
+ "op": "show",
+ "about": "ファイルに書き足せないとき。制限のないものだけを返し、制限のあるものは返さない",
+ "env": {
+  "WMH_FOR": "ai:claude",
+  "WMH_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "wmh",
+  "show",
+  "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV",
+  "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV",
+     "status": "ok",
+     "title": "撮影日の読み取り方の検討",
+     "summary": "写真の中の記録を先に見て、なければ日付なしとする",
+     "state": "current",
+     "version": 2,
+     "current_version": 2,
+     "changed": false,
+     "rev": 3,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T10:01:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "detail": {
+      "requester": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+      "owner": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+      "created_by": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+      "created_at": "2030-04-01T09:42:00.000Z",
+      "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=8",
+      "body": "# 撮影日の読み取り方の検討\n\n写真の中の記録を先に見る。なければ、日付なしとする。ファイルの更新日は使わない。\n",
+      "projects": [
+       "wmh:project/01QAP3A0K0BHHE14DRR1B5Y6XF"
+      ],
+      "note": null
+     }
+    },
+    {
+     "ref": "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE",
+     "status": "unavailable"
+    }
+   ]
+  },
+  "warnings": [
+   {
+    "code": "value_file_failed",
+    "message": "会話の値のファイルに書き足せない。制限のあるものは返さない"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

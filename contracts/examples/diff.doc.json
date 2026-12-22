@@ -1,0 +1,43 @@
+{
+ "name": "diff.doc",
+ "op": "diff",
+ "about": "文書の二つの版の違い",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "diff",
+  "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@1",
+  "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "from": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@1",
+   "to": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
+   "changes": [
+    {
+     "field": "body",
+     "before": null,
+     "after": null,
+     "unified": "@@ -3 +3 @@\n-写真の中の記録を先に見る。なければ、ファイルの更新日を使う。\n+写真の中の記録を先に見る。なければ、日付なしとする。ファイルの更新日は使わない。\n"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

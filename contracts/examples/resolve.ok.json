@@ -1,0 +1,144 @@
+{
+ "name": "resolve.ok",
+ "op": "resolve",
+ "about": "いくつかの参照を一度に確かめる。古い版、送れないもの、ほかの製品、存在しないものが混ざる",
+ "env": {
+  "WMH_FOR": "ai:codex"
+ },
+ "argv": [
+  "wmh",
+  "resolve",
+  "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@1",
+  "wmh:report/01QAP85N20TS9V05PV3PMFBCVF",
+  "wmh:question/01QAP5PXH0KZ2RY6NZ1N7H6HG9@1",
+  "wmh:doc/01QAP5BXZ059FGCGHD6PP8JXYB@1",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE@1",
+  "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=12",
+  "wmh:task/01QAP32P702Y2WZGXWDB3Q73MB",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@1",
+     "status": "ok",
+     "title": "撮影日を読み取る",
+     "summary": "写真に記録された撮影日を読み取る",
+     "state": "in_review",
+     "version": 1,
+     "current_version": 2,
+     "changed": true,
+     "rev": 17,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T10:30:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    },
+    {
+     "ref": "wmh:report/01QAP85N20TS9V05PV3PMFBCVF",
+     "status": "ok",
+     "title": "撮影日を読み取る（2回目）",
+     "summary": "撮影日のない写真も、日付なしとして残る",
+     "state": "pending",
+     "version": null,
+     "current_version": null,
+     "changed": false,
+     "rev": 1,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T10:30:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    },
+    {
+     "ref": "wmh:question/01QAP5PXH0KZ2RY6NZ1N7H6HG9@1",
+     "status": "ok",
+     "title": "並べ替えの初めの順を、新しい順にするか",
+     "summary": null,
+     "state": "resolved",
+     "version": 1,
+     "current_version": 1,
+     "changed": false,
+     "rev": 2,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:53:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    },
+    {
+     "ref": "wmh:doc/01QAP5BXZ059FGCGHD6PP8JXYB@1",
+     "status": "ok",
+     "title": "撮影日の読み取り方の初めの案",
+     "summary": "ファイルの更新日を使う案",
+     "state": "replaced",
+     "version": 1,
+     "current_version": 1,
+     "changed": false,
+     "rev": 2,
+     "replaced_by": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV",
+     "updated_at": "2030-04-01T09:42:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    },
+    {
+     "ref": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "status": "ok",
+     "title": "利用者",
+     "summary": null,
+     "state": "active",
+     "version": null,
+     "current_version": null,
+     "changed": false,
+     "rev": 1,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:00:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "actor_kind": "person"
+    },
+    {
+     "ref": "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE@1",
+     "status": "withheld"
+    },
+    {
+     "ref": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=12",
+     "status": "foreign"
+    },
+    {
+     "ref": "wmh:task/01QAP32P702Y2WZGXWDB3Q73MB",
+     "status": "not_found"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 1,
+   "next": null
+  }
+ }
+}

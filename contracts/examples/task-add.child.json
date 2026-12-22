@@ -1,0 +1,64 @@
+{
+ "name": "task-add.child",
+ "op": "task add",
+ "about": "リードが、分担のTaskを自分の依頼として起票し、すぐ依頼できる状態にする",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "add",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00EJ164Y8DAY62XSBZ",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "title": "並べ替えの速さを確かめる",
+  "parent": "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93",
+  "requester": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "assignee": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "purpose": "枚数が増えても使えることを確かめる",
+  "conditions": [
+   "1万枚で並べ替えた時間を報告する"
+  ],
+  "ready": true
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00EJ164Y8DAY62XSBZ",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:task/01QAP8QZ00QP21RAXC0EQK1YBM@1",
+     "state": "ready",
+     "version": 1,
+     "rev": 1,
+     "made": true
+    },
+    {
+     "ref": "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93@2",
+     "state": "in_progress",
+     "version": 2,
+     "rev": 13,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,146 @@
+{
+ "name": "brief.task",
+ "op": "brief",
+ "about": "担当に渡す「今の仕事」。項目ごとに大きさを付ける。WMHは削らない",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "brief",
+  "wmh:task/01QAP4GF20BQB7YZXSRMMWPA14",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "ref": "wmh:task/01QAP4GF20BQB7YZXSRMMWPA14@1",
+   "state": "in_progress",
+   "rev": 6,
+   "changed": false,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "sections": {
+    "title": {
+     "bytes": 33,
+     "text": "一覧に並べ替えを付ける"
+    },
+    "summary": {
+     "bytes": 54,
+     "text": "一覧の画面に、並べ替えの選択を付ける"
+    },
+    "purpose": {
+     "bytes": 42,
+     "text": "利用者が順を選べるようにする"
+    },
+    "scope": {
+     "bytes": 15,
+     "text": "一覧の画面"
+    },
+    "out_of_scope": {
+     "bytes": 0,
+     "text": null
+    },
+    "conditions": {
+     "bytes": 89,
+     "items": [
+      {
+       "id": "01QAP32P70H3DZC4MQ5HCMMB1F",
+       "text": "選んだ順が、開き直しても残る"
+      }
+     ]
+    },
+    "inputs": {
+     "bytes": 2,
+     "items": []
+    },
+    "assignee": {
+     "bytes": 88,
+     "items": [
+      {
+       "ref": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+       "title": "実装担当",
+       "state": "active"
+      }
+     ]
+    },
+    "acceptors": {
+     "bytes": 85,
+     "items": [
+      {
+       "ref": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+       "title": "リード",
+       "state": "active"
+      }
+     ]
+    },
+    "open_questions": {
+     "bytes": 174,
+     "items": [
+      {
+       "ref": "wmh:question/01QAP6SPT06BC37WT8SRVQS363@1",
+       "title": "撮影日のない写真を、どこに並べるか",
+       "state": "open",
+       "to": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK"
+      }
+     ]
+    },
+    "waits": {
+     "bytes": 358,
+     "items": [
+      {
+       "code": "dependency",
+       "ref": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q",
+       "kind": "integrated",
+       "message": "「撮影日を読み取る」が、写真整理アプリ main に入るのを待っている"
+      },
+      {
+       "code": "question",
+       "ref": "wmh:question/01QAP6SPT06BC37WT8SRVQS363",
+       "message": "「撮影日のない写真を、どこに並べるか」の答えを待っている"
+      }
+     ]
+    },
+    "my_rights": {
+     "bytes": 2,
+     "items": []
+    },
+    "related": {
+     "bytes": 251,
+     "items": [
+      {
+       "ref": "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93@2",
+       "title": "撮った日で並べ替える",
+       "state": "in_progress",
+       "role": "parent"
+      },
+      {
+       "ref": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@2",
+       "title": "撮影日を読み取る",
+       "state": "in_review",
+       "role": "depends_on"
+      }
+     ]
+    }
+   }
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

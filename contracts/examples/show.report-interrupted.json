@@ -1,0 +1,71 @@
+{
+ "name": "show.report-interrupted",
+ "op": "show",
+ "about": "中断で終わった実行の報告",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "show",
+  "wmh:report/01QAP5HDR08GWY8J32Q1ECDN67",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:report/01QAP5HDR08GWY8J32Q1ECDN67",
+     "status": "ok",
+     "title": "取り込みの速さを測る（1回目）",
+     "summary": "写真が100枚しかなく、測れなかった",
+     "state": "recorded",
+     "version": null,
+     "current_version": null,
+     "changed": false,
+     "rev": 1,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:44:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "detail": {
+      "requester": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+      "owner": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+      "created_by": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+      "created_at": "2030-04-01T09:44:00.000Z",
+      "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=8",
+      "task": "wmh:task/01QAP4QSE0086G3SDS4SVT76BC@1",
+      "run": "wmh:run/01QAP5A3C009G6YFPF584F895T",
+      "result": "interrupted",
+      "executor": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+      "recorded_by": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+      "body": "用意した写真は100枚で、条件の1000枚に足りない。測る前に中断した。",
+      "checked": null,
+      "unchecked": "取り込みにかかる時間",
+      "artifacts": [],
+      "corrects": null,
+      "corrected_by": null,
+      "returned": null
+     }
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

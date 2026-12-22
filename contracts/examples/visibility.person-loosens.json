@@ -1,0 +1,52 @@
+{
+ "name": "visibility.person-loosens",
+ "op": "visibility",
+ "about": "人が本人として緩める",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "visibility",
+  "wmh:task/01QAP54KK0HZABAVJDEZWYJXN4",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00BGR1BVKAAS3XXD2M",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "ai": {
+   "all": "allow",
+   "except": {}
+  }
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00BGR1BVKAAS3XXD2M",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:task/01QAP54KK0HZABAVJDEZWYJXN4@1",
+     "state": "ready",
+     "version": 1,
+     "rev": 3,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

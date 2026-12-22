@@ -1,0 +1,58 @@
+{
+ "name": "task-edit.detach",
+ "op": "task edit",
+ "about": "不要になった子を、理由を残して親から外す",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "edit",
+  "wmh:task/01QAP4J9N027Q5X6QKXV0DRPQT",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00YEKWVW3YW77G4FV9",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "parent": null,
+  "reason": "まとめは報告に含めることにした"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00YEKWVW3YW77G4FV9",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:task/01QAP4J9N027Q5X6QKXV0DRPQT",
+     "state": "draft",
+     "version": null,
+     "rev": 3,
+     "made": false
+    },
+    {
+     "ref": "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93@2",
+     "state": "in_progress",
+     "version": 2,
+     "rev": 13,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,53 @@
+{
+ "name": "doc-revise.ok",
+ "op": "doc revise",
+ "about": "文書の新しい版。元にした版の更新番号を渡す",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "doc",
+  "revise",
+  "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV",
+  "--expect",
+  "3",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00V4ES7ZDPBANQNXBB",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "body": "# 撮影日の読み取り方の検討\n\n写真の中の記録を先に見る。なければ、日付なしとする。\n",
+  "note": "説明を短くした"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00V4ES7ZDPBANQNXBB",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@3",
+     "state": "current",
+     "version": 3,
+     "rev": 4,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

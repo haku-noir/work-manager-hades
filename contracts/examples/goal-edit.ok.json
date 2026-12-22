@@ -1,0 +1,61 @@
+{
+ "name": "goal-edit.ok",
+ "op": "goal edit",
+ "about": "取り組み中の定義を変えると、次の版になる",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "goal",
+  "edit",
+  "wmh:goal/01QAP3K5J0FDVRWK0X3WSWJ331",
+  "--source",
+  "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=13",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00QGJK797AVF19ZKVJ",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "criteria": [
+   {
+    "id": "01QAP32P70T3V33JGXVEMDPEYF",
+    "text": "撮影日のない写真も、抜けずに一覧に出る"
+   },
+   {
+    "id": "01QAP32P70KG5BWME6WSJNV0EY",
+    "text": "試した5人の全員が、目当ての写真を1分以内に見つける"
+   }
+  ]
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00QGJK797AVF19ZKVJ",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:goal/01QAP3K5J0FDVRWK0X3WSWJ331@2",
+     "state": "active",
+     "version": 2,
+     "rev": 6,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

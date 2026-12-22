@@ -1,0 +1,73 @@
+{
+ "name": "next.lead",
+ "op": "next",
+ "about": "リードの番",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "next",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "tasks": [
+    {
+     "ref": "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93@2",
+     "title": "撮った日で並べ替える",
+     "state": "in_progress",
+     "rev": 12,
+     "can_start": true,
+     "reasons": [],
+     "needs_review": []
+    },
+    {
+     "ref": "wmh:task/01QAP4X970C1FW3NNF782FNKMQ@1",
+     "title": "公開前の確かめ",
+     "state": "in_review",
+     "rev": 9,
+     "can_start": false,
+     "reasons": [
+      {
+       "code": "in_review",
+       "message": "受入を待っている"
+      }
+     ],
+     "needs_review": []
+    },
+    {
+     "ref": "wmh:task/01QAP4VEM0Y02YJFFF17VJWVGP@1",
+     "title": "使い方の文書を直す",
+     "state": "in_review",
+     "rev": 7,
+     "can_start": false,
+     "reasons": [
+      {
+       "code": "in_review",
+       "message": "受入を待っている"
+      }
+     ],
+     "needs_review": []
+    }
+   ],
+   "goals": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

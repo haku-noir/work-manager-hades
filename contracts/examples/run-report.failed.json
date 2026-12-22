@@ -1,0 +1,66 @@
+{
+ "name": "run-report.failed",
+ "op": "run report",
+ "about": "失敗を報告する。Taskは作業中のまま",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "run",
+  "report",
+  "wmh:run/01QAP7KB4030T9KAQERAWWMDXX",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ002N4J6JRHFZYYWN3N",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "result": "failed",
+  "summary": "取り込みが途中で止まった",
+  "body": "700枚目で止まった。原因は分かっていない。"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ002N4J6JRHFZYYWN3N",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:run/01QAP7KB4030T9KAQERAWWMDXX",
+     "state": "failed",
+     "version": null,
+     "rev": 2,
+     "made": false
+    },
+    {
+     "ref": "wmh:report/01QAP8QZ00DJQCYZM5JC40540N",
+     "state": "recorded",
+     "version": null,
+     "rev": 1,
+     "made": true
+    },
+    {
+     "ref": "wmh:task/01QAP4QSE0086G3SDS4SVT76BC@1",
+     "state": "in_progress",
+     "version": 1,
+     "rev": 7,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

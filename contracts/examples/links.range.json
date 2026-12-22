@@ -1,0 +1,63 @@
+{
+ "name": "links.range",
+ "op": "links",
+ "about": "映像の一時点から、その時刻を含む区間に結んだものを引く。同じ版へのリンクが先。違う版へのリンクには印を付ける",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "links",
+  "wmh:artifact/01QAP47A302ECB6XQXSKH5RPJK@2#t=509.5",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "ref": "wmh:artifact/01QAP47A302ECB6XQXSKH5RPJK@2#t=509.5",
+   "items": [
+    {
+     "ref": "wmh:doc/01QAP4CSW0NWS8TG6Q9DFGSD9V@1",
+     "role": "related",
+     "title": "2回目の試写で気付いた点",
+     "state": "current",
+     "to": "wmh:artifact/01QAP47A302ECB6XQXSKH5RPJK@2#t=500-520",
+     "match": "overlap",
+     "other_version": false
+    },
+    {
+     "ref": "wmh:question/01QAP4AZ90Z2YZYFXSH14YNJ8R@1",
+     "role": "target",
+     "title": "試写の映像を、この長さで進めるか",
+     "state": "resolved",
+     "to": "wmh:artifact/01QAP47A302ECB6XQXSKH5RPJK@2",
+     "match": "whole",
+     "other_version": false
+    },
+    {
+     "ref": "wmh:doc/01QAP494P0WJ3JT3MHRVEQ50GB@1",
+     "role": "related",
+     "title": "1回目の試写で気付いた点",
+     "state": "current",
+     "to": "wmh:artifact/01QAP47A302ECB6XQXSKH5RPJK@1#t=505-515",
+     "match": "overlap",
+     "other_version": true
+    }
+   ],
+   "restricted": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,41 @@
+{
+ "name": "task-add.value-file-unreadable",
+ "op": "task add",
+ "about": "会話の値のファイルが読めない。書くものの値を決められないので、エージェントの書き込みを断る",
+ "env": {
+  "WMH_FOR": "ai:claude",
+  "WMH_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "add",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ0004TD8CS3XHDJSB29",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "title": "題"
+ },
+ "exit": 3,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ0004TD8CS3XHDJSB29",
+  "error": {
+   "code": "unavailable",
+   "message": "会話の値のファイルが読めない",
+   "rule": "WMH-33",
+   "missing": [],
+   "next": [],
+   "refs": []
+  }
+ }
+}

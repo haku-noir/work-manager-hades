@@ -1,0 +1,55 @@
+{
+ "name": "goal-assess.ok",
+ "op": "goal assess",
+ "about": "条件を、根拠を付けて評価する",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "goal",
+  "assess",
+  "wmh:goal/01QAP3N050933E7M22CJFFDBEA",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ0011Q2HZYC1D1EHB5Z",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "criterion": "01QAP32P70FGE9FQRQR1K94J12",
+  "result": "met",
+  "evidence": [
+   "wmh:report/01QAP71160XHZ012TZ9M2W8EJK"
+  ],
+  "note": "1000枚で3回測った"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ0011Q2HZYC1D1EHB5Z",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:goal/01QAP3N050933E7M22CJFFDBEA@1",
+     "state": "active",
+     "version": 1,
+     "rev": 10,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,51 @@
+{
+ "name": "link-add.ok",
+ "op": "link add",
+ "about": "決定を反映した場所と版を結ぶ",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "link",
+  "add",
+  "wmh:question/01QAP5PXH0KZ2RY6NZ1N7H6HG9",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00M2PDGH2D17R534FK",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "to": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@2222bbbb3333cccc4444dddd5555eeee6666ffff:docs/list.md",
+  "role": "reflected_in"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00M2PDGH2D17R534FK",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:question/01QAP5PXH0KZ2RY6NZ1N7H6HG9@1",
+     "state": "resolved",
+     "version": 1,
+     "rev": 3,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

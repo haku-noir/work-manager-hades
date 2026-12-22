@@ -1,0 +1,240 @@
+{
+ "Can_answer_first": {
+  "steps": 4
+ },
+ "Can_done_chain": {
+  "steps": 15
+ },
+ "Can_entrusted_accept": {
+  "steps": 4
+ },
+ "Can_goal_chain": {
+  "steps": 17
+ },
+ "Can_goal_shared": {
+  "steps": 15
+ },
+ "Can_integrated": {
+  "steps": 13
+ },
+ "Can_keep_child": {
+  "steps": 5
+ },
+ "Can_late_report": {
+  "steps": 6
+ },
+ "Can_leave_by_agent": {
+  "steps": 5
+ },
+ "Can_leave_by_delegate": {
+  "steps": 6
+ },
+ "Can_leave_second_goal": {
+  "steps": 7
+ },
+ "Can_old_report": {
+  "steps": 7
+ },
+ "Can_reapply_bring_back": {
+  "steps": 8
+ },
+ "Can_reapply_from_notes": {
+  "steps": 5
+ },
+ "Can_restore_bring_back": {
+  "steps": 7
+ },
+ "Can_restore_lose": {
+  "steps": 8
+ },
+ "Can_take_over": {
+  "steps": 2
+ },
+ "Can_three_steps": {
+  "steps": 4
+ },
+ "Goals_one": {
+  "distinct": 3914
+ },
+ "Goals_pair": {
+  "distinct": 414897
+ },
+ "Goals_pair_two": {
+  "distinct": 55506
+ },
+ "Goals_three": {
+  "distinct": 91262
+ },
+ "Known_goals_later": {
+  "steps": 6
+ },
+ "Known_reapply_stricter": {
+  "steps": 6
+ },
+ "Known_restore_old_mark": {
+  "steps": 13
+ },
+ "Known_rights_proxy": {
+  "steps": 3
+ },
+ "Reapply_notes": {
+  "distinct": 61062
+ },
+ "Restore_mark": {
+  "distinct": 4250431
+ },
+ "Rights_admins": {
+  "distinct": 201216
+ },
+ "Rights_chain": {
+  "distinct": 41015
+ },
+ "Rights_leave": {
+  "distinct": 334412
+ },
+ "Rights_leave_three": {
+  "distinct": 158008
+ },
+ "Rights_proxies": {
+  "distinct": 583267
+ },
+ "Rights_questions": {
+  "distinct": 3237340
+ },
+ "Rights_tree": {
+  "distinct": 129808
+ },
+ "Walk_rights": {},
+ "Weak_goals_all": {
+  "steps": 4
+ },
+ "Weak_goals_cycle": {
+  "steps": 6
+ },
+ "Weak_goals_same": {
+  "steps": 13
+ },
+ "Weak_reapply_note_first": {
+  "steps": 7
+ },
+ "Weak_reapply_note_first_erase": {
+  "steps": 7
+ },
+ "Weak_reapply_one_at_a_time": {
+  "steps": 7
+ },
+ "Weak_reapply_others": {
+  "steps": 6
+ },
+ "Weak_reapply_record": {
+  "steps": 9
+ },
+ "Weak_reapply_strict_only": {
+  "steps": 8
+ },
+ "Weak_reapply_two": {
+  "steps": 9
+ },
+ "Weak_restore_gap": {
+  "steps": 12
+ },
+ "Weak_restore_mark_first": {
+  "steps": 12
+ },
+ "Weak_restore_none": {
+  "steps": 8
+ },
+ "Weak_restore_others": {
+  "steps": 8
+ },
+ "Weak_restore_record": {
+  "steps": 12
+ },
+ "Weak_restore_two": {
+  "steps": 12
+ },
+ "Weak_rights_admin_agent": {
+  "steps": 1
+ },
+ "Weak_rights_admin_last": {
+  "steps": 1
+ },
+ "Weak_rights_again": {
+  "steps": 6
+ },
+ "Weak_rights_asker": {
+  "steps": 4
+ },
+ "Weak_rights_asker_chain": {
+  "steps": 4
+ },
+ "Weak_rights_assigner": {
+  "steps": 8
+ },
+ "Weak_rights_below": {
+  "steps": 6
+ },
+ "Weak_rights_entrusted": {
+  "steps": 6
+ },
+ "Weak_rights_grant": {
+  "steps": 6
+ },
+ "Weak_rights_indirect": {
+  "steps": 6
+ },
+ "Weak_rights_own": {
+  "steps": 3
+ },
+ "Weak_rights_recorder": {
+  "steps": 2
+ },
+ "Weak_rights_recorder_people": {
+  "steps": 3
+ },
+ "Weak_rights_trace": {
+  "steps": 5
+ },
+ "Weak_work_children": {
+  "steps": 7
+ },
+ "Weak_work_cycle": {
+  "steps": 3
+ },
+ "Weak_work_detach": {
+  "steps": 3
+ },
+ "Weak_work_end_runs": {
+  "steps": 5
+ },
+ "Weak_work_frozen": {
+  "steps": 7
+ },
+ "Weak_work_meetable": {
+  "steps": 3
+ },
+ "Weak_work_one_run": {
+  "steps": 5
+ },
+ "Weak_work_parent": {
+  "steps": 4
+ },
+ "Weak_work_version": {
+  "steps": 7
+ },
+ "Work_pair": {
+  "distinct": 10230488
+ },
+ "Work_pair_integrated": {
+  "distinct": 337753
+ },
+ "Work_runs": {
+  "distinct": 346049
+ },
+ "Work_tree": {
+  "distinct": 2007596
+ },
+ "Work_tree_integrated": {
+  "distinct": 219273
+ }
+}

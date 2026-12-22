@@ -1,0 +1,58 @@
+{
+ "name": "question-edit.ok",
+ "op": "question edit",
+ "about": "問いを直すと、次の版になる",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "question",
+  "edit",
+  "wmh:question/01QAP6SPT06BC37WT8SRVQS363",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ000BVY0B7WXYVXAR1Q",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "options": [
+   {
+    "label": "いちばん上"
+   },
+   {
+    "label": "いちばん下"
+   }
+  ],
+  "recommended": 2
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ000BVY0B7WXYVXAR1Q",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:question/01QAP6SPT06BC37WT8SRVQS363@2",
+     "state": "open",
+     "version": 2,
+     "rev": 2,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

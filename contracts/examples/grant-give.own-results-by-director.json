@@ -1,0 +1,52 @@
+{
+ "name": "grant-give.own-results-by-director",
+ "op": "grant give",
+ "about": "受入を「さらに任せてよい」として任されたディレクターが、リードの自己受入を許す",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "grant",
+  "give",
+  "wmh:task/01QAP4X970C1FW3NNF782FNKMQ",
+  "--as",
+  "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ005JRC4W8TMJP1RVJN",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "right": "own-results",
+  "to": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ005JRC4W8TMJP1RVJN",
+  "data": {
+   "grant": "01QAP8QZ00GKG5JBJ14VAA6DXV",
+   "items": [
+    {
+     "ref": "wmh:task/01QAP4X970C1FW3NNF782FNKMQ@1",
+     "state": "in_review",
+     "version": 1,
+     "rev": 10,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

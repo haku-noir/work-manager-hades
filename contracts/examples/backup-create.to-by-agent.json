@@ -1,0 +1,42 @@
+{
+ "name": "backup-create.to-by-agent",
+ "op": "backup create",
+ "about": "エージェントが、控えを作業フォルダへ書こうとした。場所を指定しなければ作れる",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "backup",
+  "create",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00XZYNDKYZJHVYM94H",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "to": "work"
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00XZYNDKYZJHVYM94H",
+  "error": {
+   "code": "needs_person",
+   "message": "控えをほかの場所へ書けるのは、人が本人として行うときだけ",
+   "rule": "WMH-41",
+   "missing": [],
+   "next": [
+    "backup create"
+   ],
+   "refs": []
+  }
+ }
+}

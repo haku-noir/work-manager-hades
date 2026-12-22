@@ -1,0 +1,56 @@
+{
+ "name": "backup-restore.ok",
+ "op": "backup restore",
+ "about": "控えから戻す。今のDBが読めたので、番号を引き継ぎ、厳しくした公開範囲と消した本文を当て直した",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "backup",
+  "restore",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ008RD88JRDCYAPSZCP",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "backup": "01QAP4QSE0E3RPH4F6A0RQ3TYJ"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ008RD88JRDCYAPSZCP",
+  "data": {
+   "backup": {
+    "id": "01QAP4QSE0E3RPH4F6A0RQ3TYJ",
+    "at": "2030-04-01T09:30:00.000Z",
+    "by": null,
+    "place": "backups/wmh-20300401-0930.sqlite3",
+    "schema": 1,
+    "position": "01QAP30VM0WSGZ9J9NX2JTGCT9:120",
+    "objects": 41
+   },
+   "position": "01QAP8QZ00TKV8RBEB1B4H9C52:0",
+   "numbers": "carried",
+   "reapplied": {
+    "visibility": 3,
+    "redacted": 1
+   },
+   "previous_place": "backups/wmh-20300401-1040.sqlite3"
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

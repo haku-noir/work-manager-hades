@@ -1,0 +1,43 @@
+{
+ "name": "actor-edit.last-admin",
+ "op": "actor edit",
+ "about": "最後の管理者を外そうとした",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "actor",
+  "edit",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ001DR5WZVRQB04BF4S",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "admin": false
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ001DR5WZVRQB04BF4S",
+  "error": {
+   "code": "blocked",
+   "message": "管理者がいなくなる。先に、ほかの人を管理者にしてください",
+   "rule": "WMH-24",
+   "missing": [],
+   "next": [],
+   "refs": [
+    "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK"
+   ]
+  }
+ }
+}

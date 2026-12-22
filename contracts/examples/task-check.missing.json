@@ -1,0 +1,47 @@
+{
+ "name": "task-check.missing",
+ "op": "task check",
+ "about": "依頼に足りないもの",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "check",
+  "wmh:task/01QAP4J9N027Q5X6QKXV0DRPQT",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "ref": "wmh:task/01QAP4J9N027Q5X6QKXV0DRPQT",
+   "can_ready": false,
+   "missing": [
+    {
+     "field": "conditions",
+     "message": "受入条件がない"
+    }
+   ],
+   "notes": [
+    {
+     "code": "no_assignee",
+     "message": "担当が決まっていない"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

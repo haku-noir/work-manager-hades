@@ -1,0 +1,59 @@
+{
+ "name": "task-return.ok",
+ "op": "task return",
+ "about": "差し戻す",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "return",
+  "wmh:task/01QAP4EMF01XGQQACED87M4S8Q",
+  "--expect",
+  "17",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00WRRCRXC41FH0CRH3",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "reason": "壊れた写真ファイルで確かめていない"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00WRRCRXC41FH0CRH3",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@2",
+     "state": "in_progress",
+     "version": 2,
+     "rev": 18,
+     "made": false
+    },
+    {
+     "ref": "wmh:report/01QAP85N20TS9V05PV3PMFBCVF",
+     "state": "returned",
+     "version": null,
+     "rev": 2,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

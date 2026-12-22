@@ -1,0 +1,50 @@
+{
+ "name": "project-edit.ok",
+ "op": "project edit",
+ "about": "Projectの名前を変える。参照は変わらない",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "project",
+  "edit",
+  "wmh:project/01QAP3A0K0BHHE14DRR1B5Y6XF",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00X5G9YM1WB253VE62",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "title": "写真整理"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00X5G9YM1WB253VE62",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:project/01QAP3A0K0BHHE14DRR1B5Y6XF",
+     "state": "active",
+     "version": null,
+     "rev": 2,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

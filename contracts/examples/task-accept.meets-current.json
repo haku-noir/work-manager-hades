@@ -1,0 +1,67 @@
+{
+ "name": "task-accept.meets-current",
+ "op": "task accept",
+ "about": "古い版で行った報告を、今の条件も満たすと示して受け入れる",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "accept",
+  "wmh:task/01QAP56E608FAX80326Z8Z2KBA",
+  "--expect",
+  "10",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ003A1728ECQ0F30XP0",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "report": "wmh:report/01QAP7YAP0WX45KSJWT7ZWJ0ZV",
+  "meets_current": true,
+  "note": "元に戻せることは、画面で確かめた"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ003A1728ECQ0F30XP0",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:task/01QAP56E608FAX80326Z8Z2KBA@2",
+     "state": "done",
+     "version": 2,
+     "rev": 11,
+     "made": false
+    },
+    {
+     "ref": "wmh:report/01QAP7YAP0WX45KSJWT7ZWJ0ZV",
+     "state": "accepted",
+     "version": null,
+     "rev": 2,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [
+   {
+    "code": "older_version",
+    "message": "報告は第1版で行われた。今は第2版",
+    "ref": "wmh:report/01QAP7YAP0WX45KSJWT7ZWJ0ZV"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

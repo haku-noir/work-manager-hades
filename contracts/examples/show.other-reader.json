@@ -1,0 +1,35 @@
+{
+ "name": "show.other-reader",
+ "op": "show",
+ "about": "codexの担当が、引数で claude を名乗った",
+ "env": {
+  "WMH_FOR": "ai:codex",
+  "WMH_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16"
+ },
+ "argv": [
+  "wmh",
+  "show",
+  "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE",
+  "--for",
+  "ai:claude",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": null,
+  "error": {
+   "code": "not_permitted",
+   "message": "読む相手は、ai:codex として渡されている。引数では、ほかの相手に替えられない",
+   "rule": "WMH-40",
+   "missing": [],
+   "next": [],
+   "refs": []
+  }
+ }
+}

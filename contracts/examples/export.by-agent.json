@@ -1,0 +1,39 @@
+{
+ "name": "export.by-agent",
+ "op": "export",
+ "about": "エージェントが、全部を作業フォルダへ書き出そうとした",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "export",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00CD14ZNHSDD0N5E9J",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "to": "work/all.jsonl"
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00CD14ZNHSDD0N5E9J",
+  "error": {
+   "code": "needs_person",
+   "message": "すべての本文を書き出せるのは、人が本人として行うときだけ",
+   "rule": "WMH-41",
+   "missing": [],
+   "next": [],
+   "refs": []
+  }
+ }
+}

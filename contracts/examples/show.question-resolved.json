@@ -1,0 +1,102 @@
+{
+ "name": "show.question-resolved",
+ "op": "show",
+ "about": "終結した決める問い。代理の記録で、まだ本人が確かめていない",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "show",
+  "wmh:question/01QAP5PXH0KZ2RY6NZ1N7H6HG9",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:question/01QAP5PXH0KZ2RY6NZ1N7H6HG9",
+     "status": "ok",
+     "title": "並べ替えの初めの順を、新しい順にするか",
+     "summary": null,
+     "state": "resolved",
+     "version": 1,
+     "current_version": 1,
+     "changed": false,
+     "rev": 2,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:53:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "detail": {
+      "requester": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+      "owner": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+      "created_by": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+      "created_at": "2030-04-01T09:47:00.000Z",
+      "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=9",
+      "kind": "decide",
+      "text": "一覧を開いたときの初めの順を決めてください。",
+      "to": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+      "person_only": false,
+      "options": [
+       {
+        "no": 1,
+        "label": "新しい順"
+       },
+       {
+        "no": 2,
+        "label": "古い順"
+       }
+      ],
+      "recommended": 1,
+      "recommended_reason": "最近の写真を探すことが多いため",
+      "targets": [],
+      "links": [
+       "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93"
+      ],
+      "group": null,
+      "answers": [],
+      "deferred_until": null,
+      "conclusion": {
+       "op": "01QAP61X30YWEYS5KXMTBQDVJ3",
+       "decided_by": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+       "recorded_by": "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
+       "channel": "cli",
+       "source": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=12",
+       "at": "2030-04-01T09:53:00.000Z",
+       "question_version": 1,
+       "choice": 1,
+       "text": "新しい順にする。",
+       "scope": null,
+       "evidence": [],
+       "targets": [],
+       "proxy": "unreviewed",
+       "for_old_target": false,
+       "on_behalf_of": null
+      },
+      "reflected_in": [
+       "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@1111aaaa2222bbbb3333cccc4444dddd5555eeee:docs/list.md"
+      ]
+     }
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

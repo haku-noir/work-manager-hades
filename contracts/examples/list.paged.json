@@ -1,0 +1,75 @@
+{
+ "name": "list.paged",
+ "op": "list",
+ "about": "上限で切ったとき。続きは next の値を --after に渡す",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "list",
+  "task",
+  "--state",
+  "in_review",
+  "--limit",
+  "2",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:task/01QAP56E608FAX80326Z8Z2KBA",
+     "status": "ok",
+     "title": "同じ写真をまとめる",
+     "summary": "重なった写真を一つにまとめて出す",
+     "state": "in_review",
+     "version": 2,
+     "current_version": 2,
+     "changed": false,
+     "rev": 10,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T10:32:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    },
+    {
+     "ref": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q",
+     "status": "ok",
+     "title": "撮影日を読み取る",
+     "summary": "写真に記録された撮影日を読み取る",
+     "state": "in_review",
+     "version": 2,
+     "current_version": 2,
+     "changed": false,
+     "rev": 17,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T10:30:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    }
+   ],
+   "restricted": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 2,
+   "withheld": 0,
+   "next": "01QAP4EMF01XGQQACED87M4S8Q"
+  }
+ }
+}

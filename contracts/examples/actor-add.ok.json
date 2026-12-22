@@ -1,0 +1,50 @@
+{
+ "name": "actor-add.ok",
+ "op": "actor add",
+ "about": "エージェントの登録",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "actor",
+  "add",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00YYPN7BZNJT28ZW04",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "name": "実装担当2",
+  "kind": "agent"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00YYPN7BZNJT28ZW04",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:actor/01QAP8QZ00CWS39JD9S82GYJP4",
+     "state": "active",
+     "version": null,
+     "rev": 1,
+     "made": true
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

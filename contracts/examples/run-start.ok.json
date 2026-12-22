@@ -1,0 +1,55 @@
+{
+ "name": "run-start.ok",
+ "op": "run start",
+ "about": "実行を始める",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "run",
+  "start",
+  "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00WF4JCT5X3ENXQXK8",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {},
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00WF4JCT5X3ENXQXK8",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:run/01QAP8QZ00XFG2NVB7DYAESAY9",
+     "state": "running",
+     "version": null,
+     "rev": 1,
+     "made": true
+    },
+    {
+     "ref": "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93@2",
+     "state": "in_progress",
+     "version": 2,
+     "rev": 13,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

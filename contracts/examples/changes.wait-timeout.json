@@ -1,0 +1,39 @@
+{
+ "name": "changes.wait-timeout",
+ "op": "changes",
+ "about": "待っても変化がなかったとき",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "changes",
+  "--after",
+  "01QAP30VM0WSGZ9J9NX2JTGCT9:412",
+  "--wait",
+  "30",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "position": "01QAP30VM0WSGZ9J9NX2JTGCT9:412",
+   "items": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

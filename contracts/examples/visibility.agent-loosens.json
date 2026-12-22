@@ -1,0 +1,43 @@
+{
+ "name": "visibility.agent-loosens",
+ "op": "visibility",
+ "about": "エージェントが、公開範囲を緩めようとした",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "visibility",
+  "wmh:task/01QAP54KK0HZABAVJDEZWYJXN4",
+  "--as",
+  "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00HDRH1SST6039V1A9",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "ai": {
+   "all": "allow",
+   "except": {}
+  }
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00HDRH1SST6039V1A9",
+  "error": {
+   "code": "needs_person",
+   "message": "公開範囲を緩められるのは、人が本人として行うときだけ",
+   "rule": "WMH-26",
+   "missing": [],
+   "next": [],
+   "refs": []
+  }
+ }
+}

@@ -1,0 +1,54 @@
+{
+ "name": "review.cancel",
+ "op": "review",
+ "about": "代理の記録を取り消す。問いは未解決に戻る",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "review",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ000X8FVJ4Q6ET2M7BY",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "items": [
+   {
+    "record": "01QAP61X30S5Y146HQWSJADK5Y",
+    "action": "cancel",
+    "reason": "まだ決めていない"
+   }
+  ]
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ000X8FVJ4Q6ET2M7BY",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:question/01QAP5PXH0KZ2RY6NZ1N7H6HG9@2",
+     "state": "open",
+     "version": 2,
+     "rev": 3,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

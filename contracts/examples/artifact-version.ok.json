@@ -1,0 +1,53 @@
+{
+ "name": "artifact-version.ok",
+ "op": "artifact version",
+ "about": "新しい版を足す",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "artifact",
+  "version",
+  "wmh:artifact/01QAP65J902THPX1QPZVAX8SFZ",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ000TJE68X7RWVWYK2T",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "place": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa",
+  "made_from": [
+   "wmh:artifact/01QAP65J902THPX1QPZVAX8SFZ@2"
+  ]
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ000TJE68X7RWVWYK2T",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:artifact/01QAP65J902THPX1QPZVAX8SFZ@3",
+     "state": "available",
+     "version": 3,
+     "rev": 4,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

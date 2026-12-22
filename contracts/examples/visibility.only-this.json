@@ -1,0 +1,76 @@
+{
+ "name": "visibility.only-this",
+ "op": "visibility",
+ "about": "人が、結んだ記録には当てはめずに厳しくする。元にした報告と成果物には伝わる",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "visibility",
+  "wmh:task/01QAP4EMF01XGQQACED87M4S8Q",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ001HCDGEE323ATFQGX",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "ai": {
+   "all": "allow",
+   "except": {
+    "codex": "deny"
+   }
+  },
+  "linked": false
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ001HCDGEE323ATFQGX",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@2",
+     "state": "in_review",
+     "version": 2,
+     "rev": 18,
+     "made": false
+    },
+    {
+     "ref": "wmh:report/01QAP65J90MY8KCVVFC80JAKPW",
+     "state": "returned",
+     "version": null,
+     "rev": 2,
+     "made": false
+    },
+    {
+     "ref": "wmh:report/01QAP85N20TS9V05PV3PMFBCVF",
+     "state": "pending",
+     "version": null,
+     "rev": 2,
+     "made": false
+    },
+    {
+     "ref": "wmh:artifact/01QAP65J902THPX1QPZVAX8SFZ@2",
+     "state": "available",
+     "version": 2,
+     "rev": 4,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,50 @@
+{
+ "name": "grant-revoke.ok",
+ "op": "grant revoke",
+ "about": "任せた権利を取り消す。その先に任せた分も止まる",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "grant",
+  "revoke",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00CMZ1A773CFP5CAKV",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "grant": "01QAP47A30E4A31XGP9T9R0FCK",
+  "reason": "担当を替える"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00CMZ1A773CFP5CAKV",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93@2",
+     "state": "in_progress",
+     "version": 2,
+     "rev": 13,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

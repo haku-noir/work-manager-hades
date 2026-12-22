@@ -1,0 +1,87 @@
+{
+ "name": "show.index-keeps-value-file",
+ "op": "show",
+ "about": "KBPが、エージェントに呼ばれた中で索引のために読む。WMH_AI があっても書き足さない",
+ "env": {
+  "WMH_FOR": "index",
+  "WMH_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "wmh",
+  "show",
+  "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE",
+  "--as",
+  "wmh:actor/01QAP386009DMAPE27ZVD7TV32",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE",
+     "status": "ok",
+     "title": "預かった写真の一覧",
+     "summary": "試すために預かった写真の一覧",
+     "state": "current",
+     "version": 1,
+     "current_version": 1,
+     "changed": false,
+     "rev": 1,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:37:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {
+       "codex": "deny"
+      }
+     },
+     "external": "none",
+     "detail": {
+      "requester": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+      "owner": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+      "created_by": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+      "created_at": "2030-04-01T09:37:00.000Z",
+      "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=7",
+      "body": "# 預かった写真\n\n架空の一覧。\n",
+      "projects": [
+       "wmh:project/01QAP3A0K0BHHE14DRR1B5Y6XF"
+      ],
+      "note": null
+     }
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

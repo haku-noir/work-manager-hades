@@ -1,0 +1,50 @@
+{
+ "name": "goal-reopen.ok",
+ "op": "goal reopen",
+ "about": "中止した目標を再開する",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "goal",
+  "reopen",
+  "wmh:goal/01QAP3RNB0JY22BY07GMYNPHDA",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ004K1RMBQ1DJT4RJW9",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "reason": "要望があった"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ004K1RMBQ1DJT4RJW9",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:goal/01QAP3RNB0JY22BY07GMYNPHDA@1",
+     "state": "active",
+     "version": 1,
+     "rev": 5,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,81 @@
+{
+ "name": "find.ok",
+ "op": "find",
+ "about": "決定、報告、文書を、日本語の部分一致で探す",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "find",
+  "撮影日",
+  "--kind",
+  "decision,report,doc",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV",
+     "status": "ok",
+     "title": "撮影日の読み取り方の検討",
+     "summary": "写真の中の記録を先に見て、なければ日付なしとする",
+     "state": "current",
+     "version": 2,
+     "current_version": 2,
+     "changed": false,
+     "rev": 3,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T10:01:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "hit": {
+      "field": "title",
+      "excerpt": "撮影日の読み取り方の検討"
+     }
+    },
+    {
+     "ref": "wmh:report/01QAP85N20TS9V05PV3PMFBCVF",
+     "status": "ok",
+     "title": "撮影日を読み取る（2回目）",
+     "summary": "撮影日のない写真も、日付なしとして残る",
+     "state": "pending",
+     "version": null,
+     "current_version": null,
+     "changed": false,
+     "rev": 1,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T10:30:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "hit": {
+      "field": "summary",
+      "excerpt": "撮影日のない写真も、日付なしとして残る"
+     }
+    }
+   ],
+   "restricted": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": null,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,42 @@
+{
+ "name": "grant-give.own-results-refused",
+ "op": "grant give",
+ "about": "任せた相手から、自分の結果を受け入れてよいという許可は受けられない",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "grant",
+  "give",
+  "wmh:task/01QAP4VEM0Y02YJFFF17VJWVGP",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00BMH8KDK9AVC1TADA",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "right": "own-results",
+  "to": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y"
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00BMH8KDK9AVC1TADA",
+  "error": {
+   "code": "not_permitted",
+   "message": "このTaskの受入を任せられる人でも、上のTask・Goalの決定権者でもない",
+   "rule": "WMH-22",
+   "missing": [],
+   "next": [],
+   "refs": []
+  }
+ }
+}

@@ -1,0 +1,66 @@
+{
+ "name": "show.doc-replaced",
+ "op": "show",
+ "about": "置き換え済みの文書。後の文書を replaced_by に示す",
+ "env": {
+  "WMH_FOR": "index"
+ },
+ "argv": [
+  "wmh",
+  "show",
+  "wmh:doc/01QAP5BXZ059FGCGHD6PP8JXYB",
+  "--as",
+  "wmh:actor/01QAP386009DMAPE27ZVD7TV32",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:doc/01QAP5BXZ059FGCGHD6PP8JXYB",
+     "status": "ok",
+     "title": "撮影日の読み取り方の初めの案",
+     "summary": "ファイルの更新日を使う案",
+     "state": "replaced",
+     "version": 1,
+     "current_version": 1,
+     "changed": false,
+     "rev": 2,
+     "replaced_by": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV",
+     "updated_at": "2030-04-01T09:42:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "detail": {
+      "requester": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+      "owner": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+      "created_by": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+      "created_at": "2030-04-01T09:41:00.000Z",
+      "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=8",
+      "body": "# 初めの案\n\nファイルの更新日を撮影日とみなす。\n",
+      "projects": [
+       "wmh:project/01QAP3A0K0BHHE14DRR1B5Y6XF"
+      ],
+      "note": null
+     }
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

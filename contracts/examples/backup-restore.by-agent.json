@@ -1,0 +1,40 @@
+{
+ "name": "backup-restore.by-agent",
+ "op": "backup restore",
+ "about": "エージェントが、控えから戻そうとした",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "backup",
+  "restore",
+  "--as",
+  "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00SZ7HTCC61DF9E6SH",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "backup": "01QAP4QSE0E3RPH4F6A0RQ3TYJ"
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00SZ7HTCC61DF9E6SH",
+  "error": {
+   "code": "needs_person",
+   "message": "控えから戻せるのは、管理者が本人として行うときだけ",
+   "rule": "WMH-41",
+   "missing": [],
+   "next": [],
+   "refs": []
+  }
+ }
+}

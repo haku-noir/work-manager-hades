@@ -1,0 +1,62 @@
+{
+ "name": "question-ask.decided",
+ "op": "question ask",
+ "about": "会話で決まったことを、起票と確定を一度に残す。代理の記録になる",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "question",
+  "ask",
+  "--decided-by",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--source",
+  "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=14",
+  "--as",
+  "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00ZT2VM9N8EP6TC5QF",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "kind": "decide",
+  "to": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "title": "一覧の背景の色",
+  "text": "一覧の背景の色を決める。",
+  "conclusion": {
+   "text": "白にする。"
+  },
+  "links": [
+   "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93"
+  ]
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00ZT2VM9N8EP6TC5QF",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:question/01QAP8QZ00AEVFVH3VN7T0JNJV@1",
+     "state": "resolved",
+     "version": 1,
+     "rev": 1,
+     "made": true
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

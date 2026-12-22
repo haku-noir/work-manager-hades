@@ -1,0 +1,36 @@
+{
+ "name": "find.none",
+ "op": "find",
+ "about": "当たらないとき。送れないものがあっても、件数は示さない",
+ "env": {
+  "WMH_FOR": "ai:codex"
+ },
+ "argv": [
+  "wmh",
+  "find",
+  "預かった写真",
+  "--kind",
+  "doc",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [],
+   "restricted": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": null,
+   "next": null
+  }
+ }
+}

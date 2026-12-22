@@ -1,0 +1,81 @@
+{
+ "name": "links.unclear",
+ "op": "links",
+ "about": "見出しで引いたとき、行で結んだものは重なりを比べられない。落とさずに unclear で返す",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "links",
+  "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2#sec=撮影日の読み取り方の検討",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2#sec=撮影日の読み取り方の検討",
+   "items": [
+    {
+     "ref": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@2",
+     "role": "input",
+     "title": "撮影日を読み取る",
+     "state": "in_review",
+     "to": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
+     "match": "whole",
+     "other_version": false
+    },
+    {
+     "ref": "wmh:question/01QAP6SPT06BC37WT8SRVQS363@1",
+     "role": "target",
+     "title": "撮影日のない写真を、どこに並べるか",
+     "state": "open",
+     "to": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
+     "match": "whole",
+     "other_version": false
+    },
+    {
+     "ref": "wmh:doc/01QAP3ZZQ02A706JGGTDZR1KT1@4",
+     "role": "related",
+     "title": "並べ替えの手引き",
+     "state": "current",
+     "to": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2#line=3-5",
+     "match": "unclear",
+     "other_version": false
+    },
+    {
+     "ref": "wmh:doc/01QAP5BXZ059FGCGHD6PP8JXYB@1",
+     "role": "replaced_by",
+     "title": "撮影日の読み取り方の初めの案",
+     "state": "replaced",
+     "to": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV",
+     "match": "whole",
+     "other_version": false
+    },
+    {
+     "ref": "wmh:question/01QAP6CWN0M2694QZDHZYHE46K@1",
+     "role": "target",
+     "title": "読み取り方の案を採ってよいか",
+     "state": "open",
+     "to": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@1",
+     "match": "whole",
+     "other_version": true
+    }
+   ],
+   "restricted": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

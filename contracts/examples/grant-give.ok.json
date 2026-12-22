@@ -1,0 +1,53 @@
+{
+ "name": "grant-give.ok",
+ "op": "grant give",
+ "about": "受入を任せる",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "grant",
+  "give",
+  "wmh:task/01QAP4GF20BQB7YZXSRMMWPA14",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00TGCBJ2R9KXVJW55Y",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "right": "accept",
+  "to": "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
+  "may_delegate": false
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00TGCBJ2R9KXVJW55Y",
+  "data": {
+   "grant": "01QAP8QZ00HTXFG12GM9KR4CE0",
+   "items": [
+    {
+     "ref": "wmh:task/01QAP4GF20BQB7YZXSRMMWPA14@1",
+     "state": "in_progress",
+     "version": 1,
+     "rev": 7,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

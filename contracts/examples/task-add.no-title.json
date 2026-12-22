@@ -1,0 +1,45 @@
+{
+ "name": "task-add.no-title",
+ "op": "task add",
+ "about": "入力の形が違う",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "add",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00R55NTMEWYNMRNVNR",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "purpose": "題を書き忘れた"
+ },
+ "exit": 2,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00R55NTMEWYNMRNVNR",
+  "error": {
+   "code": "invalid_input",
+   "message": "題がない",
+   "rule": null,
+   "missing": [
+    {
+     "field": "title",
+     "message": "題は必ず要る"
+    }
+   ],
+   "next": [],
+   "refs": []
+  }
+ }
+}

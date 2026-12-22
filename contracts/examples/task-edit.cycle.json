@@ -1,0 +1,43 @@
+{
+ "name": "task-edit.cycle",
+ "op": "task edit",
+ "about": "親子の循環になる",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "edit",
+  "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00EW4B50N1MJ9PNKYE",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "parent": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q"
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00EW4B50N1MJ9PNKYE",
+  "error": {
+   "code": "blocked",
+   "message": "「撮影日を読み取る」は、このTaskの下にある",
+   "rule": "WMH-5",
+   "missing": [],
+   "next": [],
+   "refs": [
+    "wmh:task/01QAP4EMF01XGQQACED87M4S8Q"
+   ]
+  }
+ }
+}

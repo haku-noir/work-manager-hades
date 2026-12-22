@@ -1,0 +1,45 @@
+{
+ "name": "task-accept.not-permitted",
+ "op": "task accept",
+ "about": "受入を任されていない",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "accept",
+  "wmh:task/01QAP4EMF01XGQQACED87M4S8Q",
+  "--expect",
+  "17",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00Y0MSKR59AS9C5CZZ",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "report": "wmh:report/01QAP85N20TS9V05PV3PMFBCVF"
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00Y0MSKR59AS9C5CZZ",
+  "error": {
+   "code": "not_permitted",
+   "message": "受入を任されていない",
+   "rule": "WMH-8",
+   "missing": [],
+   "next": [],
+   "refs": [
+    "wmh:task/01QAP4EMF01XGQQACED87M4S8Q"
+   ]
+  }
+ }
+}

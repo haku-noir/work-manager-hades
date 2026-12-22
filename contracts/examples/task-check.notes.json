@@ -1,0 +1,46 @@
+{
+ "name": "task-check.notes",
+ "op": "task check",
+ "about": "依頼はできるが、気を付けること",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "check",
+  "wmh:task/01QAP54KK0HZABAVJDEZWYJXN4@1",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "ref": "wmh:task/01QAP54KK0HZABAVJDEZWYJXN4@1",
+   "can_ready": true,
+   "missing": [],
+   "notes": [
+    {
+     "code": "not_for_all_providers",
+     "message": "codex には送れない"
+    },
+    {
+     "code": "no_assignee",
+     "message": "担当が決まっていない"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,48 @@
+{
+ "name": "question-conclude.target-changed",
+ "op": "question conclude",
+ "about": "尋ねた後に、対象の文書に新しい版が出た",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "question",
+  "conclude",
+  "wmh:question/01QAP6CWN0M2694QZDHZYHE46K",
+  "--expect",
+  "1",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ001BW8VPVHFXANEAJX",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "choice": 1
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ001BW8VPVHFXANEAJX",
+  "error": {
+   "code": "conflict",
+   "message": "対象の文書は第2版になっている。問いは第1版について尋ねている",
+   "rule": "WMH-1",
+   "missing": [],
+   "next": [
+    "show",
+    "question conclude --for-old-target"
+   ],
+   "refs": [
+    "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2"
+   ]
+  }
+ }
+}

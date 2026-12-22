@@ -1,0 +1,52 @@
+{
+ "name": "grant-give.own-results",
+ "op": "grant give",
+ "about": "上の目標の決定権者が、自分の結果を受け入れてよいと許す",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "grant",
+  "give",
+  "wmh:task/01QAP4VEM0Y02YJFFF17VJWVGP",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00DKETPERH7QBREEDC",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "right": "own-results",
+  "to": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00DKETPERH7QBREEDC",
+  "data": {
+   "grant": "01QAP8QZ00F65PT1DX3SCANBHR",
+   "items": [
+    {
+     "ref": "wmh:task/01QAP4VEM0Y02YJFFF17VJWVGP@1",
+     "state": "in_review",
+     "version": 1,
+     "rev": 8,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

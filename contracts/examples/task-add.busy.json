@@ -1,0 +1,40 @@
+{
+ "name": "task-add.busy",
+ "op": "task add",
+ "about": "ほかの変更、控え、控えから戻す操作のどれかが続いている。同じ操作IDで送り直せる",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "add",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00V23ZDV1DY764WJX9",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "title": "題"
+ },
+ "exit": 3,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00V23ZDV1DY764WJX9",
+  "error": {
+   "code": "busy",
+   "message": "5秒待っても、ほかの変更、控え、控えから戻す操作のどれかが終わらなかった",
+   "rule": null,
+   "missing": [],
+   "next": [],
+   "refs": []
+  }
+ }
+}

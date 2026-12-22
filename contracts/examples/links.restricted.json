@@ -1,0 +1,66 @@
+{
+ "name": "links.restricted",
+ "op": "links",
+ "about": "使っている側に制限があるときも、参照と値だけを分ける",
+ "env": {
+  "WMH_FOR": "ai:claude",
+  "WMH_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "wmh",
+  "links",
+  "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "ref": "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE",
+   "items": [],
+   "restricted": [
+    {
+     "ref": "wmh:task/01QAP54KK0HZABAVJDEZWYJXN4@1",
+     "ai": {
+      "all": "allow",
+      "except": {
+       "codex": "deny"
+      }
+     }
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

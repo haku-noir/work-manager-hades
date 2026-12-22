@@ -1,0 +1,44 @@
+{
+ "name": "task-depend.withheld",
+ "op": "task depend",
+ "about": "相手に送れない対象に結ぼうとした。題は出さず、参照だけを示す",
+ "env": {
+  "WMH_FOR": "ai:codex"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "depend",
+  "wmh:task/01QAP4Z3T0F2KRMKM2Q9TYKME5",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00MYTCTQ0J9TN2QAXN",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "on": "wmh:task/01QAP54KK0HZABAVJDEZWYJXN4",
+  "kind": "done"
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00MYTCTQ0J9TN2QAXN",
+  "error": {
+   "code": "withheld",
+   "message": "渡された対象のうち1件は、codex に送れない",
+   "rule": "WMH-17",
+   "missing": [],
+   "next": [],
+   "refs": [
+    "wmh:task/01QAP54KK0HZABAVJDEZWYJXN4"
+   ]
+  }
+ }
+}

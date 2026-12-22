@@ -1,0 +1,95 @@
+{
+ "name": "show.task",
+ "op": "show",
+ "about": "Taskの全体。受入の記録がない、受入待ちの状態",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "show",
+  "wmh:task/01QAP4EMF01XGQQACED87M4S8Q",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q",
+     "status": "ok",
+     "title": "撮影日を読み取る",
+     "summary": "写真に記録された撮影日を読み取る",
+     "state": "in_review",
+     "version": 2,
+     "current_version": 2,
+     "changed": false,
+     "rev": 17,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T10:30:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "detail": {
+      "requester": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+      "owner": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+      "created_by": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+      "created_at": "2030-04-01T09:25:00.000Z",
+      "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=4",
+      "purpose": "並べ替えに使う日付を得る",
+      "scope": "写真ファイルの読み取り",
+      "out_of_scope": "日付の書き換え",
+      "conditions": [
+       {
+        "id": "01QAP32P705X855JFX2PRSM665",
+        "text": "撮影日のある写真は、その日付を読み取る"
+       },
+       {
+        "id": "01QAP32P70JG4HVNJA47ZYJGGM",
+        "text": "撮影日のない写真は、日付なしとして残す"
+       }
+      ],
+      "inputs": [
+       {
+        "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
+        "changed": false
+       }
+      ],
+      "integrate_into": "写真整理アプリ main",
+      "assignee": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+      "parent": "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93",
+      "children": [],
+      "goals": [],
+      "projects": [
+       "wmh:project/01QAP3A0K0BHHE14DRR1B5Y6XF"
+      ],
+      "depends_on": [],
+      "waits": [],
+      "runs": [
+       "wmh:run/01QAP5K8B048J9N9GZT9CMWM4H",
+       "wmh:run/01QAP6QW70E4X5QCPHE346GJ9Q"
+      ],
+      "report_in_review": "wmh:report/01QAP85N20TS9V05PV3PMFBCVF",
+      "acceptance": null,
+      "needs_review": []
+     }
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

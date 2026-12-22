@@ -1,0 +1,111 @@
+{
+ "name": "inbox.person",
+ "op": "inbox",
+ "about": "利用者の番。答える問い、受入、達成の判断、代理の記録の確認",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "inbox",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "kind": "question_decide",
+     "ref": "wmh:question/01QAP6SPT06BC37WT8SRVQS363@1",
+     "title": "撮影日のない写真を、どこに並べるか",
+     "summary": "並べ替えの作業が、この答えを待っている",
+     "rev": 1,
+     "since": "2030-04-01T10:06:00.000Z",
+     "from": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+     "person_only": false,
+     "target_changed": false
+    },
+    {
+     "kind": "question_decide",
+     "ref": "wmh:question/01QAP7N5Q0D1KB01R7ND4582T4@1",
+     "title": "測り終わった写真の写しを消してよいか",
+     "summary": null,
+     "rev": 1,
+     "since": "2030-04-01T10:21:00.000Z",
+     "from": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+     "person_only": true,
+     "target_changed": false
+    },
+    {
+     "kind": "question_decide",
+     "ref": "wmh:question/01QAP6CWN0M2694QZDHZYHE46K@1",
+     "title": "読み取り方の案を採ってよいか",
+     "summary": null,
+     "rev": 1,
+     "since": "2030-04-01T09:59:00.000Z",
+     "from": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+     "person_only": false,
+     "target_changed": true
+    },
+    {
+     "kind": "task_review",
+     "ref": "wmh:task/01QAP4X970C1FW3NNF782FNKMQ@1",
+     "title": "公開前の確かめ",
+     "summary": "公開してよい状態かを確かめる",
+     "rev": 9,
+     "since": "2030-04-01T10:28:00.000Z",
+     "from": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+     "own_result": false,
+     "old_version": false
+    },
+    {
+     "kind": "task_review",
+     "ref": "wmh:task/01QAP56E608FAX80326Z8Z2KBA@2",
+     "title": "同じ写真をまとめる",
+     "summary": "重なった写真を一つにまとめて出す",
+     "rev": 10,
+     "since": "2030-04-01T10:26:00.000Z",
+     "from": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+     "own_result": false,
+     "old_version": true
+    },
+    {
+     "kind": "goal_judge",
+     "ref": "wmh:goal/01QAP3N050933E7M22CJFFDBEA@1",
+     "title": "取り込みを待たずに写真を見られる",
+     "summary": "取り込みの途中でも一覧を使える",
+     "rev": 9,
+     "since": "2030-04-01T10:35:00.000Z",
+     "from": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y"
+    },
+    {
+     "kind": "proxy_review",
+     "ref": "wmh:question/01QAP5PXH0KZ2RY6NZ1N7H6HG9@1",
+     "title": "並べ替えの初めの順を、新しい順にするか",
+     "summary": null,
+     "rev": 2,
+     "since": "2030-04-01T09:53:00.000Z",
+     "from": "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
+     "record": "01QAP61X30S5Y146HQWSJADK5Y",
+     "judgment": "question conclude",
+     "own_result": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

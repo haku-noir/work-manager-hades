@@ -1,0 +1,51 @@
+{
+ "name": "goal-require.ok",
+ "op": "goal require",
+ "about": "条件に、必要な子の目標を結ぶ",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "goal",
+  "require",
+  "wmh:goal/01QAP3K5J0FDVRWK0X3WSWJ331",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ004AGF4RV5X6V7ZJMM",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "criterion": "01QAP32P70T3V33JGXVEMDPEYF",
+  "child": "wmh:goal/01QAP3N050933E7M22CJFFDBEA"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ004AGF4RV5X6V7ZJMM",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:goal/01QAP3K5J0FDVRWK0X3WSWJ331@2",
+     "state": "active",
+     "version": 2,
+     "rev": 6,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

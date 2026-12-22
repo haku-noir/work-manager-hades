@@ -1,0 +1,74 @@
+{
+ "name": "show.no-value-file",
+ "op": "show",
+ "about": "ACZを使わないとき。制限のあるものを返し、元として挙げるよう知らせる",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "show",
+  "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE",
+     "status": "ok",
+     "title": "預かった写真の一覧",
+     "summary": "試すために預かった写真の一覧",
+     "state": "current",
+     "version": 1,
+     "current_version": 1,
+     "changed": false,
+     "rev": 1,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:37:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {
+       "codex": "deny"
+      }
+     },
+     "external": "none",
+     "detail": {
+      "requester": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+      "owner": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+      "created_by": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+      "created_at": "2030-04-01T09:37:00.000Z",
+      "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=7",
+      "body": "# 預かった写真\n\n架空の一覧。\n",
+      "projects": [
+       "wmh:project/01QAP3A0K0BHHE14DRR1B5Y6XF"
+      ],
+      "note": null
+     }
+    }
+   ]
+  },
+  "warnings": [
+   {
+    "code": "cite_source",
+    "message": "codex には送れない。この内容を元に書くときは、derived_from に挙げてください",
+    "ref": "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE@1"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

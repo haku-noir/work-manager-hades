@@ -1,0 +1,32 @@
+{
+ "name": "resolve.newer-database",
+ "op": "resolve",
+ "about": "DBの形が、この実行ファイルより新しい。何も変えずに止まる",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "resolve",
+  "wmh:task/01QAP4EMF01XGQQACED87M4S8Q",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 2,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": null,
+  "error": {
+   "code": "unsupported",
+   "message": "DBの形は第2版で、このWMHは第1版までしか扱えない。WMHを更新してください",
+   "rule": "WMH-38",
+   "missing": [],
+   "next": [],
+   "refs": []
+  }
+ }
+}

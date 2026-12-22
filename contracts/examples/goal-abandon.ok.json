@@ -1,0 +1,50 @@
+{
+ "name": "goal-abandon.ok",
+ "op": "goal abandon",
+ "about": "目標を中止する",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "goal",
+  "abandon",
+  "wmh:goal/01QAP3PTR01QR3DDHR0XYMQ1GJ",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ001FWWQFX0F779KAM4",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "reason": "今期は行わない"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ001FWWQFX0F779KAM4",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:goal/01QAP3PTR01QR3DDHR0XYMQ1GJ",
+     "state": "abandoned",
+     "version": null,
+     "rev": 3,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

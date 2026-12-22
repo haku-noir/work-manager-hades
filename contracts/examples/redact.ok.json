@@ -1,0 +1,71 @@
+{
+ "name": "redact.ok",
+ "op": "redact",
+ "about": "消す。控えの中も消す。ほかの場所の写しは一覧で知らせる",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "redact",
+  "--match",
+  "-",
+  "--reason",
+  "APIキーを貼り付けていた",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--op",
+  "01QAP8QZ00P9TS6T4GNKSVAVKP",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00P9TS6T4GNKSVAVKP",
+  "data": {
+   "found": [
+    {
+     "ref": "wmh:report/01QAP71160XHZ012TZ9M2W8EJK",
+     "field": "body",
+     "count": 1
+    },
+    {
+     "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@1",
+     "field": "body",
+     "count": 2
+    },
+    {
+     "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
+     "field": "body",
+     "count": 2
+    }
+   ],
+   "erased": true,
+   "pending": false,
+   "backups_erased": 12,
+   "outside": [
+    {
+     "kind": "backup_copy",
+     "place": "外付けの保存場所",
+     "at": "2030-04-01T09:40:00.000Z"
+    }
+   ]
+  },
+  "warnings": [
+   {
+    "code": "revoke_secret",
+    "message": "AIに送った分は消えない。APIキーそのものを無効にしてください"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

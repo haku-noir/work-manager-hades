@@ -1,0 +1,41 @@
+{
+ "name": "task-add.person-by-env",
+ "op": "task add",
+ "about": "人を環境変数で渡した",
+ "env": {
+  "WMH_FOR": "ai:claude",
+  "WMH_ACTOR": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "add",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ0023KRWXPSG31S36PX",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "title": "題"
+ },
+ "exit": 2,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ0023KRWXPSG31S36PX",
+  "error": {
+   "code": "invalid_input",
+   "message": "人は環境変数で渡せない。--as で渡してください",
+   "rule": null,
+   "missing": [],
+   "next": [
+    "--as"
+   ],
+   "refs": []
+  }
+ }
+}

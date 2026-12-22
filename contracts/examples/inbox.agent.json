@@ -1,0 +1,88 @@
+{
+ "name": "inbox.agent",
+ "op": "inbox",
+ "about": "リードの番。利用者の代わりに先に答えてよい問いも並ぶ。自分が質問した問いは並ばない",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "inbox",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "kind": "question_decide",
+     "ref": "wmh:question/01QAP6SPT06BC37WT8SRVQS363@1",
+     "title": "撮影日のない写真を、どこに並べるか",
+     "summary": "並べ替えの作業が、この答えを待っている",
+     "rev": 1,
+     "since": "2030-04-01T10:06:00.000Z",
+     "from": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+     "person_only": false,
+     "target_changed": false
+    },
+    {
+     "kind": "question_judge",
+     "ref": "wmh:question/01QAP6JCE0H12RGTZ6SF7JGQ8R@1",
+     "title": "撮影日のない写真は、どのくらいあるか",
+     "summary": null,
+     "rev": 2,
+     "since": "2030-04-01T10:04:00.000Z",
+     "from": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16"
+    },
+    {
+     "kind": "task_review",
+     "ref": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@2",
+     "title": "撮影日を読み取る",
+     "summary": "写真に記録された撮影日を読み取る",
+     "rev": 17,
+     "since": "2030-04-01T10:30:00.000Z",
+     "from": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+     "own_result": false,
+     "old_version": false
+    },
+    {
+     "kind": "task_review",
+     "ref": "wmh:task/01QAP4VEM0Y02YJFFF17VJWVGP@1",
+     "title": "使い方の文書を直す",
+     "summary": "並べ替えの説明を足す",
+     "rev": 7,
+     "since": "2030-04-01T10:25:00.000Z",
+     "from": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+     "own_result": true,
+     "old_version": false
+    },
+    {
+     "kind": "task_review",
+     "ref": "wmh:task/01QAP56E608FAX80326Z8Z2KBA@2",
+     "title": "同じ写真をまとめる",
+     "summary": "重なった写真を一つにまとめて出す",
+     "rev": 10,
+     "since": "2030-04-01T10:26:00.000Z",
+     "from": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+     "own_result": false,
+     "old_version": true
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

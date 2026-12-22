@@ -1,0 +1,48 @@
+{
+ "name": "task-ready.ok",
+ "op": "task ready",
+ "about": "依頼できる状態にする。第1版が決まる",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "ready",
+  "wmh:task/01QAP52S00D4C05T2MFT1RTWAY",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ0008B74SCR9TW283MP",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {},
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ0008B74SCR9TW283MP",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:task/01QAP52S00D4C05T2MFT1RTWAY@1",
+     "state": "ready",
+     "version": 1,
+     "rev": 2,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

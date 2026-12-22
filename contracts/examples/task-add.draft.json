@@ -1,0 +1,49 @@
+{
+ "name": "task-add.draft",
+ "op": "task add",
+ "about": "下書き。題だけでよい",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "add",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ005JY9NP39HYAA8SAG",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "title": "並べ替えを覚えておく"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ005JY9NP39HYAA8SAG",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:task/01QAP8QZ00A4NDQJD9EBAP5VM3",
+     "state": "draft",
+     "version": null,
+     "rev": 1,
+     "made": true
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,65 @@
+{
+ "name": "question-ask.ok",
+ "op": "question ask",
+ "about": "利用者に尋ねる",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "question",
+  "ask",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00JTDGATJZM1AQXG9G",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "kind": "decide",
+  "to": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "title": "読み取れない写真を知らせるか",
+  "text": "読み取れない写真があったとき、画面で知らせるかを決めてください。",
+  "options": [
+   {
+    "label": "知らせる"
+   },
+   {
+    "label": "知らせない"
+   }
+  ],
+  "recommended": 1,
+  "recommended_reason": "抜けに気付けるため",
+  "links": [
+   "wmh:task/01QAP4EMF01XGQQACED87M4S8Q"
+  ]
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00JTDGATJZM1AQXG9G",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:question/01QAP8QZ00Y02MJRTHKQ72V1JG@1",
+     "state": "open",
+     "version": 1,
+     "rev": 1,
+     "made": true
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

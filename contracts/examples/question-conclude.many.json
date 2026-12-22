@@ -1,0 +1,69 @@
+{
+ "name": "question-conclude.many",
+ "op": "question conclude",
+ "about": "推奨をまとめて承認する。答えは問いごとに残る",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "question",
+  "conclude",
+  "--channel",
+  "screen",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00R0PYDCWZ90Q6ZCZQ",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "items": [
+   {
+    "question": "wmh:question/01QAP6SPT06BC37WT8SRVQS363",
+    "expect": 1,
+    "choice": 2
+   },
+   {
+    "question": "wmh:question/01QAP7N5Q0D1KB01R7ND4582T4",
+    "expect": 1,
+    "choice": 2
+   }
+  ]
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00R0PYDCWZ90Q6ZCZQ",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:question/01QAP6SPT06BC37WT8SRVQS363@1",
+     "state": "resolved",
+     "version": 1,
+     "rev": 2,
+     "made": false
+    },
+    {
+     "ref": "wmh:question/01QAP7N5Q0D1KB01R7ND4582T4@1",
+     "state": "resolved",
+     "version": 1,
+     "rev": 2,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,105 @@
+{
+ "name": "show.task-accepted",
+ "op": "show",
+ "about": "受け入れたTask。受け入れた版は acceptance で分かる",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "show",
+  "wmh:task/01QAP4SM10DPYTZ4XD3Z1QX67F",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:task/01QAP4SM10DPYTZ4XD3Z1QX67F",
+     "status": "ok",
+     "title": "取り込み中の表示を付ける",
+     "summary": "取り込みの途中でも一覧を開けるようにする",
+     "state": "done",
+     "version": 1,
+     "current_version": 1,
+     "changed": false,
+     "rev": 11,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T10:15:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "detail": {
+      "requester": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+      "owner": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+      "created_by": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+      "created_at": "2030-04-01T09:31:00.000Z",
+      "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=6",
+      "purpose": "取り込みを待たずに見られるようにする",
+      "scope": "一覧の画面",
+      "out_of_scope": null,
+      "conditions": [
+       {
+        "id": "01QAP32P70ZE28S6DSMGZCF1KA",
+        "text": "取り込みの途中でも、読み終わった写真が出る"
+       }
+      ],
+      "inputs": [],
+      "integrate_into": "写真整理アプリ main",
+      "assignee": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+      "parent": null,
+      "children": [],
+      "goals": [
+       "wmh:goal/01QAP3N050933E7M22CJFFDBEA"
+      ],
+      "projects": [
+       "wmh:project/01QAP3A0K0BHHE14DRR1B5Y6XF"
+      ],
+      "depends_on": [],
+      "waits": [],
+      "runs": [
+       "wmh:run/01QAP5WDA0VSWKQ8CK6320WJCS"
+      ],
+      "report_in_review": null,
+      "acceptance": {
+       "op": "01QAP7A650WM8XCM4TJPH6KBTD",
+       "decided_by": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+       "recorded_by": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+       "channel": "cli",
+       "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=15",
+       "at": "2030-04-01T10:15:00.000Z",
+       "task_version": 1,
+       "report": "wmh:report/01QAP71160XHZ012TZ9M2W8EJK",
+       "artifacts": [
+        "wmh:artifact/01QAP71160S0V1Z6T6HSMCGVD0@1"
+       ],
+       "meets_current": false,
+       "own_result": false,
+       "by_entrusted": false,
+       "withdrawn": null,
+       "proxy": null,
+       "note": null
+      },
+      "needs_review": []
+     }
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

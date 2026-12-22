@@ -1,0 +1,56 @@
+{
+ "name": "question-conclude.first",
+ "op": "question conclude",
+ "about": "利用者に認められたリードが、先に答える",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "question",
+  "conclude",
+  "wmh:question/01QAP6SPT06BC37WT8SRVQS363",
+  "--expect",
+  "1",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00FQM8NKK8DWH7NTKC",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "choice": 2,
+  "text": "割合が3%なので、下でよい。",
+  "evidence": [
+   "wmh:question/01QAP6JCE0H12RGTZ6SF7JGQ8R@1"
+  ]
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00FQM8NKK8DWH7NTKC",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:question/01QAP6SPT06BC37WT8SRVQS363@1",
+     "state": "resolved",
+     "version": 1,
+     "rev": 2,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

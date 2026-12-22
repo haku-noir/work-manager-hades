@@ -1,0 +1,32 @@
+{
+ "name": "resolve.internal",
+ "op": "resolve",
+ "about": "内部の異常",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "resolve",
+  "wmh:task/01QAP4EMF01XGQQACED87M4S8Q",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 4,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": null,
+  "error": {
+   "code": "internal",
+   "message": "内部の異常。記録の番号は控えにある",
+   "rule": null,
+   "missing": [],
+   "next": [],
+   "refs": []
+  }
+ }
+}

@@ -1,0 +1,478 @@
+{
+ "tools": {
+  "tlc": {
+   "version": "2.19",
+   "file": "tla2tools.jar",
+   "sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+  },
+  "jre": {
+   "version": "Temurin-21.0.13+9",
+   "dir": "jre/jdk-21.0.13+9-jre",
+   "files": 315,
+   "tree_sha256": "0ce5a8f295ebd782ad8d20f7321bf9a583ea5d46685c1fe9d7a8992eb20cf483"
+  }
+ },
+ "configs": {
+  "Work_runs": {
+   "spec": "WmhWork",
+   "status": "holds",
+   "distinct": 346049
+  },
+  "Work_pair": {
+   "spec": "WmhWork",
+   "status": "holds",
+   "distinct": 10230488
+  },
+  "Work_pair_integrated": {
+   "spec": "WmhWork",
+   "status": "holds",
+   "distinct": 337753
+  },
+  "Work_tree": {
+   "spec": "WmhWork",
+   "status": "holds",
+   "distinct": 2007596
+  },
+  "Work_tree_integrated": {
+   "spec": "WmhWork",
+   "status": "holds",
+   "distinct": 219273
+  },
+  "Weak_work_one_run": {
+   "spec": "WmhWork",
+   "status": "violated",
+   "property": "WMH19_OneRunAtATime",
+   "steps": 5
+  },
+  "Weak_work_version": {
+   "spec": "WmhWork",
+   "status": "violated",
+   "property": "WMH1_AcceptanceIsBound",
+   "steps": 7
+  },
+  "Weak_work_frozen": {
+   "spec": "WmhWork",
+   "status": "violated",
+   "property": "WMH1_AcceptanceIsBound",
+   "steps": 7
+  },
+  "Weak_work_children": {
+   "spec": "WmhWork",
+   "status": "violated",
+   "property": "WMH4_DoneParentHasDoneChildren",
+   "steps": 7
+  },
+  "Weak_work_parent": {
+   "spec": "WmhWork",
+   "status": "violated",
+   "property": "WMH20_CancelledParentHasNoOpenChild",
+   "steps": 4
+  },
+  "Weak_work_detach": {
+   "spec": "WmhWork",
+   "status": "violated",
+   "property": "WMH20_CancelledParentHasNoOpenChild",
+   "steps": 3
+  },
+  "Weak_work_end_runs": {
+   "spec": "WmhWork",
+   "status": "violated",
+   "property": "WMH2_RunningOnlyInProgress",
+   "steps": 5
+  },
+  "Weak_work_cycle": {
+   "spec": "WmhWork",
+   "status": "violated",
+   "property": "WMH5_NoCycle",
+   "steps": 3
+  },
+  "Weak_work_meetable": {
+   "spec": "WmhWork",
+   "status": "violated",
+   "property": "WMH16_NewDependencyCanBeMet",
+   "steps": 3
+  },
+  "Goals_one": {
+   "spec": "WmhGoals",
+   "status": "holds",
+   "distinct": 3914
+  },
+  "Goals_pair": {
+   "spec": "WmhGoals",
+   "status": "holds",
+   "distinct": 414897
+  },
+  "Goals_pair_two": {
+   "spec": "WmhGoals",
+   "status": "holds",
+   "distinct": 55506
+  },
+  "Goals_three": {
+   "spec": "WmhGoals",
+   "status": "holds",
+   "distinct": 91262
+  },
+  "Weak_goals_all": {
+   "spec": "WmhGoals",
+   "status": "violated",
+   "property": "WMH6_AchievedOnFullEvidence",
+   "steps": 4
+  },
+  "Weak_goals_same": {
+   "spec": "WmhGoals",
+   "status": "violated",
+   "property": "WMH6_AchievedOnFullEvidence",
+   "steps": 13
+  },
+  "Weak_goals_cycle": {
+   "spec": "WmhGoals",
+   "status": "violated",
+   "property": "WMH5_NoGoalCycle",
+   "steps": 6
+  },
+  "Rights_leave": {
+   "spec": "WmhRights",
+   "status": "holds",
+   "distinct": 334412
+  },
+  "Rights_leave_three": {
+   "spec": "WmhRights",
+   "status": "holds",
+   "distinct": 158008
+  },
+  "Rights_tree": {
+   "spec": "WmhRights",
+   "status": "holds",
+   "distinct": 129808
+  },
+  "Rights_chain": {
+   "spec": "WmhRights",
+   "status": "holds",
+   "distinct": 41015
+  },
+  "Rights_questions": {
+   "spec": "WmhRights",
+   "status": "holds",
+   "distinct": 3237340
+  },
+  "Rights_admins": {
+   "spec": "WmhRights",
+   "status": "holds",
+   "distinct": 201216
+  },
+  "Rights_proxies": {
+   "spec": "WmhRights",
+   "status": "holds",
+   "distinct": 583267
+  },
+  "Weak_rights_recorder": {
+   "spec": "WmhRights",
+   "status": "violated",
+   "property": "WMH22_LeaveIsRecordedByOthers",
+   "steps": 2
+  },
+  "Weak_rights_recorder_people": {
+   "spec": "WmhRights",
+   "status": "violated",
+   "property": "WMH22_LeaveIsRecordedByOthers",
+   "steps": 3
+  },
+  "Weak_rights_asker_chain": {
+   "spec": "WmhRights",
+   "status": "violated",
+   "property": "WMH21_AskedOneDecides",
+   "steps": 4
+  },
+  "Known_rights_proxy": {
+   "spec": "WmhRights",
+   "status": "violated",
+   "property": "F2_SomeoneElseTookPart",
+   "steps": 3
+  },
+  "Weak_rights_own": {
+   "spec": "WmhRights",
+   "status": "violated",
+   "property": "WMH22_OwnResultNeedsOutsideLeave",
+   "steps": 3
+  },
+  "Weak_rights_entrusted": {
+   "spec": "WmhRights",
+   "status": "violated",
+   "property": "WMH22_OwnResultNeedsOutsideLeave",
+   "steps": 6
+  },
+  "Weak_rights_again": {
+   "spec": "WmhRights",
+   "status": "violated",
+   "property": "WMH22_OwnResultNeedsOutsideLeave",
+   "steps": 6
+  },
+  "Weak_rights_assigner": {
+   "spec": "WmhRights",
+   "status": "violated",
+   "property": "WMH22_OwnResultNeedsOutsideLeave",
+   "steps": 8
+  },
+  "Weak_rights_grant": {
+   "spec": "WmhRights",
+   "status": "violated",
+   "property": "WMH22_OwnResultNeedsOutsideLeave",
+   "steps": 6
+  },
+  "Weak_rights_below": {
+   "spec": "WmhRights",
+   "status": "violated",
+   "property": "WMH22_OwnResultNeedsOutsideLeave",
+   "steps": 6
+  },
+  "Weak_rights_indirect": {
+   "spec": "WmhRights",
+   "status": "violated",
+   "property": "WMH22_OwnResultNeedsOutsideLeave",
+   "steps": 6
+  },
+  "Weak_rights_trace": {
+   "spec": "WmhRights",
+   "status": "violated",
+   "property": "WMH9_NothingWithoutTheOwner",
+   "steps": 5
+  },
+  "Weak_rights_asker": {
+   "spec": "WmhRights",
+   "status": "violated",
+   "property": "WMH21_AskedOneDecides",
+   "steps": 4
+  },
+  "Weak_rights_admin_last": {
+   "spec": "WmhRights",
+   "status": "violated",
+   "property": "WMH24_AdminsArePersons",
+   "steps": 1
+  },
+  "Weak_rights_admin_agent": {
+   "spec": "WmhRights",
+   "status": "violated",
+   "property": "WMH24_AdminsArePersons",
+   "steps": 1
+  },
+  "Restore_mark": {
+   "spec": "WmhRestore",
+   "status": "holds",
+   "distinct": 4250431
+  },
+  "Weak_restore_none": {
+   "spec": "WmhRestore",
+   "status": "violated",
+   "property": "WMH36_NeverOtherContent",
+   "steps": 8
+  },
+  "Weak_restore_gap": {
+   "spec": "WmhRestore",
+   "status": "violated",
+   "property": "WMH36_NeverOtherContent",
+   "steps": 12
+  },
+  "Weak_restore_record": {
+   "spec": "WmhRestore",
+   "status": "violated",
+   "property": "WMH36_NeverOtherContent",
+   "steps": 12
+  },
+  "Weak_restore_others": {
+   "spec": "WmhRestore",
+   "status": "violated",
+   "property": "WMH36_NeverOtherContent",
+   "steps": 8
+  },
+  "Weak_restore_mark_first": {
+   "spec": "WmhRestore",
+   "status": "violated",
+   "property": "WMH36_NeverOtherContent",
+   "steps": 12
+  },
+  "Weak_restore_two": {
+   "spec": "WmhRestore",
+   "status": "violated",
+   "property": "WMH36_NeverOtherContent",
+   "steps": 12
+  },
+  "Known_restore_old_mark": {
+   "spec": "WmhRestore",
+   "status": "violated",
+   "property": "WMH36_NeverOtherContent",
+   "steps": 13
+  },
+  "Can_restore_lose": {
+   "spec": "WmhRestore",
+   "status": "violated",
+   "property": "Never_LostThenRevised",
+   "steps": 8
+  },
+  "Can_restore_bring_back": {
+   "spec": "WmhRestore",
+   "status": "violated",
+   "property": "Never_BroughtBack",
+   "steps": 7
+  },
+  "Reapply_notes": {
+   "spec": "WmhReapply",
+   "status": "holds",
+   "distinct": 61062
+  },
+  "Weak_reapply_note_first": {
+   "spec": "WmhReapply",
+   "status": "violated",
+   "property": "WMH37_StricterStays",
+   "steps": 7
+  },
+  "Weak_reapply_note_first_erase": {
+   "spec": "WmhReapply",
+   "status": "violated",
+   "property": "WMH37_ErasedStays",
+   "steps": 7
+  },
+  "Weak_reapply_strict_only": {
+   "spec": "WmhReapply",
+   "status": "violated",
+   "property": "WMH37_StricterStays",
+   "steps": 8
+  },
+  "Weak_reapply_record": {
+   "spec": "WmhReapply",
+   "status": "violated",
+   "property": "WMH37_StricterStays",
+   "steps": 9
+  },
+  "Weak_reapply_one_at_a_time": {
+   "spec": "WmhReapply",
+   "status": "violated",
+   "property": "WMH37_StricterStays",
+   "steps": 7
+  },
+  "Weak_reapply_others": {
+   "spec": "WmhReapply",
+   "status": "violated",
+   "property": "WMH37_StricterStays",
+   "steps": 6
+  },
+  "Weak_reapply_two": {
+   "spec": "WmhReapply",
+   "status": "violated",
+   "property": "WMH37_StricterStays",
+   "steps": 9
+  },
+  "Can_reapply_from_notes": {
+   "spec": "WmhReapply",
+   "status": "violated",
+   "property": "Never_FromTheNotes",
+   "steps": 5
+  },
+  "Can_reapply_bring_back": {
+   "spec": "WmhReapply",
+   "status": "violated",
+   "property": "Never_BackFromAbsence",
+   "steps": 8
+  },
+  "Known_reapply_stricter": {
+   "spec": "WmhReapply",
+   "status": "violated",
+   "property": "F3_NotStricter",
+   "steps": 6
+  },
+  "Can_done_chain": {
+   "spec": "WmhWork",
+   "status": "violated",
+   "property": "Never_DoneChain",
+   "steps": 15
+  },
+  "Can_old_report": {
+   "spec": "WmhWork",
+   "status": "violated",
+   "property": "Never_OldReportAccepted",
+   "steps": 7
+  },
+  "Can_late_report": {
+   "spec": "WmhWork",
+   "status": "violated",
+   "property": "Never_LateReportReviewed",
+   "steps": 6
+  },
+  "Can_integrated": {
+   "spec": "WmhWork",
+   "status": "violated",
+   "property": "Never_StartAfterIntegration",
+   "steps": 13
+  },
+  "Can_keep_child": {
+   "spec": "WmhWork",
+   "status": "violated",
+   "property": "Never_KeptChildLivesOn",
+   "steps": 5
+  },
+  "Can_goal_chain": {
+   "spec": "WmhGoals",
+   "status": "violated",
+   "property": "Never_AchievedChain",
+   "steps": 17
+  },
+  "Can_goal_shared": {
+   "spec": "WmhGoals",
+   "status": "violated",
+   "property": "Never_SharedChild",
+   "steps": 15
+  },
+  "Can_leave_by_agent": {
+   "spec": "WmhRights",
+   "status": "violated",
+   "property": "Never_LeaveByAgent",
+   "steps": 5
+  },
+  "Can_leave_by_delegate": {
+   "spec": "WmhRights",
+   "status": "violated",
+   "property": "Never_LeaveByDelegate",
+   "steps": 6
+  },
+  "Can_leave_second_goal": {
+   "spec": "WmhRights",
+   "status": "violated",
+   "property": "Never_LeaveFromTheSecondGoal",
+   "steps": 7
+  },
+  "Can_entrusted_accept": {
+   "spec": "WmhRights",
+   "status": "violated",
+   "property": "Never_AcceptedByEntrusted",
+   "steps": 4
+  },
+  "Can_three_steps": {
+   "spec": "WmhRights",
+   "status": "violated",
+   "property": "Never_ThreeSteps",
+   "steps": 4
+  },
+  "Can_answer_first": {
+   "spec": "WmhRights",
+   "status": "violated",
+   "property": "Never_AnsweredFirst",
+   "steps": 4
+  },
+  "Can_take_over": {
+   "spec": "WmhRights",
+   "status": "violated",
+   "property": "Never_TakenOver",
+   "steps": 2
+  },
+  "Walk_rights": {
+   "spec": "WmhRights",
+   "status": "walked",
+   "walks": 5000
+  },
+  "Known_goals_later": {
+   "spec": "WmhGoals",
+   "status": "violated",
+   "property": "F1_AchievedStaysJustified",
+   "steps": 6
+  }
+ }
+}

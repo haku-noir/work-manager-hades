@@ -1,0 +1,116 @@
+{
+ "name": "list.already-limited",
+ "op": "list",
+ "about": "会話が既に codex に送れないときは、同じ制限のものを普通に返す",
+ "env": {
+  "WMH_FOR": "ai:claude",
+  "WMH_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "wmh",
+  "list",
+  "task",
+  "--state",
+  "ready",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:task/01QAP4Z3T0F2KRMKM2Q9TYKME5",
+     "status": "ok",
+     "title": "画面の文言を確かめる",
+     "summary": "画面の文言の誤りを探す",
+     "state": "ready",
+     "version": 1,
+     "current_version": 1,
+     "changed": false,
+     "rev": 3,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:50:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    },
+    {
+     "ref": "wmh:task/01QAP54KK0HZABAVJDEZWYJXN4",
+     "status": "ok",
+     "title": "預かった写真で試す",
+     "summary": "預かった写真で並べ替えを試す",
+     "state": "ready",
+     "version": 1,
+     "current_version": 1,
+     "changed": false,
+     "rev": 2,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:38:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {
+       "codex": "deny"
+      }
+     },
+     "external": "none"
+    }
+   ],
+   "restricted": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {
+      "codex": "deny"
+     }
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {
+      "codex": "deny"
+     }
+    }
+   },
+   {
+    "ref": "wmh:task/01QAP4Z3T0F2KRMKM2Q9TYKME5@1",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "wmh:task/01QAP54KK0HZABAVJDEZWYJXN4@1",
+    "ai": {
+     "all": "allow",
+     "except": {
+      "codex": "deny"
+     }
+    }
+   }
+  ]
+ }
+}

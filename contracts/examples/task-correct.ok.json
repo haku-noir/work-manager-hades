@@ -1,0 +1,63 @@
+{
+ "name": "task-correct.ok",
+ "op": "task correct",
+ "about": "受入を取り消し、同じTaskを再開する。使っている対象を知らせる",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "correct",
+  "wmh:task/01QAP4SM10DPYTZ4XD3Z1QX67F",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00QVRA792EM31J9BTG",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "reason": "スマホで表示が崩れる"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00QVRA792EM31J9BTG",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:task/01QAP4SM10DPYTZ4XD3Z1QX67F@1",
+     "state": "in_progress",
+     "version": 1,
+     "rev": 12,
+     "made": false
+    },
+    {
+     "ref": "wmh:report/01QAP71160XHZ012TZ9M2W8EJK",
+     "state": "returned",
+     "version": null,
+     "rev": 2,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [
+   {
+    "code": "used_by",
+    "message": "この報告を根拠にした条件に「要再確認」が付いた",
+    "ref": "wmh:goal/01QAP3N050933E7M22CJFFDBEA@1"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

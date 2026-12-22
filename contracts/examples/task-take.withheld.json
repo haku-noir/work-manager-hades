@@ -1,0 +1,39 @@
+{
+ "name": "task-take.withheld",
+ "op": "task take",
+ "about": "このプロバイダに送れない対象は、操作もできない",
+ "env": {
+  "WMH_FOR": "ai:codex"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "take",
+  "wmh:task/01QAP54KK0HZABAVJDEZWYJXN4",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00DMZXQBDYYQRVC8KM",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {},
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00DMZXQBDYYQRVC8KM",
+  "error": {
+   "code": "withheld",
+   "message": "codex には送れない",
+   "rule": "WMH-17",
+   "missing": [],
+   "next": [],
+   "refs": []
+  }
+ }
+}

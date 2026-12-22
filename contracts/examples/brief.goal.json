@@ -1,0 +1,143 @@
+{
+ "name": "brief.goal",
+ "op": "brief",
+ "about": "目標の今",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "brief",
+  "wmh:goal/01QAP3K5J0FDVRWK0X3WSWJ331",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "ref": "wmh:goal/01QAP3K5J0FDVRWK0X3WSWJ331@1",
+   "state": "active",
+   "rev": 5,
+   "changed": false,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "sections": {
+    "title": {
+     "bytes": 33,
+     "text": "撮った日で写真を探せる"
+    },
+    "summary": {
+     "bytes": 72,
+     "text": "撮った日を手がかりに、目当ての写真を見つけられる"
+    },
+    "outcome": {
+     "bytes": 87,
+     "text": "利用者が、撮った日を手がかりに、目当ての写真を見つけられる"
+    },
+    "scope": {
+     "bytes": 30,
+     "text": "一覧の画面と並べ替え"
+    },
+    "out_of_scope": {
+     "bytes": 18,
+     "text": "地図での検索"
+    },
+    "criteria": {
+     "bytes": 332,
+     "items": [
+      {
+       "id": "01QAP32P70T3V33JGXVEMDPEYF",
+       "text": "撮影日のない写真も、抜けずに一覧に出る",
+       "result": "unknown",
+       "evidence": 0,
+       "needs_recheck": false
+      },
+      {
+       "id": "01QAP32P70KG5BWME6WSJNV0EY",
+       "text": "試した3人の全員が、目当ての写真を1分以内に見つける",
+       "result": "unknown",
+       "evidence": 0,
+       "needs_recheck": false
+      }
+     ]
+    },
+    "assignee": {
+     "bytes": 85,
+     "items": [
+      {
+       "ref": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+       "title": "リード",
+       "state": "active"
+      }
+     ]
+    },
+    "deciders": {
+     "bytes": 85,
+     "items": [
+      {
+       "ref": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+       "title": "利用者",
+       "state": "active"
+      }
+     ]
+    },
+    "open_questions": {
+     "bytes": 2,
+     "items": []
+    },
+    "my_rights": {
+     "bytes": 91,
+     "items": [
+      {
+       "right": "plan"
+      },
+      {
+       "right": "answer",
+       "on_behalf_of": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK"
+      }
+     ]
+    },
+    "related": {
+     "bytes": 366,
+     "items": [
+      {
+       "ref": "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93@2",
+       "title": "撮った日で並べ替える",
+       "state": "in_progress",
+       "role": "task"
+      },
+      {
+       "ref": "wmh:task/01QAP4VEM0Y02YJFFF17VJWVGP@1",
+       "title": "使い方の文書を直す",
+       "state": "in_review",
+       "role": "task"
+      },
+      {
+       "ref": "wmh:task/01QAP56E608FAX80326Z8Z2KBA@2",
+       "title": "同じ写真をまとめる",
+       "state": "in_review",
+       "role": "task"
+      }
+     ]
+    }
+   }
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

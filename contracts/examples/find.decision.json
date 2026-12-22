@@ -1,0 +1,59 @@
+{
+ "name": "find.decision",
+ "op": "find",
+ "about": "決定を探す。問いの文、選択肢、答え、理由のどれに当たってもよい",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "find",
+  "新しい順",
+  "--kind",
+  "decision",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:question/01QAP5PXH0KZ2RY6NZ1N7H6HG9",
+     "status": "ok",
+     "title": "並べ替えの初めの順を、新しい順にするか",
+     "summary": null,
+     "state": "resolved",
+     "version": 1,
+     "current_version": 1,
+     "changed": false,
+     "rev": 2,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:53:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "hit": {
+      "field": "title",
+      "excerpt": "並べ替えの初めの順を、新しい順にするか"
+     }
+    }
+   ],
+   "restricted": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": null,
+   "next": null
+  }
+ }
+}

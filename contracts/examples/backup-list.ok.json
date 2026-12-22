@@ -1,0 +1,52 @@
+{
+ "name": "backup-list.ok",
+ "op": "backup list",
+ "about": "控えの一覧。by は作り手で、自動で作ったものは null",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "backup",
+  "list",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "backups": [
+    {
+     "id": "01QAP4QSE0E3RPH4F6A0RQ3TYJ",
+     "at": "2030-04-01T09:30:00.000Z",
+     "by": null,
+     "place": "backups/wmh-20300401-0930.sqlite3",
+     "schema": 1,
+     "position": "01QAP30VM0WSGZ9J9NX2JTGCT9:120",
+     "objects": 41
+    },
+    {
+     "id": "01QAP3BV60HQ0ZJTMC9CDCQF23",
+     "at": "2030-04-01T09:06:00.000Z",
+     "by": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "place": "backups/wmh-20300401-0906.sqlite3",
+     "schema": 1,
+     "position": "01QAP30VM0WSGZ9J9NX2JTGCT9:6",
+     "objects": 6
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

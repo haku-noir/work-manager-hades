@@ -1,0 +1,50 @@
+{
+ "name": "task-wait.clear",
+ "op": "task wait",
+ "about": "待つ理由を外す",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "task",
+  "wait",
+  "wmh:task/01QAP4GF20BQB7YZXSRMMWPA14",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00JBR6CNFHB2R207HZ",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "clear": "01QAP71160C32NJ3VJXVS95YAM"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00JBR6CNFHB2R207HZ",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:task/01QAP4GF20BQB7YZXSRMMWPA14@1",
+     "state": "in_progress",
+     "version": 1,
+     "rev": 7,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,75 @@
+{
+ "name": "list.reports-for-index",
+ "op": "list",
+ "about": "状態は、コンマで区切って複数を渡せる",
+ "env": {
+  "WMH_FOR": "index"
+ },
+ "argv": [
+  "wmh",
+  "list",
+  "report",
+  "--state",
+  "accepted,recorded",
+  "--as",
+  "wmh:actor/01QAP386009DMAPE27ZVD7TV32",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:report/01QAP71160XHZ012TZ9M2W8EJK",
+     "status": "ok",
+     "title": "取り込み中の表示を付ける（1回目）",
+     "summary": "取り込みの途中でも、一覧が2秒で開く",
+     "state": "accepted",
+     "version": null,
+     "current_version": null,
+     "changed": false,
+     "rev": 1,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T10:10:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    },
+    {
+     "ref": "wmh:report/01QAP5HDR08GWY8J32Q1ECDN67",
+     "status": "ok",
+     "title": "取り込みの速さを測る（1回目）",
+     "summary": "写真が100枚しかなく、測れなかった",
+     "state": "recorded",
+     "version": null,
+     "current_version": null,
+     "changed": false,
+     "rev": 1,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:44:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    }
+   ],
+   "restricted": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

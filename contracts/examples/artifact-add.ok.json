@@ -1,0 +1,52 @@
+{
+ "name": "artifact-add.ok",
+ "op": "artifact add",
+ "about": "成果物を登録する",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "artifact",
+  "add",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00W3X1FPZX7JPYV7FX",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "title": "試写の映像",
+  "kind": "video",
+  "place": "file:preview/0401.mp4",
+  "availability": "available"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00W3X1FPZX7JPYV7FX",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:artifact/01QAP8QZ00KT778MVKN9VWHBM6@1",
+     "state": "available",
+     "version": 1,
+     "rev": 1,
+     "made": true
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

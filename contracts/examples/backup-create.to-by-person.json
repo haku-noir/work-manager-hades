@@ -1,0 +1,49 @@
+{
+ "name": "backup-create.to-by-person",
+ "op": "backup create",
+ "about": "人が、控えをほかの場所へ書く。控えの後の記録も一緒に写す",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "backup",
+  "create",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00MBKG6P080RAEGBNQ",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "to": "外付けの保存場所"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00MBKG6P080RAEGBNQ",
+  "data": {
+   "backup": {
+    "id": "01QAP8QZ0021Y437ZX1PCGV5ZZ",
+    "at": "2030-04-01T10:40:00.000Z",
+    "by": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+    "place": "外付けの保存場所/wmh-20300401-1040.sqlite3",
+    "schema": 1,
+    "position": "01QAP30VM0WSGZ9J9NX2JTGCT9:412",
+    "objects": 68
+   }
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

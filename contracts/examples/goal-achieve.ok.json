@@ -1,0 +1,50 @@
+{
+ "name": "goal-achieve.ok",
+ "op": "goal achieve",
+ "about": "達成を確定する",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "goal",
+  "achieve",
+  "wmh:goal/01QAP3N050933E7M22CJFFDBEA",
+  "--expect",
+  "9",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00KT9C09PBE99NZ40D",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {},
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00KT9C09PBE99NZ40D",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:goal/01QAP3N050933E7M22CJFFDBEA@1",
+     "state": "achieved",
+     "version": 1,
+     "rev": 10,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}
