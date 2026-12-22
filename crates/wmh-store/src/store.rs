@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 
-use crate::config::MAX_WAIT;
+use crate::config::{DataRoot, MAX_WAIT};
 use crate::lock::Lock;
 use crate::{SCHEMA_VERSION, Settings, StoreError};
 
@@ -31,9 +31,8 @@ pub struct Store {
 }
 
 impl Store {
-    /// `root` はデータの根元
-    pub fn new(root: &Path, settings: &Settings) -> Self {
-        let folder = root.join("main").join("underworld");
+    pub fn new(root: &DataRoot, settings: &Settings) -> Self {
+        let folder = root.path().join("main").join("underworld");
         Self {
             db: folder.join("wmh.sqlite3"),
             folder,

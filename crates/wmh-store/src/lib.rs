@@ -17,7 +17,9 @@ mod stop;
 #[cfg(test)]
 mod tests;
 
-pub use config::{ConfigError, CosmosFile, Places, Settings, claim_data_root, data_root, settings};
+pub use config::{
+    ConfigError, CosmosFile, DataRoot, Places, Settings, claim_data_root, data_root, settings,
+};
 pub use error::StoreError;
 pub use store::Store;
 

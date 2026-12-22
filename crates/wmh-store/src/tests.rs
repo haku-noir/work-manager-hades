@@ -11,7 +11,7 @@ use rusqlite::config::DbConfig;
 
 use crate::common::TempDir;
 use crate::stop::{REACHED, STOP_AT};
-use crate::{SCHEMA_VERSION, Settings, Store, StoreError};
+use crate::{DataRoot, SCHEMA_VERSION, Settings, Store, StoreError};
 
 const GENERATION: &str = "01QAP30VM0WSGZ9J9NX2JTGCT9";
 const OTHER_GENERATION: &str = "01QAP30VM0EQENM13ZDN1N3G4V";
@@ -23,7 +23,7 @@ fn store(root: &Path, lock_wait: Duration) -> Store {
         lock_wait,
         ..Settings::default()
     };
-    Store::new(root, &settings)
+    Store::new(&DataRoot::new(root.to_owned()).unwrap(), &settings)
 }
 
 /// 待たされるはずのない所で使う。上限が長いので、待てば時間で分かる

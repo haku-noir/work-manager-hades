@@ -484,14 +484,24 @@ ACZは、会話の値を書いたファイルを `WMH_AI` で渡す（約束4章
 
 - データの根元は、`--data`、環境変数 `WMH_DATA`、3製品に共通の設定ファイル `cosmos.toml`、OSごとの決まった場所、の順に見る。DBは、その下の `main/underworld/wmh.sqlite3` に置く。
 - WMHの設定は `wmh.toml` に書く。データの根元は、3製品で食い違わないように `cosmos.toml` にだけ書く。
+- `cosmos.toml` には、データの根元を `data_root` に絶対パスで書く。知らないキーは無視する。ファイルがあるのに `data_root` がなければ、補わずに断り、人に書いてもらう。
+- `cosmos.toml` を作るときは、「なければ置く」を一回の操作で行う。3製品が同時に作っても、一つだけが書き、ほかは書かれた場所と照らす。今あるファイルは変えない。
 - 設定ファイルを置くフォルダは、OSごとの決まった場所とし、環境変数 `WMH_CONFIG` で変えられる。
 
-`wmh.toml` に書けるもの：
+OSごとの決まった場所：
 
-| 設定 | 初めの値 |
-|---|---|
-| 鍵を待つ上限（12章） | 5秒 |
-| `changes --wait` で、変化を見る間隔 | 0.5秒 |
+| OS | データの根元 | 設定ファイルのフォルダ |
+|---|---|---|
+| Windows | `%LOCALAPPDATA%\cosmos` | `%APPDATA%\cosmos` |
+| macOS | `~/Library/Application Support/cosmos` | 同じ |
+| Linux | `$XDG_DATA_HOME/cosmos`。なければ `~/.local/share/cosmos` | `$XDG_CONFIG_HOME/cosmos`。なければ `~/.config/cosmos` |
+
+`wmh.toml` に書けるもの。ほかのキーと、範囲を外れた値は断る：
+
+| キー | 設定 | 初めの値 | 範囲（秒） |
+|---|---|---|---|
+| `lock_wait_seconds` | 鍵を待つ上限（12章） | 5秒 | 0〜3600 |
+| `changes_interval_seconds` | `changes --wait` で、変化を見る間隔 | 0.5秒 | 0.05〜3600 |
 
 ## 12　処理の作り
 

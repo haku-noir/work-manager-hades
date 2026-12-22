@@ -32,6 +32,24 @@ pub struct Places {
     pub default_root: PathBuf,
 }
 
+/// データの根元。絶対パスであることを確かめたもの
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DataRoot(PathBuf);
+
+impl DataRoot {
+    pub fn new(path: PathBuf) -> Result<Self, ConfigError> {
+        if path.is_absolute() {
+            Ok(Self(path))
+        } else {
+            Err(ConfigError::NotAbsolute)
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
 /// `wmh.toml` の設定
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
@@ -53,7 +71,7 @@ impl Default for Settings {
 /// `claim_data_root` が `cosmos.toml` にしたこと
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CosmosFile {
-    /// データの根元を書いた
+    /// ファイルがなかったので、データの根元を書いて作った
     Created,
     /// 同じ場所が書いてあった
     Same,
@@ -69,6 +87,8 @@ pub enum ConfigError {
         key: &'static str,
     },
     UnknownKey(&'static str),
+    /// `cosmos.toml` はあるのに、データの根元が書かれていない
+    MissingRoot,
     /// データの根元が、絶対パスでない
     NotAbsolute,
     /// `cosmos.toml` に、別の場所が書いてある
@@ -86,6 +106,10 @@ impl fmt::Display for ConfigError {
                 f,
                 "{file} に知らない設定がある。書けるのは {LOCK_WAIT} と {CHANGES_INTERVAL}"
             ),
+            Self::MissingRoot => write!(
+                f,
+                "{COSMOS} に {DATA_ROOT} がない。3製品で共に使うデータの根元を、絶対パスで書いてください"
+            ),
             Self::NotAbsolute => f.write_str("データの根元は、絶対パスで書く"),
             Self::OtherPlace(root) => write!(
                 f,
@@ -99,33 +123,39 @@ impl fmt::Display for ConfigError {
 impl std::error::Error for ConfigError {}
 
 /// データの根元。渡された値、`cosmos.toml`、OSごとの場所の順に見る
-pub fn data_root(places: &Places) -> Result<PathBuf, ConfigError> {
+pub fn data_root(places: &Places) -> Result<DataRoot, ConfigError> {
     let root = match &places.data {
-        Some(given) => given.clone(),
-        None => configured_root(&places.config_dir)?.unwrap_or_else(|| places.default_root.clone()),
+        Some(given) => DataRoot(given.clone()),
+        None => {
+            configured_root(&places.config_dir)?.unwrap_or(DataRoot(places.default_root.clone()))
+        }
     };
-    absolute(root)
+    DataRoot::new(root.0)
 }
 
-/// `init` のために、データの根元を決め、`cosmos.toml` になければ書く。
-/// 別の場所が書いてあれば断る。ほかの製品が書いたものは変えない
-pub fn claim_data_root(places: &Places) -> Result<(PathBuf, CosmosFile), ConfigError> {
-    let configured = configured_root(&places.config_dir)?;
-    let root = data_root(places)?;
-    match configured {
-        Some(other) if !same_place(&other, &root) => Err(ConfigError::OtherPlace(other)),
-        Some(_) => Ok((root, CosmosFile::Same)),
-        None => {
-            write_root(&places.config_dir, &root)?;
-            Ok((root, CosmosFile::Created))
+/// `init` のために、データの根元を決め、`cosmos.toml` がなければ書いて作る。
+/// 今あるファイルは変えない。別の場所が書いてあれば断る
+pub fn claim_data_root(places: &Places) -> Result<(DataRoot, CosmosFile), ConfigError> {
+    if configured_root(&places.config_dir)?.is_none() {
+        let root = data_root(places)?;
+        if create_cosmos(&places.config_dir, &root)? {
+            return Ok((root, CosmosFile::Created));
         }
+        // 同時に、ほかの製品が先に作った。その場所と照らす
+    }
+    let configured = configured_root(&places.config_dir)?.ok_or(ConfigError::Unreadable(COSMOS))?;
+    let root = data_root(places)?;
+    if same_place(&configured.0, &root.0) {
+        Ok((root, CosmosFile::Same))
+    } else {
+        Err(ConfigError::OtherPlace(configured.0))
     }
 }
 
 /// `wmh.toml` を読む。なければ初めの値
 pub fn settings(config_dir: &Path) -> Result<Settings, ConfigError> {
     let mut settings = Settings::default();
-    for (key, value) in table(WMH, &read(config_dir, WMH)?)? {
+    for (key, value) in table(WMH, &read(config_dir, WMH)?.unwrap_or_default())? {
         let (key, least, target) = match key.as_str() {
             LOCK_WAIT => (LOCK_WAIT, Duration::ZERO, &mut settings.lock_wait),
             CHANGES_INTERVAL => (
@@ -151,10 +181,14 @@ fn seconds(value: &Value) -> Option<Duration> {
     Duration::try_from_secs_f64(number).ok()
 }
 
-fn configured_root(config_dir: &Path) -> Result<Option<PathBuf>, ConfigError> {
-    match table(COSMOS, &read(config_dir, COSMOS)?)?.remove(DATA_ROOT) {
-        None => Ok(None),
-        Some(Value::String(root)) => absolute(root.into()).map(Some),
+/// `cosmos.toml` に書かれた場所。ファイルがなければ `None`
+fn configured_root(config_dir: &Path) -> Result<Option<DataRoot>, ConfigError> {
+    let Some(text) = read(config_dir, COSMOS)? else {
+        return Ok(None);
+    };
+    match table(COSMOS, &text)?.remove(DATA_ROOT) {
+        None => Err(ConfigError::MissingRoot),
+        Some(Value::String(root)) => DataRoot::new(root.into()).map(Some),
         Some(_) => Err(bad_root()),
     }
 }
@@ -166,24 +200,16 @@ fn bad_root() -> ConfigError {
     }
 }
 
-fn absolute(root: PathBuf) -> Result<PathBuf, ConfigError> {
-    if root.is_absolute() {
-        Ok(root)
-    } else {
-        Err(ConfigError::NotAbsolute)
-    }
-}
-
 /// 書き方が違っても、同じフォルダなら真
 fn same_place(a: &Path, b: &Path) -> bool {
     a == b || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
-/// 設定ファイルの中身。ファイルがなければ空。先頭のBOMは除く
-fn read(config_dir: &Path, name: &'static str) -> Result<String, ConfigError> {
+/// 設定ファイルの中身。ファイルがなければ `None`。先頭のBOMは除く
+fn read(config_dir: &Path, name: &'static str) -> Result<Option<String>, ConfigError> {
     match fs::read_to_string(config_dir.join(name)) {
-        Ok(text) => Ok(text.trim_start_matches('\u{feff}').to_owned()),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(String::new()),
+        Ok(text) => Ok(Some(text.trim_start_matches('\u{feff}').to_owned())),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(_) => Err(ConfigError::Unreadable(name)),
     }
 }
@@ -192,23 +218,46 @@ fn table(name: &'static str, text: &str) -> Result<Table, ConfigError> {
     text.parse().map_err(|_| ConfigError::Syntax(name))
 }
 
-/// `cosmos.toml` の先頭に、データの根元の行を足す。今ある中身は、注記も含めてそのまま残す。
-/// 途中で落ちても半端なファイルが残らないよう、別の名前で書いてから入れ替える
-fn write_root(config_dir: &Path, root: &Path) -> Result<(), ConfigError> {
-    let value = Value::from(root.to_str().ok_or_else(bad_root)?);
-    let rest = read(config_dir, COSMOS)?;
-    let new = config_dir.join(format!("{COSMOS}.{}.new", std::process::id()));
-    let write = || {
-        fs::create_dir_all(config_dir)?;
-        let mut file = File::create(&new)?;
-        file.write_all(format!("{DATA_ROOT} = {value}\n{rest}").as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&new, config_dir.join(COSMOS))
-    };
-    write().map_err(|_| {
-        // 残っても害はないので、消せなくても元の失敗を伝える
-        let _ = fs::remove_file(&new);
-        ConfigError::Unwritable(COSMOS)
-    })
+/// データの根元だけを書いた `cosmos.toml` を作る。既にあれば、何も変えずに偽を返す。
+///
+/// 3製品が同じファイルを作るので、別の名前で書き終えてから、「なければ置く」を
+/// 一回の操作（ハードリンク）で行う。書きかけの `cosmos.toml` は、誰からも見えない
+fn create_cosmos(config_dir: &Path, root: &DataRoot) -> Result<bool, ConfigError> {
+    let value = Value::from(root.0.to_str().ok_or_else(bad_root)?);
+    let text = format!("{DATA_ROOT} = {value}\n");
+    let unwritable = |_| ConfigError::Unwritable(COSMOS);
+    fs::create_dir_all(config_dir).map_err(unwritable)?;
+    let (mut file, written) = create_beside(config_dir).map_err(unwritable)?;
+    let placed = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all())
+        .and_then(|()| {
+            #[cfg(test)]
+            crate::stop::at("claim:written");
+            let placed = fs::hard_link(&written, config_dir.join(COSMOS));
+            #[cfg(test)]
+            crate::stop::at("claim:placed");
+            placed
+        });
+    drop(file);
+    // 自分が作ったもの。残っても害はないので、消せなくても結果は変えない
+    let _ = fs::remove_file(&written);
+    match placed {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(unwritable(error)),
+    }
+}
+
+/// まだない名前で、`cosmos.toml` の隣にファイルを作る。今あるファイルは変えない
+fn create_beside(config_dir: &Path) -> std::io::Result<(File, PathBuf)> {
+    let id = std::process::id();
+    let mut number = 0;
+    loop {
+        let path = config_dir.join(format!("{COSMOS}.{id}-{number}.new"));
+        match File::create_new(&path) {
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => number += 1,
+            made => return Ok((made?, path)),
+        }
+    }
 }
