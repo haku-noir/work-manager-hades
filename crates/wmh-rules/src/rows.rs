@@ -349,6 +349,8 @@ pub struct ArtifactNow {
     pub title: TextId,
     pub summary: Option<TextId>,
     pub version: Version,
+    /// 今の版を取得できるか。
+    pub availability: Availability,
 }
 
 /// `documents`
@@ -399,6 +401,7 @@ macro_rules! rows {
                 }
                 true
             }
+
         }
 
         impl Row {

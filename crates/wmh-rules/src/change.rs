@@ -8,6 +8,8 @@ names! {
     /// `texts` の行が、対象のどの項目か。
     Field {
         Title = "title",
+        /// Actorの名前。
+        Name = "name",
         Summary = "summary",
         Outcome = "outcome",
         Purpose = "purpose",
@@ -42,6 +44,8 @@ names! {
         Created = "created",
         Version = "version",
         State = "state",
+        /// 題、要点、名前が変わった。
+        Edited = "edited",
         Run = "run",
         Answer = "answer",
         Acceptance = "acceptance",
@@ -107,7 +111,7 @@ impl State {
     }
 }
 
-/// 履歴に残す、前と後の値。
+/// 履歴に残す、前と後の値。文章は `texts` に残る行を指し、ここには入れない。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
     State(State),
