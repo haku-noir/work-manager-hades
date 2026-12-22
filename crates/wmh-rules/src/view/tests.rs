@@ -1,26 +1,7 @@
 use std::{convert::Infallible, vec};
 
 use super::*;
-use crate::change::*;
-
-/// 何もない状態。
-struct Empty;
-
-impl View for Empty {
-    type Error = Infallible;
-
-    fn object(&self, _: Obj) -> Result<Option<Object>, Infallible> {
-        Ok(None)
-    }
-
-    fn admins(&self) -> Result<Vec<ActorId>, Infallible> {
-        Ok(Vec::new())
-    }
-
-    fn same_text(&self, _: TextId, _: &str) -> Result<bool, Infallible> {
-        Ok(false)
-    }
-}
+use crate::{change::*, tests::Empty};
 
 fn id(number: u128) -> Ulid {
     Ulid::from_bits(number)
@@ -144,20 +125,37 @@ fn putting_a_row_changes_only_the_present() {
     assert_eq!(object, before);
 }
 
+/// 当てられない変更は、重ねずに断る。
 #[test]
-#[should_panic(expected = "ない対象を置き換えた")]
-fn a_missing_object_is_not_replaced() {
-    Overlay::new(&Empty).push(put(1, true)).unwrap();
-}
-
-#[test]
-#[should_panic(expected = "もうある対象を作った")]
-fn an_object_is_not_made_twice() {
+fn impossible_changes_are_refused() {
     let mut base = Overlay::new(&Empty);
     base.push(Change::Make(actor(1, true))).unwrap();
-    Overlay::new(&base)
-        .push(Change::Make(actor(1, true)))
-        .unwrap();
+    base.push(text(50, "名前")).unwrap();
+    let mut over = Overlay::new(&base);
+    for change in [Change::Make(actor(1, true)), put(2, true)] {
+        assert!(matches!(over.push(change), Err(Stop::Broken(_))));
+    }
+    over.push(text(51, "名前")).unwrap();
+    assert!(matches!(over.push(text(51, "")), Err(Stop::Broken(_))));
+    assert_eq!(over.into_changes(), [text(51, "名前")]);
+}
+
+/// 内容の元にした対象は、元の状態の分と、重ねた分の両方を返す。
+#[test]
+fn derived_objects_come_from_both_layers() {
+    let [a, b, c] = [1, 2, 3].map(|number| Obj::from(ProjectId(id(number))));
+    let refer = |number, from, role, to| {
+        let (id, to) = (RefId(id(number)), Ref::Wmh(to, None, None));
+        Change::Add(Fixed::Ref { id, from, role, to })
+    };
+    let mut base = Overlay::new(&Empty);
+    base.push(refer(10, b, Role::DerivedFrom, a)).unwrap();
+    base.push(refer(11, a, Role::Source, b)).unwrap();
+    let mut over = Overlay::new(&base);
+    over.push(refer(12, c, Role::MadeFrom, a)).unwrap();
+    assert_eq!(over.derived(a).unwrap(), [b, c]);
+    assert_eq!(over.derived(b).unwrap(), []);
+    assert_eq!(base.derived(a).unwrap(), [b]);
 }
 
 /// 読み出しの失敗は、そのまま返る。
@@ -175,11 +173,18 @@ fn a_failed_read_is_passed_on() {
         fn same_text(&self, _: TextId, _: &str) -> Result<bool, Self::Error> {
             Err("text")
         }
+        fn derived(&self, _: Obj) -> Result<Vec<Obj>, Self::Error> {
+            Err("derived")
+        }
     }
     let mut over = Overlay::new(&Broken);
-    assert_eq!(over.push(put(1, true)), Err("object"));
-    assert_eq!(over.push(Change::Make(actor(1, true))), Err("object"));
+    assert_eq!(over.push(put(1, true)), Err(Stop::Read("object")));
+    assert_eq!(
+        over.push(Change::Make(actor(1, true))),
+        Err(Stop::Read("object"))
+    );
     assert_eq!(over.admins(), Err("admins"));
     assert_eq!(over.same_text(TextId(id(1)), ""), Err("text"));
+    assert_eq!(over.derived(ActorId(id(1)).into()), Err("derived"));
     assert_eq!(over.into_changes(), []);
 }

@@ -134,6 +134,20 @@ pub struct Event {
     pub reason: Option<TextId>,
 }
 
+impl Event {
+    pub(crate) fn new(kind: EventKind, obj: Obj) -> Self {
+        Self {
+            kind,
+            obj,
+            version: None,
+            field: None,
+            from: None,
+            to: None,
+            reason: None,
+        }
+    }
+}
+
 /// 変更。並びの順に当てる。
 ///
 /// 対象、文章、参照は互いに指し合うので、指す先の行があるかは、すべてを当ててから確かめる。
@@ -160,6 +174,30 @@ pub struct Item {
     pub rev: Rev,
     /// 新しく作ったか。
     pub made: bool,
+}
+
+impl Object {
+    pub(crate) fn item(&mut self, made: bool) -> Item {
+        let (state, version) = match &*self {
+            Self::Project(own) => (State::Life(own.now.state), None),
+            Self::Actor(own) => (State::Life(own.now.state), None),
+            Self::Goal(own) => (State::Goal(own.now.state), own.now.version.now),
+            Self::Question(own) => (State::Question(own.now.state), own.now.version.now),
+            Self::Task(own) => (State::Task(own.now.state), own.now.version.now),
+            Self::Run(own) => (State::Run(own.now.state), None),
+            Self::Report(own) => (State::Report(own.now.state), None),
+            Self::Artifact(own) => (State::Artifact(own.now.availability), own.now.version.now),
+            Self::Doc(own) => (State::Doc(own.now.state), own.now.version.now),
+        };
+        let (obj, rev) = (self.obj(), *self.rev());
+        Item {
+            obj,
+            state,
+            version,
+            rev,
+            made,
+        }
+    }
 }
 
 /// 知らせ。文は、記号と参照だけから作る。

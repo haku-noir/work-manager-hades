@@ -59,6 +59,11 @@ impl Ai {
         }
     }
 
+    /// どこにでも送ってよい値。
+    pub(crate) fn open() -> Self {
+        Self::new(Permission::Allow, BTreeMap::new())
+    }
+
     pub fn all(&self) -> Permission {
         self.all
     }
@@ -96,8 +101,16 @@ impl Audience {
     /// 何も制限しない値。合わせても相手を変えない。
     fn unrestricted() -> Self {
         Self {
-            ai: Ai::new(Permission::Allow, BTreeMap::new()),
+            ai: Ai::open(),
             external: External::Public,
+        }
+    }
+
+    /// どこにも送れない値。何を合わせても変わらない。
+    pub(crate) fn closed() -> Self {
+        Self {
+            ai: Ai::new(Permission::Deny, BTreeMap::new()),
+            external: External::None,
         }
     }
 
@@ -169,7 +182,6 @@ impl Conversation {
 
 /// エージェントが書いたものの値（WMH-26、33）。`own` は指定した値、`sources` は内容の元と結ぶ先の値。
 /// 会話の値が読めなければ決められず、`None` を返す。
-#[cfg_attr(not(test), expect(dead_code, reason = "呼ぶ操作がまだない"))]
 pub(crate) fn written<'a>(
     own: &Audience,
     sources: impl IntoIterator<Item = &'a Audience>,
@@ -189,7 +201,6 @@ pub(crate) fn written<'a>(
 ///
 /// 変わった記録だけを返す。間の記録が先に厳しくなっていても、その先まで伝える。
 /// `derived` は直接元にした記録を、`value` は今の値を返す。
-#[cfg_attr(not(test), expect(dead_code, reason = "呼ぶ操作がまだない"))]
 pub(crate) fn spread<K: Ord + Clone, E>(
     root: &K,
     before: &Audience,

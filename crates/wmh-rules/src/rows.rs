@@ -402,6 +402,11 @@ macro_rules! rows {
                 true
             }
 
+            pub(crate) fn row(self) -> Row {
+                match self {
+                    $(Self::$name(own) => Row::$name(own.id, own.now),)+
+                }
+            }
         }
 
         impl Row {
@@ -424,6 +429,36 @@ rows! {
     Report(ReportId, ReportNow),
     Artifact(ArtifactId, ArtifactNow),
     Doc(DocId, DocNow),
+}
+
+impl Object {
+    pub(crate) fn rev(&mut self) -> &mut Rev {
+        match self {
+            Self::Project(own) => &mut own.now.rev,
+            Self::Actor(own) => &mut own.now.rev,
+            Self::Goal(own) => &mut own.now.held.rev,
+            Self::Question(own) => &mut own.now.held.rev,
+            Self::Task(own) => &mut own.now.held.rev,
+            Self::Run(own) => &mut own.now.rev,
+            Self::Report(own) => &mut own.now.rev,
+            Self::Artifact(own) => &mut own.now.held.rev,
+            Self::Doc(own) => &mut own.now.held.rev,
+        }
+    }
+
+    /// 公開範囲。Actorは持たず、実行はTaskのものに従う。
+    pub(crate) fn audience(&mut self) -> Option<&mut Audience> {
+        match self {
+            Self::Project(own) => Some(&mut own.now.audience),
+            Self::Actor(_) | Self::Run(_) => None,
+            Self::Goal(own) => Some(&mut own.now.held.audience),
+            Self::Question(own) => Some(&mut own.now.held.audience),
+            Self::Task(own) => Some(&mut own.now.held.audience),
+            Self::Report(own) => Some(&mut own.now.audience),
+            Self::Artifact(own) => Some(&mut own.now.held.audience),
+            Self::Doc(own) => Some(&mut own.now.held.audience),
+        }
+    }
 }
 
 // ---- 足すだけの行 ----

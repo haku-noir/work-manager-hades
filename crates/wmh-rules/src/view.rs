@@ -2,7 +2,7 @@
 
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 
-use crate::{change::Change, ids::*, refs::Obj, rows::*};
+use crate::{change::Change, ids::*, refs::*, reject::Stop, rows::*};
 
 /// 今の状態。保存の側がDBの上に作る。
 ///
@@ -18,12 +18,36 @@ pub trait View {
 
     /// 文章が `body` と同じか。その文章がなければ `false`。
     fn same_text(&self, id: TextId, body: &str) -> Result<bool, Self::Error>;
+
+    /// `of` を直接、内容の元にした対象。版は問わず、外した参照は除く。
+    ///
+    /// - `of` を `derived_from` か `made_from` で挙げたもの
+    /// - `of` がTaskなら、その報告
+    /// - `of` が報告なら、一緒に登録した成果物（その実行が作った版のあるもの）
+    fn derived(&self, of: Obj) -> Result<Vec<Obj>, Self::Error>;
+}
+
+/// 種類を決めて読む。違う種類のものが返れば、保存の内容が壊れている。
+macro_rules! find {
+    ($($name:ident: $id:ident => $kind:ident,)+) => {$(
+        pub(crate) fn $name<V: View>(view: &V, id: $id) -> Result<Option<$kind>, Stop<V::Error>> {
+            match view.object(id.into())? {
+                None => Ok(None),
+                Some(Object::$kind(own)) if own.id == id => Ok(Some(own)),
+                Some(_) => Err(Stop::Broken("違う対象が返った")),
+            }
+        }
+    )+};
+}
+
+find! {
+    actor: ActorId => Actor,
+    project: ProjectId => Project,
 }
 
 /// 変更を重ねた状態。元の状態は変えない。
 ///
 /// 一つの操作の中で、前の段の変更を次の段が読むために使う。
-#[cfg_attr(not(test), expect(dead_code, reason = "使う操作がまだない"))]
 pub(crate) struct Overlay<'a, V> {
     base: &'a V,
     objects: BTreeMap<Obj, Object>,
@@ -31,7 +55,6 @@ pub(crate) struct Overlay<'a, V> {
     changes: Vec<Change>,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "使う操作がまだない"))]
 impl<'a, V: View> Overlay<'a, V> {
     pub fn new(base: &'a V) -> Self {
         Self {
@@ -42,36 +65,32 @@ impl<'a, V: View> Overlay<'a, V> {
         }
     }
 
-    /// 変更を一つ重ねる。
-    ///
-    /// # Panics
-    ///
-    /// ある対象をもう一度作るか、ない対象を置き換えようとしたとき。規則の誤りなので、続けない。
-    pub fn push(&mut self, change: Change) -> Result<(), V::Error> {
+    /// 変更を一つ重ねる。同じIDのものをもう一度作る、ない対象を置き換える、は受けない。
+    pub fn push(&mut self, change: Change) -> Result<(), Stop<V::Error>> {
         match &change {
             Change::Text(text) => {
-                let old = self.texts.insert(text.id, text.body.clone());
-                assert!(old.is_none(), "同じIDの文章がある: {:?}", text.id);
+                if self.texts.insert(text.id, text.body.clone()).is_some() {
+                    return Err(Stop::Broken("同じIDの文章がある"));
+                }
             }
             Change::Make(object) => {
-                let obj = object.obj();
-                assert!(self.object(obj)?.is_none(), "もうある対象を作った: {obj}");
-                self.objects.insert(obj, object.clone());
+                if self.object(object.obj())?.is_some() {
+                    return Err(Stop::Broken("同じIDの対象がある"));
+                }
+                self.objects.insert(object.obj(), object.clone());
             }
             Change::Put(row) => {
-                let obj = row.obj();
-                let mut object = self.object(obj)?;
-                let set = object
+                let mut object = self.object(row.obj())?;
+                if !object
                     .as_mut()
-                    .is_some_and(|object| object.set(row.clone()));
-                assert!(set, "ない対象を置き換えた: {obj}");
-                self.objects.extend(object.map(|object| (obj, object)));
+                    .is_some_and(|object| object.set(row.clone()))
+                {
+                    return Err(Stop::Broken("置き換える対象がない"));
+                }
+                self.objects
+                    .extend(object.map(|object| (row.obj(), object)));
             }
-            Change::Add(_)
-            | Change::End(_)
-            | Change::Link(_)
-            | Change::Unlink(_)
-            | Change::Event(_) => {}
+            _ => {}
         }
         self.changes.push(change);
         Ok(())
@@ -108,6 +127,21 @@ impl<V: View> View for Overlay<'_, V> {
             Some(text) => Ok(text == body),
             None => self.base.same_text(id, body),
         }
+    }
+
+    fn derived(&self, of: Obj) -> Result<Vec<Obj>, V::Error> {
+        let added = self.changes.iter().filter_map(|change| match change {
+            Change::Add(Fixed::Ref {
+                from,
+                role,
+                to: Ref::Wmh(to, ..),
+                ..
+            }) if *to == of && matches!(role, Role::DerivedFrom | Role::MadeFrom) => Some(*from),
+            _ => None,
+        });
+        let mut derived = self.base.derived(of)?;
+        derived.extend(added);
+        Ok(derived)
     }
 }
 

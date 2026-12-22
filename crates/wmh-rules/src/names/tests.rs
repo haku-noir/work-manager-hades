@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use crate::{audience::*, change::*, refs::*, rows::*};
+use crate::{audience::*, change::*, refs::*, reject::*, rows::*};
 
 /// どの一覧も、名前が重ならず、名前から同じ値に戻る。
 #[test]
@@ -21,4 +21,5 @@ fn names_are_unique_and_read_back() {
     check!(QuestionKind AnswerKind Assessed Channel Right Role EntrustedBy);
     check!(Decision Reviewed ReturnKind);
     check!(Field EventKind WarningCode);
+    check!(Code Input Next);
 }
