@@ -26,6 +26,11 @@ ANY_STD = re.compile(r"\bextern\s+crate\s+(?:r#)?std\b")
 BANNED = re.compile(
     r"\b(?:env|option_env|include|include_str|include_bytes)\s*!(?!=)"
     r"|#\s*!?\s*\[\s*(?:path\b|cfg_attr\b[^\]]*\bpath\s*=)")
+# 試験のファイルを取り込む、ただ一つの書き方と、同じ名前の宣言のすべて
+TEST_ONLY_TESTS = re.compile(r"#\[cfg\(test\)\]\s*mod\s+tests\s*;")
+ANY_TESTS = re.compile(r"\bmod\s+(?:r#)?tests\b")
+# 試験のファイルでだけ使える書き方。試験データを読むため
+TESTS_MAY_USE = "include_str!"
 # ファイルの先頭に並ぶ、crate 全体への属性
 HEAD = re.compile(r"\A\s*(?:#!\[[^\]]*\]\s*)*")
 REQUIRED_HEAD = ("#![no_std]", "#![forbid(unsafe_code)]")
@@ -45,6 +50,17 @@ def code_only(source):
     return COMMENT_OR_TEXT.sub(lambda m: " " if m[1] else '""', source)
 
 
+def test_places(sources, lib):
+    """試験のときにだけ取り込まれる tests の場所。tests.rs と、tests/ の下を指す"""
+    out = []
+    for path, code in sources.items():
+        declared = len(TEST_ONLY_TESTS.findall(code))
+        if declared and declared == len(ANY_TESTS.findall(code)):
+            beside = path == lib or os.path.basename(path) == "mod.rs"
+            out.append(os.path.join(os.path.dirname(path) if beside else path[:-len(".rs")], "tests"))
+    return out
+
+
 def rules_problems(root):
     """wmh-rules が std とほかの部品に触れられる形になっていないか"""
     package = next((p for p in members(root) if p["name"] == "wmh-rules"), None)
@@ -62,18 +78,23 @@ def rules_problems(root):
             lib = target["src_path"]
     if lib is None:
         return out + ["wmh-rules にライブラリがない"]
+    sources = {}
     for folder, _, files in os.walk(os.path.dirname(lib)):
         for name in sorted(f for f in files if f.endswith(".rs")):
-            path = os.path.join(folder, name)
-            with open(path, encoding="utf-8") as fh:
-                code = code_only(fh.read())
-            if os.path.samefile(path, lib):
-                head = re.sub(r"\s", "", HEAD.match(code)[0])
-                out += ["wmh-rules の lib.rs の先頭に %s がない" % a for a in REQUIRED_HEAD if a not in head]
-            if ANY_STD.search(TEST_ONLY_STD.sub("", code)):
-                out.append("wmh-rules が、試験のとき以外にも std を取り込んでいる: " + name)
-            out += ["wmh-rules で使えない書き方がある: %s（%s）" % (found[0], name)
-                    for found in BANNED.finditer(code)]
+            with open(os.path.join(folder, name), encoding="utf-8") as fh:
+                sources[os.path.join(folder, name)] = code_only(fh.read())
+    places = test_places(sources, lib)
+    for path, code in sources.items():
+        name = os.path.basename(path)
+        if path == lib:
+            head = re.sub(r"\s", "", HEAD.match(code)[0])
+            out += ["wmh-rules の lib.rs の先頭に %s がない" % a for a in REQUIRED_HEAD if a not in head]
+        if ANY_STD.search(TEST_ONLY_STD.sub("", code)):
+            out.append("wmh-rules が、試験のとき以外にも std を取り込んでいる: " + name)
+        in_tests = any(path == p + ".rs" or path.startswith(p + os.sep) for p in places)
+        used = (re.sub(r"\s", "", found[0]) for found in BANNED.finditer(code))
+        out += ["wmh-rules で使えない書き方がある: %s（%s）" % (word, name)
+                for word in used if not (in_tests and word == TESTS_MAY_USE)]
     return out
 
 
