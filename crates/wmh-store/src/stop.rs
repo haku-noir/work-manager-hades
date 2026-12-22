@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::io::Write;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 type Action = Box<dyn FnOnce()>;
 
@@ -33,4 +34,13 @@ pub fn at(point: &str) {
             std::thread::park();
         }
     }
+}
+
+/// 繰り返しの中の所。`point:<0から数えた回数>` で止められる
+pub fn each(point: &str) {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    at(&format!(
+        "{point}:{}",
+        COUNT.fetch_add(1, Ordering::Relaxed)
+    ));
 }

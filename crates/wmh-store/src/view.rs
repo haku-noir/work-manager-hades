@@ -1,0 +1,138 @@
+//! DBの上の、今の状態の読み出し。
+
+use rusqlite::{Connection, OptionalExtension, Row};
+use wmh_rules::ids::{ActorId, OpId, ProjectId, RefId, Rev, TextId, Time};
+use wmh_rules::refs::{Kind, Obj};
+use wmh_rules::rows::{
+    Act, Actor, ActorKind, ActorNow, Channel, Life, Object, Project, ProjectNow,
+};
+use wmh_rules::{Audience, View};
+
+use crate::StoreError;
+use crate::codec::{audience, broken, named, optional_ulid, ulid};
+
+/// 一つの時点の、DBの内容。表のまだない種類の対象は、ないものとして返す
+pub struct DbView<'a>(pub(crate) &'a Connection);
+
+impl DbView<'_> {
+    /// 高々1行を読む
+    fn one<T>(
+        &self,
+        sql: &str,
+        id: String,
+        read: impl FnOnce(&Row) -> Result<T, StoreError>,
+    ) -> Result<Option<T>, StoreError> {
+        let mut query = self.0.prepare(sql)?;
+        let mut rows = query.query([id])?;
+        rows.next()?.map(read).transpose()
+    }
+
+    fn all<T>(
+        &self,
+        sql: &str,
+        parameters: impl rusqlite::Params,
+        read: impl FnMut(&Row) -> Result<T, StoreError>,
+    ) -> Result<Vec<T>, StoreError> {
+        let mut query = self.0.prepare(sql)?;
+        query.query_and_then(parameters, read)?.collect()
+    }
+}
+
+impl View for DbView<'_> {
+    type Error = StoreError;
+
+    fn is_empty(&self) -> Result<bool, StoreError> {
+        let sql =
+            "SELECT NOT EXISTS (SELECT 1 FROM actors) AND NOT EXISTS (SELECT 1 FROM projects)";
+        Ok(self.0.query_row(sql, [], |row| row.get(0))?)
+    }
+
+    fn object(&self, obj: Obj) -> Result<Option<Object>, StoreError> {
+        let id = obj.id.to_string();
+        match obj.kind {
+            Kind::Actor => self.one(
+                "SELECT * FROM actors JOIN acts ON op_id = made_op WHERE id = ?1",
+                id,
+                |row| {
+                    Ok(Object::Actor(Actor {
+                        id: ActorId(obj.id),
+                        kind: named(row, "kind", ActorKind::from_name)?,
+                        made: act(row)?,
+                        now: ActorNow {
+                            name: TextId(ulid(row, "name")?),
+                            admin: row.get("admin")?,
+                            state: named(row, "state", Life::from_name)?,
+                            rev: Rev(row.get("rev")?),
+                        },
+                    }))
+                },
+            ),
+            Kind::Project => self.one(
+                "SELECT * FROM projects JOIN acts ON op_id = made_op WHERE id = ?1",
+                id,
+                |row| {
+                    Ok(Object::Project(Project {
+                        id: ProjectId(obj.id),
+                        made: act(row)?,
+                        now: ProjectNow {
+                            title: TextId(ulid(row, "title")?),
+                            summary: optional_ulid(row, "summary")?.map(TextId),
+                            parent: optional_ulid(row, "parent")?.map(ProjectId),
+                            state: named(row, "state", Life::from_name)?,
+                            rev: Rev(row.get("rev")?),
+                            audience: audience(row)?.ok_or_else(broken)?,
+                        },
+                    }))
+                },
+            ),
+            _ => Ok(None),
+        }
+    }
+
+    fn admins(&self) -> Result<Vec<ActorId>, StoreError> {
+        self.all(
+            "SELECT id FROM actors WHERE admin = 1 ORDER BY id",
+            [],
+            |row| Ok(ActorId(ulid(row, "id")?)),
+        )
+    }
+
+    fn same_text(&self, id: TextId, body: &str) -> Result<bool, StoreError> {
+        let sql = "SELECT body = ?2 FROM texts WHERE id = ?1";
+        let same = self
+            .0
+            .query_row(sql, (id.0.to_string(), body), |row| row.get(0));
+        Ok(same.optional()?.unwrap_or(false))
+    }
+
+    fn text_audience(&self, id: TextId) -> Result<Option<Audience>, StoreError> {
+        let sql = "SELECT ai, external FROM texts WHERE id = ?1";
+        Ok(self.one(sql, id.0.to_string(), audience)?.flatten())
+    }
+
+    fn derived(&self, of: Obj) -> Result<Vec<Obj>, StoreError> {
+        self.all(
+            "SELECT DISTINCT from_kind, from_id FROM refs
+             WHERE target = ?1 AND role IN ('derived_from', 'made_from')",
+            [of.to_string()],
+            |row| {
+                Ok(Obj {
+                    kind: named(row, "from_kind", Kind::from_name)?,
+                    id: ulid(row, "from_id")?,
+                })
+            },
+        )
+    }
+}
+
+fn act(row: &Row) -> Result<Act, StoreError> {
+    let at: i64 = row.get("at")?;
+    Ok(Act {
+        by: ActorId(ulid(row, "by_actor")?),
+        decided_by: ActorId(ulid(row, "decided_by")?),
+        channel: named(row, "channel", Channel::from_name)?,
+        source: optional_ulid(row, "source")?.map(RefId),
+        at: Time(at.try_into().map_err(|_| broken())?),
+        op: OpId(ulid(row, "op_id")?),
+    })
+}
