@@ -1,0 +1,302 @@
+//! 値の計算を、共通の試験データと、すべての組み合わせで確かめる。
+//!
+//! 期待は、値を相手ごとの可否に開いて求める。規則の計算は使わない。
+
+use std::{collections::BTreeMap, format, string::String, sync::LazyLock, vec::Vec};
+
+use serde_json::Value;
+
+use super::*;
+
+mod flow;
+
+/// 最後の一つは、値の例外に名前が出ないプロバイダ。
+const PROVIDERS: [&str; 4] = ["claude", "codex", "agy", "newcomer"];
+
+/// 送れるか。プロバイダの4つと、`external` の限られた相手、すべての相手。
+type Bits = [bool; 6];
+
+fn allows(ai: &Ai, provider: &str) -> bool {
+    let own = ai.exceptions().find(|(name, _)| name.as_str() == provider);
+    own.map_or(ai.all(), |(_, own)| own) == Permission::Allow
+}
+
+fn bits(value: &Audience) -> Bits {
+    let [claude, codex, agy, newcomer] = PROVIDERS.map(|name| allows(&value.ai, name));
+    let limited = value.external != External::None;
+    let public = value.external == External::Public;
+    [claude, codex, agy, newcomer, limited, public]
+}
+
+fn zip(a: Bits, b: Bits, pick: fn(bool, bool) -> bool) -> Bits {
+    std::array::from_fn(|at| pick(a[at], b[at]))
+}
+
+fn both(a: Bits, b: Bits) -> Bits {
+    zip(a, b, |a, b| a && b)
+}
+
+/// `before` から `after` で新しく送れなくなった相手を、`now` から外す。
+/// 限られた相手に出せなければ、すべての相手にも出せない。
+fn close(now: Bits, before: Bits, after: Bits) -> Bits {
+    let new = zip(before, after, |before, after| before && !after);
+    let mut now = zip(now, new, |now, new| now && !new);
+    now[5] &= now[4];
+    now
+}
+
+/// 可否から値を作る。名前のないプロバイダの可否を、一括の値にする。
+fn value(bits: Bits) -> Audience {
+    let permission = |allow| match allow {
+        true => Permission::Allow,
+        false => Permission::Deny,
+    };
+    let named = PROVIDERS[..3].iter().zip(bits);
+    let named = named.map(|(name, allow)| (Provider::new(*name), permission(allow)));
+    Audience {
+        ai: Ai::new(permission(bits[3]), named.collect()),
+        external: match (bits[4], bits[5]) {
+            (_, true) => External::Public,
+            (true, false) => External::Limited,
+            (false, false) => External::None,
+        },
+    }
+}
+
+/// 3つのプロバイダと一括の値、`external` のすべての組み合わせ（48通り）。
+static EVERY: LazyLock<Vec<Audience>> = LazyLock::new(|| {
+    let one = |at: usize| {
+        let ai = [1, 2, 4, 8].map(|bit| at & bit != 0);
+        value([ai[0], ai[1], ai[2], ai[3], at >= 16, at >= 32])
+    };
+    (0..48).map(one).collect()
+});
+
+// ---- 共通の試験データ ----
+
+fn cases(group: &str, count: usize) -> Vec<Value> {
+    let all = include_str!("../../../../contracts/visibility-cases.json");
+    let all: Value = serde_json::from_str(all).unwrap();
+    let cases = all[group].as_array().unwrap().clone();
+    assert_eq!(cases.len(), count, "{group}");
+    cases
+}
+
+fn ai(value: &Value) -> Ai {
+    let permission = |value: &Value| match value.as_str() {
+        Some("allow") => Permission::Allow,
+        Some("deny") => Permission::Deny,
+        _ => panic!("{value}"),
+    };
+    let except = value["except"].as_object().unwrap();
+    let except = except
+        .iter()
+        .map(|(name, own)| (Provider::new(name.as_str()), permission(own)));
+    Ai::new(permission(&value["all"]), except.collect())
+}
+
+fn audience(value: &Value) -> Audience {
+    Audience {
+        ai: ai(value),
+        external: External::Limited,
+    }
+}
+
+fn list(value: &Value, one: fn(&Value) -> Audience) -> Vec<Audience> {
+    value.as_array().unwrap().iter().map(one).collect()
+}
+
+/// WMH-26：二つの値を合わせる。
+#[test]
+fn shared_combine() {
+    for case in cases("combine", 136) {
+        let values = list(&case["in"], audience);
+        let [a, b] = values.as_slice() else {
+            panic!("{case}")
+        };
+        assert_eq!(a.strictest(b), audience(&case["out"]), "{case}");
+    }
+}
+
+/// WMH-17：読む相手に送れるか。
+#[test]
+fn shared_readable() {
+    for case in cases("readable", 112) {
+        let reader = match case["for"].as_str().unwrap() {
+            "human" => Reader::Human,
+            "index" => Reader::Index,
+            "ai" => Reader::AnyAi,
+            named => Reader::Ai(Provider::new(named.strip_prefix("ai:").unwrap())),
+        };
+        let value = audience(&case["value"]);
+        assert_eq!(Value::from(value.readable(&reader)), case["out"], "{case}");
+    }
+}
+
+/// WMH-32：元で新しく送れなくなった分だけを、送れなくする。
+#[test]
+fn shared_tighten() {
+    for case in cases("tighten", 120) {
+        let closed = Audience::newly_closed(&audience(&case["before"]), &audience(&case["after"]));
+        let value = audience(&case["value"]).strictest(&closed);
+        assert_eq!(value, audience(&case["out"]), "{case}");
+    }
+}
+
+/// WMH-32：元にした記録へ、順に伝わる。
+#[test]
+fn shared_propagate() {
+    for case in cases("propagate", 7) {
+        let read = |value: &Value| -> BTreeMap<String, Audience> {
+            let values = value.as_object().unwrap().iter();
+            values.map(|(k, v)| (k.clone(), audience(v))).collect()
+        };
+        let mut now = read(&case["start"]);
+        let from = case["from"].as_object().unwrap();
+        let steps = case["steps"].as_array().unwrap();
+        let after = case["after"].as_array().unwrap();
+        assert_eq!(steps.len(), after.len(), "{case}");
+        for (step, after) in steps.iter().zip(after) {
+            let root = String::from(step["of"].as_str().unwrap());
+            let to = audience(&step["value"]);
+            let derived = |of: &String| {
+                let of = Value::from(of.as_str());
+                let users = from
+                    .iter()
+                    .filter(|(_, sources)| sources.as_array().unwrap().contains(&of));
+                Ok::<_, ()>(users.map(|(name, _)| name.clone()).collect())
+            };
+            let changed = spread(&root, &now[&root], &to, derived, |k| Ok(now[k].clone()));
+            now.extend(changed.unwrap());
+            now.insert(root, to);
+            assert_eq!(now, read(after), "{step} {case}");
+        }
+    }
+}
+
+/// WMH-33：会話の値と、元にしたものの値を引き継ぐ。
+#[test]
+fn shared_session() {
+    for case in cases("session", 6) {
+        let lines = case["lines"].as_array().unwrap();
+        let conversation = match lines.is_empty() {
+            true => Conversation::NotGiven,
+            false => Conversation::from_lines(lines.iter().map(|line| ai(&line["ai"]))),
+        };
+        let sources = list(&case["from"], audience);
+        let value = written(&audience(&case["own"]), &sources, &conversation);
+        assert_eq!(value, Some(audience(&case["out"])), "{case}");
+    }
+}
+
+/// WMH-26、32：元の値が前より緩く戻っても、知っている厳しい値を保つ。
+#[test]
+fn shared_resync() {
+    for case in cases("resync", 4) {
+        let known = audience(&case["known"]);
+        let keep = known.strictest(&audience(&case["now"]));
+        assert_eq!(keep, audience(&case["keep"]), "{case}");
+        let derived = audience(&case["derived_before"]);
+        let derived = derived.strictest(&Audience::newly_closed(&known, &keep));
+        assert_eq!(derived, audience(&case["derived_after"]), "{case}");
+    }
+}
+
+// ---- すべての組み合わせ ----
+
+/// WMH-26：同じ意味の値は等しく、書いた値をそのまま取り出せる。
+#[test]
+fn every_value_has_one_form() {
+    let values = &*EVERY;
+    for (at, a) in values.iter().enumerate() {
+        assert_eq!(value(bits(a)), *a);
+        let again = a.ai.exceptions().map(|(name, own)| (name.clone(), own));
+        assert_eq!(Ai::new(a.ai.all(), again.collect()), a.ai);
+        assert!(values[..at].iter().all(|b| bits(a) != bits(b) && a != b));
+    }
+}
+
+/// WMH-26：合わせた値は、二つの両方が許す相手だけを許す。
+#[test]
+fn every_pair_combines_to_the_strictest() {
+    for a in EVERY.iter() {
+        for b in EVERY.iter() {
+            let expected = value(both(bits(a), bits(b)));
+            assert_eq!(a.strictest(b), expected, "{a:?} {b:?}");
+        }
+    }
+}
+
+/// WMH-32：新しく送れなくなった相手だけを外し、ほかの相手は変えない。
+#[test]
+fn every_change_closes_only_what_is_new() {
+    let values: Vec<_> = EVERY.iter().map(|v| (bits(v), v)).collect();
+    for (before, a) in &values {
+        for (after, b) in &values {
+            let closed = Audience::newly_closed(a, b);
+            for (now, target) in &values {
+                let expected = close(*now, *before, *after);
+                let got = bits(&target.strictest(&closed));
+                assert_eq!(got, expected, "{a:?} {b:?} {target:?}");
+            }
+        }
+    }
+}
+
+/// WMH-17：読む相手のすべての種類。`external` は、読めるかに関わらない。
+#[test]
+fn every_value_and_reader() {
+    for a in EVERY.iter() {
+        let ai = &bits(a)[..4];
+        assert!(a.readable(&Reader::Human));
+        assert_eq!(a.readable(&Reader::Index), ai.contains(&true), "{a:?}");
+        assert_eq!(a.readable(&Reader::AnyAi), !ai.contains(&false), "{a:?}");
+        for (name, allow) in PROVIDERS.iter().zip(ai) {
+            let reader = Reader::Ai(Provider::new(*name));
+            assert_eq!(a.readable(&reader), *allow, "{a:?} {name}");
+        }
+    }
+}
+
+/// WMH-26、33：指定した値、元の値、会話の値のどれよりも緩くならない。会話の値は `external` を変えない。
+#[test]
+fn every_written_value_keeps_all_limits() {
+    for own in EVERY.iter() {
+        for source in EVERY.iter() {
+            let plain = both(bits(own), bits(source));
+            let result = written(own, [source], &Conversation::NotGiven);
+            assert_eq!(result, Some(value(plain)));
+            for told in EVERY.iter().filter(|v| v.external == External::Public) {
+                let expected = Some(value(both(plain, bits(told))));
+                let conversation = Conversation::Value(told.ai.clone());
+                let result = written(own, [source], &conversation);
+                assert_eq!(result, expected, "{own:?} {source:?} {conversation:?}");
+            }
+        }
+    }
+}
+
+/// WMH-33：会話の値が読めなければ、書くものの値を決めない。
+#[test]
+fn an_unreadable_conversation_gives_no_value() {
+    assert_eq!(Conversation::from_lines([]), Conversation::Unreadable);
+    for own in EVERY.iter() {
+        assert_eq!(written(own, [], &Conversation::Unreadable), None);
+    }
+}
+
+/// 読み出しに失敗したら、伝わる先を一部だけ返さずに、失敗を返す。
+#[test]
+fn a_failed_read_stops_the_spread() {
+    let (open, shut) = (value([true; 6]), value([false; 6]));
+    let derived = |of: &i32| match *of {
+        0 => Ok(std::vec![1, 2]),
+        _ => Err(format!("derived {of}")),
+    };
+    assert!(spread(&0, &open, &shut, derived, |_| Ok(open.clone())).is_err());
+    let one = |of: &i32| Ok(if *of == 0 { std::vec![1] } else { Vec::new() });
+    assert_eq!(
+        spread(&0, &open, &shut, one, |_| Err("value")),
+        Err("value")
+    );
+}
