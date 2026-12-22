@@ -212,10 +212,9 @@ pub struct Warning {
 pub struct Outcome {
     pub act: Act,
     pub changes: Vec<Change>,
-    /// 読む相手に送れるものと、この操作で作ったもの。
+    /// 変わった対象のうち、操作の前に読む相手が読めたものと、この操作で作ったもの。
     pub items: Vec<Item>,
-    /// 変わったが、読む相手に送れないので `items` に入れなかった件数。
-    pub withheld: u32,
+
     /// `grant give` で作った権利か許可のID。
     pub grant: Option<Ulid>,
     pub warnings: Vec<Warning>,

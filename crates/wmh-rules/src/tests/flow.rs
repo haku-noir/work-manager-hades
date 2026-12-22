@@ -4,163 +4,9 @@
 
 use std::{collections::BTreeSet, format};
 
-use proptest::{
-    collection::vec as many,
-    prelude::*,
-    strategy::ValueTree,
-    test_runner::{Config, RngAlgorithm, TestRng, TestRunner},
-};
+use proptest::{collection::vec as many, prelude::*};
 
 use super::*;
-
-/// 一つの操作の元になる数の列。小さいほど、ありふれた操作になる。
-pub type Dice = Vec<u8>;
-
-pub fn dice() -> impl Strategy<Value = Dice> {
-    many(any::<u8>(), 32)
-}
-
-pub fn config(cases: u32) -> Config {
-    Config {
-        cases,
-        failure_persistence: None,
-        ..Config::default()
-    }
-}
-
-/// いつも同じ数の列。
-pub fn fixed<S: Strategy>(strategy: S, count: usize) -> Vec<S::Value> {
-    let rng = TestRng::deterministic_rng(RngAlgorithm::ChaCha);
-    let mut runner = TestRunner::new_with_rng(config(1), rng);
-    let mut one = || strategy.new_tree(&mut runner).unwrap().current();
-    (0..count).map(|_| one()).collect()
-}
-
-/// 今の世界に合わせて、操作を組み立てる。
-pub fn read(dice: &[u8], world: &World) -> (Request, Op) {
-    let mut dice = dice.iter().map(|die| usize::from(*die));
-    let mut roll = |sides: usize| dice.next().unwrap_or(0) % sides;
-    // 半分は最初の管理者。たまに、いないActorやProjectを指す
-    let nobody = Ulid::from_bits(5);
-    let actor = |roll: &mut dyn FnMut(usize) -> usize| match roll(16) {
-        15 => ActorId(nobody),
-        0..8 => world.actors[0],
-        _ => world.actors[roll(world.actors.len())],
-    };
-    let project = |roll: &mut dyn FnMut(usize) -> usize| match roll(16) {
-        15 => ProjectId(nobody),
-        _ => world.projects[roll(world.projects.len())],
-    };
-    let own = actor(&mut roll);
-    // エージェントの多くは、最初の管理者の判断を代わりに記録する
-    let agent = world.actors.contains(&own) && world.actor(own).kind == ActorKind::Agent;
-    let decided_by = match roll(4) {
-        0 => Some(actor(&mut roll)),
-        1 => None,
-        _ => agent.then_some(world.actors[0]),
-    };
-    let own = Some(own);
-    let (actor_env, actor_arg) = match roll(8) {
-        0..5 => (None, own),
-        5 => (own, None),
-        6 => (own, Some(actor(&mut roll))),
-        _ => (None, own.filter(|_| roll(4) > 0)),
-    };
-    let ai = |name| Some(Reader::Ai(Provider::new(name)));
-    let readers = [
-        None,
-        ai("claude"),
-        ai("codex"),
-        Some(Reader::Human),
-        Some(Reader::AnyAi),
-        Some(Reader::Index),
-    ];
-    let [reader_env, reader_arg] = match roll(8) {
-        0..4 => [None, readers[roll(4)].clone()],
-        4..7 => [readers[roll(6)].clone(), None],
-        _ => [readers[roll(6)].clone(), readers[roll(6)].clone()],
-    };
-    let source = Ref::parse("git:9f1c2d3@1111aaaa:docs/list.md#sec=a");
-
-    let request = Request {
-        given: Given {
-            actor_env,
-            actor_arg,
-            reader_env,
-            reader_arg,
-        },
-        decided_by,
-        channel: Channel::Cli,
-        source: source.filter(|_| roll(5) > 0),
-        at: Time(1),
-        op: OpId(Ulid::from_bits(7)),
-        conversation: match roll(8) {
-            0..2 => Conversation::NotGiven,
-            2..4 => Conversation::Value(deny("codex")),
-            4..6 => Conversation::Value(deny("claude")),
-            6 => Conversation::Value(Ai::open()),
-            _ => Conversation::Unreadable,
-        },
-    };
-    let expect = (roll(3) > 1).then(|| Rev(roll(3) as u32 + 1));
-    let text = |at: usize| ["a", "b", "c", ""].get(at).map(|text| String::from(*text));
-    let state = [None, None, Some(Life::Active), Some(Life::Retired)][roll(4)];
-    let closed = Ai::new(Permission::Deny, Default::default());
-    let given = Audience {
-        ai: deny("other"),
-        external: External::Public,
-    };
-    let op = match roll(8) {
-        0..3 => Op::ProjectEdit(ProjectEdit {
-            project: project(&mut roll),
-            expect,
-            title: text(roll(3)).filter(|_| roll(2) > 0),
-            summary: text(roll(6)),
-            parent: [None, Some(None), Some(Some(project(&mut roll)))][roll(3)],
-            state,
-        }),
-        3..5 => Op::ProjectAdd(ProjectAdd {
-            title: text(roll(20).min(3) ^ 3).unwrap(),
-            summary: text(roll(6)),
-            parent: (roll(2) > 0).then(|| project(&mut roll)),
-            ai: [
-                None,
-                None,
-                Some(deny("codex")),
-                Some(deny("other")),
-                Some(closed.clone()),
-            ][roll(5)]
-            .clone(),
-            external: [None, Some(External::Limited), Some(External::Public)][roll(3)],
-            derived_from: (0..roll(3))
-                .map(|_| {
-                    let audience = (roll(3) == 0).then(|| given.clone());
-                    Origin {
-                        audience,
-                        ..from(project(&mut roll))
-                    }
-                })
-                .collect(),
-        }),
-        5 => {
-            let kinds = [ActorKind::Agent, ActorKind::Person, ActorKind::Automation];
-            let name = text(if roll(20) == 1 { 3 } else { 0 }).unwrap();
-            Op::ActorAdd(ActorAdd {
-                name,
-                kind: kinds[roll(3)],
-                admin: roll(4) == 1,
-            })
-        }
-        _ => Op::ActorEdit(ActorEdit {
-            actor: actor(&mut roll),
-            expect,
-            name: text(roll(8)),
-            admin: [None, Some(true), Some(false)][roll(3)],
-            state,
-        }),
-    };
-    (request, op)
-}
 
 fn allows(value: &Audience, provider: &str) -> bool {
     let own = value
@@ -370,7 +216,7 @@ fn check(world: &World, before: &Before, request: &Request, op: &Op, outcome: &O
             old.now.rev,
             new.now.rev,
             !same,
-            shown(&new),
+            shown(old),
         ));
     }
     for old in &before.projects {
@@ -412,7 +258,7 @@ fn check(world: &World, before: &Before, request: &Request, op: &Op, outcome: &O
             ..new.now.clone()
         } == old.now;
         let children = before.children(old.id) != after.children(old.id);
-        let shown = sends(&new.now.audience, reader);
+        let shown = sends(&old.now.audience, reader);
         numbers.push((
             Obj::from(old.id),
             old.now.rev,
@@ -442,17 +288,14 @@ fn check(world: &World, before: &Before, request: &Request, op: &Op, outcome: &O
         "{happened:?} {events:?}"
     );
 
-    let mut withheld = 0;
     for (obj, old, new, changed, shown) in numbers {
         assert!(expect.is_none_or(|rev| target != obj || rev == old));
         assert_eq!(new.0, old.0 + u32::from(changed), "{obj}");
-        // WMH-17：変わったものか、操作の相手だけを、送れるときにだけ返す
+        // WMH-17：変わったものか、操作の相手だけを、前に読めたときにだけ返す
         let item = outcome.items.iter().find(|item| item.obj == obj);
         assert_eq!(item.is_some(), shown && (changed || target == obj), "{obj}");
         assert!(item.is_none_or(|item| item.rev == new && !item.made));
-        withheld += u32::from(changed && !shown);
     }
-    assert_eq!(outcome.withheld, withheld);
     let made = outcome
         .items
         .iter()
@@ -485,6 +328,14 @@ fn check(world: &World, before: &Before, request: &Request, op: &Op, outcome: &O
     }
 }
 
+/// 変わったのに、返さなかった対象があるか。
+fn hidden(world: &World, before: &Before, outcome: &Outcome) -> bool {
+    before.projects.iter().any(|old| {
+        let returned = outcome.items.iter().any(|item| item.obj == old.id.into());
+        world.project(old.id) != *old && !returned
+    })
+}
+
 /// 一つの列を最後まで行い、起きたことの名前を集める。
 fn run(steps: &[Dice], seen: &mut BTreeSet<String>) {
     let mut world = World::team();
@@ -508,7 +359,7 @@ fn run(steps: &[Dice], seen: &mut BTreeSet<String>) {
                 });
                 let spread = spread.count() > 1;
                 seen.extend(spread.then(|| "Spread".into()));
-                seen.extend((outcome.withheld > 0).then(|| "NotReturned".into()));
+                seen.extend(hidden(&world, &before, &outcome).then(|| "NotReturned".into()));
             }
             Err(Stop::Reject(reject)) => {
                 let name = format!("{:?}", reject.reason);

@@ -19,7 +19,6 @@ pub(crate) fn apply(tx: &Transaction, key: &Key, outcome: &Outcome) -> Result<Re
     }
     let reply = Reply {
         items: outcome.items.clone(),
-        withheld: outcome.withheld,
         grant: outcome.grant,
         warnings: outcome.warnings.clone(),
     };
@@ -126,7 +125,7 @@ impl Writer<'_> {
                 text.of.id.to_string(),
                 text.field.name(),
                 text.body,
-                own.map(|own| ai_text(&own.ai)).transpose()?,
+                own.map(|own| ai_text(&own.ai)),
                 own.map(|own| own.external.name()),
                 self.op,
             ],
@@ -166,7 +165,7 @@ impl Writer<'_> {
                         optional(now.parent.map(|id| id.0)),
                         now.state.name(),
                         now.rev.0,
-                        ai_text(&now.audience.ai)?,
+                        ai_text(&now.audience.ai),
                         now.audience.external.name(),
                         self.op,
                     ],
@@ -202,7 +201,7 @@ impl Writer<'_> {
                     optional(now.parent.map(|id| id.0)),
                     now.state.name(),
                     now.rev.0,
-                    ai_text(&now.audience.ai)?,
+                    ai_text(&now.audience.ai),
                     now.audience.external.name(),
                     self.op,
                 ],
@@ -273,8 +272,8 @@ impl Writer<'_> {
 
     fn event(&mut self, event: &Event) -> Result<(), StoreError> {
         self.pointed.insert(event.obj);
-        let (from_value, from_text) = event_value(event.from.as_ref())?;
-        let (to_value, to_text) = event_value(event.to.as_ref())?;
+        let (from_value, from_text) = event_value(event.from.as_ref());
+        let (to_value, to_text) = event_value(event.to.as_ref());
         self.write(
             "INSERT INTO events(kind, obj_kind, obj_id, version, field, from_value, to_value,
                                 from_text, to_text, reason, op_id)

@@ -44,17 +44,11 @@ pub(crate) fn named<T>(
     parse(&name).ok_or_else(broken)
 }
 
-pub(crate) fn ai_text(ai: &Ai) -> Result<String, StoreError> {
-    let mut except = BTreeMap::new();
-    for (provider, own) in ai.exceptions() {
-        let name = provider.as_str();
-        let known = |b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_');
-        if !(1..=32).contains(&name.len()) || !name.bytes().all(known) {
-            return Err(StoreError::Internal("使えないプロバイダの名前".into()));
-        }
-        except.insert(name, own.name());
-    }
-    Ok(json!({"all": ai.all().name(), "except": except}).to_string())
+pub(crate) fn ai_text(ai: &Ai) -> String {
+    let except = ai
+        .exceptions()
+        .map(|(name, own)| (name.as_str(), own.name()));
+    json!({"all": ai.all().name(), "except": except.collect::<BTreeMap<_, _>>()}).to_string()
 }
 
 fn read_ai(text: &str) -> Option<Ai> {
@@ -62,7 +56,7 @@ fn read_ai(text: &str) -> Option<Ai> {
     let own = |value: &Json| Permission::from_name(value.as_str()?);
     let mut except = BTreeMap::new();
     for (name, value) in value["except"].as_object()? {
-        except.insert(Provider::new(name), own(value)?);
+        except.insert(Provider::parse(name)?, own(value)?);
     }
     Some(Ai::new(own(&value["all"])?, except))
 }
@@ -82,21 +76,19 @@ pub(crate) fn audience(row: &Row) -> Result<Option<Audience>, StoreError> {
 }
 
 /// 履歴の前か後の値を、種類を付けた値と、`texts` のIDに分ける
-pub(crate) fn event_value(
-    value: Option<&Value>,
-) -> Result<(Option<String>, Option<String>), StoreError> {
+pub(crate) fn event_value(value: Option<&Value>) -> (Option<String>, Option<String>) {
     let own = match value {
-        None => return Ok((None, None)),
-        Some(Value::Text(id)) => return Ok((None, Some(id.0.to_string()))),
+        None => return (None, None),
+        Some(Value::Text(id)) => return (None, Some(id.0.to_string())),
         Some(Value::State(state)) => format!("state:{}", state.name()),
         Some(Value::Version(version)) => format!("version:{}", version.number()),
         Some(Value::Obj(obj)) => format!("obj:{obj}"),
         Some(Value::Audience(own)) => {
-            format!("audience:{}:{}", own.external.name(), ai_text(&own.ai)?)
+            format!("audience:{}:{}", own.external.name(), ai_text(&own.ai))
         }
         Some(Value::Flag(own)) => format!("flag:{own}"),
     };
-    Ok((Some(own), None))
+    (Some(own), None)
 }
 
 fn read_state(kind: Kind, name: &str) -> Option<State> {
@@ -132,7 +124,6 @@ pub(crate) fn reply_text(reply: &Reply) -> String {
     let warning = |own: &Warning| json!({"code": own.code.name(), "ref": own.obj.map(|(obj, version)| about(obj, version))});
     json!({
         "items": reply.items.iter().map(item).collect::<Vec<_>>(),
-        "withheld": reply.withheld,
         "grant": reply.grant.map(|id| id.to_string()),
         "warnings": reply.warnings.iter().map(warning).collect::<Vec<_>>(),
     })
@@ -166,7 +157,6 @@ pub(crate) fn read_reply(text: &str) -> Option<Reply> {
             .iter()
             .map(item)
             .collect::<Option<_>>()?,
-        withheld: small(&value["withheld"])?,
         grant: match &value["grant"] {
             Json::Null => None,
             id => Some(Ulid::parse(id.as_str()?)?),

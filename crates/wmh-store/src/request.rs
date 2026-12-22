@@ -33,7 +33,6 @@ impl Key {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reply {
     pub items: Vec<Item>,
-    pub withheld: u32,
     pub grant: Option<Ulid>,
     pub warnings: Vec<Warning>,
 }

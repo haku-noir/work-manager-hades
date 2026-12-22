@@ -10,13 +10,17 @@ use alloc::{
 
 use crate::names::names;
 
-/// AIのプロバイダの名前。
+/// AIのプロバイダの名前。英小文字、数字、`-`、`_` の、32文字まで。
+///
+/// `texts` の外に残るので、文章を書けない形に限る。
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Provider(String);
 
 impl Provider {
-    pub fn new(name: impl Into<String>) -> Self {
-        Self(name.into())
+    pub fn parse(name: &str) -> Option<Self> {
+        let plain = |b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_');
+        let fits = (1..=32).contains(&name.len()) && name.bytes().all(plain);
+        fits.then(|| Self(name.into()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -180,10 +184,13 @@ pub enum Conversation {
 }
 
 impl Conversation {
-    /// ファイルのすべての行の値を合わせる。1行目には必ず値があるので、1行もなければ読めなかったものとする。
-    pub fn from_lines(lines: impl IntoIterator<Item = Ai>) -> Self {
+    /// ファイルのすべての行の値を合わせる。形の違う行は `None` で渡す。
+    ///
+    /// 1行目には必ず値があるので、1行もないか、形の違う行があれば、読めなかったものとする。
+    pub fn from_lines(lines: impl IntoIterator<Item = Option<Ai>>) -> Self {
         let strictest = |a: Ai, b: Ai| a.merge(&b, Ord::min);
-        let value = lines.into_iter().reduce(strictest);
+        let lines: Option<Vec<Ai>> = lines.into_iter().collect();
+        let value = lines.and_then(|lines| lines.into_iter().reduce(strictest));
         value.map_or(Self::Unreadable, Self::Value)
     }
 }

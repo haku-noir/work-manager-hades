@@ -104,6 +104,24 @@ class Rules(Workspace):
                    + "pub fn differs(env: u8) -> bool {\n    env != 0\n}\n")
         self.assertEqual(check.rules_problems(self.root), [])
 
+    def test_the_own_name_is_only_for_tests(self):
+        good = "#[cfg(test)]\nextern crate self as wmh_rules;\n"
+        self.write_only({"lib.rs": LIB + good + "#[cfg(test)]\nmod tests;\n", "tests.rs": "use wmh_rules as _;\n"})
+        self.assertEqual(check.rules_problems(self.root), [])
+        for files in [
+            {"lib.rs": LIB + "extern crate self as wmh_rules;\n"},
+            {"lib.rs": LIB + "// #[cfg(test)]\nextern crate self as wmh_rules;\n"},
+            {"lib.rs": LIB + "#[cfg(any(test, windows))]\nextern crate self as wmh_rules;\n"},
+            {"lib.rs": LIB + "#[cfg(test)]\npub extern crate self as wmh_rules;\n"},
+            {"lib.rs": LIB + "#[cfg(test)]\nextern crate self as other;\n"},
+            {"lib.rs": LIB + good + "extern crate self as again;\n"},
+            {"lib.rs": LIB + "mod part;\n", "part.rs": good},
+            {"lib.rs": LIB + "#[cfg(test)]\nmod tests;\n", "tests.rs": good},
+        ]:
+            with self.subTest(files=files):
+                self.write_only(files)
+                self.found("自分の名前")
+
     def test_test_files_may_include_text(self):
         read = 'const A: &str = include_str!("../Cargo.toml");\n'
         declare = "#[cfg(test)]\nmod tests;\n"

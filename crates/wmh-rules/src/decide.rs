@@ -117,7 +117,7 @@ pub fn decide<V: View>(
     let by = caller
         .actor
         .ok_or_else(|| Reason::Missing(Input::As).stop())?;
-    let judge = judge(view, &by, request)?;
+    let judge = judge(view, &by, &caller.reader, request)?;
     if by.kind == ActorKind::Agent && request.conversation == Conversation::Unreadable {
         return Err(Reason::ConversationUnreadable.stop());
     }
@@ -172,7 +172,12 @@ fn traceable<E>(origin: &Origin) -> Result<(), Stop<E>> {
 
 /// 判断した人。代理で記録できるのは、エージェントが、活動中の人の判断を、発端を付けて
 /// 記録するときだけ（WMH-25）。
-fn judge<V: View>(view: &V, by: &Actor, request: &Request) -> Result<Actor, Stop<V::Error>> {
+fn judge<V: View>(
+    view: &V,
+    by: &Actor,
+    reader: &Reader,
+    request: &Request,
+) -> Result<Actor, Stop<V::Error>> {
     let Some(id) = request.decided_by.filter(|id| *id != by.id) else {
         return Ok(by.clone());
     };
@@ -184,6 +189,9 @@ fn judge<V: View>(view: &V, by: &Actor, request: &Request) -> Result<Actor, Stop
     }
     let judge =
         actor(view, id)?.ok_or_else(|| Reason::NotFound.about([(id.into(), None)].into()))?;
+    if !readable(view, &Object::Actor(judge.clone()), reader)? {
+        return Err(Reason::Withheld.about([(id.into(), None)].into()));
+    }
     match (judge.kind, judge.now.state) {
         (ActorKind::Person, Life::Active) => Ok(judge),
         (ActorKind::Person, Life::Retired) => {
@@ -202,8 +210,8 @@ struct Desk<'a, V> {
     by: Actor,
     judge: Actor,
     act: Act,
-    /// 変わった対象と、新しく作ったか。
-    touched: Vec<(Obj, bool)>,
+    /// 変わった対象。
+    touched: Vec<Obj>,
     warnings: Vec<Warning>,
 }
 
@@ -314,7 +322,7 @@ impl<V: View> Desk<'_, V> {
 
     fn make(&mut self, object: Object) -> Result<(), Stop<V::Error>> {
         let item = object.item(true);
-        self.touched.push((item.obj, true));
+        self.touched.push(item.obj);
         self.now.push(Change::Make(object))?;
         self.event(Event {
             to: Some(Value::State(item.state)),
@@ -326,8 +334,8 @@ impl<V: View> Desk<'_, V> {
     /// 今の状態を置き換える。更新番号は、一つの操作で1だけ増える。
     fn put(&mut self, mut object: Object) -> Result<(), Stop<V::Error>> {
         let obj = object.obj();
-        if self.touched.iter().all(|(other, _)| *other != obj) {
-            self.touched.push((obj, false));
+        if !self.touched.contains(&obj) {
+            self.touched.push(obj);
             let rev = object.rev_mut();
             rev.0 = rev
                 .0
@@ -424,21 +432,23 @@ impl<V: View> Desk<'_, V> {
                 act,
                 changes: Vec::new(),
                 items,
-                withheld: 0,
                 grant: None,
                 warnings,
             });
         }
-        let (mut items, mut withheld) = (Vec::new(), 0);
-        for (obj, made) in &self.touched {
-            let object = self
+        // 前から読めなかった対象が変わったことは、返事に示さない（WMH-17）
+        let mut items = Vec::new();
+        for obj in &self.touched {
+            let old = self.now.base().object(*obj)?;
+            let shown = match &old {
+                Some(old) => readable(self.now.base(), old, &self.reader)?,
+                None => true,
+            };
+            let new = self
                 .now
                 .object(*obj)?
                 .ok_or(Stop::Broken("変えた対象がない"))?;
-            match *made || readable(&self.now, &object, &self.reader)? {
-                true => items.push(object.item(*made)),
-                false => withheld += 1,
-            }
+            items.extend(shown.then(|| new.item(old.is_none())));
         }
         if self.act.by != self.act.decided_by {
             let version = self
@@ -459,7 +469,6 @@ impl<V: View> Desk<'_, V> {
             act: self.act,
             changes: self.now.into_changes(),
             items,
-            withheld,
             grant: None,
             warnings: self.warnings,
         })

@@ -71,7 +71,7 @@ pub fn init<V: View>(view: &V, ids: &mut dyn Ids, init: &Init) -> Result<Outcome
         ]
         .into(),
         items: [item].into(),
-        withheld: 0,
+
         grant: None,
         warnings: Vec::new(),
     })

@@ -13,7 +13,7 @@ use wmh_rules::reject::Code;
 use wmh_rules::rows::{ActorKind, Channel, Edge, Object, Row};
 use wmh_rules::{
     ActorAdd, Ai, Conversation, Given, Init, Op, Origin, Permission, ProjectAdd, ProjectEdit,
-    Provider, Request, View, decide,
+    Provider, Request, TextAudience, View, decide,
 };
 
 use super::*;
@@ -265,7 +265,7 @@ fn saved_objects_are_read_back_as_decided() {
     };
 
     let deny = |name: &str| {
-        let except = [(Provider::new(name), Permission::Deny)].into();
+        let except = [(Provider::parse(name).unwrap(), Permission::Deny)].into();
         Ai::new(Permission::Allow, except)
     };
     let source = project_of(&save(&request(admin), &Op::ProjectAdd(add_project("元"))));
@@ -287,6 +287,22 @@ fn saved_objects_are_read_back_as_decided() {
         ..request(admin)
     };
     applied(run(&store, &about, &add_agent()));
+    // エージェントが書いたActorの名前は、文章だけの値を持つ
+    let told = Request {
+        conversation: Conversation::Value(deny("claude")),
+        ..request(agent)
+    };
+    let mut named = None;
+    applied(run_with(&store, &told, &add_agent(), |own| {
+        named = own.changes.iter().find_map(|change| match change {
+            Change::Text(text) => Some((text.id, text.audience.clone().unwrap())),
+            _ => None,
+        });
+    }));
+    let (name, own) = named.unwrap();
+    assert_eq!(own.ai, deny("claude"));
+    let read = view(&store, |view| view.text_audience(name));
+    assert_eq!(read, Ok(TextAudience::Own(own)));
     // エージェントが人の判断を記録し、会話の値に合わせて厳しくなり、先の記録にも伝わる
     let proxy = Request {
         decided_by: Some(admin),
@@ -295,7 +311,8 @@ fn saved_objects_are_read_back_as_decided() {
     };
     let edit = Op::ProjectEdit(edit_title(source, "新しい題"));
     let reply = save(&proxy, &edit);
-    assert_eq!((reply.items.len(), reply.withheld), (0, 2));
+    // 前から読めない対象が変わったことは、返事に示さない
+    assert_eq!(reply.items.len(), 1);
     let resent = store.change(&key(&proxy, &edit), |_| panic!("もう一度判断した"));
     assert_eq!(resent, Ok(Done::Replayed(reply)));
 
@@ -314,7 +331,11 @@ fn saved_objects_are_read_back_as_decided() {
         assert_eq!(view.same_text(own.now.title, "新しい題"), Ok(true));
         assert_eq!(view.same_text(own.now.title, "元"), Ok(false));
         assert_eq!(view.same_text(TextId(source.0), "元"), Ok(false));
-        assert_eq!(view.text_audience(own.now.title), Ok(None));
+        assert_eq!(view.text_audience(own.now.title), Ok(TextAudience::Follows));
+        assert_eq!(
+            view.text_audience(TextId(source.0)),
+            Ok(TextAudience::Missing)
+        );
         let nobody = Obj {
             kind: Kind::Project,
             id: agent.0,
@@ -553,13 +574,6 @@ fn wmh_12_an_outcome_that_does_not_fit_leaves_nothing() {
         ("飛んだ更新番号", Box::new(|own| row(own).1.rev.0 += 1)),
         ("増えない更新番号", Box::new(|own| row(own).1.rev.0 -= 1)),
         (
-            "使えないプロバイダの名前",
-            Box::new(|own| {
-                let except = [(Provider::new("架空 A"), Permission::Deny)].into();
-                row(own).1.audience.ai = Ai::new(Permission::Allow, except);
-            }),
-        ),
-        (
             "同じIDの文章",
             Box::new(|own| {
                 let same = text(own).clone();
@@ -768,6 +782,8 @@ fn wmh_13_kept_rows_cannot_be_rewritten() {
         "UPDATE proxy_reviews SET own_result = 1",
         "UPDATE actors SET kind = 'person'",
         "UPDATE projects SET made_op = updated_op",
+        // 文章は、公開範囲の列にも書けない
+        "UPDATE projects SET ai = '{\"all\":\"架空\"}'",
     ] {
         assert!(conn.execute(sql, []).is_err(), "{sql}");
     }

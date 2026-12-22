@@ -6,7 +6,7 @@ use wmh_rules::refs::{Kind, Obj};
 use wmh_rules::rows::{
     Act, Actor, ActorKind, ActorNow, Channel, Life, Object, Project, ProjectNow,
 };
-use wmh_rules::{Audience, View};
+use wmh_rules::{TextAudience, View};
 
 use crate::StoreError;
 use crate::codec::{audience, broken, named, optional_ulid, ulid};
@@ -105,9 +105,13 @@ impl View for DbView<'_> {
         Ok(same.optional()?.unwrap_or(false))
     }
 
-    fn text_audience(&self, id: TextId) -> Result<Option<Audience>, StoreError> {
+    fn text_audience(&self, id: TextId) -> Result<TextAudience, StoreError> {
         let sql = "SELECT ai, external FROM texts WHERE id = ?1";
-        Ok(self.one(sql, id.0.to_string(), audience)?.flatten())
+        Ok(match self.one(sql, id.0.to_string(), audience)? {
+            None => TextAudience::Missing,
+            Some(None) => TextAudience::Follows,
+            Some(Some(own)) => TextAudience::Own(own),
+        })
     }
 
     fn derived(&self, of: Obj) -> Result<Vec<Obj>, StoreError> {

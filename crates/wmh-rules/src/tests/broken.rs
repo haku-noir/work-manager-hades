@@ -7,10 +7,7 @@ use std::{
 
 use proptest::{collection::vec as many, prelude::*};
 
-use super::{
-    flow::{Dice, config, dice, fixed, read},
-    *,
-};
+use super::*;
 
 /// 正しい世界の写しに、手を加えたもの。
 struct Broken {
@@ -42,9 +39,12 @@ impl View for Broken {
         self.read(self.objects.is_empty())
     }
 
-    fn text_audience(&self, id: TextId) -> Result<Option<Audience>, Self::Error> {
-        let hidden = id.0.bits().is_multiple_of(5);
-        self.read(hidden.then(Audience::closed))
+    fn text_audience(&self, id: TextId) -> Result<TextAudience, Self::Error> {
+        self.read(match id.0.bits() % 16 {
+            0 => TextAudience::Missing,
+            1 => TextAudience::Own(Audience::closed()),
+            _ => TextAudience::Follows,
+        })
     }
 
     fn admins(&self) -> Result<Vec<ActorId>, Self::Error> {
@@ -76,10 +76,10 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
     let objs: Vec<_> = actors
         .chain(world.projects.iter().map(|id| Obj::from(*id)))
         .collect();
-    let object = |obj| world.now.object(obj).unwrap().unwrap();
+    let object = |obj| world.objects[&obj].clone();
     let mut broken = Broken {
         objects: objs.iter().map(|obj| (*obj, object(*obj))).collect(),
-        admins: world.now.admins().unwrap(),
+        admins: world.admins().unwrap(),
         derived: Vec::new(),
         left: Cell::new(0),
     };
@@ -160,6 +160,7 @@ fn every_way_to_stop_happens() {
         "通った",
         "断った",
         "読めない",
+        "名前の文章がない",
         "違う対象が返った",
         "Projectの親子が循環している",
         "更新番号が尽きた",
