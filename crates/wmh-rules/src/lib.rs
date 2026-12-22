@@ -1,0 +1,11 @@
+//! 判断の規則を置く部品。
+//!
+//! DB、時刻、ファイル、環境変数には触れない。要るものは、呼ぶ側が値で渡す。
+//! `no_std` なので `std` はビルドできず、使える依存は `tools/check.py` の一覧に限る。
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+#[cfg(test)]
+extern crate std;
