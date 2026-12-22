@@ -14,7 +14,27 @@ import check  # noqa: E402
 
 WORKSPACE = '[workspace]\nmembers = ["crates/*"]\nresolver = "3"\n'
 MANIFEST = '[package]\nname = "wmh-rules"\nversion = "0.1.0"\nedition = "2024"\nlicense = "Apache-2.0"\n'
-LIB = "#![no_std]\nextern crate alloc;\n#[cfg(test)]\nextern crate std;\n"
+FORBID = "#![forbid(unsafe_code)]\n"
+LIB = "#![no_std]\n" + FORBID + "extern crate alloc;\n#[cfg(test)]\nextern crate std;\n"
+NOW = "pub fn now() -> std::time::SystemTime {\n    std::time::SystemTime::now()\n}\n"
+
+# うっかり隔離が破れる書き方。どれも普通のビルドは通る。
+# (lib.rs, src の外の extra.rs, 文字の検査が指す語, std がないとビルドできないか)
+LEAKS = [
+    (LIB + "#[cfg(not(test))]\nextern crate std;\n" + NOW, None, "std を取り込んでいる", True),
+    (LIB + 'pub const A: &str = env!("CARGO_PKG_NAME");\n', None, "env!", False),
+    (LIB + 'pub const A: Option<&str> = option_env!("HOME");\n', None, "option_env!", False),
+    (LIB + 'pub const A: &str = include_str!("../Cargo.toml");\n', None, "include_str!", False),
+    (LIB + 'pub const A: &[u8] = include_bytes!("../Cargo.toml");\n', None, "include_bytes!", False),
+    (LIB + '#[cfg(not(test))]\ninclude!("../extra.rs");\n', "extern crate std;\n" + NOW, "include!", True),
+    (LIB + '#[path = "../extra.rs"]\nmod extra;\n', "extern crate std;\n" + NOW, "#[path", True),
+    (LIB + "macro_rules! take {\n    ($n:ident) => {\n        extern crate $n;\n"
+     "        pub fn now() -> $n::time::SystemTime {\n            $n::time::SystemTime::now()\n"
+     "        }\n    };\n}\ntake!(std);\n", None, None, True),
+    (FORBID + "#[cfg(any())]\nmod off {\n    #![no_std]\n}\n" + NOW, None, "#![no_std]", True),
+    ("#![no_std]\npub fn read(p: *const u8) -> u8 {\n    unsafe { *p }\n}\n",
+     None, "#![forbid(unsafe_code)]", False),
+]
 
 
 class Workspace(unittest.TestCase):
@@ -55,16 +75,35 @@ class Rules(Workspace):
             "/*\n#![no_std]\n*/\n",
             'const A: &str = "\n#![no_std]\n";\n',
             "#![cfg_attr(not(test), no_std)]\n",
+            "extern crate alloc;\n#![no_std]\n",
         ]:
             with self.subTest(lib=lib):
-                self.write("crates/wmh-rules/src/lib.rs", lib)
+                self.write("crates/wmh-rules/src/lib.rs", FORBID + lib)
                 self.found("no_std")
+
+    def test_unsafe_code_is_forbidden_at_the_head(self):
+        for lib in [
+            "",
+            "#![cfg_attr(not(test), forbid(unsafe_code))]\n",
+            "extern crate alloc;\n#![forbid(unsafe_code)]\n",
+        ]:
+            with self.subTest(lib=lib):
+                self.write("crates/wmh-rules/src/lib.rs", "#![no_std]\n" + lib)
+                self.found("#![forbid(unsafe_code)]")
+
+    def test_ordinary_code_passes(self):
+        self.write("crates/wmh-rules/src/lib.rs", "//! include_str! は使わない\n" + LIB
+                   + 'const A: &str = "env!(";\nconst B: &str = r#"a " include!("#;\n'
+                   + "pub fn differs(env: u8) -> bool {\n    env != 0\n}\n")
+        self.assertEqual(check.rules_problems(self.root), [])
 
     def test_std_is_only_for_tests(self):
         for path, text in [
             ("lib.rs", LIB + "extern crate std;\n"),
             ("lib.rs", LIB + 'const A: &str = "/*";\nextern crate std as s;\n'),
             ("lib.rs", LIB + "#[cfg(not(test))]\nextern crate std;\n"),
+            ("lib.rs", LIB + "#[cfg(test)]\nextern crate std as s;\n"),
+            ("lib.rs", LIB + "#[cfg(test)]\n#[macro_use]\nextern crate std;\n"),
             ("inner/part.rs", "extern  crate\nstd;\n"),
         ]:
             with self.subTest(text=text):
@@ -78,6 +117,7 @@ class Rules(Workspace):
             "[dev-dependencies]\nserde = \"1\"",
             "[build-dependencies]\nserde = \"1\"",
             "[target.'cfg(windows)'.dependencies]\nother = { package = \"serde\", version = \"1\" }",
+            "[dependencies]\nother = { package = \"serde\", version = \"1\", optional = true }",
         ]:
             with self.subTest(table=table):
                 self.write("crates/wmh-rules/Cargo.toml", MANIFEST + table + "\n")
@@ -91,6 +131,41 @@ class Rules(Workspace):
     def test_a_build_script_is_refused(self):
         self.write("crates/wmh-rules/build.rs", "fn main() {}\n")
         self.found("ビルドスクリプト")
+
+
+class Isolation(Workspace):
+    """実際にビルドして、隔離が破れる書き方を、検査かビルドが止めることを確かめる"""
+
+    def setUp(self):
+        super().setUp()
+        target = mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": os.path.join(self.root, "target")})
+        target.start()
+        self.addCleanup(target.stop)
+
+    def build(self, *extra):
+        return check.rules_build(self.root, *extra, capture_output=True, encoding="utf-8")
+
+    def test_every_leak_is_stopped(self):
+        for lib, extra, word, needs_std in LEAKS:
+            with self.subTest(lib=lib):
+                self.write("crates/wmh-rules/src/lib.rs", lib)
+                self.write("crates/wmh-rules/extra.rs", extra or "")
+                normal = self.build()
+                self.assertEqual(normal.returncode, 0, normal.stderr)
+                problems = check.rules_problems(self.root)
+                if word is None:
+                    self.assertEqual(problems, [])
+                else:
+                    self.assertTrue(any(word in p for p in problems), problems)
+                without_std = self.build("--target", check.NO_STD_TARGET)
+                self.assertEqual(without_std.returncode != 0, needs_std, without_std.stderr)
+                if needs_std:
+                    self.assertIn("`std`", without_std.stderr)
+
+    def test_the_std_free_build_step(self):
+        self.assertEqual(check.std_free_build_problems(self.root, capture_output=True), [])
+        self.write("crates/wmh-rules/src/lib.rs", LIB + "#[cfg(not(test))]\nextern crate std;\n")
+        self.assertEqual(len(check.std_free_build_problems(self.root, capture_output=True)), 1)
 
 
 class Licenses(Workspace):

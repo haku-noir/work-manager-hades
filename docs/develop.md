@@ -2,7 +2,7 @@
 
 ## 要るもの
 
-- rustup。Rustの版は `rust-toolchain.toml` で決まる。
+- rustup。Rustの版と、足すターゲットは `rust-toolchain.toml` で決まる。
 - Cのコンパイラ。SQLiteは同梱のものをビルドする（WindowsではMSVCのビルドツール）。
 - Python 3。標準のライブラリだけを使う。
 
@@ -22,9 +22,10 @@
 2. `cargo clippy --all-targets -- -D warnings`
 3. `cargo test`
 4. 入出力の例の確かめ（`contracts/check.py`、`contracts/test_check.py`）
-5. `wmh-rules` の確かめ
-6. 全部のcrateのライセンスの記載
-7. 検査の道具の試験（`tools/test_check.py`）
+5. `wmh-rules` の文字と依存の確かめ
+6. `wmh-rules` を、`std` のない `x86_64-unknown-none` でビルド
+7. 全部のcrateのライセンスの記載
+8. 検査の道具の試験（`tools/test_check.py`）
 
 ## 部品
 
@@ -34,6 +35,9 @@
 | `wmh-store` | 保存と読み出し、控えと復元 |
 | `wmh` | コマンド `wmh` |
 
-- `wmh-rules` は `no_std` で、`std` を取り込めるのは試験のときだけ。依存を足すときは、DB、時刻、ファイル、環境変数に触れないことを確かめ、`tools/check.py` の `RULES_DEPENDENCIES` に足す。
+- `wmh-rules` の `lib.rs` の先頭には、`#![no_std]` と `#![forbid(unsafe_code)]` を条件なしで置く。
+- `wmh-rules` で `std` を取り込めるのは試験のときだけで、書き方は `#[cfg(test)] extern crate std;` に限る。`env!`、`option_env!`、`include!`、`include_str!`、`include_bytes!`、`#[path` は使わない。
+- 文字の検査とビルドは、うっかり入る形を止めるもので、わざと抜ける書き方のすべては防がない。
+- `wmh-rules` の依存を足すときは、DB、時刻、ファイル、環境変数に触れないことを確かめ、`tools/check.py` の `RULES_DEPENDENCIES` に足す。
 - crateや依存を足すときは、ライセンスがApache-2.0と両立することを確かめる。
 - 試験のデータは架空にし、一時フォルダにだけ作って、終わりに消す。

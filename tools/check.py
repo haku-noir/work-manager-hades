@@ -11,11 +11,22 @@ LICENSE = "Apache-2.0"
 # wmh-rules が依存してよい部品の名前。std、DB、時刻、ファイル、環境変数に触れないものだけを足す
 RULES_DEPENDENCIES = frozenset()
 
+# std がないターゲット。ここでビルドできなければ、std に触れている
+NO_STD_TARGET = "x86_64-unknown-none"
+
 # 注記（1つ目のまとまり）と、文字列と文字（2つ目）
-COMMENT_OR_TEXT = re.compile(r"""(//[^\n]*|/\*.*?\*/)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])')""", re.S)
-TEST_ONLY_STD = re.compile(r"#\[cfg\(test\)\]\s*extern\s+crate\s+std\b")
+COMMENT_OR_TEXT = re.compile(
+    r"""(//[^\n]*|/\*.*?\*/)|(\bb?r(\#*)".*?"\3|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])')""", re.S)
+# 試験の中だけで std を取り込むときの、ただ一つの書き方
+TEST_ONLY_STD = re.compile(r"#\[cfg\(test\)\]\s*extern\s+crate\s+std\s*;")
 ANY_STD = re.compile(r"\bextern\s+crate\s+(?:r#)?std\b")
-NO_STD = re.compile(r"^\s*#!\[no_std\]", re.M)
+# ビルド時にファイルや環境変数を読むか、src の外を取り込む書き方
+BANNED = re.compile(
+    r"\b(?:env|option_env|include|include_str|include_bytes)\s*!(?!=)"
+    r"|#\s*!?\s*\[\s*(?:path\b|cfg_attr\b[^\]]*\bpath\s*=)")
+# ファイルの先頭に並ぶ、crate 全体への属性
+HEAD = re.compile(r"\A\s*(?:#!\[[^\]]*\]\s*)*")
+REQUIRED_HEAD = ("#![no_std]", "#![forbid(unsafe_code)]")
 
 
 def members(root):
@@ -52,11 +63,28 @@ def rules_problems(root):
             path = os.path.join(folder, name)
             with open(path, encoding="utf-8") as fh:
                 code = code_only(fh.read())
-            if os.path.samefile(path, lib) and not NO_STD.search(code):
-                out.append("wmh-rules に #![no_std] がない")
+            if os.path.samefile(path, lib):
+                head = re.sub(r"\s", "", HEAD.match(code)[0])
+                out += ["wmh-rules の lib.rs の先頭に %s がない" % a for a in REQUIRED_HEAD if a not in head]
             if ANY_STD.search(TEST_ONLY_STD.sub("", code)):
                 out.append("wmh-rules が、試験のとき以外にも std を取り込んでいる: " + name)
+            out += ["wmh-rules で使えない書き方がある: %s（%s）" % (found[0], name)
+                    for found in BANNED.finditer(code)]
     return out
+
+
+def rules_build(root, *extra, **options):
+    """wmh-rules をビルドする。options は subprocess.run に渡す"""
+    manifest = os.path.join(root, "Cargo.toml")
+    args = ["cargo", "build", "--manifest-path", manifest, "-p", "wmh-rules", *extra]
+    return subprocess.run(args, cwd=ROOT, **options)
+
+
+def std_free_build_problems(root, **options):
+    """std がないターゲットで、wmh-rules がビルドできるか"""
+    if rules_build(root, "--target", NO_STD_TARGET, **options).returncode == 0:
+        return []
+    return ["wmh-rules が、std のない %s でビルドできない" % NO_STD_TARGET]
 
 
 def license_problems(root):
@@ -84,6 +112,7 @@ STEPS = [
     ("約束の例", script("contracts/check.py")),
     ("約束の例の検査の試験", script("contracts/test_check.py")),
     ("判断の規則の部品", lambda: rules_problems(ROOT)),
+    ("判断の規則の部品を std なしでビルド", lambda: std_free_build_problems(ROOT)),
     ("ライセンスの記載", lambda: license_problems(ROOT)),
     ("この検査の試験", script("tools/test_check.py")),
 ]
