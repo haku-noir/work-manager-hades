@@ -97,6 +97,7 @@ fn bad_arguments_are_invalid_input() {
         &["version", "--bogus", "--json"],
         &["version", "extra", "--json"],
         &["version", "--json", "--space"],
+        &["version", "--space", "--json"],
     ] {
         assert_refused(args, "invalid_input", json!("main"));
     }
@@ -108,4 +109,85 @@ fn refusal_for_people_goes_to_stderr() {
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
     assert!(!out.stderr.is_empty());
+}
+
+/// `contracts/world.py` にある、codex に送れない対象の題（架空）
+const WITHHELD_TITLE: &str = "預かった写真で試す";
+
+/// WMH-17。断りの文に、渡された値を出さない
+#[test]
+fn wmh_17_refusals_never_echo_the_input() {
+    let title = WITHHELD_TITLE;
+    let option = format!("--{title}");
+    let space = format!("--space={title}");
+    let json_value = format!("--json={title}");
+    let joined = format!("--space {title}");
+    for args in [
+        &[title][..],
+        &["list", title],
+        &["version", title],
+        &["version", "--space", title],
+        &["version", &space],
+        &["version", &json_value],
+        &["version", &joined],
+        &["version", &option],
+        &[&option, "version"],
+        &["version", "--", title],
+    ] {
+        for json in [&[][..], &["--json"]] {
+            let out = Command::new(env!("CARGO_BIN_EXE_wmh"))
+                .args(json)
+                .args(args)
+                .env("WMH_FOR", "ai:codex")
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(2), "{args:?}");
+            for stream in [&out.stdout, &out.stderr] {
+                let text = String::from_utf8_lossy(stream);
+                assert!(!text.contains(title), "{args:?}: {text}");
+            }
+        }
+    }
+}
+
+/// `--` を挟んでも、同じ指定を操作名の前後に分けても、確かめを飛び越せない
+#[test]
+fn double_dash_and_repeated_options_are_refused() {
+    let main = json!("main");
+    for (args, space) in [
+        (&["--json", "--", "version"][..], &main),
+        (&["--json", "--", "version", "extra"], &main),
+        (
+            &["--json", "--", "version", "--space", "other"],
+            &Value::Null,
+        ),
+        (&["--", "version", "--json"], &main),
+        (&["version", "--json", "--"], &main),
+        (&["--json", "version", "--json"], &main),
+        (
+            &["--space", "main", "version", "--space", "main", "--json"],
+            &main,
+        ),
+        (
+            &["--space", "other", "version", "--space", "main", "--json"],
+            &Value::Null,
+        ),
+        (
+            &["--space=main", "version", "--space=other", "--json"],
+            &Value::Null,
+        ),
+    ] {
+        assert_refused(args, "invalid_input", space.clone());
+    }
+}
+
+#[test]
+fn unknown_operation_with_another_space_is_unsupported() {
+    for args in [
+        &["--space", "other", "list", "--json"][..],
+        &["list", "--space", "other", "--json"],
+        &["list", "--space=other", "--json"],
+    ] {
+        assert_refused(args, "unsupported", Value::Null);
+    }
 }
