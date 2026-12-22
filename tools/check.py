@@ -10,6 +10,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LICENSE = "Apache-2.0"
 # wmh-rules が依存してよい部品の名前。std、DB、時刻、ファイル、環境変数に触れないものだけを足す
 RULES_DEPENDENCIES = frozenset()
+# 試験のときだけ依存してよい部品の名前。[dev-dependencies] に書いたときだけ通す
+RULES_TEST_DEPENDENCIES = frozenset({"proptest", "serde_json"})
 
 # std がないターゲット。ここでビルドできなければ、std に触れている
 NO_STD_TARGET = "x86_64-unknown-none"
@@ -49,7 +51,9 @@ def rules_problems(root):
     if package is None:
         return ["wmh-rules がない"]
     out = ["wmh-rules が、許していない部品に依存している: " + d["name"]
-           for d in package["dependencies"] if d["name"] not in RULES_DEPENDENCIES]
+           for d in package["dependencies"]
+           if d["name"] not in RULES_DEPENDENCIES
+           and not (d["kind"] == "dev" and d["name"] in RULES_TEST_DEPENDENCIES)]
     lib = None
     for target in package["targets"]:
         if "custom-build" in target["kind"]:

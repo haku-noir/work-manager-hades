@@ -128,6 +128,15 @@ class Rules(Workspace):
         with mock.patch.object(check, "RULES_DEPENDENCIES", frozenset({"serde"})):
             self.assertEqual(check.rules_problems(self.root), [])
 
+    def test_a_test_dependency_passes_only_for_tests(self):
+        with mock.patch.object(check, "RULES_TEST_DEPENDENCIES", frozenset({"serde"})):
+            self.write("crates/wmh-rules/Cargo.toml", MANIFEST + '[dev-dependencies]\nserde = "1"\n')
+            self.assertEqual(check.rules_problems(self.root), [])
+            for table in ["[dependencies]", "[build-dependencies]"]:
+                with self.subTest(table=table):
+                    self.write("crates/wmh-rules/Cargo.toml", MANIFEST + table + '\nserde = "1"\n')
+                    self.found("serde")
+
     def test_a_build_script_is_refused(self):
         self.write("crates/wmh-rules/build.rs", "fn main() {}\n")
         self.found("ビルドスクリプト")

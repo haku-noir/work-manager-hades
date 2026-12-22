@@ -38,6 +38,6 @@
 - `wmh-rules` の `lib.rs` の先頭には、`#![no_std]` と `#![forbid(unsafe_code)]` を条件なしで置く。
 - `wmh-rules` で `std` を取り込めるのは試験のときだけで、書き方は `#[cfg(test)] extern crate std;` に限る。`env!`、`option_env!`、`include!`、`include_str!`、`include_bytes!`、`#[path` は使わない。
 - 文字の検査とビルドは、うっかり入る形を止めるもので、わざと抜ける書き方のすべては防がない。
-- `wmh-rules` の依存を足すときは、DB、時刻、ファイル、環境変数に触れないことを確かめ、`tools/check.py` の `RULES_DEPENDENCIES` に足す。
+- `wmh-rules` の依存を足すときは、DB、時刻、ファイル、環境変数に触れないことを確かめ、`tools/check.py` の `RULES_DEPENDENCIES` に足す。試験だけで使うものは `[dev-dependencies]` に書き、`RULES_TEST_DEPENDENCIES` に足す。
 - crateや依存を足すときは、ライセンスがApache-2.0と両立することを確かめる。
 - 試験のデータは架空にし、一時フォルダにだけ作って、終わりに消す。
