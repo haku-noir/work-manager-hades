@@ -8,6 +8,8 @@ use alloc::{
     vec::Vec,
 };
 
+use crate::names::names;
+
 /// AIのプロバイダの名前。
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Provider(String);
@@ -22,11 +24,11 @@ impl Provider {
     }
 }
 
-/// 送ってよいか。並びは、厳しい方が小さい。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Permission {
-    Deny,
-    Allow,
+names! {
+    /// 送ってよいか。並びは、厳しい方が小さい。
+    Permission { Deny = "deny", Allow = "allow", }
+    /// 外に出してよい範囲。並びは、厳しい方が小さい。
+    External { None = "none", Limited = "limited", Public = "public", }
 }
 
 impl Permission {
@@ -81,14 +83,6 @@ impl Ai {
         let except = names.map(|name| (name.clone(), pick(self.get(name), other.get(name))));
         Self::new(pick(self.all, other.all), except.collect())
     }
-}
-
-/// 外に出してよい範囲。並びは、厳しい方が小さい。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum External {
-    None,
-    Limited,
-    Public,
 }
 
 /// 対象か文章の、公開範囲。

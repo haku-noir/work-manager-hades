@@ -12,5 +12,8 @@ extern crate alloc;
 extern crate std;
 
 mod audience;
+pub mod ids;
+mod names;
+pub mod refs;
 
 pub use audience::{Ai, Audience, Conversation, External, Permission, Provider, Reader};
