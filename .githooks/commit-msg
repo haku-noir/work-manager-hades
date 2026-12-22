@@ -1,0 +1,4 @@
+#!/bin/sh
+# repo-guard: コミット文を調べる。
+set -- message "$1"
+. "${0%/*}/guard.sh"
