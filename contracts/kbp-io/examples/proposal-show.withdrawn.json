@@ -1,0 +1,150 @@
+{
+ "name": "proposal-show.withdrawn",
+ "op": "proposal show",
+ "about": "代わりに記録された採用を、利用者が取り消した。理由と、取り消した操作のIDが withdrawn に付く。op は、changes の op と同じ値",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "proposal",
+  "show",
+  "kbp:proposal/01QAP7FNY006WFRZ7X27VEE3JM@1",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "ref": "kbp:proposal/01QAP7FNY006WFRZ7X27VEE3JM@1",
+   "state": "returned",
+   "rev": 3,
+   "version": 1,
+   "title": "一覧の色分けは、三つまでにする",
+   "summary": "四つ以上では、見分けにくい",
+   "action": "new",
+   "needed": "other",
+   "why": null,
+   "target": null,
+   "replaces": [],
+   "changes": [
+    {
+     "field": "title",
+     "before": null,
+     "after": "一覧の色分けは、三つまでにする"
+    }
+   ],
+   "reason": "一覧で取り違えたため",
+   "authors": [
+    "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16"
+   ],
+   "evidence": [
+    {
+     "id": "01QAP32P70KGQQYB39Z4DYKG3Y",
+     "ref": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=9",
+     "role": "origin",
+     "depth": "checked",
+     "excerpt": "四色では、二つを取り違えた。",
+     "note": null,
+     "now": "same",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     }
+    }
+   ],
+   "basis": [
+    {
+     "ref": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=9",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     }
+    }
+   ],
+   "checks": [
+    {
+     "code": "examples",
+     "ok": true,
+     "message": "照合例2件が通った"
+    }
+   ],
+   "similar": [],
+   "decisions": [
+    {
+     "result": "accepted",
+     "decided_by": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "recorded_by": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+     "channel": "cli",
+     "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=10",
+     "at": "2030-04-01T10:20:00.000Z",
+     "reason": null,
+     "proxy": "rejected",
+     "by_author": true,
+     "record": "01QAP7KB409P45T6S0YDJVMGRW",
+     "op": "01QAP7KB40E7M2F8WMNSRMX3ZP",
+     "withdrawn": {
+      "decided_by": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+      "recorded_by": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+      "channel": "screen",
+      "source": null,
+      "at": "2030-04-01T10:26:00.000Z",
+      "op": "01QAP7YAP04MK84FRFW3A108D0",
+      "reason": "まだ決めていない。ほかの人にも見てもらう"
+     }
+    }
+   ],
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none"
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:proposal/01QAP7FNY006WFRZ7X27VEE3JM@1",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=9",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

@@ -1,0 +1,52 @@
+{
+ "name": "goal-assess.unmet",
+ "op": "goal assess",
+ "about": "満たしていないとする。根拠は要らない",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "goal",
+  "assess",
+  "wmh:goal/01QAP3K5J0FDVRWK0X3WSWJ331",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00S1KQ02Q4ZG3J2MMQ",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "criterion": "01QAP32P70KG5BWME6WSJNV0EY",
+  "result": "unmet",
+  "note": "3人のうち1人が2分かかった"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00S1KQ02Q4ZG3J2MMQ",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:goal/01QAP3K5J0FDVRWK0X3WSWJ331@1",
+     "state": "active",
+     "version": 1,
+     "rev": 6,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

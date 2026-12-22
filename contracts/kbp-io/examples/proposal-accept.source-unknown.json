@@ -1,0 +1,61 @@
+{
+ "name": "proposal-accept.source-unknown",
+ "op": "proposal accept",
+ "about": "元にした資料の公開範囲を、今は確かめられない",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "proposal",
+  "accept",
+  "kbp:proposal/01QAP8GMM071X6NCQJJY3PNZWS@1",
+  "--expect",
+  "1",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ000T85MC82JRRMACRH",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {},
+ "exit": 3,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ000T85MC82JRRMACRH",
+  "error": {
+   "rule": "KBP-8",
+   "refs": [
+    "wmh:report/01QAP5HDR08GWY8J32Q1ECDN67"
+   ],
+   "missing": [],
+   "next": [],
+   "code": "unavailable",
+   "message": "WMHに届かず、元にした報告の公開範囲を確かめられない。確かめられるまで採用を待つ"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

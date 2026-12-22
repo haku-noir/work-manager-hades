@@ -1,0 +1,109 @@
+{
+ "name": "search.stale",
+ "op": "search",
+ "about": "読めない取り込み元がある。前の索引のまま答え、いつの時点かを示す",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "search",
+  "読み取り",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "words": [
+    "読み取り"
+   ],
+   "partial": false,
+   "indexed_at": "2030-04-01T10:16:00.000Z",
+   "knowledge": {
+    "items": [],
+    "limited": 0,
+    "next": null
+   },
+   "documents": {
+    "items": [
+     {
+      "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa:docs/design/DATES.md",
+      "class": "design",
+      "title": "撮影日の扱い",
+      "summary": "撮影日を読む順と、日付のない写真の出し方",
+      "state": "available",
+      "collection": "写真整理アプリ",
+      "updated_at": "2030-04-01T10:16:00.000Z",
+      "frozen": false,
+      "branch": null,
+      "other_versions": 0,
+      "ai": {
+       "all": "allow",
+       "except": {}
+      },
+      "external": "none",
+      "hit": {
+       "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa:docs/design/DATES.md#sec=%E6%92%AE%E5%BD%B1%E6%97%A5%E3%81%AE%E6%89%B1%E3%81%84",
+       "heading": "撮影日の扱い",
+       "excerpt": "撮影日を読む順と、日付のない写真の出し方を決める。",
+       "bytes": 76
+      }
+     }
+    ],
+    "limited": 0,
+    "next": null
+   },
+   "past": {
+    "items": [],
+    "limited": 0,
+    "next": null
+   },
+   "restricted": []
+  },
+  "warnings": [
+   {
+    "code": "collection_unreadable",
+    "message": "写真整理アプリのフォルダを読めない。2030-04-01T10:16:00.000Z の索引で答えた"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": null,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa:docs/design/DATES.md",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

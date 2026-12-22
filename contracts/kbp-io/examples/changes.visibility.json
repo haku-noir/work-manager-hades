@@ -1,0 +1,55 @@
+{
+ "name": "changes.visibility",
+ "op": "changes",
+ "about": "AIに渡す直前に、公開範囲と消去だけを読む。どこにも送れなくなったものも、参照は返す",
+ "env": {
+  "KBP_FOR": "index",
+  "KBP_ACTOR": "wmh:actor/01QAP386009DMAPE27ZVD7TV32"
+ },
+ "argv": [
+  "kbp",
+  "changes",
+  "--after",
+  "01QAP30VM075HTQ8CENW45A0EK:107",
+  "--type",
+  "visibility,redacted",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "position": "01QAP30VM075HTQ8CENW45A0EK:112",
+   "items": [
+    {
+     "ref": "kbp:knowledge/01QAP602G011MTP3EAJV5HZZJR@1",
+     "type": "visibility",
+     "source": null,
+     "actor": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+     "op": "01QAP8ET102MWK75S6KTVFBKZN",
+     "at": "2030-04-01T10:35:00.000Z"
+    },
+    {
+     "ref": "kbp:entry/01QAP5A3C0JT1FQ65Q8ZDDT55Z",
+     "type": "redacted",
+     "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=12",
+     "actor": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "op": "01QAP8GMM05ST12HD8Z1ATPQHT",
+     "at": "2030-04-01T10:36:00.000Z"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,37 @@
+{
+ "name": "changes.resync",
+ "op": "changes",
+ "about": "控えから戻した後。渡した知識を、すべて読み直す",
+ "env": {
+  "KBP_FOR": "index",
+  "KBP_ACTOR": "wmh:actor/01QAP386009DMAPE27ZVD7TV32"
+ },
+ "argv": [
+  "kbp",
+  "changes",
+  "--after",
+  "01QAP30VM0CRX1R060T3TCKR8G:96",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": null,
+  "error": {
+   "rule": null,
+   "refs": [],
+   "missing": [],
+   "next": [
+    "resolve",
+    "changes"
+   ],
+   "code": "resync",
+   "message": "渡された位置は、控えから戻す前のもの。全体を読み直してください"
+  }
+ }
+}

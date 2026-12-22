@@ -20,7 +20,8 @@
 |---|---|
 | [docs/design.md](docs/design.md) | 考え方と範囲 |
 | [docs/detail.md](docs/detail.md) | 詳細設計。状態、権利、公開範囲、守る決まり |
-| [docs/io.md](docs/io.md) | コマンドの入出力の形。例は `contracts/examples/` |
+| [contracts/WMH-IO.md](contracts/WMH-IO.md) | コマンドの入出力の形。例は `contracts/wmh-io/examples/` |
+| [contracts/COMMON-CONTRACT.md](contracts/COMMON-CONTRACT.md) | 3製品の間の約束 |
 | [docs/reasons.md](docs/reasons.md) | 決めた理由 |
 | [model/README.md](model/README.md) | 状態の決まりのモデル（TLA+） |
 | [docs/develop.md](docs/develop.md) | ビルド、試験、検査の流し方 |

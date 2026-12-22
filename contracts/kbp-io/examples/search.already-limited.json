@@ -1,0 +1,173 @@
+{
+ "name": "search.already-limited",
+ "op": "search",
+ "about": "会話が既に codex に送れないときは、同じ制限のものを普通に返す",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "search",
+  "預かった写真",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "words": [
+    "預かった写真"
+   ],
+   "partial": false,
+   "indexed_at": "2030-04-01T10:36:00.000Z",
+   "knowledge": {
+    "items": [
+     {
+      "ref": "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1",
+      "title": "預かった写真は、別の場所で試す",
+      "summary": "預かった写真は、手元の一覧に混ぜずに試す",
+      "kind": "method",
+      "works": [
+       "test",
+       "measure"
+      ],
+      "topics": [
+       "預かった写真",
+       "撮影日"
+      ],
+      "applies_when": "ほかの人の写真で試すとき",
+      "has_exceptions": false,
+      "has_conflict": false,
+      "support": "confirmed",
+      "state": "current",
+      "impact": "normal",
+      "marks": [],
+      "version": 1,
+      "current_version": 1,
+      "updated_at": "2030-04-01T10:12:00.000Z",
+      "ai": {
+       "all": "allow",
+       "except": {
+        "codex": "deny"
+       }
+      },
+      "external": "none",
+      "hit": {
+       "ref": "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1#sec=%E3%82%84%E3%82%8A%E6%96%B9",
+       "heading": "やり方",
+       "excerpt": "…す場所を分け、終わったら写しを消す。",
+       "bytes": 57
+      }
+     }
+    ],
+    "limited": 0,
+    "next": null
+   },
+   "documents": {
+    "items": [
+     {
+      "ref": "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE@1",
+      "class": "document",
+      "title": "預かった写真の一覧",
+      "summary": "試すために預かった写真の一覧",
+      "state": "available",
+      "collection": "WMH",
+      "updated_at": "2030-04-01T09:37:00.000Z",
+      "frozen": false,
+      "branch": null,
+      "other_versions": 0,
+      "ai": {
+       "all": "allow",
+       "except": {
+        "codex": "deny"
+       }
+      },
+      "external": "none",
+      "hit": {
+       "ref": "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE@1#sec=%E9%A0%90%E3%81%8B%E3%81%A3%E3%81%9F%E5%86%99%E7%9C%9F",
+       "heading": "預かった写真",
+       "excerpt": "撮影日の分かる写真だけを預かった。架空の一覧。",
+       "bytes": 70
+      }
+     }
+    ],
+    "limited": 0,
+    "next": null
+   },
+   "past": {
+    "items": [],
+    "limited": 0,
+    "next": null
+   },
+   "restricted": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": null,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1",
+    "ai": {
+     "all": "allow",
+     "except": {
+      "codex": "deny"
+     }
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1",
+    "ai": {
+     "all": "allow",
+     "except": {
+      "codex": "deny"
+     }
+    }
+   },
+   {
+    "ref": "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1",
+    "ai": {
+     "all": "allow",
+     "except": {
+      "codex": "deny"
+     }
+    }
+   },
+   {
+    "ref": "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE@1",
+    "ai": {
+     "all": "allow",
+     "except": {
+      "codex": "deny"
+     }
+    }
+   }
+  ]
+ }
+}

@@ -1,0 +1,32 @@
+{
+ "name": "resolve.unavailable",
+ "op": "resolve",
+ "about": "DBを開けない",
+ "env": {
+  "ACZ_FOR": "ai:claude"
+ },
+ "argv": [
+  "acz",
+  "resolve",
+  "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=12",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 3,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": null,
+  "error": {
+   "code": "unavailable",
+   "message": "DBを開けません。時間を置いて、もう一度試してください",
+   "rule": null,
+   "refs": [],
+   "missing": [],
+   "next": []
+  }
+ }
+}

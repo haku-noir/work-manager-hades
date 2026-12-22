@@ -1,0 +1,63 @@
+{
+ "name": "changes.ok",
+ "op": "changes",
+ "about": "公開範囲、消した、削除だけを返す。first_turn は、値が変わった最初のTurn。元の資料が厳しくなって変わったときは、actor が null になる",
+ "env": {
+  "ACZ_FOR": "index"
+ },
+ "argv": [
+  "acz",
+  "changes",
+  "--after",
+  "01QAP30VM0H4N8P2C6F0Q9D7ZA:54",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "position": "01QAP30VM0H4N8P2C6F0Q9D7ZA:57",
+   "items": [
+    {
+     "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y",
+     "type": "visibility",
+     "first_turn": 11,
+     "source": null,
+     "actor": null,
+     "op": "01QAP6CF80Z3W7K2N5T9B4H1RM",
+     "at": "2030-04-01T09:59:00.000Z"
+    },
+    {
+     "ref": "acz:thread/01QAP30VM0K5V9C3R8N2X6J1TF",
+     "type": "visibility",
+     "first_turn": 1,
+     "source": null,
+     "actor": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "op": "01QAP7QH50X8D2J6C0V4P9S3EG",
+     "at": "2030-04-01T10:22:00.000Z"
+    },
+    {
+     "ref": "acz:thread/01QAP30VM0GQ6T1MZB0W4K7E2D",
+     "type": "lost",
+     "first_turn": null,
+     "source": null,
+     "actor": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "op": "01QAP85E30F1Y5M9R7A3W6Q2KT",
+     "at": "2030-04-01T10:29:00.000Z"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

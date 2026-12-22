@@ -1,0 +1,74 @@
+{
+ "name": "resolve.lost-turn",
+ "op": "resolve",
+ "about": "控えから戻して失われたTurn。値も一緒に失われたので、題も値も返さない。使う側は、前に確かめた値を使う。戻した後のTurnは、ずっと大きい番号になる",
+ "env": {
+  "ACZ_FOR": "ai:claude"
+ },
+ "argv": [
+  "acz",
+  "resolve",
+  "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=19",
+  "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=1019",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=19",
+     "status": "lost",
+     "note": "控えから戻したときに失われた"
+    },
+    {
+     "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=1019",
+     "status": "ok",
+     "title": "撮った日で並べ替える",
+     "summary": null,
+     "state": "completed",
+     "version": null,
+     "current_version": null,
+     "changed": false,
+     "rev": 1,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T12:05:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {
+       "codex": "deny"
+      }
+     },
+     "external": "none",
+     "actor": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+     "turns": [
+      {
+       "no": 1019,
+       "state": "completed",
+       "undone": false,
+       "ai": {
+        "all": "allow",
+        "except": {
+         "codex": "deny"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

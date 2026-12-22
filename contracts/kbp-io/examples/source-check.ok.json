@@ -1,0 +1,58 @@
+{
+ "name": "source-check.ok",
+ "op": "source check",
+ "about": "公開するファイルに、台帳の資料と同じものがないかを調べる（最小版の後）",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16"
+ },
+ "argv": [
+  "kbp",
+  "source",
+  "check",
+  "--input",
+  "-",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "files": [
+   {
+    "name": "docs/dates.pdf",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "bytes": 120000
+   },
+   {
+    "name": "README.md",
+    "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "bytes": 2100
+   }
+  ]
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "checked": 2,
+   "matches": [
+    {
+     "name": "docs/dates.pdf",
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "source": "kbp:source/01QAP3A0K06JSCTAZEK032FHAW@1",
+     "title": "写真に残る日付の記録のしかた",
+     "class": "paper"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

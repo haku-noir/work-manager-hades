@@ -1,0 +1,234 @@
+{
+ "name": "search.value-file-unreadable",
+ "op": "search",
+ "about": "会話の値のファイルが読めない。制限のあるものは、すべて参照だけに分ける",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "search",
+  "撮影日",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "words": [
+    "撮影日"
+   ],
+   "partial": false,
+   "indexed_at": "2030-04-01T10:36:00.000Z",
+   "knowledge": {
+    "items": [
+     {
+      "ref": "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@2",
+      "title": "撮影日は、写真の中の記録から読む",
+      "summary": "写真の中の記録を先に見る。なければ日付なしとし、ファイルの更新日は使わない",
+      "kind": "method",
+      "works": [
+       "build",
+       "fix"
+      ],
+      "topics": [
+       "撮影日"
+      ],
+      "applies_when": "写真の並べ替えや検索に、撮った日を使うとき",
+      "has_exceptions": true,
+      "has_conflict": false,
+      "support": "confirmed",
+      "state": "current",
+      "impact": "normal",
+      "marks": [],
+      "version": 2,
+      "current_version": 2,
+      "updated_at": "2030-04-01T10:32:00.000Z",
+      "ai": {
+       "all": "allow",
+       "except": {}
+      },
+      "external": "none",
+      "hit": {
+       "ref": "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@2#sec=%E3%82%84%E3%82%8A%E6%96%B9",
+       "heading": "やり方",
+       "excerpt": "写真の中の記録から、撮影日を読む。記録がなければ、日付なしとして残す。",
+       "bytes": 105
+      }
+     },
+     {
+      "ref": "kbp:knowledge/01QAP6P1M0F3AADN9MSQ0EH7WR@1",
+      "title": "撮影日のない写真が、一定の割合で混ざる",
+      "summary": "手元の1000枚のうち34枚には、撮影日の記録がなかった",
+      "kind": "finding",
+      "works": [],
+      "topics": [
+       "撮影日"
+      ],
+      "applies_when": "撮った日を使う機能を考えるとき",
+      "has_exceptions": false,
+      "has_conflict": false,
+      "support": "hypothesis",
+      "state": "current",
+      "impact": "normal",
+      "marks": [],
+      "version": 1,
+      "current_version": 1,
+      "updated_at": "2030-04-01T10:10:00.000Z",
+      "ai": {
+       "all": "allow",
+       "except": {}
+      },
+      "external": "none",
+      "hit": {
+       "ref": "kbp:knowledge/01QAP6P1M0F3AADN9MSQ0EH7WR@1#sec=%E5%88%86%E3%81%8B%E3%81%A3%E3%81%9F%E3%81%93%E3%81%A8",
+       "heading": "分かったこと",
+       "excerpt": "…000枚のうち34枚に、撮影日の記録がなかった。",
+       "bytes": 72
+      }
+     }
+    ],
+    "limited": 0,
+    "next": null
+   },
+   "documents": {
+    "items": [
+     {
+      "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
+      "class": "document",
+      "title": "撮影日の読み取り方の検討",
+      "summary": "写真の中の記録を先に見て、なければ日付なしとする",
+      "state": "available",
+      "collection": "WMH",
+      "updated_at": "2030-04-01T10:01:00.000Z",
+      "frozen": false,
+      "branch": null,
+      "other_versions": 0,
+      "ai": {
+       "all": "allow",
+       "except": {}
+      },
+      "external": "none",
+      "hit": {
+       "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2#sec=%E6%92%AE%E5%BD%B1%E6%97%A5%E3%81%AE%E8%AA%AD%E3%81%BF%E5%8F%96%E3%82%8A%E6%96%B9%E3%81%AE%E6%A4%9C%E8%A8%8E",
+       "heading": "撮影日の読み取り方の検討",
+       "excerpt": "写真の中の記録を先に見る。なければ、日付なしとする。ファイルの更新日は使わない。",
+       "bytes": 121
+      }
+     },
+     {
+      "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa:docs/design/DATES.md",
+      "class": "design",
+      "title": "撮影日の扱い",
+      "summary": "撮影日を読む順と、日付のない写真の出し方",
+      "state": "available",
+      "collection": "写真整理アプリ",
+      "updated_at": "2030-04-01T10:16:00.000Z",
+      "frozen": false,
+      "branch": null,
+      "other_versions": 0,
+      "ai": {
+       "all": "allow",
+       "except": {}
+      },
+      "external": "none",
+      "hit": {
+       "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa:docs/design/DATES.md#sec=%E6%92%AE%E5%BD%B1%E6%97%A5%E3%81%AE%E6%89%B1%E3%81%84",
+       "heading": "撮影日の扱い",
+       "excerpt": "撮影日を読む順と、日付のない写真の出し方を決める。",
+       "bytes": 76
+      }
+     }
+    ],
+    "limited": 0,
+    "next": null
+   },
+   "past": {
+    "items": [
+     {
+      "ref": "git:7c6b5a49382716055f4e3d2c1b0a99887766554a@8888aaaa9999bbbb0000cccc1111dddd2222eeee:docs/design/OLD_DATES.md",
+      "class": "design",
+      "title": "日付の決め方",
+      "summary": "撮影日を、更新日から決める前の案",
+      "state": "available",
+      "collection": "前のアプリ",
+      "updated_at": "2030-04-01T09:01:00.000Z",
+      "frozen": true,
+      "branch": "try/date",
+      "other_versions": 2,
+      "ai": {
+       "all": "allow",
+       "except": {}
+      },
+      "external": "none",
+      "hit": {
+       "ref": "git:7c6b5a49382716055f4e3d2c1b0a99887766554a@8888aaaa9999bbbb0000cccc1111dddd2222eeee:docs/design/OLD_DATES.md#sec=%E6%97%A5%E4%BB%98%E3%81%AE%E6%B1%BA%E3%82%81%E6%96%B9",
+       "heading": "日付の決め方",
+       "excerpt": "撮影日の記録がなければ、更新日を使う。",
+       "bytes": 58
+      }
+     }
+    ],
+    "limited": 0,
+    "next": null
+   },
+   "restricted": [
+    {
+     "ref": "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1",
+     "ai": {
+      "all": "allow",
+      "except": {
+       "codex": "deny"
+      }
+     }
+    },
+    {
+     "ref": "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE@1",
+     "ai": {
+      "all": "allow",
+      "except": {
+       "codex": "deny"
+      }
+     }
+    }
+   ]
+  },
+  "warnings": [
+   {
+    "code": "value_file_failed",
+    "message": "会話の値のファイルを読めない。制限のあるものは、参照だけを返した"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": null,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

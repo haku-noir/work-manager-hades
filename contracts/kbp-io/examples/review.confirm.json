@@ -1,0 +1,53 @@
+{
+ "name": "review.confirm",
+ "op": "review",
+ "about": "代理の記録を、自分の判断として認める",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "review",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00BF7FFMZXF5J26STN",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "items": [
+   {
+    "record": "01QAP89A800HNWAYHQNJND7EWF",
+    "action": "confirm"
+   }
+  ]
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00BF7FFMZXF5J26STN",
+  "data": {
+   "items": [
+    {
+     "ref": "kbp:proposal/01QAP85N20EQQAQWJ11MN8KJYA@1",
+     "state": "accepted",
+     "version": 1,
+     "rev": 3,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

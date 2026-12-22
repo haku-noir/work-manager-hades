@@ -1,4 +1,4 @@
-//! コマンドの返事が、約束の形に合うことを確かめる（docs/io.md、contracts/examples/）。
+//! コマンドの返事が、約束の形に合うことを確かめる（docs/io.md、contracts/wmh-io/examples/）。
 
 use std::process::{Command, Output};
 
@@ -15,7 +15,7 @@ fn wmh(args: &[&str]) -> Output {
 
 fn example(name: &str) -> Value {
     let path = format!(
-        "{}/../../contracts/examples/{name}.json",
+        "{}/../../contracts/wmh-io/examples/{name}.json",
         env!("CARGO_MANIFEST_DIR")
     );
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()

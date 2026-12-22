@@ -1,0 +1,46 @@
+{
+ "name": "backup-create.ok",
+ "op": "backup create",
+ "about": "控えを作り、開けることと件数を確かめる。by は作り手。自動で作ったものは null",
+ "env": {
+  "KBP_FOR": "index",
+  "KBP_ACTOR": "wmh:actor/01QAP386009DMAPE27ZVD7TV32"
+ },
+ "argv": [
+  "kbp",
+  "backup",
+  "create",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ0007BYY7D2CXYBK21J",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {},
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ0007BYY7D2CXYBK21J",
+  "data": {
+   "backup": {
+    "id": "01QAP8QZ00GBKFSDG06ZKWAYNP",
+    "at": "2030-04-01T10:40:00.000Z",
+    "by": "wmh:actor/01QAP386009DMAPE27ZVD7TV32",
+    "place": "backups/kbp-20300401-1040.sqlite3",
+    "schema": 1,
+    "position": "01QAP30VM075HTQ8CENW45A0EK:112",
+    "objects": 25
+   }
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

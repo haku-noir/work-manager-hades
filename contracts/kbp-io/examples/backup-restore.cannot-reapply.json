@@ -1,0 +1,42 @@
+{
+ "name": "backup-restore.cannot-reapply",
+ "op": "backup restore",
+ "about": "控えの後に厳しくした公開範囲と、消した本文を、当て直せない",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "backup",
+  "restore",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ002YZFNFNY3V77RS1T",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "place": "外付けの保存場所/kbp-0325.sqlite3"
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ002YZFNFNY3V77RS1T",
+  "error": {
+   "rule": "KBP-34",
+   "refs": [],
+   "missing": [],
+   "next": [
+    "backup restore --accept-loss"
+   ],
+   "code": "blocked",
+   "message": "今のDBも、控えの場所の記録も読めない。控えの後に厳しくした公開範囲と消した本文が、元に戻る。承知の上なら続けられる"
+  }
+ }
+}

@@ -1,0 +1,54 @@
+{
+ "name": "open.value-file-failed",
+ "op": "open",
+ "about": "会話の値のファイルに書き足せない。制限のあるものは返さない",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "open",
+  "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 3,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": null,
+  "error": {
+   "rule": "KBP-28",
+   "refs": [
+    "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1"
+   ],
+   "missing": [],
+   "next": [],
+   "code": "unavailable",
+   "message": "会話の値のファイルに書き足せないため、制限のある内容は返せない"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

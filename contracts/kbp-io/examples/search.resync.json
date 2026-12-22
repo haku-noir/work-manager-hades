@@ -1,0 +1,58 @@
+{
+ "name": "search.resync",
+ "op": "search",
+ "about": "続きの位置が、索引の作り直しで使えなくなった",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "search",
+  "撮影日",
+  "--in",
+  "documents",
+  "--after",
+  "s1:10",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": null,
+  "error": {
+   "rule": null,
+   "refs": [],
+   "missing": [],
+   "next": [
+    "search"
+   ],
+   "code": "resync",
+   "message": "続きの位置は、索引を作り直す前のもの。初めから探してください"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

@@ -1,0 +1,94 @@
+{
+ "name": "resolve.mixed",
+ "op": "resolve",
+ "about": "取り消したTurn、送れないTurn、削除したThread、ほかの製品、存在しないものが混ざる。送れないものは題も返さない",
+ "env": {
+  "ACZ_FOR": "ai:codex"
+ },
+ "argv": [
+  "acz",
+  "resolve",
+  "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=8-9",
+  "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=11",
+  "acz:thread/01QAP30VM0GQ6T1MZB0W4K7E2D#turn=3",
+  "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@1",
+  "acz:thread/01QAP30VM0K5V9C3R8N2X6J1TZ#turn=1",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=8-9",
+     "status": "undone",
+     "title": "写真整理アプリの相談",
+     "summary": null,
+     "state": "completed",
+     "version": null,
+     "current_version": null,
+     "changed": false,
+     "rev": 1,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:45:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "actor": "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
+     "turns": [
+      {
+       "no": 8,
+       "state": "completed",
+       "undone": false,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "no": 9,
+       "state": "completed",
+       "undone": true,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      }
+     ]
+    },
+    {
+     "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=11",
+     "status": "withheld"
+    },
+    {
+     "ref": "acz:thread/01QAP30VM0GQ6T1MZB0W4K7E2D#turn=3",
+     "status": "lost",
+     "note": "利用者が削除した"
+    },
+    {
+     "ref": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@1",
+     "status": "foreign"
+    },
+    {
+     "ref": "acz:thread/01QAP30VM0K5V9C3R8N2X6J1TZ#turn=1",
+     "status": "not_found"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 1,
+   "next": null
+  }
+ }
+}

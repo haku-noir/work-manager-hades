@@ -1,0 +1,878 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "acz.schema.json",
+ "title": "ACZの公開操作の入出力（約束0.9）",
+ "anyOf": [
+  {
+   "$ref": "#/$defs/ok"
+  },
+  {
+   "$ref": "#/$defs/error"
+  }
+ ],
+ "$defs": {
+  "ulid": {
+   "type": "string",
+   "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+  },
+  "time": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+  },
+  "any_ref": {
+   "type": "string",
+   "pattern": "^[a-z]+:.+$"
+  },
+  "acz_ref": {
+   "type": "string",
+   "pattern": "^acz:(thread|message|profile|workspace)/[0-9A-HJKMNP-TV-Z]{26}(#turn=[1-9][0-9]*(-[1-9][0-9]*)?)?$"
+  },
+  "thread_ref": {
+   "type": "string",
+   "pattern": "^acz:thread/[0-9A-HJKMNP-TV-Z]{26}(#turn=[1-9][0-9]*(-[1-9][0-9]*)?)?$"
+  },
+  "actor_ref": {
+   "type": "string",
+   "pattern": "^wmh:actor/[0-9A-HJKMNP-TV-Z]{26}$"
+  },
+  "position": {
+   "type": "string",
+   "pattern": "^[0-9A-HJKMNP-TV-Z]{26}:[0-9]+$"
+  },
+  "ai": {
+   "type": "object",
+   "properties": {
+    "all": {
+     "enum": [
+      "allow",
+      "deny"
+     ]
+    },
+    "except": {
+     "type": "object",
+     "additionalProperties": {
+      "enum": [
+       "allow",
+       "deny"
+      ]
+     }
+    }
+   },
+   "required": [
+    "all"
+   ],
+   "additionalProperties": false
+  },
+  "external": {
+   "enum": [
+    "none",
+    "limited",
+    "public"
+   ]
+  },
+  "warning": {
+   "type": "object",
+   "properties": {
+    "code": {
+     "type": "string"
+    },
+    "message": {
+     "type": "string"
+    },
+    "ref": {
+     "$ref": "#/$defs/any_ref"
+    }
+   },
+   "required": [
+    "code",
+    "message"
+   ],
+   "additionalProperties": true
+  },
+  "more": {
+   "type": "object",
+   "properties": {
+    "limited": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "withheld": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "next": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "limited",
+    "next",
+    "withheld"
+   ],
+   "additionalProperties": false
+  },
+  "missing": {
+   "type": "object",
+   "properties": {
+    "field": {
+     "type": "string"
+    },
+    "message": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "field",
+    "message"
+   ],
+   "additionalProperties": true
+  },
+  "ok": {
+   "type": "object",
+   "properties": {
+    "contract": {
+     "type": "string"
+    },
+    "ok": {
+     "const": true
+    },
+    "space": {
+     "type": "string"
+    },
+    "op": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/ulid"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "data": {
+     "type": "object"
+    },
+    "warnings": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/warning"
+     }
+    },
+    "more": {
+     "$ref": "#/$defs/more"
+    }
+   },
+   "required": [
+    "contract",
+    "data",
+    "more",
+    "ok",
+    "op",
+    "space",
+    "warnings"
+   ],
+   "additionalProperties": false
+  },
+  "error": {
+   "type": "object",
+   "properties": {
+    "contract": {
+     "type": "string"
+    },
+    "ok": {
+     "const": false
+    },
+    "space": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "op": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/ulid"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "error": {
+     "type": "object",
+     "properties": {
+      "code": {
+       "enum": [
+        "invalid_input",
+        "not_found",
+        "withheld",
+        "not_permitted",
+        "needs_person",
+        "blocked",
+        "conflict",
+        "op_mismatch",
+        "resync",
+        "busy",
+        "unavailable",
+        "internal",
+        "unsupported"
+       ]
+      },
+      "message": {
+       "type": "string"
+      },
+      "rule": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "refs": {
+       "type": "array",
+       "items": {
+        "$ref": "#/$defs/any_ref"
+       }
+      },
+      "missing": {
+       "type": "array",
+       "items": {
+        "$ref": "#/$defs/missing"
+       }
+      },
+      "next": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     },
+     "required": [
+      "code",
+      "message",
+      "missing",
+      "next",
+      "refs",
+      "rule"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "contract",
+    "error",
+    "ok",
+    "op",
+    "space"
+   ],
+   "additionalProperties": false
+  },
+  "turn_mark": {
+   "type": "object",
+   "properties": {
+    "no": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "state": {
+     "enum": [
+      "waiting",
+      "sent",
+      "completed",
+      "interrupted",
+      "unknown"
+     ]
+    },
+    "undone": {
+     "type": "boolean"
+    },
+    "ai": {
+     "$ref": "#/$defs/ai"
+    }
+   },
+   "required": [
+    "ai",
+    "no",
+    "state",
+    "undone"
+   ],
+   "additionalProperties": false
+  },
+  "item_ok": {
+   "type": "object",
+   "properties": {
+    "ref": {
+     "$ref": "#/$defs/acz_ref"
+    },
+    "status": {
+     "enum": [
+      "ok",
+      "undone"
+     ]
+    },
+    "title": {
+     "type": "string",
+     "maxLength": 120,
+     "pattern": "^[^\\n\\r]*$",
+     "minLength": 1
+    },
+    "summary": {
+     "anyOf": [
+      {
+       "type": "string",
+       "maxLength": 240,
+       "pattern": "^[^\\n\\r]*$"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "state": {
+     "type": "string"
+    },
+    "version": {
+     "type": "null"
+    },
+    "current_version": {
+     "type": "null"
+    },
+    "changed": {
+     "type": "boolean"
+    },
+    "rev": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "replaced_by": {
+     "type": "null"
+    },
+    "updated_at": {
+     "$ref": "#/$defs/time"
+    },
+    "ai": {
+     "$ref": "#/$defs/ai"
+    },
+    "external": {
+     "$ref": "#/$defs/external"
+    },
+    "turns": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/turn_mark"
+     }
+    },
+    "actor": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/actor_ref"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "ai",
+    "changed",
+    "current_version",
+    "external",
+    "ref",
+    "replaced_by",
+    "rev",
+    "state",
+    "status",
+    "summary",
+    "title",
+    "updated_at",
+    "version"
+   ],
+   "additionalProperties": true
+  },
+  "item_closed": {
+   "type": "object",
+   "properties": {
+    "ref": {
+     "$ref": "#/$defs/any_ref"
+    },
+    "status": {
+     "enum": [
+      "not_found",
+      "withheld",
+      "foreign",
+      "unavailable"
+     ]
+    }
+   },
+   "required": [
+    "ref",
+    "status"
+   ],
+   "additionalProperties": false
+  },
+  "item_lost": {
+   "type": "object",
+   "properties": {
+    "ref": {
+     "$ref": "#/$defs/acz_ref"
+    },
+    "status": {
+     "const": "lost"
+    },
+    "note": {
+     "type": "string",
+     "maxLength": 240,
+     "pattern": "^[^\\n\\r]*$"
+    }
+   },
+   "required": [
+    "ref",
+    "status"
+   ],
+   "additionalProperties": false
+  },
+  "item": {
+   "anyOf": [
+    {
+     "$ref": "#/$defs/item_ok"
+    },
+    {
+     "$ref": "#/$defs/item_lost"
+    },
+    {
+     "$ref": "#/$defs/item_closed"
+    }
+   ]
+  },
+  "speaker": {
+   "type": "object",
+   "properties": {
+    "kind": {
+     "enum": [
+      "person",
+      "agent",
+      "thread",
+      "system"
+     ]
+    },
+    "name": {
+     "type": "string"
+    },
+    "actor": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/actor_ref"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "thread": {
+     "$ref": "#/$defs/thread_ref"
+    },
+    "message": {
+     "$ref": "#/$defs/acz_ref"
+    }
+   },
+   "required": [
+    "kind"
+   ],
+   "additionalProperties": false
+  },
+  "utterance": {
+   "type": "object",
+   "properties": {
+    "no": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "at": {
+     "$ref": "#/$defs/time"
+    },
+    "speaker": {
+     "$ref": "#/$defs/speaker"
+    },
+    "text": {
+     "type": "string"
+    },
+    "masked": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "at",
+    "masked",
+    "no",
+    "speaker",
+    "text"
+   ],
+   "additionalProperties": false
+  },
+  "turn_ok": {
+   "type": "object",
+   "properties": {
+    "no": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "status": {
+     "enum": [
+      "ok",
+      "undone"
+     ]
+    },
+    "state": {
+     "enum": [
+      "waiting",
+      "sent",
+      "completed",
+      "interrupted",
+      "unknown"
+     ]
+    },
+    "ai": {
+     "$ref": "#/$defs/ai"
+    },
+    "started_at": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/time"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "ended_at": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/time"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "provider": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "model": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "utterances": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/utterance"
+     }
+    }
+   },
+   "required": [
+    "ai",
+    "ended_at",
+    "model",
+    "no",
+    "provider",
+    "started_at",
+    "state",
+    "status",
+    "utterances"
+   ],
+   "additionalProperties": false
+  },
+  "turn_closed": {
+   "type": "object",
+   "properties": {
+    "no": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "status": {
+     "enum": [
+      "withheld",
+      "lost"
+     ]
+    }
+   },
+   "required": [
+    "no",
+    "status"
+   ],
+   "additionalProperties": false
+  },
+  "data_version": {
+   "type": "object",
+   "properties": {
+    "product": {
+     "type": "string"
+    },
+    "contract": {
+     "type": "string"
+    },
+    "schema": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "contract",
+    "product",
+    "schema"
+   ],
+   "additionalProperties": true
+  },
+  "data_items": {
+   "type": "object",
+   "properties": {
+    "items": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/item"
+     }
+    }
+   },
+   "required": [
+    "items"
+   ],
+   "additionalProperties": true
+  },
+  "data_read": {
+   "type": "object",
+   "properties": {
+    "ref": {
+     "$ref": "#/$defs/thread_ref"
+    },
+    "status": {
+     "enum": [
+      "ok",
+      "undone",
+      "lost"
+     ]
+    },
+    "title": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "turns": {
+     "type": "array",
+     "items": {
+      "anyOf": [
+       {
+        "$ref": "#/$defs/turn_ok"
+       },
+       {
+        "$ref": "#/$defs/turn_closed"
+       }
+      ]
+     }
+    }
+   },
+   "required": [
+    "ref",
+    "status",
+    "title",
+    "turns"
+   ],
+   "additionalProperties": true
+  },
+  "data_changes": {
+   "type": "object",
+   "properties": {
+    "position": {
+     "$ref": "#/$defs/position"
+    },
+    "items": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "ref": {
+        "$ref": "#/$defs/thread_ref"
+       },
+       "type": {
+        "enum": [
+         "visibility",
+         "redacted",
+         "lost"
+        ]
+       },
+       "first_turn": {
+        "anyOf": [
+         {
+          "type": "integer",
+          "minimum": 1
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "source": {
+        "type": "null"
+       },
+       "actor": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/actor_ref"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "op": {
+        "$ref": "#/$defs/ulid"
+       },
+       "at": {
+        "$ref": "#/$defs/time"
+       }
+      },
+      "required": [
+       "actor",
+       "at",
+       "first_turn",
+       "op",
+       "ref",
+       "source",
+       "type"
+      ],
+      "additionalProperties": true
+     }
+    }
+   },
+   "required": [
+    "items",
+    "position"
+   ],
+   "additionalProperties": true
+  },
+  "data_redact": {
+   "type": "object",
+   "properties": {
+    "found": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "ref": {
+        "$ref": "#/$defs/acz_ref"
+       },
+       "field": {
+        "enum": [
+         "title",
+         "input",
+         "utterance",
+         "tool_result",
+         "note",
+         "message",
+         "handover",
+         "attachment"
+        ]
+       },
+       "count": {
+        "type": "integer",
+        "minimum": 0
+       }
+      },
+      "required": [
+       "count",
+       "field",
+       "ref"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "erased": {
+     "type": "boolean"
+    },
+    "pending": {
+     "type": "boolean"
+    },
+    "backups_erased": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "outside": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "kind": {
+        "enum": [
+         "provider_history",
+         "workspace_file",
+         "backup_copy",
+         "export",
+         "broken"
+        ]
+       },
+       "place": {
+        "type": "string"
+       },
+       "at": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/time"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "required": [
+       "at",
+       "kind",
+       "place"
+      ],
+      "additionalProperties": false
+     }
+    }
+   },
+   "required": [
+    "backups_erased",
+    "erased",
+    "found",
+    "outside",
+    "pending"
+   ],
+   "additionalProperties": false
+  }
+ }
+}

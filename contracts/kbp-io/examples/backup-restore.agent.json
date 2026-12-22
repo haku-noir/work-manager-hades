@@ -1,0 +1,58 @@
+{
+ "name": "backup-restore.agent",
+ "op": "backup restore",
+ "about": "エージェントが戻そうとした",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "backup",
+  "restore",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00Q8BDJ1Q232RNNP5T",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "backup": "01QAP4QSE0PWY8JFT8KC5XTYX2"
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00Q8BDJ1Q232RNNP5T",
+  "error": {
+   "rule": "KBP-34",
+   "refs": [],
+   "missing": [],
+   "next": [],
+   "code": "needs_person",
+   "message": "控えから戻せるのは、人が本人として行うときだけ"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

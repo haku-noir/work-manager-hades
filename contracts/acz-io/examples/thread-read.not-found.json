@@ -1,0 +1,33 @@
+{
+ "name": "thread-read.not-found",
+ "op": "thread read",
+ "about": "存在しない",
+ "env": {
+  "ACZ_FOR": "ai:claude"
+ },
+ "argv": [
+  "acz",
+  "thread",
+  "read",
+  "acz:thread/01QAP30VM0K5V9C3R8N2X6J1TZ#turn=1",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": null,
+  "error": {
+   "code": "not_found",
+   "message": "見つかりません",
+   "rule": null,
+   "refs": [],
+   "missing": [],
+   "next": []
+  }
+ }
+}

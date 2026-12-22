@@ -1,0 +1,77 @@
+{
+ "name": "thread-read.from-thread",
+ "op": "thread read",
+ "about": "ほかのThreadからの依頼は、送り手のTurnとメッセージの参照を付ける",
+ "env": {
+  "ACZ_FOR": "ai:claude"
+ },
+ "argv": [
+  "acz",
+  "thread",
+  "read",
+  "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=4",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=4",
+   "status": "ok",
+   "title": "撮った日で並べ替える",
+   "turns": [
+    {
+     "no": 4,
+     "status": "ok",
+     "state": "completed",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "started_at": "2030-04-01T09:25:00.000Z",
+     "ended_at": "2030-04-01T09:26:00.000Z",
+     "provider": "claude",
+     "model": "claude-opus-5-6",
+     "utterances": [
+      {
+       "no": 1,
+       "at": "2030-04-01T09:25:00.000Z",
+       "speaker": {
+        "kind": "thread",
+        "name": "ディレクター",
+        "actor": "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
+        "thread": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=3",
+        "message": "acz:message/01QAP4F2T0R9D5W3E7H1K8B6CQ"
+       },
+       "text": "写真を撮った日で並べ替えられるようにしてください。",
+       "masked": 0
+      },
+      {
+       "no": 2,
+       "at": "2030-04-01T09:26:00.000Z",
+       "speaker": {
+        "kind": "agent",
+        "name": "claude",
+        "actor": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y"
+       },
+       "text": "撮影日を読み取る作業と、一覧に並べ替えを付ける作業に分けました。",
+       "masked": 0
+      }
+     ]
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

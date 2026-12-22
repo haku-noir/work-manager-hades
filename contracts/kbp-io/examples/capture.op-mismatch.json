@@ -1,0 +1,63 @@
+{
+ "name": "capture.op-mismatch",
+ "op": "capture",
+ "about": "同じ操作IDで、内容が違う",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "capture",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00J0PAHBXBB2AZH668",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "body": "回転した3枚で、日付の場所が違った。回転する前の記録を読むと合う。",
+  "refs": [
+   "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17"
+  ],
+  "basis": [
+   "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17"
+  ]
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00J0PAHBXBB2AZH668",
+  "error": {
+   "rule": "KBP-5",
+   "refs": [],
+   "missing": [],
+   "next": [],
+   "code": "op_mismatch",
+   "message": "この操作IDは、別の内容で使われている"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

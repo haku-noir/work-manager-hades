@@ -1,0 +1,95 @@
+{
+ "name": "open.old-ref-no-talk",
+ "op": "open",
+ "about": "番号がツールの結果を指している。前後の発言を返し、そのことを知らせる",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "open",
+  "ad:thread/0a1b2c3d4e5f#seq=11770..11770",
+  "--level",
+  "3",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "level": 3,
+   "heading": {
+    "ref": "kbp:source/01QAP3FGC06M7H1FGQYFKAETK5@1",
+    "class": "archive",
+    "title": "日付の読み取りの相談",
+    "summary": "前のアプリで、日付の読み方を相談した会話",
+    "state": "available",
+    "collection": null,
+    "updated_at": "2030-04-01T09:08:00.000Z",
+    "frozen": false,
+    "branch": null,
+    "other_versions": 0,
+    "ai": {
+     "all": "allow",
+     "except": {}
+    },
+    "external": "none"
+   },
+   "parts": [
+    {
+     "name": "section",
+     "bytes": 164,
+     "text": "［利用者］日付は、ファイルの更新日でよいですか。\n［担当］写しを作ると変わるので、写真の中の記録を先に見ます。\n",
+     "ref": "kbp:source/01QAP3FGC06M7H1FGQYFKAETK5@1#line=41-47"
+    }
+   ],
+   "next": [],
+   "old_ref": "ad:thread/0a1b2c3d4e5f#seq=11770..11770"
+  },
+  "warnings": [
+   {
+    "code": "not_in_archive",
+    "message": "11770 は発言ではなく、写しにない。前の発言を返した",
+    "ref": "ad:thread/0a1b2c3d4e5f#seq=11770..11770"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:source/01QAP3FGC06M7H1FGQYFKAETK5@1",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

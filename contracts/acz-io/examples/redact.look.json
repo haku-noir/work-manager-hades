@@ -1,0 +1,59 @@
+{
+ "name": "redact.look",
+ "op": "redact",
+ "about": "消す前に、同じ文字列のある所を一覧で見る。文字列は標準入力で渡す",
+ "env": {
+  "ACZ_FOR": "human"
+ },
+ "argv": [
+  "acz",
+  "redact",
+  "--match",
+  "-",
+  "--dry-run",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--op",
+  "01QAP8QZ00D4N7W2C9K5T8R1XB",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00D4N7W2C9K5T8R1XB",
+  "data": {
+   "found": [
+    {
+     "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=7",
+     "field": "utterance",
+     "count": 1
+    },
+    {
+     "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=7",
+     "field": "tool_result",
+     "count": 2
+    },
+    {
+     "ref": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=14",
+     "field": "message",
+     "count": 1
+    }
+   ],
+   "erased": false,
+   "pending": false,
+   "backups_erased": 0,
+   "outside": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

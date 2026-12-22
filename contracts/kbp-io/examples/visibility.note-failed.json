@@ -1,0 +1,83 @@
+{
+ "name": "visibility.note-failed",
+ "op": "visibility",
+ "about": "控えの後の記録を書けない。厳しくすることは止めず、知らせて、次の操作で足す",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "visibility",
+  "kbp:knowledge/01QAP6P1M0F3AADN9MSQ0EH7WR",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00KXT2VEXBWSASY6VM",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "ai": {
+   "all": "allow",
+   "except": {
+    "codex": "deny"
+   }
+  }
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00KXT2VEXBWSASY6VM",
+  "data": {
+   "items": [
+    {
+     "ref": "kbp:knowledge/01QAP6P1M0F3AADN9MSQ0EH7WR@1",
+     "state": "current",
+     "version": 1,
+     "rev": 3,
+     "made": false,
+     "ai": {
+      "all": "allow",
+      "except": {
+       "codex": "deny"
+      }
+     }
+    }
+   ]
+  },
+  "warnings": [
+   {
+    "code": "backup_note_failed",
+    "message": "控えの後の記録を書けなかった。次の操作で足す。その前にDBが壊れると、戻したときに緩む"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

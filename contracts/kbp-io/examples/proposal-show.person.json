@@ -1,0 +1,91 @@
+{
+ "name": "proposal-show.person",
+ "op": "proposal show",
+ "about": "利用者が、採否を決める前に中身を見る",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "proposal",
+  "show",
+  "kbp:proposal/01QAP8CZE0CQCG8T4KDM7D87J7@2",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "ref": "kbp:proposal/01QAP8CZE0CQCG8T4KDM7D87J7@2",
+   "state": "open",
+   "rev": 2,
+   "version": 2,
+   "title": "元の写真ファイルを書き換えない",
+   "summary": "写真ファイルの扱いを変えたので、廃止する",
+   "action": "retire",
+   "needed": "person",
+   "why": "high_impact",
+   "target": {
+    "ref": "kbp:knowledge/01QAP5WDA0RTFV0V8ZCQZMGR7F@1",
+    "base_version": 1,
+    "current_version": 1,
+    "stale": false
+   },
+   "replaces": [],
+   "changes": [
+    {
+     "field": "state",
+     "before": "current",
+     "after": "retired"
+    }
+   ],
+   "reason": "書き込みを止める仕組みを入れたので、知識として持つ必要がなくなったため",
+   "authors": [
+    "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y"
+   ],
+   "evidence": [],
+   "basis": [
+    {
+     "ref": "kbp:knowledge/01QAP5WDA0RTFV0V8ZCQZMGR7F@1",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     }
+    }
+   ],
+   "checks": [
+    {
+     "code": "examples",
+     "ok": true,
+     "message": "この知識の例のほかは、すべて通った"
+    },
+    {
+     "code": "base",
+     "ok": true,
+     "message": "今の版に対する変更"
+    }
+   ],
+   "similar": [],
+   "decisions": [],
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none"
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

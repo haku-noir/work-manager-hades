@@ -1,0 +1,73 @@
+{
+ "name": "search.codex",
+ "op": "search",
+ "about": "codex に送れないものは、あることも示さない",
+ "env": {
+  "KBP_FOR": "ai:codex",
+  "KBP_ACTOR": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "search",
+  "預かった写真",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "words": [
+    "預かった写真"
+   ],
+   "partial": false,
+   "indexed_at": "2030-04-01T10:36:00.000Z",
+   "knowledge": {
+    "items": [],
+    "limited": 0,
+    "next": null
+   },
+   "documents": {
+    "items": [],
+    "limited": 0,
+    "next": null
+   },
+   "past": {
+    "items": [],
+    "limited": 0,
+    "next": null
+   },
+   "restricted": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": null,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

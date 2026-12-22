@@ -1,0 +1,98 @@
+{
+ "name": "open.frozen",
+ "op": "open",
+ "about": "凍結したリポジトリの、本線にない文書。枝の名前と、ほかの版の数が分かる",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "open",
+  "git:7c6b5a49382716055f4e3d2c1b0a99887766554a@8888aaaa9999bbbb0000cccc1111dddd2222eeee:docs/design/OLD_DATES.md",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "level": 2,
+   "heading": {
+    "ref": "git:7c6b5a49382716055f4e3d2c1b0a99887766554a@8888aaaa9999bbbb0000cccc1111dddd2222eeee:docs/design/OLD_DATES.md",
+    "class": "design",
+    "title": "日付の決め方",
+    "summary": "撮影日を、更新日から決める前の案",
+    "state": "available",
+    "collection": "前のアプリ",
+    "updated_at": "2030-04-01T09:01:00.000Z",
+    "frozen": true,
+    "branch": "try/date",
+    "other_versions": 2,
+    "ai": {
+     "all": "allow",
+     "except": {}
+    },
+    "external": "none"
+   },
+   "parts": [
+    {
+     "name": "toc",
+     "bytes": 223,
+     "items": [
+      {
+       "heading": "日付の決め方",
+       "ref": "git:7c6b5a49382716055f4e3d2c1b0a99887766554a@8888aaaa9999bbbb0000cccc1111dddd2222eeee:docs/design/OLD_DATES.md#sec=%E6%97%A5%E4%BB%98%E3%81%AE%E6%B1%BA%E3%82%81%E6%96%B9",
+       "bytes": 58
+      }
+     ]
+    }
+   ],
+   "next": [
+    {
+     "level": 3,
+     "ref": "git:7c6b5a49382716055f4e3d2c1b0a99887766554a@8888aaaa9999bbbb0000cccc1111dddd2222eeee:docs/design/OLD_DATES.md#sec=%E6%97%A5%E4%BB%98%E3%81%AE%E6%B1%BA%E3%82%81%E6%96%B9",
+     "label": "日付の決め方",
+     "bytes": 58
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "git:7c6b5a49382716055f4e3d2c1b0a99887766554a@8888aaaa9999bbbb0000cccc1111dddd2222eeee:docs/design/OLD_DATES.md",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

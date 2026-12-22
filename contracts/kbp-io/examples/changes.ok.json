@@ -1,0 +1,77 @@
+{
+ "name": "changes.ok",
+ "op": "changes",
+ "about": "位置の後に変わったもの。変更案の状態、公開範囲、消した。題と要点は含めない。source は、変更案を書いた会話",
+ "env": {
+  "KBP_FOR": "index",
+  "KBP_ACTOR": "wmh:actor/01QAP386009DMAPE27ZVD7TV32"
+ },
+ "argv": [
+  "kbp",
+  "changes",
+  "--after",
+  "01QAP30VM075HTQ8CENW45A0EK:107",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "position": "01QAP30VM075HTQ8CENW45A0EK:112",
+   "items": [
+    {
+     "ref": "kbp:proposal/01QAP7Q0A09TJSZCGEGEAHZ85D@1",
+     "type": "state",
+     "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=11",
+     "actor": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+     "op": "01QAP7TNG0WA55Q4R2KJ0TWVFG",
+     "at": "2030-04-01T10:24:00.000Z"
+    },
+    {
+     "ref": "kbp:proposal/01QAP81ZW0ZBM15RXY8XKAWRXX@1",
+     "type": "state",
+     "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=14",
+     "actor": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+     "op": "01QAP85N207HF5261JF650079T",
+     "at": "2030-04-01T10:30:00.000Z"
+    },
+    {
+     "ref": "kbp:proposal/01QAP85N20EQQAQWJ11MN8KJYA@1",
+     "type": "state",
+     "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=14",
+     "actor": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+     "op": "01QAP89A80PM3M3CB5NH0X2G5M",
+     "at": "2030-04-01T10:32:00.000Z"
+    },
+    {
+     "ref": "kbp:knowledge/01QAP602G011MTP3EAJV5HZZJR@1",
+     "type": "visibility",
+     "source": null,
+     "actor": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+     "op": "01QAP8ET102MWK75S6KTVFBKZN",
+     "at": "2030-04-01T10:35:00.000Z"
+    },
+    {
+     "ref": "kbp:entry/01QAP5A3C0JT1FQ65Q8ZDDT55Z",
+     "type": "redacted",
+     "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=12",
+     "actor": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "op": "01QAP8GMM05ST12HD8Z1ATPQHT",
+     "at": "2030-04-01T10:36:00.000Z"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,47 @@
+{
+ "name": "changes.limited",
+ "op": "changes",
+ "about": "上限で切れたとき。position は、返した所まで。limited が0になるまで、next を --after に渡して続ける",
+ "env": {
+  "ACZ_FOR": "index"
+ },
+ "argv": [
+  "acz",
+  "changes",
+  "--after",
+  "01QAP30VM0H4N8P2C6F0Q9D7ZA:54",
+  "--limit",
+  "1",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "position": "01QAP30VM0H4N8P2C6F0Q9D7ZA:55",
+   "items": [
+    {
+     "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y",
+     "type": "visibility",
+     "first_turn": 11,
+     "source": null,
+     "actor": null,
+     "op": "01QAP6CF80Z3W7K2N5T9B4H1RM",
+     "at": "2030-04-01T09:59:00.000Z"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 2,
+   "withheld": 0,
+   "next": "01QAP30VM0H4N8P2C6F0Q9D7ZA:55"
+  }
+ }
+}

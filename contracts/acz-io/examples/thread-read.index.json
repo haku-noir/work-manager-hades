@@ -1,0 +1,66 @@
+{
+ "name": "thread-read.index",
+ "op": "thread read",
+ "about": "索引のために読む。値を必ず付ける",
+ "env": {
+  "ACZ_FOR": "index"
+ },
+ "argv": [
+  "acz",
+  "thread",
+  "read",
+  "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=11",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=11",
+   "status": "ok",
+   "title": "撮った日で並べ替える",
+   "turns": [
+    {
+     "no": 11,
+     "status": "ok",
+     "state": "completed",
+     "ai": {
+      "all": "allow",
+      "except": {
+       "codex": "deny"
+      }
+     },
+     "started_at": "2030-04-01T09:57:00.000Z",
+     "ended_at": "2030-04-01T09:58:00.000Z",
+     "provider": "claude",
+     "model": "claude-opus-5-6",
+     "utterances": [
+      {
+       "no": 1,
+       "at": "2030-04-01T09:57:00.000Z",
+       "speaker": {
+        "kind": "agent",
+        "name": "claude",
+        "actor": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y"
+       },
+       "text": "撮影日のない写真の扱いが確かめられていないので、差し戻しました。",
+       "masked": 0
+      }
+     ]
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}
