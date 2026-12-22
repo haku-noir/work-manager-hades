@@ -10,6 +10,9 @@ use super::*;
 
 mod flow;
 
+/// 3製品に共通の試験データ。
+const SHARED_CASES: &str = include_str!("../../../../contracts/visibility-cases.json");
+
 /// 最後の一つは、値の例外に名前が出ないプロバイダ。
 const PROVIDERS: [&str; 4] = ["claude", "codex", "agy", "newcomer"];
 
@@ -75,8 +78,7 @@ static EVERY: LazyLock<Vec<Audience>> = LazyLock::new(|| {
 // ---- 共通の試験データ ----
 
 fn cases(group: &str, count: usize) -> Vec<Value> {
-    let all = include_str!("../../../../contracts/visibility-cases.json");
-    let all: Value = serde_json::from_str(all).unwrap();
+    let all: Value = serde_json::from_str(SHARED_CASES).unwrap();
     let cases = all[group].as_array().unwrap().clone();
     assert_eq!(cases.len(), count, "{group}");
     cases
@@ -283,6 +285,90 @@ fn an_unreadable_conversation_gives_no_value() {
     for own in EVERY.iter() {
         assert_eq!(written(own, [], &Conversation::Unreadable), None);
     }
+}
+
+// ---- 数が多いとき、返すものの過不足 ----
+
+/// 名前の付いたプロバイダだけを、一括と違う値にする。
+fn except(all: Permission, names: &[&str]) -> Ai {
+    let own = names
+        .iter()
+        .map(|name| (Provider::new(*name), all.opposite()));
+    Ai::new(all, own.collect())
+}
+
+/// WMH-17、26：例外がいくつあっても、最後の一つまで効き、ほかの相手は一括の値になる。
+#[test]
+fn every_exception_counts() {
+    let names = ["a", "b", "c", "d", "e"];
+    for all in [Permission::Allow, Permission::Deny] {
+        let value = Audience {
+            ai: except(all, &names),
+            external: External::Public,
+        };
+        assert_eq!(value.ai.exceptions().count(), names.len());
+        for name in names {
+            let reader = Reader::Ai(Provider::new(name));
+            assert_eq!(value.readable(&reader), all == Permission::Deny, "{name}");
+        }
+        let other = Reader::Ai(Provider::new("other"));
+        assert_eq!(value.readable(&other), all == Permission::Allow);
+    }
+}
+
+/// WMH-33：会話の値は、どの行の制限も残す。行の順番によらない。
+#[test]
+fn every_line_of_the_conversation_counts() {
+    let expected = Conversation::Value(except(Permission::Allow, &["p", "q", "r"]));
+    let lines = [&["p"][..], &["q"], &["r"], &[]].map(|names| except(Permission::Allow, names));
+    for first in 0..lines.len() {
+        let mut turned = lines.clone();
+        turned.rotate_left(first);
+        assert_eq!(Conversation::from_lines(turned.clone()), expected);
+        turned.reverse();
+        assert_eq!(Conversation::from_lines(turned), expected);
+    }
+}
+
+/// WMH-26：元がいくつあっても、どの元の制限も残す。
+#[test]
+fn every_source_counts() {
+    let open = value([true; 6]);
+    let limited = Audience {
+        ai: except(Permission::Allow, &["p"]),
+        external: External::None,
+    };
+    for at in 0..5 {
+        let mut sources = std::vec![open.clone(); 5];
+        sources[at] = limited.clone();
+        let result = written(&open, &sources, &Conversation::NotGiven);
+        assert_eq!(result, Some(limited.clone()), "{at}");
+    }
+}
+
+/// `from` は（元にした記録、元）の組。0番を、すべて可からすべて不可にしたときに返るもの。
+fn changed_by_closing(from: &[(usize, usize)], now: &[Bits]) -> BTreeMap<usize, Audience> {
+    let derived = |of: &usize| {
+        let users = from.iter().filter(|(_, source)| source == of);
+        Ok::<_, ()>(users.map(|(user, _)| *user).collect())
+    };
+    let (open, shut) = (value([true; 6]), value([false; 6]));
+    spread(&0, &open, &shut, derived, |at| Ok(value(now[*at]))).unwrap()
+}
+
+/// WMH-32：先に厳しくなっていた記録の先まで伝え、値が変わった記録だけを返す。
+#[test]
+fn only_changed_records_are_returned() {
+    let now = [[true; 6], [false; 6], [true; 6]];
+    let changed = changed_by_closing(&[(1, 0), (2, 1)], &now);
+    assert_eq!(changed, BTreeMap::from([(2, value([false; 6]))]));
+}
+
+/// WMH-32：元の関係が輪になっていても、変えた記録そのものは返さない。
+#[test]
+fn a_cycle_does_not_return_the_root() {
+    let changed = changed_by_closing(&[(1, 0), (0, 1)], &[[true; 6]; 2]);
+    assert_eq!(changed, BTreeMap::from([(1, value([false; 6]))]));
 }
 
 /// 読み出しに失敗したら、伝わる先を一部だけ返さずに、失敗を返す。

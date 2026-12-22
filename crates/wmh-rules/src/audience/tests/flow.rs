@@ -32,7 +32,7 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
     let (record, audience) = (0..MAX_RECORDS, 0..48usize);
     let write = (
         audience.clone(),
-        many(record.clone(), 0..3),
+        many(record.clone(), 0..6),
         proptest::option::weighted(0.3, 0..16usize),
     );
     // 多くは、何も制限しない値で書く
