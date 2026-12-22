@@ -11,7 +11,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::common::TempDir;
 use crate::lock::wait_until;
-use crate::stop::{REACHED, STOP_AT};
+use crate::stop::{REACHED, STOP_AT, interrupt};
 use crate::store::{APPLICATION_ID, configure, connect};
 use crate::{CosmosFile, DataRoot, Places, SCHEMA_VERSION, Settings, Store, StoreError};
 use crate::{claim_data_root, data_root};
@@ -487,6 +487,45 @@ fn a_database_with_a_broken_wal_is_not_replaced() {
             assert_left_alone(&root, &name, unavailable);
         }
     }
+}
+
+/// `init` の途中で、鍵を取らない操作が置いたファイルを、上書きしない
+#[test]
+fn files_placed_during_init_are_not_overwritten() {
+    let dir = TempDir::new("placed");
+    let other = made(&dir, "other");
+    set_newer(&Connection::open(db(&other)).unwrap());
+    for name in ["wmh.sqlite3", "wmh.sqlite3-wal", "wmh.sqlite3-journal"] {
+        let root = dir.join(name);
+        let (from, to) = (db(&other), folder(&root).join(name));
+        interrupt("init:ready", move || {
+            fs::copy(from, to).unwrap();
+        });
+        let refused = patient(&root).init(GENERATION);
+        assert!(
+            refused.as_ref().is_err_and(unavailable),
+            "{name}: {refused:?}"
+        );
+        let placed = (name.to_owned(), fs::read(db(&other)).unwrap());
+        assert!(contents(&root) == [("lock".into(), Vec::new()), placed]);
+    }
+}
+
+/// 名前を変えるのと同時に、別のDBのWALが置かれたら、作れたことにしない
+#[test]
+fn init_reads_back_what_it_made() {
+    let dir = TempDir::new("mixed");
+    let other = made(&dir, "other");
+    raw(&other)
+        .execute("UPDATE meta SET generation = ?1", [OTHER_GENERATION])
+        .unwrap();
+    let root = dir.join("root");
+    let (from, to) = (wal(&other), wal(&root));
+    interrupt("init:checked", move || {
+        fs::copy(from, to).unwrap();
+    });
+    let refused = patient(&root).init(GENERATION);
+    assert!(refused.as_ref().is_err_and(unavailable), "{refused:?}");
 }
 
 /// WMHのものと分からないDBと、壊れたDBは、作り直さず、変えない

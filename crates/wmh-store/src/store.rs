@@ -148,11 +148,20 @@ impl Store {
         File::options().write(true).open(&unfinished)?.sync_all()?;
         #[cfg(test)]
         crate::stop::at("init:ready");
+        // 鍵を取らない操作が、作っている間にファイルを置いたかもしれない
+        if self.check_files() != Err(StoreError::Missing) {
+            return Err(unavailable("作っている間に、DBのファイルが置かれた"));
+        }
+        #[cfg(test)]
+        crate::stop::at("init:checked");
         fs::rename(&unfinished, &self.db)?;
         sync_folder(&self.folder)?;
         #[cfg(test)]
         crate::stop::at("init:placed");
-        Ok(())
+        match self.generation()? == generation {
+            true => Ok(()),
+            false => Err(unavailable("作ったDBに、別のDBの内容が混ざった")),
+        }
     }
 
     /// 途中で落ちた `init` が残したファイルを消す。鍵を持って呼ぶ
