@@ -546,6 +546,7 @@ name = "wmh-store"
 version = "0.1.0"
 dependencies = [
  "rusqlite",
+ "toml",
 ]
 
 [[package]]

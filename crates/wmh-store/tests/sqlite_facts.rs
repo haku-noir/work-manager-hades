@@ -3,42 +3,16 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::backup::{Backup, StepResult};
+use rusqlite::config::DbConfig;
 use rusqlite::{Connection, ErrorCode};
+
+mod common;
+use common::TempDir;
 
 /// 消す対象の、架空の秘密
 const SECRET: &str = "KAKUU-AIKOTOBA-7Q2M";
-
-/// この試験が作った一時フォルダ。終わりに消す
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(name: &str) -> Self {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-        let path = std::env::temp_dir().join(format!(
-            "wmh-facts-{name}-{}-{}",
-            std::process::id(),
-            now.as_nanos()
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn join(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let removed = fs::remove_dir_all(&self.0);
-        if !std::thread::panicking() {
-            removed.expect("一時フォルダが消せない");
-        }
-    }
-}
 
 /// WALの接続を開く。待たずに結果が返り、WALは自動で反映しない
 fn open(path: &Path) -> Connection {
@@ -458,4 +432,28 @@ fn a_backup_can_be_made_while_holding_the_write_right() {
     assert_eq!(bodies(&Connection::open(&backup).unwrap()), committed);
     writer.execute_batch("COMMIT").unwrap();
     assert_eq!(bodies(&writer).len(), committed.len() + 1);
+}
+
+/// WMH-38 の前提。落ちた後にWALが残ったDBは、読むだけで閉じても書き換わる。
+/// 閉じるときの反映を止めると、DBファイルもWALも変わらない
+#[test]
+fn wmh_38_closing_rewrites_a_crashed_database_unless_checkpointing_is_off() {
+    let dir = TempDir::new("close");
+    let (crashed, _) = crashed_database(&dir);
+    let files = || (fs::read(&crashed).unwrap(), fs::read(wal_of(&crashed)).ok());
+    let before = files();
+    assert!(before.1.as_ref().is_some_and(|wal| !wal.is_empty()));
+
+    let conn = Connection::open(&crashed).unwrap();
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .unwrap();
+    assert_eq!(counts(&conn), [0, 700, 1300]);
+    drop(conn);
+    assert!(files() == before);
+
+    let conn = Connection::open(&crashed).unwrap();
+    assert_eq!(counts(&conn), [0, 700, 1300]);
+    drop(conn);
+    let after = files();
+    assert!(after.0 != before.0 && after.1.is_none());
 }
