@@ -4,13 +4,20 @@ use std::{format, vec};
 
 use super::{examples::*, *};
 
-fn reads(mut request: Request, provider: &str) -> Request {
-    request.given.reader_env = Some(Reader::Ai(Provider::new(provider)));
+fn reads(mut request: Request, name: &str) -> Request {
+    request.given.reader_env = Some(Reader::Ai(provider(name)));
     request
 }
 
-fn tells(mut request: Request, provider: &str) -> Request {
-    request.conversation = Conversation::Value(deny(provider));
+/// 人が、すべてを読める相手として行う。
+fn sees_all(person: ActorId) -> Request {
+    let mut request = by(person);
+    request.given.reader_arg = Some(Reader::Human);
+    request
+}
+
+fn tells(mut request: Request, name: &str) -> Request {
+    request.conversation = Conversation::Value(deny(name));
     request
 }
 
@@ -36,10 +43,8 @@ fn wmh_17_a_withheld_parent_is_not_changed_from_below() {
     let (mut world, [admin, _, agent, _]) = team();
     let secret = add_secret(&mut world, vec![]);
     let parent = Some(secret);
-    let mut sees_all = by(admin);
-    sees_all.given.reader_arg = Some(Reader::Human);
     world.run(
-        &sees_all,
+        &sees_all(admin),
         &Op::ProjectAdd(ProjectAdd {
             parent,
             ..add_project()
@@ -76,15 +81,14 @@ fn wmh_17_a_withheld_parent_is_not_changed_from_below() {
     );
 }
 
-/// WMH-17、32：伝わって変わった対象のうち、送れないものは、保存だけして返さない。
+/// WMH-17、32：前から送れない対象が、伝わって変わったことは、何も示さない。
 #[test]
-fn wmh_17_withheld_objects_are_not_returned() {
+fn wmh_17_unseen_changes_are_not_returned() {
     let (mut world, [admin, _, agent, _]) = team();
     let [source, open] = [world.projects[0], world.projects[1]];
     let secret = add_secret(&mut world, vec![from(source)]);
-    let title = Some("別の題".into());
     let op = edit(ProjectEdit {
-        title,
+        title: Some("別の題".into()),
         ..edit_project(source)
     });
     let request = tells(reads(proxy(agent, admin), "codex"), "claude");
@@ -92,14 +96,59 @@ fn wmh_17_withheld_objects_are_not_returned() {
     assert_eq!(world.project(secret).now.rev, Rev(2));
     let items = outcome.items.iter().map(|item| item.obj);
     assert_eq!(items.collect::<Vec<_>>(), [source, open].map(Obj::from));
-    assert_eq!(outcome.withheld, 1);
     // 新しく作ったものは、送れなくても返す
     let hidden = ProjectAdd {
         ai: Some(deny("codex")),
         ..add_project()
     };
     let outcome = world.run(&reads(by(admin), "codex"), &Op::ProjectAdd(hidden));
-    assert_eq!((outcome.items.len(), outcome.withheld), (1, 0));
+    assert_eq!(outcome.items.len(), 1);
+}
+
+/// 前に読めた対象は、この操作で送れなくなっても返す。相手は、必ず返る。
+#[test]
+fn objects_closed_by_the_operation_are_returned() {
+    let (mut world, [admin, _, agent, _]) = team();
+    let [source, user] = [world.projects[0], world.projects[1]];
+    let title = Some("別の題".into());
+    let op = edit(ProjectEdit {
+        title,
+        ..edit_project(source)
+    });
+    let outcome = world.run(&tells(reads(proxy(agent, admin), "codex"), "codex"), &op);
+    let items = outcome.items.iter().map(|item| (item.obj, item.rev));
+    let expected = [source, user].map(|id| (Obj::from(id), Rev(2)));
+    assert_eq!(items.collect::<Vec<_>>(), expected);
+}
+
+/// WMH-17：判断した人も、送れなければ、種別や活動の状態を示さずに断る。
+#[test]
+fn wmh_17_a_withheld_judge_is_not_described() {
+    let (mut world, [admin, _, agent, _]) = team();
+    let named = tells(proxy(agent, admin), "codex");
+    for kind in [ActorKind::Agent, ActorKind::Person, ActorKind::Person] {
+        world.run(&named, &add_actor(kind, false));
+    }
+    let hidden = world.actors[4..].to_vec();
+    world.run(&sees_all(admin), &retire(hidden[2]));
+    for judge in hidden {
+        let request = reads(proxy(agent, judge), "codex");
+        let reject = refused(world.decide(&request, &add_actor(ActorKind::Agent, false)));
+        assert_eq!(
+            (reject.reason, reject.refs),
+            (Reason::Withheld, vec![(judge.into(), None)])
+        );
+    }
+}
+
+/// 名前の文章の行がないActorは、制限のないものとして扱わずに止める。
+#[test]
+fn a_missing_name_stops() {
+    let (world, [admin, ..]) = team();
+    let mut own = world.actor(admin);
+    own.now.name = TextId(Ulid::from_bits(3));
+    let got = readable(&world, &Object::Actor(own), &Reader::Human);
+    assert!(matches!(got, Err(Stop::Broken(_))), "{got:?}");
 }
 
 /// WMH-33：発端に添えたパスと見出しも、会話の値より緩くしない。対象の値は変えない。
@@ -220,7 +269,7 @@ fn readers_belong_to_their_kinds() {
         let mut given = by(actor).given;
         given.reader_arg = Some(reader.clone());
         assert_eq!(
-            caller(&world.now, &given).is_ok(),
+            caller(&world, &given).is_ok(),
             allowed,
             "{actor:?} {reader:?}"
         );
@@ -236,10 +285,10 @@ fn wmh_24_the_first_admin_needs_an_empty_space() {
         panic!()
     };
     assert_eq!((item.obj, item.made), (outcome.act.by.into(), true));
-    let mut world = World::new();
+    let world = World::new();
     let own = world.actor(world.actors[0]);
     assert_eq!((own.kind, own.now.admin), (ActorKind::Person, true));
-    let again = refused(init(&world.now, &mut world.ids, &first("名前")));
+    let again = refused(init(&world, &mut Counter(0), &first("名前")));
     assert_eq!(
         (again.reason, again.code()),
         (Reason::NotEmpty, Code::Blocked)
@@ -289,8 +338,8 @@ fn wmh_17_a_run_follows_its_task() {
         made,
         now,
     });
-    let codex = Reader::Ai(Provider::new("codex"));
-    let missing = readable(&world.now, &run, &codex);
+    let codex = Reader::Ai(provider("codex"));
+    let missing = readable(&world, &run, &codex);
     assert!(matches!(missing, Err(Stop::Broken(_))));
     let audience = Audience {
         ai: deny("codex"),
@@ -318,10 +367,10 @@ fn wmh_17_a_run_follows_its_task() {
         made,
         now,
     });
-    world.now.push(Change::Make(task)).unwrap();
-    assert_eq!(readable(&world.now, &run, &codex), Ok(false));
+    world.objects.insert(task.obj(), task);
+    assert_eq!(readable(&world, &run, &codex), Ok(false));
     assert_eq!(
-        readable(&world.now, &run, &Reader::Ai(Provider::new("claude"))),
+        readable(&world, &run, &Reader::Ai(provider("claude"))),
         Ok(true)
     );
 }

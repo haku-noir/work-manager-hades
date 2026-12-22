@@ -170,7 +170,7 @@ fn a_failed_read_is_passed_on() {
         fn is_empty(&self) -> Result<bool, Self::Error> {
             Err("empty")
         }
-        fn text_audience(&self, _: TextId) -> Result<Option<Audience>, Self::Error> {
+        fn text_audience(&self, _: TextId) -> Result<TextAudience, Self::Error> {
             Err("audience")
         }
         fn admins(&self) -> Result<Vec<ActorId>, Self::Error> {

@@ -22,6 +22,9 @@ COMMENT_OR_TEXT = re.compile(
 # 試験の中だけで std を取り込むときの、ただ一つの書き方
 TEST_ONLY_STD = re.compile(r"#\[cfg\(test\)\]\s*extern\s+crate\s+std\s*;")
 ANY_STD = re.compile(r"\bextern\s+crate\s+(?:r#)?std\b")
+# 自分を wmh_rules の名前で呼ぶ、ただ一つの書き方。lib.rs にだけ置ける
+TEST_ONLY_SELF = re.compile(r"#\[cfg\(test\)\]\s*extern\s+crate\s+self\s+as\s+wmh_rules\s*;")
+ANY_SELF = re.compile(r"\bextern\s+crate\s+self\b")
 # ビルド時にファイルや環境変数を読むか、src の外を取り込む書き方
 BANNED = re.compile(
     r"\b(?:env|option_env|include|include_str|include_bytes)\s*!(?!=)"
@@ -91,6 +94,8 @@ def rules_problems(root):
             out += ["wmh-rules の lib.rs の先頭に %s がない" % a for a in REQUIRED_HEAD if a not in head]
         if ANY_STD.search(TEST_ONLY_STD.sub("", code)):
             out.append("wmh-rules が、試験のとき以外にも std を取り込んでいる: " + name)
+        if ANY_SELF.search(TEST_ONLY_SELF.sub("", code) if path == lib else code):
+            out.append("wmh-rules が、lib.rs の試験のとき以外に、自分の名前を付けている: " + name)
         in_tests = any(path == p + ".rs" or path.startswith(p + os.sep) for p in places)
         used = (re.sub(r"\s", "", found[0]) for found in BANNED.finditer(code))
         out += ["wmh-rules で使えない書き方がある: %s（%s）" % (word, name)

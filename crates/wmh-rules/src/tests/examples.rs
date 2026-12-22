@@ -22,8 +22,8 @@ pub fn team() -> (World, [ActorId; 4]) {
 #[test]
 fn wmh_40_the_given_caller_is_not_replaced() {
     let (world, [admin, _, agent, automation]) = team();
-    let claude = || Some(Reader::Ai(Provider::new("claude")));
-    let codex = || Some(Reader::Ai(Provider::new("codex")));
+    let claude = || Some(Reader::Ai(provider("claude")));
+    let codex = || Some(Reader::Ai(provider("codex")));
     for (actor_env, actor_arg, reader_env, reader_arg, expected) in [
         (
             Some(agent),
@@ -145,7 +145,7 @@ fn wmh_40_the_given_caller_is_not_replaced() {
             reader_env,
             reader_arg,
         };
-        let got = match caller(&world.now, &given) {
+        let got = match caller(&world, &given) {
             Ok(caller) => Ok((caller.actor.map(|own| own.id), Some(caller.reader))),
             Err(Stop::Reject(reject)) => Err(reject.reason),
             Err(other) => panic!("{other:?}"),
@@ -367,7 +367,7 @@ fn wmh_17_a_withheld_project_is_refused_first() {
     world.run(&by(admin), &Op::ProjectAdd(secret));
     let project = world.projects[2];
     let mut request = by(agent);
-    request.given.reader_env = Some(Reader::Ai(Provider::new("codex")));
+    request.given.reader_env = Some(Reader::Ai(provider("codex")));
     let (expect, parent, derived_from) = (Some(Rev(9)), Some(project), vec![from(project)]);
     let edit = Op::ProjectEdit(ProjectEdit {
         expect,
@@ -400,7 +400,7 @@ fn wmh_33_the_conversation_limits_what_an_agent_writes() {
     let both = [source, world.projects[1]];
     let mut request = proxy(agent, admin);
     request.conversation = Conversation::Value(deny("codex"));
-    request.given.reader_env = Some(Reader::Ai(Provider::new("claude")));
+    request.given.reader_env = Some(Reader::Ai(provider("claude")));
 
     // 文章を書かなければ、値は変わらない
     let state = Some(Life::Retired);
@@ -467,7 +467,7 @@ fn an_edited_title_keeps_the_old_text() {
     let title = edited(Field::Title, Some(old), Some(new.title));
     let summary = edited(Field::Summary, None, new.summary);
     assert_eq!(events.collect::<Vec<_>>(), [title, summary]);
-    assert_eq!(world.now.same_text(old, "題"), Ok(true));
+    assert_eq!(world.same_text(old, "題"), Ok(true));
     // 同じ題なら変わらず、空の要点は消す
     world.run(&by(admin), &edit("別の題", " "));
     let last = world.project(project).now;

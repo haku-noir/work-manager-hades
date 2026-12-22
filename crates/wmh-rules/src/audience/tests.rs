@@ -19,6 +19,10 @@ const PROVIDERS: [&str; 4] = ["claude", "codex", "agy", "newcomer"];
 /// 送れるか。プロバイダの4つと、`external` の限られた相手、すべての相手。
 type Bits = [bool; 6];
 
+fn provider(name: &str) -> Provider {
+    Provider::parse(name).unwrap()
+}
+
 fn allows(ai: &Ai, provider: &str) -> bool {
     let own = ai.exceptions().find(|(name, _)| name.as_str() == provider);
     own.map_or(ai.all(), |(_, own)| own) == Permission::Allow
@@ -55,7 +59,7 @@ fn value(bits: Bits) -> Audience {
         false => Permission::Deny,
     };
     let named = PROVIDERS[..3].iter().zip(bits);
-    let named = named.map(|(name, allow)| (Provider::new(*name), permission(allow)));
+    let named = named.map(|(name, allow)| (provider(name), permission(allow)));
     Audience {
         ai: Ai::new(permission(bits[3]), named.collect()),
         external: match (bits[4], bits[5]) {
@@ -93,7 +97,7 @@ fn ai(value: &Value) -> Ai {
     let except = value["except"].as_object().unwrap();
     let except = except
         .iter()
-        .map(|(name, own)| (Provider::new(name.as_str()), permission(own)));
+        .map(|(name, own)| (provider(name), permission(own)));
     Ai::new(permission(&value["all"]), except.collect())
 }
 
@@ -128,7 +132,7 @@ fn shared_readable() {
             "human" => Reader::Human,
             "index" => Reader::Index,
             "ai" => Reader::AnyAi,
-            named => Reader::Ai(Provider::new(named.strip_prefix("ai:").unwrap())),
+            named => Reader::Ai(provider(named.strip_prefix("ai:").unwrap())),
         };
         let value = audience(&case["value"]);
         assert_eq!(Value::from(value.readable(&reader)), case["out"], "{case}");
@@ -183,7 +187,7 @@ fn shared_session() {
         let lines = case["lines"].as_array().unwrap();
         let conversation = match lines.is_empty() {
             true => Conversation::NotGiven,
-            false => Conversation::from_lines(lines.iter().map(|line| ai(&line["ai"]))),
+            false => Conversation::from_lines(lines.iter().map(|line| Some(ai(&line["ai"])))),
         };
         let sources = list(&case["from"], audience);
         let value = written(&audience(&case["own"]), &sources, &conversation);
@@ -254,7 +258,7 @@ fn every_value_and_reader() {
         assert_eq!(a.readable(&Reader::Index), ai.contains(&true), "{a:?}");
         assert_eq!(a.readable(&Reader::AnyAi), !ai.contains(&false), "{a:?}");
         for (name, allow) in PROVIDERS.iter().zip(ai) {
-            let reader = Reader::Ai(Provider::new(*name));
+            let reader = Reader::Ai(provider(name));
             assert_eq!(a.readable(&reader), *allow, "{a:?} {name}");
         }
     }
@@ -287,13 +291,27 @@ fn an_unreadable_conversation_gives_no_value() {
     }
 }
 
+/// 名前は、文章を書けない形に限る。外れた名前を含む行は、会話の値を読めないものにする。
+#[test]
+fn provider_names_are_plain() {
+    let long = "a".repeat(33);
+    for name in ["claude", "gpt-5_x", "0", &long[1..]] {
+        assert_eq!(Provider::parse(name).unwrap().as_str(), name);
+    }
+    for name in ["", &long, "Claude", "a b", "a.b", "a\n", "あ", "a/b"] {
+        assert_eq!(Provider::parse(name), None, "{name}");
+    }
+    let good = Some(except(Permission::Allow, &["codex"]));
+    for lines in [[good.clone(), None], [None, good]] {
+        assert_eq!(Conversation::from_lines(lines), Conversation::Unreadable);
+    }
+}
+
 // ---- 数が多いとき、返すものの過不足 ----
 
 /// 名前の付いたプロバイダだけを、一括と違う値にする。
 fn except(all: Permission, names: &[&str]) -> Ai {
-    let own = names
-        .iter()
-        .map(|name| (Provider::new(*name), all.opposite()));
+    let own = names.iter().map(|name| (provider(name), all.opposite()));
     Ai::new(all, own.collect())
 }
 
@@ -308,10 +326,10 @@ fn every_exception_counts() {
         };
         assert_eq!(value.ai.exceptions().count(), names.len());
         for name in names {
-            let reader = Reader::Ai(Provider::new(name));
+            let reader = Reader::Ai(provider(name));
             assert_eq!(value.readable(&reader), all == Permission::Deny, "{name}");
         }
-        let other = Reader::Ai(Provider::new("other"));
+        let other = Reader::Ai(provider("other"));
         assert_eq!(value.readable(&other), all == Permission::Allow);
     }
 }
@@ -324,9 +342,9 @@ fn every_line_of_the_conversation_counts() {
     for first in 0..lines.len() {
         let mut turned = lines.clone();
         turned.rotate_left(first);
-        assert_eq!(Conversation::from_lines(turned.clone()), expected);
+        assert_eq!(Conversation::from_lines(turned.clone().map(Some)), expected);
         turned.reverse();
-        assert_eq!(Conversation::from_lines(turned), expected);
+        assert_eq!(Conversation::from_lines(turned.map(Some)), expected);
     }
 }
 

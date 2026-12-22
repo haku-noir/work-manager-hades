@@ -273,7 +273,7 @@ fn spread_one_step(world: &World, root: usize, after: &Audience) -> BTreeMap<usi
 fn spread_named_only(world: &World, root: usize, after: &Audience) -> BTreeMap<usize, Audience> {
     let mut changed = (DESIGN.spread)(world, root, after);
     for (at, value) in &mut changed {
-        let named = PROVIDERS[..3].iter().map(|name| Provider::new(*name));
+        let named = PROVIDERS[..3].iter().map(|name| provider(name));
         let own = named.map(|name| (name.clone(), value.ai.get(&name)));
         value.ai = Ai::new(world.values[*at].ai.all(), own.collect());
     }

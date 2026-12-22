@@ -29,8 +29,8 @@ pub trait View {
     /// 文章が `body` と同じか。その文章がなければ `false`。
     fn same_text(&self, id: TextId, body: &str) -> Result<bool, Self::Error>;
 
-    /// 文章だけの値。`texts` の行に値がないか、行がなければ `None`。
-    fn text_audience(&self, id: TextId) -> Result<Option<Audience>, Self::Error>;
+    /// 文章だけの値。
+    fn text_audience(&self, id: TextId) -> Result<TextAudience, Self::Error>;
 
     /// `of` を直接、内容の元にした対象。版は問わず、外した参照は除く。Actorと実行は、内容の元にならない。
     ///
@@ -38,6 +38,22 @@ pub trait View {
     /// - `of` がTaskなら、その報告
     /// - `of` が報告なら、一緒に登録した成果物（その実行が作った版のあるもの）
     fn derived(&self, of: Obj) -> Result<Vec<Obj>, Self::Error>;
+}
+
+/// `texts` の行が持つ、文章だけの値。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TextAudience {
+    /// 行がない。保存の内容が壊れている。
+    Missing,
+    /// 行に値の指定がない。対象の値に従う。
+    Follows,
+    Own(Audience),
+}
+
+impl From<&NewText> for TextAudience {
+    fn from(text: &NewText) -> Self {
+        text.audience.clone().map_or(Self::Follows, Self::Own)
+    }
 }
 
 /// 種類を決めて読む。違う種類のものが返れば、保存の内容が壊れている。
@@ -67,7 +83,11 @@ pub fn readable<V: View>(
     reader: &Reader,
 ) -> Result<bool, Stop<V::Error>> {
     let own = match object {
-        Object::Actor(own) => view.text_audience(own.now.name)?,
+        Object::Actor(own) => match view.text_audience(own.now.name)? {
+            TextAudience::Missing => return Err(Stop::Broken("名前の文章がない")),
+            TextAudience::Follows => None,
+            TextAudience::Own(own) => Some(own),
+        },
         Object::Run(run) => match view.object(run.task.into())? {
             Some(Object::Task(task)) => Some(task.now.held.audience),
             _ => return Err(Stop::Broken("実行のTaskがない")),
@@ -131,6 +151,11 @@ impl<'a, V: View> Overlay<'a, V> {
         Ok(())
     }
 
+    /// 重ねる前の状態。
+    pub fn base(&self) -> &'a V {
+        self.base
+    }
+
     /// 重ねた変更を、順に返す。
     pub fn into_changes(self) -> Vec<Change> {
         self.changes
@@ -168,9 +193,9 @@ impl<V: View> View for Overlay<'_, V> {
         }
     }
 
-    fn text_audience(&self, id: TextId) -> Result<Option<Audience>, V::Error> {
+    fn text_audience(&self, id: TextId) -> Result<TextAudience, V::Error> {
         match self.texts.get(&id) {
-            Some(text) => Ok(text.audience.clone()),
+            Some(text) => Ok(text.into()),
             None => self.base.text_audience(id),
         }
     }
