@@ -22,17 +22,38 @@ impl Lock {
             .create(true)
             .truncate(false)
             .open(path)?;
-        loop {
-            match file.try_lock() {
-                Ok(()) => return Ok(Self(file)),
-                Err(TryLockError::Error(error)) => return Err(error.into()),
-                Err(TryLockError::WouldBlock) => {}
-            }
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(StoreError::Busy);
-            }
-            sleep(left.min(INTERVAL));
+        let taken = wait_until(deadline, Instant::now, sleep, || match file.try_lock() {
+            Ok(()) => Ok(true),
+            Err(TryLockError::WouldBlock) => Ok(false),
+            Err(TryLockError::Error(error)) => Err(error),
+        })?;
+        if taken {
+            Ok(Self(file))
+        } else {
+            Err(StoreError::Busy)
+        }
+    }
+}
+
+/// `attempt` が真を返すまで、間を置いて繰り返す。一度は必ず試し、`deadline` を過ぎたら試さずに
+/// 偽を返す
+pub(crate) fn wait_until<E>(
+    deadline: Instant,
+    now: impl Fn() -> Instant,
+    sleep: impl Fn(Duration),
+    mut attempt: impl FnMut() -> Result<bool, E>,
+) -> Result<bool, E> {
+    loop {
+        if attempt()? {
+            return Ok(true);
+        }
+        let left = deadline.saturating_duration_since(now());
+        if left.is_zero() {
+            return Ok(false);
+        }
+        sleep(left.min(INTERVAL));
+        if now() >= deadline {
+            return Ok(false);
         }
     }
 }

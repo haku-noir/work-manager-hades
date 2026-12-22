@@ -6,17 +6,22 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use rusqlite::Connection;
 use rusqlite::config::DbConfig;
+use rusqlite::{Connection, OpenFlags};
 
 use crate::common::TempDir;
+use crate::lock::wait_until;
 use crate::stop::{REACHED, STOP_AT};
-use crate::{DataRoot, SCHEMA_VERSION, Settings, Store, StoreError};
+use crate::store::{APPLICATION_ID, configure, connect};
+use crate::{CosmosFile, DataRoot, Places, SCHEMA_VERSION, Settings, Store, StoreError};
+use crate::{claim_data_root, data_root};
 
 const GENERATION: &str = "01QAP30VM0WSGZ9J9NX2JTGCT9";
 const OTHER_GENERATION: &str = "01QAP30VM0EQENM13ZDN1N3G4V";
 /// 子のプロセスに、データの根元を渡す環境変数
 const ROOT: &str = "WMH_STORE_TEST_ROOT";
+/// 子のプロセスに、`init` の代わりに設定ファイルを作らせる環境変数
+const CLAIM: &str = "WMH_STORE_TEST_CLAIM";
 
 fn store(root: &Path, lock_wait: Duration) -> Store {
     let settings = Settings {
@@ -43,12 +48,20 @@ fn wal(root: &Path) -> PathBuf {
     folder(root).join("wmh.sqlite3-wal")
 }
 
+fn journal(root: &Path) -> PathBuf {
+    folder(root).join("wmh.sqlite3-journal")
+}
+
 /// 起こしたプロセス。試験が途中で失敗しても残さない
 struct Process(Child);
 
 impl Process {
     /// `init` を行う子のプロセスを起こす。`stop_at` があれば、そこで止まる
     fn init(root: &Path, stop_at: Option<&str>) -> Self {
+        Self::start(root, stop_at, false)
+    }
+
+    fn start(root: &Path, stop_at: Option<&str>, claim: bool) -> Self {
         let mut command = Command::new(std::env::current_exe().unwrap());
         command
             .args(["--exact", "tests::child_process", "--ignored"])
@@ -56,6 +69,9 @@ impl Process {
             .env(ROOT, root)
             .env_remove(STOP_AT)
             .stdout(Stdio::piped());
+        if claim {
+            command.env(CLAIM, "1");
+        }
         if let Some(point) = stop_at {
             command.env(STOP_AT, point);
         }
@@ -91,7 +107,41 @@ fn child_process() {
     let Some(root) = std::env::var_os(ROOT) else {
         return;
     };
-    println!("result={:?}", patient(root.as_ref()).init(GENERATION));
+    let root = Path::new(&root);
+    if std::env::var_os(CLAIM).is_some() {
+        println!("result={:?}", claim_data_root(&places(root)));
+    } else {
+        println!("result={:?}", patient(root).init(GENERATION));
+    }
+}
+
+fn places(root: &Path) -> Places {
+    Places {
+        data: None,
+        config_dir: root.join("config"),
+        default_root: root.join("default"),
+    }
+}
+
+/// 設定ファイルを作る途中で止まっても、書きかけは見えず、やり直せる
+#[test]
+fn claiming_stopped_midway_can_be_done_again() {
+    for (point, expected) in [
+        ("claim:written", CosmosFile::Created),
+        ("claim:placed", CosmosFile::Same),
+    ] {
+        let dir = TempDir::new("claim-stop");
+        let root = dir.join("root");
+        let mut child = Process::start(&root, Some(point), true);
+        child.wait_for(REACHED);
+        child.kill();
+        let places = places(&root);
+        let cosmos = places.config_dir.join("cosmos.toml");
+        assert_eq!(cosmos.exists(), expected == CosmosFile::Same, "{point}");
+        let (claimed, file) = claim_data_root(&places).unwrap();
+        assert_eq!((claimed.path(), file), (&*places.default_root, expected));
+        assert_eq!(data_root(&places), Ok(claimed));
+    }
 }
 
 #[test]
@@ -114,9 +164,13 @@ fn init_refuses_a_generation_that_is_not_an_ulid() {
         "",
         "01qap30vm0wsgz9j9nx2jtgct9",
         "01QAP30VM0WSGZ9J9NX2JTGCTU",
+        // 128ビットに収まらない
+        "8ZZZZZZZZZZZZZZZZZZZZZZZZZ",
+        // SQLiteの長さの検査は、NULの後ろを数えない
+        "01QAP30VM0WSGZ9J9NX2JTGCT9\0extra",
     ] {
         let refused = store.init(wrong);
-        assert!(matches!(refused, Err(StoreError::Internal(_))), "{wrong}");
+        assert!(matches!(refused, Err(StoreError::Internal(_))), "{wrong:?}");
         assert_eq!(store.generation(), Err(StoreError::Missing));
     }
     assert_eq!(store.init(GENERATION), Ok(()));
@@ -141,7 +195,13 @@ fn connections_use_the_required_settings() {
     let root = dir.join("root");
     let store = patient(&root);
     store.init(GENERATION).unwrap();
-    let conn = store.open(Instant::now()).unwrap();
+    let conn = connect(
+        &db(&root),
+        OpenFlags::SQLITE_OPEN_READ_WRITE,
+        Instant::now(),
+    )
+    .unwrap();
+    configure(&conn).unwrap();
     for (name, expected) in [
         ("secure_delete", 1),
         ("foreign_keys", 1),
@@ -163,10 +223,11 @@ fn connections_use_the_required_settings() {
 fn wmh_12_init_stopped_midway_leaves_all_or_nothing() {
     for (point, done) in [
         ("init:locked", false),
-        ("init:opened", false),
-        ("init:wal", false),
+        ("init:created", false),
         ("init:written", false),
-        ("init:committed", true),
+        ("init:committed", false),
+        ("init:ready", false),
+        ("init:placed", true),
     ] {
         let dir = TempDir::new("init-stop");
         let root = dir.join("root");
@@ -187,6 +248,8 @@ fn wmh_12_init_stopped_midway_leaves_all_or_nothing() {
             assert_eq!(generation.as_deref(), Ok(OTHER_GENERATION), "{point}");
         }
         assert!(started.elapsed() < Duration::from_secs(30), "{point}");
+        let names: Vec<_> = contents(&root).into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["lock", "wmh.sqlite3"], "{point}");
         let conn = Connection::open(db(&root)).unwrap();
         let check: String = conn
             .pragma_query_value(None, "integrity_check", |r| r.get(0))
@@ -218,6 +281,28 @@ fn the_lock_is_waited_for_and_freed_when_its_holder_dies() {
         assert_eq!(waiting.join().unwrap(), Ok(()));
         assert!(killed.elapsed() < Duration::from_secs(30));
     });
+}
+
+/// 眠っている間に上限を過ぎたら、その時に空いていても取らない
+#[test]
+fn nothing_is_tried_after_the_deadline() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    for (limit, freed, expected) in [
+        (25, 25, false),
+        (25, 26, false),
+        (25, 15, true),
+        (0, 0, true),
+    ] {
+        let clock = std::cell::Cell::new(start);
+        let taken = wait_until(
+            at(limit),
+            || clock.get(),
+            |time| clock.set(clock.get() + time),
+            || Ok::<_, ()>(clock.get() >= at(freed)),
+        );
+        assert_eq!(taken, Ok(expected), "{limit} {freed}");
+    }
 }
 
 /// 読むだけなら、鍵を取らない
@@ -253,41 +338,155 @@ fn concurrent_init_creates_the_database_once() {
     assert_eq!(patient(&root).generation().as_deref(), Ok(GENERATION));
 }
 
-/// 落ちた後のように、WALにだけ新しい内容があるDBにする
-fn set_version_only_in_wal(root: &Path, version: u32) {
+/// フォルダにあるもの全部の、名前と中身。共有メモリと、空のWALは、読むだけでもできてよいので除く
+fn contents(root: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut all: Vec<_> = fs::read_dir(folder(root))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .map(|path| {
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            (name, fs::read(path).unwrap())
+        })
+        .filter(|(name, bytes)| {
+            !name.ends_with("-shm") && !(name.ends_with("-wal") && bytes.is_empty())
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+/// 読んでも `init` でも、`expected` で断り、何も変えない
+fn assert_left_alone(root: &Path, name: &str, expected: impl Fn(&StoreError) -> bool) {
+    // `init` が作る鍵のファイルは、先に置いておく
+    fs::write(folder(root).join("lock"), "").unwrap();
+    let before = contents(root);
+    let store = patient(root);
+    for init in [false, true] {
+        let result = if init {
+            store.init(OTHER_GENERATION)
+        } else {
+            store.generation().map(drop)
+        };
+        let refused = result.as_ref().is_err_and(&expected);
+        assert!(refused, "{name}: {result:?}");
+        assert!(contents(root) == before, "{name}: 中身が変わった");
+    }
+}
+
+fn unavailable(error: &StoreError) -> bool {
+    matches!(error, StoreError::Unavailable(_))
+}
+
+fn newer(error: &StoreError) -> bool {
+    *error
+        == StoreError::NewerSchema {
+            found: i64::from(SCHEMA_VERSION) + 1,
+            known: SCHEMA_VERSION,
+        }
+}
+
+/// 落ちた後のように、閉じてもWALを残す接続
+fn raw(root: &Path) -> Connection {
+    fs::create_dir_all(folder(root)).unwrap();
     let conn = Connection::open(db(root)).unwrap();
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
         .unwrap();
-    conn.execute("UPDATE meta SET schema_version = ?1", [version])
+    conn
+}
+
+/// WMHのDBだという印と、形の版を書く
+fn mark(conn: &Connection, version: u32) {
+    conn.pragma_update(None, "application_id", APPLICATION_ID)
+        .unwrap();
+    conn.pragma_update(None, "user_version", version).unwrap();
+}
+
+/// `init` で作ったDB
+fn made(dir: &TempDir, name: &str) -> PathBuf {
+    let root = dir.join(name);
+    patient(&root).init(GENERATION).unwrap();
+    root
+}
+
+fn set_newer(conn: &Connection) {
+    mark(conn, SCHEMA_VERSION + 1);
+    conn.execute("UPDATE meta SET schema_version = schema_version + 1", [])
         .unwrap();
 }
 
-/// WMH-38。落ちた後のWALが残っていても、DBファイルもWALも変えない
+/// WMH-38。新しい版が本体にあっても、落ちた後のWALにだけあっても、変えない
 #[test]
 fn wmh_38_a_newer_database_is_left_untouched() {
     let dir = TempDir::new("newer");
-    let root = dir.join("root");
-    let store = patient(&root);
-    store.init(GENERATION).unwrap();
-    set_version_only_in_wal(&root, SCHEMA_VERSION + 1);
-    let files = || (fs::read(db(&root)).unwrap(), fs::read(wal(&root)).unwrap());
-    let before = files();
-    assert!(!before.1.is_empty());
+    let root = made(&dir, "in-wal");
+    set_newer(&raw(&root));
+    assert!(!fs::read(wal(&root)).unwrap().is_empty());
+    assert_left_alone(&root, "in-wal", newer);
 
-    let newer = StoreError::NewerSchema {
-        found: i64::from(SCHEMA_VERSION) + 1,
-        known: SCHEMA_VERSION,
-    };
-    assert_eq!(store.generation(), Err(newer.clone()));
-    assert_eq!(store.init(OTHER_GENERATION), Err(newer));
-    assert!(files() == before);
-    let mut names: Vec<_> = fs::read_dir(folder(&root))
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .filter(|name| !name.ends_with("-shm"))
-        .collect();
-    names.sort();
-    assert_eq!(names, ["lock", "wmh.sqlite3", "wmh.sqlite3-wal"]);
+    let root = made(&dir, "in-body");
+    set_newer(&Connection::open(db(&root)).unwrap());
+    assert_left_alone(&root, "in-body", newer);
+    // 開く前に断るので、共有メモリもWALもできない
+    assert!(!wal(&root).exists());
+    assert_eq!(fs::read_dir(folder(&root)).unwrap().count(), 2);
+}
+
+/// WMH-38。書き込みの途中で落ちて、復旧用のジャーナルが残ったDBを、読むだけで復旧しない
+#[test]
+fn wmh_38_a_left_journal_is_not_rolled_back() {
+    let dir = TempDir::new("journal");
+    for (name, is_newer) in [("same", false), ("newer", true)] {
+        let source = made(&dir, &format!("{name}-source"));
+        let conn = Connection::open(db(&source)).unwrap();
+        if is_newer {
+            set_newer(&conn);
+        }
+        let mode =
+            conn.pragma_update_and_check(None, "journal_mode", "delete", |r| r.get::<_, String>(0));
+        assert_eq!(mode.unwrap(), "delete");
+        conn.execute_batch(
+            "CREATE TABLE filler(x);
+             INSERT INTO filler VALUES (zeroblob(400000));
+             PRAGMA cache_size = 5;
+             BEGIN IMMEDIATE;
+             UPDATE filler SET x = randomblob(400000);",
+        )
+        .unwrap();
+        let root = dir.join(name);
+        fs::create_dir_all(folder(&root)).unwrap();
+        fs::copy(db(&source), db(&root)).unwrap();
+        fs::copy(journal(&source), journal(&root)).unwrap();
+        assert!(fs::metadata(journal(&root)).unwrap().len() > 100_000);
+        assert_left_alone(&root, name, unavailable);
+    }
+}
+
+/// 確定した内容がWALにだけあり、そのWALが壊れていても、未作成とみなして作り直さない
+#[test]
+fn a_database_with_a_broken_wal_is_not_replaced() {
+    let dir = TempDir::new("broken-wal");
+    for marked in [false, true] {
+        // WALの印、検査値、フレームの見出し、フレームの中身
+        for at in [0, 24, 40, 100] {
+            let name = format!("{marked}-{at}");
+            let root = dir.join(&name);
+            let conn = raw(&root);
+            if marked {
+                mark(&conn, SCHEMA_VERSION);
+            }
+            conn.pragma_update(None, "journal_mode", "wal").unwrap();
+            conn.execute_batch(
+                "CREATE TABLE meta(one, schema_version, generation);
+                 INSERT INTO meta VALUES (1, 1, '01QAP30VM0WSGZ9J9NX2JTGCT9');",
+            )
+            .unwrap();
+            drop(conn);
+            let mut bytes = fs::read(wal(&root)).unwrap();
+            bytes[at] ^= 0xff;
+            fs::write(wal(&root), bytes).unwrap();
+            assert_left_alone(&root, &name, unavailable);
+        }
+    }
 }
 
 /// WMHのものと分からないDBと、壊れたDBは、作り直さず、変えない
@@ -295,41 +494,105 @@ fn wmh_38_a_newer_database_is_left_untouched() {
 fn an_unknown_or_broken_database_is_not_replaced() {
     let dir = TempDir::new("unknown");
     for (name, sql) in [
-        ("no-meta", "CREATE TABLE t(x);"),
+        ("no-mark", "CREATE TABLE meta(x);"),
         (
-            "empty-meta",
-            "CREATE TABLE meta(schema_version, generation);",
+            "other-mark",
+            "PRAGMA application_id = 7; PRAGMA user_version = 1;",
         ),
-        (
-            "other-meta",
-            "CREATE TABLE meta(x); INSERT INTO meta VALUES (1);",
-        ),
-        ("not-a-database", ""),
-        ("lost-database", ""),
+        ("only-mark", ""),
+    ] {
+        let root = dir.join(name);
+        let conn = raw(&root);
+        if name == "only-mark" {
+            mark(&conn, SCHEMA_VERSION);
+        }
+        conn.pragma_update(None, "journal_mode", "wal").unwrap();
+        conn.execute_batch(sql).unwrap();
+        drop(conn);
+        assert_left_alone(&root, name, unavailable);
+    }
+
+    let text = "架空の、DBではない中身";
+    for (name, body, beside) in [
+        ("not-a-database", Some(text.repeat(300)), None),
+        ("too-short", Some("SQLite format 3\0".into()), None),
+        ("empty-with-wal", Some(String::new()), Some("-wal")),
+        ("empty-with-journal", Some(String::new()), Some("-journal")),
+        ("only-wal", None, Some("-wal")),
+        ("only-journal", None, Some("-journal")),
     ] {
         let root = dir.join(name);
         fs::create_dir_all(folder(&root)).unwrap();
-        match name {
-            "not-a-database" => fs::write(db(&root), "架空の、DBではない中身".repeat(300)),
-            // DBが空になり、WALだけに内容が残っている
-            "lost-database" => {
-                fs::write(db(&root), "").unwrap();
-                fs::write(wal(&root), "架空の、残ったWAL")
-            }
-            _ => {
-                let conn = Connection::open(db(&root)).unwrap();
-                conn.execute_batch(sql).unwrap();
-                Ok(())
-            }
+        if let Some(body) = body {
+            fs::write(db(&root), body).unwrap();
         }
-        .unwrap();
-        let files = || (fs::read(db(&root)).unwrap(), fs::read(wal(&root)).ok());
-        let before = files();
-        let store = patient(&root);
-        for result in [store.generation().map(drop), store.init(GENERATION)] {
-            let unavailable = matches!(result, Err(StoreError::Unavailable(_)));
-            assert!(unavailable, "{name}: {result:?}");
+        if let Some(end) = beside {
+            fs::write(folder(&root).join(format!("wmh.sqlite3{end}")), text).unwrap();
         }
-        assert!(files() == before, "{name}");
+        assert_left_alone(&root, name, unavailable);
+    }
+
+    // 空の本体だけなら、まだ作っていないのと同じ
+    let root = dir.join("empty");
+    fs::create_dir_all(folder(&root)).unwrap();
+    fs::write(db(&root), "").unwrap();
+    assert_eq!(patient(&root).generation(), Err(StoreError::Missing));
+    assert_eq!(patient(&root).init(GENERATION), Ok(()));
+}
+
+/// 印と版が合っていても、`meta` の中身が決まった形でなければ読まない
+#[test]
+fn a_database_with_wrong_meta_is_not_read() {
+    let dir = TempDir::new("meta");
+    let good = "'01QAP30VM0WSGZ9J9NX2JTGCT9'";
+    for (name, columns, rows) in [
+        ("no-table", "", String::new()),
+        ("no-row", "one, schema_version, generation", String::new()),
+        ("no-column", "one, schema_version", "(1, 1)".into()),
+        (
+            "two-rows",
+            "one, schema_version, generation",
+            format!("(1, 1, {good}), (2, 2, {good})"),
+        ),
+        (
+            "not-one",
+            "one, schema_version, generation",
+            format!("(2, 1, {good})"),
+        ),
+        (
+            "old-version",
+            "one, schema_version, generation",
+            format!("(1, 0, {good})"),
+        ),
+        (
+            "bad-generation",
+            "one, schema_version, generation",
+            "(1, 1, 'x')".into(),
+        ),
+        (
+            "nul-generation",
+            "one, schema_version, generation",
+            format!("(1, 1, {good} || char(0) || 'extra')"),
+        ),
+        (
+            "null-generation",
+            "one, schema_version, generation",
+            "(1, 1, NULL)".into(),
+        ),
+    ] {
+        let root = dir.join(name);
+        let conn = raw(&root);
+        mark(&conn, SCHEMA_VERSION);
+        conn.pragma_update(None, "journal_mode", "wal").unwrap();
+        let table = if columns.is_empty() { "other" } else { "meta" };
+        let columns = if columns.is_empty() { "x" } else { columns };
+        conn.execute_batch(&format!("CREATE TABLE {table}({columns});"))
+            .unwrap();
+        if !rows.is_empty() {
+            conn.execute_batch(&format!("INSERT INTO meta VALUES {rows};"))
+                .unwrap();
+        }
+        drop(conn);
+        assert_left_alone(&root, name, unavailable);
     }
 }

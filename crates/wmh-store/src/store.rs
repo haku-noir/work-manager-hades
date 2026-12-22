@@ -1,18 +1,26 @@
 //! DBの場所と、作り方、開き方。
 
-use std::fs;
-use std::io::ErrorKind;
+use std::fs::{self, File};
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use rusqlite::config::DbConfig;
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
 use crate::config::{DataRoot, MAX_WAIT};
 use crate::lock::Lock;
 use crate::{SCHEMA_VERSION, Settings, StoreError};
 
-/// 表の定義。`meta` の `schema_version` は、形の版が変わっても、同じ名前で同じ所に置く
+/// SQLiteのファイルの先頭に書く、WMHのDBだという印（`WMHd`）。
+/// 形の版は、同じ先頭の `user_version` にも書く。どちらも、形の版が変わっても動かさない
+pub(crate) const APPLICATION_ID: i32 = 0x574d_4864;
+
+/// DBのファイルの名前
+const DB: &str = "wmh.sqlite3";
+/// 作っている途中のDBの名前の、世代の前の部分
+const UNFINISHED: &str = "wmh.sqlite3.init-";
+
 const SCHEMA: &str = "
 CREATE TABLE meta(
   one            INTEGER PRIMARY KEY CHECK (one = 1),
@@ -34,7 +42,7 @@ impl Store {
     pub fn new(root: &DataRoot, settings: &Settings) -> Self {
         let folder = root.path().join("main").join("underworld");
         Self {
-            db: folder.join("wmh.sqlite3"),
+            db: folder.join(DB),
             folder,
             wait: settings.lock_wait.min(MAX_WAIT),
         }
@@ -42,60 +50,87 @@ impl Store {
 
     /// DBを作る。`generation` は、最初の世代のULID
     pub fn init(&self, generation: &str) -> Result<(), StoreError> {
+        if !is_ulid(generation) {
+            return Err(StoreError::Internal("世代がULIDではない".into()));
+        }
         fs::create_dir_all(&self.folder)?;
         let deadline = self.deadline();
         let _lock = Lock::acquire(&self.folder.join("lock"), deadline)?;
         #[cfg(test)]
         crate::stop::at("init:locked");
-        match self.open(deadline) {
-            Err(StoreError::Missing) => self.create(generation, deadline),
-            Err(error) => Err(error),
-            Ok(_) => Err(StoreError::AlreadyExists),
+        match self.read_until(deadline, |_| Ok(())) {
+            Err(StoreError::Missing) => {}
+            Err(error) => return Err(error),
+            Ok(()) => return Err(StoreError::AlreadyExists),
         }
+        self.remove_unfinished()?;
+        self.create(generation, deadline).inspect_err(|_| {
+            // 残っても次の `init` が消すので、元の失敗を伝える
+            let _ = self.remove_unfinished();
+        })
     }
 
     /// DBの世代。控えから戻すと変わる
     pub fn generation(&self) -> Result<String, StoreError> {
-        let conn = self.open(self.deadline())?;
-        Ok(conn.query_row("SELECT generation FROM meta", [], |r| r.get(0))?)
+        self.read_until(self.deadline(), |tx| {
+            Ok(tx.query_row("SELECT generation FROM meta", [], |r| r.get(0))?)
+        })
     }
 
     fn deadline(&self) -> Instant {
         Instant::now() + self.wait
     }
 
-    /// 今あるDBを開き、形の版を確かめる。
+    /// 一つの時点の内容を読む。鍵は取らない。
     ///
-    /// 閉じるときにWALを反映しない。新しい形のDBに何も書かないため（WMH-38）
-    pub(crate) fn open(&self, deadline: Instant) -> Result<Connection, StoreError> {
-        if size(&self.db)? == 0 {
-            // 空のDBを開くと、SQLiteは残っているWALを消す
-            return Err(match size(&self.wal())? {
-                0 => StoreError::Missing,
-                _ => StoreError::Unavailable("DBがなく、WALだけが残っている".into()),
-            });
-        }
-        let conn = connect(&self.db, OpenFlags::empty(), deadline)?;
+    /// DBの本体、WAL、ジャーナルは、どんな形のDBでも変えない（WMH-38）。先頭を見て、
+    /// 知らない形なら開かない。開くときも読むだけの接続にし、閉じるときにWALを反映しない
+    fn read_until<T>(
+        &self,
+        deadline: Instant,
+        read: impl FnOnce(&Transaction) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        self.check_files()?;
+        let mut conn = connect(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY, deadline)?;
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
-        check_form(&conn)?;
-        configure(&conn)?;
-        let mode: String = conn.pragma_query_value(None, "journal_mode", |r| r.get(0))?;
-        require_wal(&mode)?;
-        Ok(conn)
+        let tx = conn.transaction()?;
+        // 新しい形にした変更が、まだWALにだけあることもある
+        check_form(&tx)?;
+        read(&tx)
     }
 
-    /// 表のないDBに、表と世代を一度に書く。途中で落ちて表がないまま残れば、やり直せる
+    /// 開く前に、ファイルだけを見て確かめる
+    fn check_files(&self) -> Result<(), StoreError> {
+        let beside = |end| exists(&self.folder.join(format!("{DB}{end}")));
+        let journal = beside("-journal")?;
+        let header = read_header(&self.db)?;
+        if header.is_empty() {
+            // 本体が空のまま開くと、SQLiteは、残っているWALを消す
+            return Err(if journal || beside("-wal")? {
+                unavailable("DBの本体がなく、書き込み途中のファイルだけが残っている")
+            } else {
+                StoreError::Missing
+            });
+        }
+        if journal {
+            return Err(unavailable("書き込みの途中で止まったままになっている"));
+        }
+        check_header(&header)
+    }
+
+    /// 別の名前で最後まで作ってから、DBの名前に変える。途中で落ちても、DBの名前では何も残らない
     fn create(&self, generation: &str, deadline: Instant) -> Result<(), StoreError> {
-        let mut conn = connect(&self.db, OpenFlags::SQLITE_OPEN_CREATE, deadline)?;
+        let unfinished = self.folder.join(format!("{UNFINISHED}{generation}"));
+        File::create_new(&unfinished)?;
+        #[cfg(test)]
+        crate::stop::at("init:created");
+        let mut conn = connect(&unfinished, OpenFlags::SQLITE_OPEN_READ_WRITE, deadline)?;
         configure(&conn)?;
-        #[cfg(test)]
-        crate::stop::at("init:opened");
-        let mode: String =
-            conn.pragma_update_and_check(None, "journal_mode", "wal", |r| r.get(0))?;
-        require_wal(&mode)?;
-        #[cfg(test)]
-        crate::stop::at("init:wal");
+        // 落ちたら捨てるファイルなので、復旧用のジャーナルは要らない
+        set_journal_mode(&conn, "memory")?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.pragma_update(None, "application_id", APPLICATION_ID)?;
+        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.execute_batch(SCHEMA)?;
         tx.execute(
             "INSERT INTO meta(one, schema_version, generation) VALUES (1, ?1, ?2)",
@@ -106,58 +141,137 @@ impl Store {
         tx.commit()?;
         #[cfg(test)]
         crate::stop::at("init:committed");
+        set_journal_mode(&conn, "wal")?;
+        conn.close().map_err(|(_, error)| error)?;
+
+        check_header(&read_header(&unfinished)?)?;
+        File::options().write(true).open(&unfinished)?.sync_all()?;
+        #[cfg(test)]
+        crate::stop::at("init:ready");
+        fs::rename(&unfinished, &self.db)?;
+        sync_folder(&self.folder)?;
+        #[cfg(test)]
+        crate::stop::at("init:placed");
         Ok(())
     }
 
-    fn wal(&self) -> PathBuf {
-        self.folder.join("wmh.sqlite3-wal")
+    /// 途中で落ちた `init` が残したファイルを消す。鍵を持って呼ぶ
+    fn remove_unfinished(&self) -> Result<(), StoreError> {
+        for entry in fs::read_dir(&self.folder)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let ours = name
+                .to_str()
+                .and_then(|name| name.strip_prefix(UNFINISHED)?.split_at_checked(26))
+                .is_some_and(|(generation, end)| {
+                    is_ulid(generation) && ["", "-journal", "-wal", "-shm"].contains(&end)
+                });
+            if ours {
+                fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
     }
 }
 
-/// ファイルの大きさ。なければ0
-fn size(path: &Path) -> Result<u64, StoreError> {
-    match fs::metadata(path) {
-        Ok(found) => Ok(found.len()),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(0),
-        Err(error) => Err(error.into()),
+fn unavailable(why: &str) -> StoreError {
+    StoreError::Unavailable(why.into())
+}
+
+/// 大文字の26文字で、128ビットに収まるか
+fn is_ulid(text: &str) -> bool {
+    text.len() == 26
+        && text.as_bytes()[0] <= b'7'
+        && text
+            .bytes()
+            .all(|b| b"0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(&b))
+}
+
+fn exists(path: &Path) -> Result<bool, StoreError> {
+    Ok(fs::exists(path)?)
+}
+
+/// SQLiteのファイルの先頭の100バイト。ファイルがなければ空
+fn read_header(path: &Path) -> Result<Vec<u8>, StoreError> {
+    let mut header = Vec::new();
+    match File::open(path) {
+        Ok(file) => file.take(100).read_to_end(&mut header)?,
+        Err(error) if error.kind() == ErrorKind::NotFound => 0,
+        Err(error) => return Err(error.into()),
+    };
+    Ok(header)
+}
+
+/// 先頭だけを見て、WMHの、扱える形のDBかを確かめる
+fn check_header(header: &[u8]) -> Result<(), StoreError> {
+    let number = |at: usize| {
+        let bytes = header.get(at..at + 4)?.try_into().ok()?;
+        Some(i32::from_be_bytes(bytes))
+    };
+    if header.len() < 100
+        || !header.starts_with(b"SQLite format 3\0")
+        || number(68) != Some(APPLICATION_ID)
+    {
+        return Err(unavailable("WMHのDBではない"));
+    }
+    check_version(number(60).unwrap_or_default().into())?;
+    // 読み方と書き方の版。2がWAL
+    if header[18..20] != [2, 2] {
+        return Err(unavailable("DBがWALを使っていない"));
+    }
+    Ok(())
+}
+
+fn check_version(found: i64) -> Result<(), StoreError> {
+    let known = SCHEMA_VERSION;
+    match found.cmp(&known.into()) {
+        std::cmp::Ordering::Equal => Ok(()),
+        std::cmp::Ordering::Greater => Err(StoreError::NewerSchema { found, known }),
+        std::cmp::Ordering::Less => Err(unavailable("DBの形の版が正しくない")),
+    }
+}
+
+/// 開いた後に、WALも含めた今の内容で確かめる
+fn check_form(conn: &Connection) -> Result<(), StoreError> {
+    let pragma = |name| conn.pragma_query_value(None, name, |r| r.get::<_, i64>(0));
+    if pragma("application_id")? != APPLICATION_ID.into() {
+        return Err(unavailable("WMHのDBではない"));
+    }
+    check_version(pragma("user_version")?)?;
+    let rows = conn
+        .prepare("SELECT one, schema_version, generation FROM meta LIMIT 2")
+        .and_then(|mut all| {
+            all.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?)))?
+                .collect::<Result<Vec<(i64, i64, String)>, _>>()
+        })
+        .map_err(|error| match error.into() {
+            // 表か列がない、値の型が違う
+            StoreError::Internal(_) => unavailable("DBの表の形が違う"),
+            other => other,
+        })?;
+    match rows.as_slice() {
+        [(1, version, generation)]
+            if *version == i64::from(SCHEMA_VERSION) && is_ulid(generation) =>
+        {
+            Ok(())
+        }
+        _ => Err(unavailable("DBの世代か形の版が正しくない")),
     }
 }
 
 /// SQLiteの待ちも、`deadline` までにする
-fn connect(path: &Path, more: OpenFlags, deadline: Instant) -> Result<Connection, StoreError> {
-    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX | more;
-    let conn = Connection::open_with_flags(path, flags)?;
+pub(crate) fn connect(
+    path: &Path,
+    access: OpenFlags,
+    deadline: Instant,
+) -> Result<Connection, StoreError> {
+    let conn = Connection::open_with_flags(path, access | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     conn.busy_timeout(deadline.saturating_duration_since(Instant::now()))?;
     Ok(conn)
 }
 
-/// WMHの、扱える形のDBかを確かめる。読むだけで、何も書かない
-fn check_form(conn: &Connection) -> Result<(), StoreError> {
-    let (objects, meta): (i64, i64) = conn.query_row(
-        "SELECT count(*), count(*) FILTER (WHERE name = 'meta') FROM sqlite_schema",
-        [],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    if objects == 0 {
-        return Err(StoreError::Missing);
-    }
-    let unknown = || StoreError::Unavailable("WMHのDBの形ではない".into());
-    if meta == 0 || !conn.column_exists(None, "meta", "schema_version")? {
-        return Err(unknown());
-    }
-    let found: Option<i64> = conn
-        .query_row("SELECT schema_version FROM meta", [], |r| r.get(0))
-        .optional()?;
-    let known = SCHEMA_VERSION;
-    match found {
-        Some(found) if found == i64::from(known) => Ok(()),
-        Some(found) if found > i64::from(known) => Err(StoreError::NewerSchema { found, known }),
-        _ => Err(unknown()),
-    }
-}
-
-/// 接続ごとの設定。効いたことを、読み返して確かめる
-fn configure(conn: &Connection) -> Result<(), StoreError> {
+/// 書く接続の設定。効いたことを、読み返して確かめる
+pub(crate) fn configure(conn: &Connection) -> Result<(), StoreError> {
     for (name, value) in [
         ("secure_delete", 1), // 消した所を上書きする
         ("foreign_keys", 1),
@@ -174,9 +288,18 @@ fn configure(conn: &Connection) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn require_wal(mode: &str) -> Result<(), StoreError> {
-    if mode == "wal" {
+fn set_journal_mode(conn: &Connection, mode: &str) -> Result<(), StoreError> {
+    let now: String = conn.pragma_update_and_check(None, "journal_mode", mode, |r| r.get(0))?;
+    if now == mode {
         return Ok(());
     }
-    Err(StoreError::Unavailable("DBがWALを使っていない".into()))
+    Err(unavailable("この場所では、WALを使えない"))
+}
+
+/// 名前を変えたことを、記憶装置に届ける。Windowsでは、フォルダにこの操作がない
+fn sync_folder(folder: &Path) -> std::io::Result<()> {
+    if cfg!(unix) {
+        File::open(folder)?.sync_all()?;
+    }
+    Ok(())
 }
