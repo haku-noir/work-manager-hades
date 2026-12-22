@@ -41,3 +41,19 @@
 - `wmh-rules` の依存を足すときは、DB、時刻、ファイル、環境変数に触れないことを確かめ、`tools/check.py` の `RULES_DEPENDENCIES` に足す。試験だけで使うものは `[dev-dependencies]` に書き、`RULES_TEST_DEPENDENCIES` に足す。
 - crateや依存を足すときは、ライセンスがApache-2.0と両立することを確かめる。
 - 試験のデータは架空にし、一時フォルダにだけ作って、終わりに消す。
+
+## コミットしてはいけないものの検査
+
+絶対パス、鍵、メールアドレスなどを、コミットの前に `repo-guard` で調べる。使い始めに、一度だけ入れる。
+
+```sh
+cargo run --manifest-path tools/repo-guard/Cargo.toml -- install --words <語の一覧>
+```
+
+`main` に取り込む前には、必ず全部の履歴を調べる。
+
+```sh
+cargo run --manifest-path tools/repo-guard/Cargo.toml -- history
+```
+
+命令と設定の意味は [tools/repo-guard/README.md](../tools/repo-guard/README.md) にある。

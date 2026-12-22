@@ -1,0 +1,4 @@
+#!/bin/sh
+# repo-guard: これからコミットする内容を調べる。
+set -- staged
+. "${0%/*}/guard.sh"
