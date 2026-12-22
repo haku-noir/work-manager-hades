@@ -17,5 +17,7 @@ pub mod ids;
 mod names;
 pub mod refs;
 pub mod rows;
+mod view;
 
 pub use audience::{Ai, Audience, Conversation, External, Permission, Provider, Reader};
+pub use view::View;
