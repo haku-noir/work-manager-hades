@@ -1,0 +1,33 @@
+{
+ "name": "thread-read.bad-range",
+ "op": "thread read",
+ "about": "範囲の書き方が違う",
+ "env": {
+  "ACZ_FOR": "ai:claude"
+ },
+ "argv": [
+  "acz",
+  "thread",
+  "read",
+  "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=9-3",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 2,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": null,
+  "error": {
+   "code": "invalid_input",
+   "message": "範囲の終わりが、始まりより前です",
+   "rule": null,
+   "refs": [],
+   "missing": [],
+   "next": []
+  }
+ }
+}

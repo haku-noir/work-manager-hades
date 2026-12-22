@@ -1,0 +1,57 @@
+{
+ "name": "changes.withdrawn",
+ "op": "changes",
+ "about": "代わりに記録された採用と、その取り消し。1件ずつ出る。op を proposal show の decisions と比べれば、同じ知らせを二度届けない",
+ "env": {
+  "KBP_FOR": "index",
+  "KBP_ACTOR": "wmh:actor/01QAP386009DMAPE27ZVD7TV32"
+ },
+ "argv": [
+  "kbp",
+  "changes",
+  "--after",
+  "01QAP30VM075HTQ8CENW45A0EK:105",
+  "--type",
+  "state",
+  "--limit",
+  "2",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "position": "01QAP30VM075HTQ8CENW45A0EK:107",
+   "items": [
+    {
+     "ref": "kbp:proposal/01QAP7FNY006WFRZ7X27VEE3JM@1",
+     "type": "state",
+     "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=9",
+     "actor": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+     "op": "01QAP7KB40E7M2F8WMNSRMX3ZP",
+     "at": "2030-04-01T10:20:00.000Z"
+    },
+    {
+     "ref": "kbp:proposal/01QAP7FNY006WFRZ7X27VEE3JM@1",
+     "type": "state",
+     "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=9",
+     "actor": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "op": "01QAP7YAP04MK84FRFW3A108D0",
+     "at": "2030-04-01T10:26:00.000Z"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 3,
+   "withheld": 0,
+   "next": "01QAP30VM075HTQ8CENW45A0EK:107"
+  }
+ }
+}

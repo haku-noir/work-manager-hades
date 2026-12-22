@@ -1,0 +1,62 @@
+{
+ "name": "review.agent",
+ "op": "review",
+ "about": "エージェントが、代理の記録を確かめたことにしようとした",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "review",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00EKYVQ6E9T5YECB49",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "items": [
+   {
+    "record": "01QAP89A800HNWAYHQNJND7EWF",
+    "action": "confirm"
+   }
+  ]
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00EKYVQ6E9T5YECB49",
+  "error": {
+   "rule": "KBP-31",
+   "refs": [],
+   "missing": [],
+   "next": [],
+   "code": "needs_person",
+   "message": "代理の記録を確かめられるのは、判断したとされた本人だけ"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

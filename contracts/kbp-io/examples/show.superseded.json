@@ -1,0 +1,102 @@
+{
+ "name": "show.superseded",
+ "op": "show",
+ "about": "置き換えられた知識。当時の本文と、置き換え先を返す",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "show",
+  "kbp:knowledge/01QAP5K8B07FB7RC9R9TR25VVN@1",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "kbp:knowledge/01QAP5K8B07FB7RC9R9TR25VVN@1",
+     "status": "ok",
+     "title": "撮影日は、ファイルの更新日から読む",
+     "summary": "更新日を撮った日とみなす",
+     "state": "superseded",
+     "version": 1,
+     "current_version": 1,
+     "changed": false,
+     "rev": 2,
+     "replaced_by": "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@2",
+     "updated_at": "2030-04-01T10:00:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "detail": {
+      "kind": "method",
+      "applies_when": "撮った日を使うとき",
+      "not_when": "写しを使うとき",
+      "env_note": "",
+      "exceptions": [],
+      "checked_scope": "手元の写真10枚",
+      "body": "## やり方\n\nファイルの更新日を読む。\n",
+      "works": [
+       "build"
+      ],
+      "topics": [
+       "撮影日"
+      ],
+      "cues": [],
+      "support": "confirmed",
+      "impact": "normal",
+      "marks": [],
+      "relations": [],
+      "evidence_counts": {},
+      "created_by": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+      "created_at": "2030-04-01T09:45:00.000Z"
+     }
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:knowledge/01QAP5K8B07FB7RC9R9TR25VVN@1",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

@@ -1,0 +1,72 @@
+{
+ "contract": "0.9",
+ "exit_codes": {
+  "0": [
+   "ok"
+  ],
+  "1": [
+   "not_found",
+   "withheld",
+   "not_permitted",
+   "needs_person",
+   "resync"
+  ],
+  "2": [
+   "invalid_input",
+   "unsupported"
+  ],
+  "3": [
+   "busy",
+   "unavailable"
+  ],
+  "4": [
+   "internal"
+  ]
+ },
+ "ops": [
+  {
+   "op": "version",
+   "type": "read",
+   "args": [],
+   "input": null,
+   "data": "data_version",
+   "expect": false
+  },
+  {
+   "op": "resolve",
+   "type": "read",
+   "args": [
+    "<参照>..."
+   ],
+   "input": null,
+   "data": "data_items",
+   "expect": false
+  },
+  {
+   "op": "thread read",
+   "type": "read",
+   "args": [
+    "<thread の参照>"
+   ],
+   "input": null,
+   "data": "data_read",
+   "expect": false
+  },
+  {
+   "op": "changes",
+   "type": "read",
+   "args": [],
+   "input": null,
+   "data": "data_changes",
+   "expect": false
+  },
+  {
+   "op": "redact",
+   "type": "change",
+   "args": [],
+   "input": null,
+   "data": "data_redact",
+   "expect": false
+  }
+ ]
+}

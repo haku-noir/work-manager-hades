@@ -1,0 +1,85 @@
+{
+ "name": "resolve.lost-version",
+ "op": "resolve",
+ "about": "控えから戻して失われた版。中身と一緒に値も失われたので、題も値も返さない。使う側は、前に確かめた値を使う",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "resolve",
+  "kbp:knowledge/01QAP63QP0RW8FGP0885WWP7PX@4",
+  "kbp:knowledge/01QAP63QP0RW8FGP0885WWP7PX@3",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "kbp:knowledge/01QAP63QP0RW8FGP0885WWP7PX@4",
+     "status": "lost",
+     "note": "控えから戻したときに失われた。今の版は第3版"
+    },
+    {
+     "ref": "kbp:knowledge/01QAP63QP0RW8FGP0885WWP7PX@3",
+     "status": "ok",
+     "title": "取り込みは、1枚ずつ保存する",
+     "summary": "途中で止まっても、読み終わった写真が残る",
+     "state": "current",
+     "version": 3,
+     "current_version": 3,
+     "changed": false,
+     "rev": 5,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T10:29:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:knowledge/01QAP63QP0RW8FGP0885WWP7PX@3",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

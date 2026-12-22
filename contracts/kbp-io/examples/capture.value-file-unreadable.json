@@ -1,0 +1,63 @@
+{
+ "name": "capture.value-file-unreadable",
+ "op": "capture",
+ "about": "会話の値のファイルが読めない。書くものの値を決められないので、エージェントの書き込みを断る",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "capture",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ001SS46BZ01TQP07QH",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "body": "回転した3枚で、日付の場所が違った。回転する前の記録を読むと合う。",
+  "refs": [
+   "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17"
+  ],
+  "basis": [
+   "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17"
+  ]
+ },
+ "exit": 3,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ001SS46BZ01TQP07QH",
+  "error": {
+   "rule": "KBP-29",
+   "refs": [],
+   "missing": [],
+   "next": [],
+   "code": "unavailable",
+   "message": "会話の値のファイルを読めない"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

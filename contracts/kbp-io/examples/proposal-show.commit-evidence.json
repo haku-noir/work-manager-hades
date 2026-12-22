@@ -1,0 +1,135 @@
+{
+ "name": "proposal-show.commit-evidence",
+ "op": "proposal show",
+ "about": "コミットの全体を根拠にした変更案。該当箇所がないので、抜粋は null、照合の深さは unchecked になる",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "proposal",
+  "show",
+  "kbp:proposal/01QAP8M9T00ZJDWYXAWA6G201J@1",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "ref": "kbp:proposal/01QAP8M9T00ZJDWYXAWA6G201J@1",
+   "state": "open",
+   "rev": 1,
+   "version": 1,
+   "title": "撮影日の読み方を変えたら、並べ替えも確かめる",
+   "summary": "読む順を変えると、並び順も変わる",
+   "action": "new",
+   "needed": "other",
+   "why": null,
+   "target": null,
+   "replaces": [],
+   "changes": [
+    {
+     "field": "title",
+     "before": null,
+     "after": "撮影日の読み方を変えたら、並べ替えも確かめる"
+    }
+   ],
+   "reason": "読む順を変えたコミットの後に、並び順が変わったため",
+   "authors": [
+    "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16"
+   ],
+   "evidence": [
+    {
+     "id": "01QAP32P70RH1M105FVBNMXQ8W",
+     "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa",
+     "role": "case",
+     "depth": "unchecked",
+     "excerpt": null,
+     "note": null,
+     "now": "same",
+     "ai": {
+      "all": "allow",
+      "except": {
+       "codex": "deny"
+      }
+     }
+    }
+   ],
+   "basis": [
+    {
+     "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     }
+    }
+   ],
+   "checks": [
+    {
+     "code": "examples",
+     "ok": true,
+     "message": "照合例2件が通った"
+    }
+   ],
+   "similar": [],
+   "decisions": [],
+   "ai": {
+    "all": "allow",
+    "except": {
+     "codex": "deny"
+    }
+   },
+   "external": "none"
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:proposal/01QAP8M9T00ZJDWYXAWA6G201J@1",
+    "ai": {
+     "all": "allow",
+     "except": {
+      "codex": "deny"
+     }
+    }
+   },
+   {
+    "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa",
+    "ai": {
+     "all": "allow",
+     "except": {
+      "codex": "deny"
+     }
+    }
+   }
+  ]
+ }
+}

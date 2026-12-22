@@ -1,0 +1,48 @@
+{
+ "name": "capture.no-actor",
+ "op": "capture",
+ "about": "操作する人の指定がない",
+ "env": {
+  "KBP_FOR": "ai:claude"
+ },
+ "argv": [
+  "kbp",
+  "capture",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ0050R9AW9NSBYZJ1F7",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "body": "回転した3枚で、日付の場所が違った。回転する前の記録を読むと合う。",
+  "refs": [
+   "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17"
+  ],
+  "basis": [
+   "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17"
+  ]
+ },
+ "exit": 2,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ0050R9AW9NSBYZJ1F7",
+  "error": {
+   "rule": null,
+   "refs": [],
+   "missing": [
+    {
+     "field": "as",
+     "message": "--as か KBP_ACTOR が要る"
+    }
+   ],
+   "next": [],
+   "code": "invalid_input",
+   "message": "操作する人の指定がない"
+  }
+ }
+}

@@ -1,0 +1,47 @@
+{
+ "name": "match.no-words",
+ "op": "match",
+ "about": "辞書の語を一つも拾えない。ないとは言い切らず、探し方を示す",
+ "env": {
+  "KBP_FOR": "ai:claude"
+ },
+ "argv": [
+  "kbp",
+  "match",
+  "--input",
+  "-",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "title": "画面の色を選べるようにする",
+  "purpose": "見やすい色で使えるようにする",
+  "scope": "一覧の画面"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "picked": {
+    "works": [],
+    "topics": []
+   },
+   "items": []
+  },
+  "warnings": [
+   {
+    "code": "no_words",
+    "message": "対象の語を拾えなかった。search で探すか、topics で指定してください"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": null,
+   "next": null
+  }
+ }
+}

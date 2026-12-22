@@ -1,0 +1,178 @@
+# KBPの入出力の形と例
+
+`COMMON-CONTRACT.md`（0.9）の6章にあるKBPの操作について、渡すものと返すものを決める。作りは、WMHの `WMH-IO.md` と `wmh-io/` にそろえた。
+
+## 1　ファイル
+
+| 場所 | 内容 |
+|---|---|
+| `kbp-io/kbp.schema.json` | 形の定義（JSON Schema）。返事の外側、操作ごとの `data` と入力 |
+| `kbp-io/ops.json` | 操作の一覧。読む・変えるの別、引数、使う形、`--expect` の要否、断る記号と終了コードの対応 |
+| `kbp-io/examples/*.json` | 例129件。一つのファイルに一回の呼び出し。名前は `操作.場面.json` |
+| `kbp-io/visibility-cases.json` | 公開範囲の計算の試験データ。3製品が、同じ答えになることを確かめる |
+| `kbp-io/check.py`、`test_check.py` | 例が形と約束に合うかを確かめる。検査が誤りを見つけるかも、壊した例で確かめる |
+| `kbp-io/cross_check.py` | WMHとACZの例と突き合わせる。同じ案件の参照か、共通の部分の形が同じか |
+
+- 例は、WMHの例と同じ「写真整理アプリ」の続きで、同じ参照を使う。**どの例も、`world.py` の同じ状態から一回だけ呼んだ結果を表す。**
+- 例の答えは、手で書かずに `rules.py`（照合と公開範囲の規則をそのまま書いた参照用）で計算した。
+- 例のファイルの項目は、WMHと同じ。`ai_file` は、会話の値のファイルの、呼ぶ前と後の行。
+
+## 2　読む操作
+
+| 操作 | 引数と主な指定 | `data` |
+|---|---|---|
+| `resolve`、`show` | 参照を50件まで。旧い参照と裸のIDも受ける | `items`。`show` は `detail` に全体を入れる |
+| `search <語>` | `--in knowledge,documents,past` `--class` `--collection` `--all` `--show-restricted` `--limit` `--after` | `knowledge`、`documents`、`past` の三つの欄と、`restricted`、`words`、`partial`、`indexed_at` |
+| `match` | 入力：`title` `purpose` `scope` `text` `works` `topics` `env` `project`。どれか一つは要る。`--limit` | `picked`（拾った語）、`items` |
+| `open <参照>` | `--level 1..5`（省くと2） `--all` `--show-restricted` `--after` | `heading`、`parts`、`next`。段4では `restricted` も。原本がほかの製品にあれば `owner` |
+| `links <参照>...` | 箇所を省くと、その対象の全部。`--same-version` `--show-restricted` | `results`。参照ごとに `items` と `restricted` |
+| `kinds` | — | `kinds` |
+| `inbox` | `--as` が要る | `items` |
+| `proposal show <変更案>` | — | 変更の前と後、根拠、機械検査の結果、似た知識、判断の記録（`decisions`） |
+| `changes` | `--after` `--type` `--limit` `--wait`。`--after` を省くと、今の位置だけを返す | `position`、`items` |
+| `backup list`、`backup verify <控え>` | — | `backups`、`good` と `problems` |
+| `source check` | 入力：`files`（名前、照合値、大きさ） | `matches`。最小版の後で作る |
+
+- `bytes` は、WMHと同じ数え方。文章はUTF-8での大きさ、項目は空白を入れないJSONの大きさ。
+- 一覧は、欄ごとに10件まで返す。`--limit` で50件まで増やせる。
+- `search` は有効な知識だけを返す。`--all` を付けると、置き換え済みと廃止も返し、`state` で分かる。
+- **`more.withheld`** は、`search` と `match` では `null`（示さない）。決まった一覧（`resolve`、`open` の根拠、`links`、`visibility`、`changes`）では件数を示す。
+
+### `resolve` の項目
+
+- Gitの文書、旧い参照、資料では、`rev` が `null` になる。Gitの文書は `version` も `null` で、`changed` が、枝の最新と違うかを示す。
+- パスのないGitの参照は、コミットの全体を指す。題は「<取り込み元の名前> のコミット <番号の初めの12桁>」とする。コミット文は、パスごとの公開範囲では守れないので返さない。公開範囲は、その取り込み元でパスの型ごとに決めた値の中で、最も厳しいものにする。登録していないリポジトリは `not_found`。`open` では、開く箇所が決まらないので、`invalid_input` で「パスまで書く」と返す。
+- 旧い参照は、`state` が `archived` で、`replaced_by` に、今開ける参照が入る。
+- **控えから戻して失われた版は、`status` が `lost` で、題も値も返さない。** 知識の値は版ごとに違い、失われた版の値は分からないため。使う側は、最後に確かめた値を使う。覚えていなければ、送れないものとする。
+- `note` は、開けない理由などの短い説明。
+
+| 種類 | `state` の値 |
+|---|---|
+| `knowledge` | `current` `superseded` `retired` |
+| `proposal` | `open` `returned` `accepted` `rejected` `withdrawn` |
+| `entry` | `unhandled` `used` `dropped` |
+| `source`、Gitの文書 | `available` `unverified` `lost` |
+
+### `match` の値
+
+| 項目 | 値 |
+|---|---|
+| `result` | `match`（一致）、`check`（要確認） |
+| `reasons` | `axis` が `topic`（対象の語）、`cue`（場面の語）、`work`（作業の種類）。`word` は、文の中で当たった語 |
+| `unknown` | 要確認の訳。`topic`、`work`、`env`（環境の条件） |
+| `marks` | 見直しの印。`scope` `counter` `conflict` `source_changed` `source_lost` `example` `manual` |
+
+### `open` の `parts`
+
+| 段 | `name` |
+|---|---|
+| 2 | `applies_when` `not_when` `env_note` `exceptions` `checked_scope` `toc` `evidence_counts` |
+| 3 | `section` |
+| 4 | `evidence`。`now` は、今の版でも同じか（`same` `changed` `missing` `unknown`） |
+| 5 | `section` `before` `after` `whole` |
+
+- パスのないGitの参照（コミットの全体）を根拠にしたものは、`excerpt` が `null`、`depth` が `checked` 以外になる。該当箇所がなく、原文と照らせないため。
+
+### `links` の項目
+
+結び方ごとに1行で返す。`to`、`match`、`other_version` は、WMHの `links` と同じ。
+
+- パスのないGitの参照で引くと、コミットの全体に結んだものだけを返す。ファイルごとのものは混ぜない。
+
+| 項目 | 値 |
+|---|---|
+| `ref` | 結んでいる側。知識、変更案、投入 |
+| `role` | 根拠なら `origin` `support` `counter` `case` `applied`。本文の元なら `basis`。発端なら `source`（その発言を受けて書いた投入と変更案、代理の記録） |
+| `match` | `overlap`（範囲が重なる）、`whole`（箇所を付けずに全体へ結んだ）、`object`（箇所を指定せずに引いた）、`unclear`（行と見出しのように、書き方が違って比べられない） |
+| `other_version` | 違う版へのリンクなら真。同じ版のものを先に並べる |
+| `excerpt_bytes` | KBPに写した抜粋の大きさ。元が消えても残る |
+
+### `changes` の種類
+
+形と読み方は、WMHの `changes` と同じ。`source` は、対象の発端。変更案なら、書いた会話が分かる。
+
+| `type` | いつ |
+|---|---|
+| `visibility` | 公開範囲が変わった。変わった対象を1件ずつ出す。知識は、変わった版ごとに1件。どのプロバイダにも送れなくなったものも、参照を出す |
+| `redacted` | 人が本文を消した |
+| `state` | 変更案が、採用、差し戻し、却下、取り下げになった。直した版が出た。代理の記録が取り消された |
+
+- 答える前に、WMHとACZの変化を読み、元にした知識へ伝える。
+- 読む相手がAIのときは、見せられないものを件数だけにする（例は `changes.agent`）。
+- **変更案の `op` は、`proposal show` の `decisions` の `op` と同じ値。** 代理の記録が取り消されていれば、その操作は `withdrawn` にあり、`op` も別に付く。控えから戻った後（`resync`）は、これを届けた知らせの記録と比べれば、二度届けずに済む（例は `changes.withdrawn` と `proposal-show.withdrawn`）。
+
+### `inbox` の種類
+
+| `kind` | 何をする番か | 片付ける操作 |
+|---|---|---|
+| `proposal` | 人だけが決める変更案の採否。`why` は `loosen`（公開範囲を緩める）、`high_impact`（影響が「大」の知識を弱める）、`conflict`（根拠のない矛盾の決着）、`hidden_high_impact`（影響が「大」の知識が伏せられた。採用すると戻る） | `proposal accept・return・reject` |
+| `proxy_review` | 自分の判断として、代わりに記録されたものを確かめる。`by_author` が真なら、変更案を書いた本人が記録した | `review` |
+
+### `warnings` の記号
+
+`cite_source`、`stricter_applied`、`value_file_failed`、`backup_note_failed`、`revoke_secret` は、WMHと同じ意味で使う。
+
+| 記号 | いつ |
+|---|---|
+| `cite_source` | 会話の値のファイルがなく、一部のプロバイダに送れないものを返した。元にして書くときは挙げてほしい |
+| `conversation_stricter` | `match` が、会話の今の値より厳しい知識を返した。会話は、これから、そのプロバイダに送れなくなる |
+| `stricter_applied` | 会話の値か、元にした資料に合わせて、公開範囲を厳しくした |
+| `value_file_failed` | 会話の値のファイルを読めないか、書き足せなかった。制限のあるものは返していない |
+| `stale_source` | WMHかACZに届かず、最後に確かめた値で答えた |
+| `product_mismatch` | WMHかACZの約束の版が合わず、読んでいない。更新する製品を示す |
+| `collection_unreadable` | 取り込み元が読めず、前の索引で答えた |
+| `no_words` | 照合で、対象の語を拾えなかった |
+| `not_in_archive` | 旧い参照の番号が、写しにない |
+| `proxy_unreviewed` | 代理の記録として残した |
+| `not_restored` | 代理の記録を取り消したが、後に改訂があり、戻していない |
+| `restore_proposed` | 影響が「大」の知識が伏せられ、元に戻すかを利用者に尋ねる変更案を作った |
+| `backup_note_failed` | 厳しくしたことか消したことを、控えの場所の記録に書けなかった。次の操作で足す |
+| `revoke_secret` | 消した秘密は、AIに送った分までは消えない |
+
+## 3　変更の操作
+
+| 操作 | 必ず要るもの | 省けるもの |
+|---|---|---|
+| `init` | `admin`（WMHの管理者）と `automation`（WMHを読む自動処理の担当）。KBPだけで使うなら `admin_name` | `--data` |
+| `capture` | `body` | `refs` `basis` `ai` `external`。`--secret-checked` |
+| `visibility <参照>...` | `ai` か `external` | `reason` |
+| `proposal accept <変更案@版>` | `--expect` | `note`。代理では `--decided-by` と `--source` |
+| `proposal return・reject <変更案@版>` | `reason` `--expect` | 同上 |
+| `review` | `items` に `record` と `action`（`confirm` か `cancel`） | `reason` |
+| `redact --match -`、`redact --target <参照>` | `--reason`。文字列は標準入力から | `--dry-run` |
+| `export` | `to`（書く場所） | — |
+| `backup create` | — | `to`（人だけが使える） |
+| `backup restore` | `backup`（控えの番号）か `place` | `accept_loss` |
+
+- 結果は `data.items` に、変わった対象を並べる。変更案を先に書く。公開範囲が決まったものには `ai` を、前の内容に戻したものには `restored_from` を付ける。題は付けない。
+- `basis` は、書く元にした資料。値はKBPが調べるので、渡さなくてよい。コミットの全体（パスのないGitの参照）も挙げられる。値は、取り込み元で最も厳しいものにする。抜粋は写さず、引用の根拠にはならない。
+- `visibility` は、厳しくするときに使う。版を省くと、知識のすべての版に効く。元にしたものにも伝わり、変わったものをすべて返す。読む相手に見せられないものは、`more.withheld` に件数だけを示す。知識を緩めるのは変更案で行う。
+- `redact` の `outside` には、消えない場所を並べる。`source` は、その文章が書かれた会話。KBPで消しても会話には残るので、そちらでも消す。`broken` は、壊れていて、戻すときに移したDB。`original` は、KBPが写した元。取り込み元のファイル、WMHの本文、旧い版のDBとその控えが当たる。KBPからは消せないので、それぞれの場所で消す。`at` は、日時が分からなければ `null` になる。
+- `init`、`backup`、`export` の形は、WMHと同じ。`backup` の `by` は作り手で、自動なら `null`。`export` は人だけが使える。
+- 控えを作る間と、控えから戻す間は、ほかの変更を待たせ、上限を過ぎたら `busy` で断る（例は `capture.busy`）。
+
+## 4　会話の値のファイル
+
+- 読む相手がAIのときだけ、返す前に、値の付いた項目を1件1行で書き足す。`index` と `human` では書かない。
+- **一覧（`search`、`links`、段4の根拠）では、会話の今の値より厳しくなるものを、参照と値だけの `restricted` に分け、ファイルには書かない。** 中身は、選んで `open` するか、`--show-restricted` で見る。会話が既に同じ制限なら、分けない。送れない相手には、あることも示さない。一覧の上限は、分けたものも合わせて、欄ごとに数える。
+- `match` は分けない。見落とさないように見出しを返し、`conversation_stricter` で知らせる。
+- ファイルの指定がないときは分けない。`cite_source` で知らせる。
+- 書き足せないとき、`resolve` と `show` は、制限のあるものだけを `unavailable` にする。`open` は全体を断る。一覧では、制限のあるものをすべて `restricted` に分ける。
+- 判断の理由と根拠の補足は、文章ごとに値を持つ。送れない相手には、その文章だけを `null` にし、`hidden` に項目の名前を並べる。
+- 書き足しは、**追記専用の開き方で、1回の書き込みにまとめる。** ふつうの追記では、同時に書いた行が失われる。
+- ファイルが読めない、形が違うときは、エージェントの書き込みを `unavailable` で断る。
+
+## 5　断る例
+
+| 記号 | 例 | 触れる決まり |
+|---|---|---|
+| `invalid_input` | `match.empty`、`capture.no-actor`、`proposal-return.no-reason`、`proposal-accept.proxy-no-source` | KBP-31 |
+| `not_found` | `open.not-found`、`open.lost-version` | KBP-33 |
+| `withheld` | `open.withheld` | KBP-11 |
+| `not_permitted` | `proposal-accept.own`、`proposal-accept.proxy-for-agent`、`proposal-reject.persons`、`open.reader-changed` | KBP-6、7、31、35 |
+| `needs_person` | `proposal-accept.needs-person`、`proposal-accept.proxy-loosen`、`visibility.loosen-agent`、`review.agent`、`redact.agent`、`backup-restore.agent`、`backup-create.to-by-agent`、`export.agent` | KBP-2、7、31、34、37 |
+| `blocked` | `capture.secret`、`proposal-accept.examples`、`proposal-accept.examples-hidden`、`visibility.loosen-knowledge`、`backup-restore.cannot-reapply`、`init.other-place` | KBP-7、14、30、34 |
+| `conflict` | `proposal-accept.conflict`、`proposal-accept.stale` | KBP-3 |
+| `op_mismatch` | `capture.op-mismatch` | KBP-5 |
+| `resync` | `search.resync`、`changes.resync` | — |
+| `busy`、`unavailable`、`internal`、`unsupported` | `capture.busy`、`capture.value-file-unreadable`、`open.value-file-failed`、`proposal-accept.source-unknown`、`search.internal`、`search.unsupported` | KBP-8、28、29 |

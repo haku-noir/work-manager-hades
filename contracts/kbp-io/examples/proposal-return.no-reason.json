@@ -1,0 +1,64 @@
+{
+ "name": "proposal-return.no-reason",
+ "op": "proposal return",
+ "about": "理由がない",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "proposal",
+  "return",
+  "kbp:proposal/01QAP8B4V0PA7TBGHJ8K8T0XH7@1",
+  "--expect",
+  "1",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00Y36PBKPTQVYWQTG3",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {},
+ "exit": 2,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00Y36PBKPTQVYWQTG3",
+  "error": {
+   "rule": null,
+   "refs": [],
+   "missing": [
+    {
+     "field": "reason",
+     "message": "作成者が直せるように、理由が要る"
+    }
+   ],
+   "next": [],
+   "code": "invalid_input",
+   "message": "差し戻す理由がない"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

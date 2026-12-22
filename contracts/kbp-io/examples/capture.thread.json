@@ -1,0 +1,70 @@
+{
+ "name": "capture.thread",
+ "op": "capture",
+ "about": "担当のない会話からの投入。この会話は、WMHとACZの例には出てこない",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "acz:thread/01QAP30VM05MV6ECG6W7CTEXBS",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "capture",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00F5P37TYFGEE9TA78",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "body": "一覧の色分けは、三つまでが見やすかった。"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00F5P37TYFGEE9TA78",
+  "data": {
+   "items": [
+    {
+     "ref": "kbp:entry/01QAP8QZ00DBKJB09X7GXAN8DW",
+     "state": "unhandled",
+     "version": null,
+     "rev": 1,
+     "made": true,
+     "ai": {
+      "all": "allow",
+      "except": {}
+     }
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

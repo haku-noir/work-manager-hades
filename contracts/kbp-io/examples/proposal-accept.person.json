@@ -1,0 +1,61 @@
+{
+ "name": "proposal-accept.person",
+ "op": "proposal accept",
+ "about": "利用者が、影響の大きい知識の廃止を採用する",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "proposal",
+  "accept",
+  "kbp:proposal/01QAP8CZE0CQCG8T4KDM7D87J7@2",
+  "--expect",
+  "2",
+  "--channel",
+  "screen",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ002XGB0V640TAJPD2Q",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "note": "仕組みで止まることを確かめた"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ002XGB0V640TAJPD2Q",
+  "data": {
+   "items": [
+    {
+     "ref": "kbp:proposal/01QAP8CZE0CQCG8T4KDM7D87J7@2",
+     "state": "accepted",
+     "version": 2,
+     "rev": 3,
+     "made": false
+    },
+    {
+     "ref": "kbp:knowledge/01QAP5WDA0RTFV0V8ZCQZMGR7F@1",
+     "state": "retired",
+     "version": 1,
+     "rev": 4,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

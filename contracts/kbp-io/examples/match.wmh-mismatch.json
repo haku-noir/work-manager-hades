@@ -1,0 +1,230 @@
+{
+ "name": "match.wmh-mismatch",
+ "op": "match",
+ "about": "WMHの約束の版が合わない。WMHは読まず、最後に確かめた値で答え、更新する製品を示す",
+ "env": {
+  "KBP_FOR": "ai:claude"
+ },
+ "argv": [
+  "kbp",
+  "match",
+  "--input",
+  "-",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "title": "撮った日の読み取りを直す",
+  "purpose": "回転した写真でも、日付を読めるようにする",
+  "scope": "写真ファイルの読み取り"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "picked": {
+    "works": [
+     "fix"
+    ],
+    "topics": [
+     "写真ファイル",
+     "撮影日"
+    ]
+   },
+   "items": [
+    {
+     "ref": "kbp:knowledge/01QAP5WDA0RTFV0V8ZCQZMGR7F@1",
+     "title": "元の写真ファイルを書き換えない",
+     "summary": "直した結果は別に持つ。書き換えると、元の写真に戻せない",
+     "kind": "method",
+     "works": [
+      "build",
+      "fix",
+      "migrate"
+     ],
+     "topics": [
+      "写真ファイル"
+     ],
+     "applies_when": "写真の向きや日付を直す機能を作るとき",
+     "has_exceptions": false,
+     "has_conflict": false,
+     "support": "confirmed",
+     "state": "current",
+     "impact": "high",
+     "marks": [],
+     "version": 1,
+     "current_version": 1,
+     "updated_at": "2030-04-01T09:58:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "result": "match",
+     "reasons": [
+      {
+       "axis": "topic",
+       "name": "写真ファイル",
+       "word": "写真ファイル"
+      },
+      {
+       "axis": "work",
+       "name": "fix",
+       "word": "直す"
+      }
+     ],
+     "unknown": [],
+     "bytes": 720
+    },
+    {
+     "ref": "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@2",
+     "title": "撮影日は、写真の中の記録から読む",
+     "summary": "写真の中の記録を先に見る。なければ日付なしとし、ファイルの更新日は使わない",
+     "kind": "method",
+     "works": [
+      "build",
+      "fix"
+     ],
+     "topics": [
+      "撮影日"
+     ],
+     "applies_when": "写真の並べ替えや検索に、撮った日を使うとき",
+     "has_exceptions": true,
+     "has_conflict": false,
+     "support": "confirmed",
+     "state": "current",
+     "impact": "normal",
+     "marks": [],
+     "version": 2,
+     "current_version": 2,
+     "updated_at": "2030-04-01T10:32:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "result": "match",
+     "reasons": [
+      {
+       "axis": "topic",
+       "name": "撮影日",
+       "word": "撮った日"
+      },
+      {
+       "axis": "cue",
+       "name": "日付を読",
+       "word": "日付を読"
+      },
+      {
+       "axis": "work",
+       "name": "fix",
+       "word": "直す"
+      }
+     ],
+     "unknown": [],
+     "bytes": 788
+    },
+    {
+     "ref": "kbp:knowledge/01QAP6P1M0F3AADN9MSQ0EH7WR@1",
+     "title": "撮影日のない写真が、一定の割合で混ざる",
+     "summary": "手元の1000枚のうち34枚には、撮影日の記録がなかった",
+     "kind": "finding",
+     "works": [],
+     "topics": [
+      "撮影日"
+     ],
+     "applies_when": "撮った日を使う機能を考えるとき",
+     "has_exceptions": false,
+     "has_conflict": false,
+     "support": "hypothesis",
+     "state": "current",
+     "impact": "normal",
+     "marks": [],
+     "version": 1,
+     "current_version": 1,
+     "updated_at": "2030-04-01T10:10:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "result": "match",
+     "reasons": [
+      {
+       "axis": "topic",
+       "name": "撮影日",
+       "word": "撮った日"
+      }
+     ],
+     "unknown": [],
+     "bytes": 626
+    },
+    {
+     "ref": "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1",
+     "title": "預かった写真は、別の場所で試す",
+     "summary": "預かった写真は、手元の一覧に混ぜずに試す",
+     "kind": "method",
+     "works": [
+      "test",
+      "measure"
+     ],
+     "topics": [
+      "預かった写真",
+      "撮影日"
+     ],
+     "applies_when": "ほかの人の写真で試すとき",
+     "has_exceptions": false,
+     "has_conflict": false,
+     "support": "confirmed",
+     "state": "current",
+     "impact": "normal",
+     "marks": [],
+     "version": 1,
+     "current_version": 1,
+     "updated_at": "2030-04-01T10:12:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {
+       "codex": "deny"
+      }
+     },
+     "external": "none",
+     "result": "check",
+     "reasons": [
+      {
+       "axis": "topic",
+       "name": "撮影日",
+       "word": "撮った日"
+      }
+     ],
+     "unknown": [
+      {
+       "axis": "work",
+       "message": "作業の種類が合わないか、分からない"
+      }
+     ],
+     "bytes": 642
+    }
+   ]
+  },
+  "warnings": [
+   {
+    "code": "product_mismatch",
+    "message": "wmh の約束は0.8で、この kbp（0.9）とつながらない。wmh を更新してください"
+   },
+   {
+    "code": "stale_source",
+    "message": "WMHを読めない。公開範囲は 2030-04-01T10:20:00.000Z に確かめた値"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": null,
+   "next": null
+  }
+ }
+}

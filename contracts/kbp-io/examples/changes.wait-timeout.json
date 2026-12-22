@@ -1,0 +1,38 @@
+{
+ "name": "changes.wait-timeout",
+ "op": "changes",
+ "about": "待っても変化がなかったとき",
+ "env": {
+  "KBP_FOR": "index",
+  "KBP_ACTOR": "wmh:actor/01QAP386009DMAPE27ZVD7TV32"
+ },
+ "argv": [
+  "kbp",
+  "changes",
+  "--after",
+  "01QAP30VM075HTQ8CENW45A0EK:112",
+  "--wait",
+  "30",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "position": "01QAP30VM075HTQ8CENW45A0EK:112",
+   "items": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

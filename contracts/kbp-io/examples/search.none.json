@@ -1,0 +1,73 @@
+{
+ "name": "search.none",
+ "op": "search",
+ "about": "見つからない",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "search",
+  "地図",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "words": [
+    "地図"
+   ],
+   "partial": false,
+   "indexed_at": "2030-04-01T10:36:00.000Z",
+   "knowledge": {
+    "items": [],
+    "limited": 0,
+    "next": null
+   },
+   "documents": {
+    "items": [],
+    "limited": 0,
+    "next": null
+   },
+   "past": {
+    "items": [],
+    "limited": 0,
+    "next": null
+   },
+   "restricted": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": null,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

@@ -11,7 +11,7 @@ use super::*;
 mod flow;
 
 /// 3製品に共通の試験データ。
-const SHARED_CASES: &str = include_str!("../../../../contracts/visibility-cases.json");
+const SHARED_CASES: &str = include_str!("../../../../contracts/kbp-io/visibility-cases.json");
 
 /// 最後の一つは、値の例外に名前が出ないプロバイダ。
 const PROVIDERS: [&str; 4] = ["claude", "codex", "agy", "newcomer"];

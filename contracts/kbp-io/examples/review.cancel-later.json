@@ -1,0 +1,67 @@
+{
+ "name": "review.cancel-later",
+ "op": "review",
+ "about": "採用の後に、ほかの改訂がある。戻さずに見直しの印を付ける",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "review",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ008A9YZ4EBE46571M4",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "items": [
+   {
+    "record": "01QAP7TNG0YGJC8JVPM93RFFQ6",
+    "action": "cancel",
+    "reason": "続け方は決めていない"
+   }
+  ]
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ008A9YZ4EBE46571M4",
+  "data": {
+   "items": [
+    {
+     "ref": "kbp:proposal/01QAP7Q0A09TJSZCGEGEAHZ85D@1",
+     "state": "accepted",
+     "version": 1,
+     "rev": 3,
+     "made": false
+    },
+    {
+     "ref": "kbp:knowledge/01QAP63QP0RW8FGP0885WWP7PX@3",
+     "state": "current",
+     "version": 3,
+     "rev": 6,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [
+   {
+    "code": "not_restored",
+    "message": "採用の後に改訂があるため、戻していない。見直しの印を付けた",
+    "ref": "kbp:knowledge/01QAP63QP0RW8FGP0885WWP7PX@3"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

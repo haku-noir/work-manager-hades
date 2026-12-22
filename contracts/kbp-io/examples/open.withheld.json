@@ -1,0 +1,54 @@
+{
+ "name": "open.withheld",
+ "op": "open",
+ "about": "読む相手に送れない",
+ "env": {
+  "KBP_FOR": "ai:codex",
+  "KBP_ACTOR": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "open",
+  "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": null,
+  "error": {
+   "rule": "KBP-11",
+   "refs": [
+    "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1"
+   ],
+   "missing": [],
+   "next": [],
+   "code": "withheld",
+   "message": "codex には送れない"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

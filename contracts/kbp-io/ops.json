@@ -1,0 +1,279 @@
+{
+ "product": "kbp",
+ "contract": "0.9",
+ "exit_codes": {
+  "0": [
+   "ok"
+  ],
+  "1": [
+   "not_found",
+   "withheld",
+   "not_permitted",
+   "needs_person",
+   "blocked",
+   "conflict",
+   "op_mismatch",
+   "resync"
+  ],
+  "2": [
+   "invalid_input",
+   "unsupported"
+  ],
+  "3": [
+   "busy",
+   "unavailable"
+  ],
+  "4": [
+   "internal"
+  ]
+ },
+ "ops": [
+  {
+   "op": "version",
+   "type": "read",
+   "args": [],
+   "input": null,
+   "data": "data_version",
+   "expect": false,
+   "stage": "first"
+  },
+  {
+   "op": "resolve",
+   "type": "read",
+   "args": [
+    "<参照>..."
+   ],
+   "input": null,
+   "data": "data_items",
+   "expect": false,
+   "stage": "first"
+  },
+  {
+   "op": "show",
+   "type": "read",
+   "args": [
+    "<参照>..."
+   ],
+   "input": null,
+   "data": "data_items",
+   "expect": false,
+   "stage": "first"
+  },
+  {
+   "op": "search",
+   "type": "read",
+   "args": [
+    "<語>"
+   ],
+   "input": null,
+   "data": "data_search",
+   "expect": false,
+   "stage": "first"
+  },
+  {
+   "op": "match",
+   "type": "read",
+   "args": [],
+   "input": "input_match",
+   "data": "data_match",
+   "expect": false,
+   "stage": "first"
+  },
+  {
+   "op": "open",
+   "type": "read",
+   "args": [
+    "<参照>"
+   ],
+   "input": null,
+   "data": "data_open",
+   "expect": false,
+   "stage": "first"
+  },
+  {
+   "op": "links",
+   "type": "read",
+   "args": [
+    "<参照>..."
+   ],
+   "input": null,
+   "data": "data_links",
+   "expect": false,
+   "stage": "first"
+  },
+  {
+   "op": "kinds",
+   "type": "read",
+   "args": [],
+   "input": null,
+   "data": "data_kinds",
+   "expect": false,
+   "stage": "first"
+  },
+  {
+   "op": "inbox",
+   "type": "read",
+   "args": [],
+   "input": null,
+   "data": "data_inbox",
+   "expect": false,
+   "stage": "first"
+  },
+  {
+   "op": "proposal show",
+   "type": "read",
+   "args": [
+    "<変更案>"
+   ],
+   "input": null,
+   "data": "data_proposal",
+   "expect": false,
+   "stage": "first"
+  },
+  {
+   "op": "source check",
+   "type": "read",
+   "args": [],
+   "input": "input_source_check",
+   "data": "data_check",
+   "expect": false,
+   "stage": "later"
+  },
+  {
+   "op": "capture",
+   "type": "change",
+   "args": [],
+   "input": "input_capture",
+   "data": "data_changed",
+   "expect": false,
+   "stage": "first"
+  },
+  {
+   "op": "visibility",
+   "type": "change",
+   "args": [
+    "<参照>..."
+   ],
+   "input": "input_visibility",
+   "data": "data_changed",
+   "expect": false,
+   "stage": "first"
+  },
+  {
+   "op": "proposal accept",
+   "type": "change",
+   "args": [
+    "<変更案@版>"
+   ],
+   "input": "input_proposal_accept",
+   "data": "data_changed",
+   "expect": true,
+   "stage": "first"
+  },
+  {
+   "op": "proposal return",
+   "type": "change",
+   "args": [
+    "<変更案@版>"
+   ],
+   "input": "input_proposal_return",
+   "data": "data_changed",
+   "expect": true,
+   "stage": "first"
+  },
+  {
+   "op": "proposal reject",
+   "type": "change",
+   "args": [
+    "<変更案@版>"
+   ],
+   "input": "input_proposal_reject",
+   "data": "data_changed",
+   "expect": true,
+   "stage": "first"
+  },
+  {
+   "op": "review",
+   "type": "change",
+   "args": [],
+   "input": "input_review",
+   "data": "data_changed",
+   "expect": false,
+   "stage": "first"
+  },
+  {
+   "op": "redact",
+   "type": "change",
+   "args": [],
+   "input": "input_redact",
+   "data": "data_redact",
+   "expect": false,
+   "stage": "first"
+  },
+  {
+   "op": "init",
+   "type": "change",
+   "args": [],
+   "input": "input_init",
+   "data": "data_init",
+   "expect": false,
+   "stage": "first"
+  },
+  {
+   "op": "export",
+   "type": "change",
+   "args": [],
+   "input": "input_export",
+   "data": "data_export",
+   "expect": false,
+   "stage": "first"
+  },
+  {
+   "op": "changes",
+   "type": "read",
+   "args": [],
+   "input": null,
+   "data": "data_changes",
+   "expect": false,
+   "stage": "first"
+  },
+  {
+   "op": "backup list",
+   "type": "read",
+   "args": [],
+   "input": null,
+   "data": "data_backups",
+   "expect": false,
+   "stage": "first"
+  },
+  {
+   "op": "backup verify",
+   "type": "read",
+   "args": [
+    "<控え>"
+   ],
+   "input": null,
+   "data": "data_verify",
+   "expect": false,
+   "stage": "first"
+  },
+  {
+   "op": "backup create",
+   "type": "change",
+   "args": [],
+   "input": "input_backup_create",
+   "data": "data_backup",
+   "expect": false,
+   "stage": "first"
+  },
+  {
+   "op": "backup restore",
+   "type": "change",
+   "args": [],
+   "input": "input_backup_restore",
+   "data": "data_restore",
+   "expect": false,
+   "stage": "first"
+  }
+ ]
+}

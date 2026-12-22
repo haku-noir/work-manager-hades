@@ -1,0 +1,45 @@
+{
+ "name": "backup-verify.ok",
+ "op": "backup verify",
+ "about": "控えが壊れていないかを確かめる",
+ "env": {
+  "KBP_FOR": "index",
+  "KBP_ACTOR": "wmh:actor/01QAP386009DMAPE27ZVD7TV32"
+ },
+ "argv": [
+  "kbp",
+  "backup",
+  "verify",
+  "01QAP4QSE0PWY8JFT8KC5XTYX2",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "backup": {
+    "id": "01QAP4QSE0PWY8JFT8KC5XTYX2",
+    "at": "2030-04-01T09:30:00.000Z",
+    "by": null,
+    "place": "backups/kbp-20300401-0930.sqlite3",
+    "schema": 1,
+    "position": "01QAP30VM075HTQ8CENW45A0EK:31",
+    "objects": 12
+   },
+   "good": true,
+   "problems": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,70 @@
+{
+ "name": "redact.look",
+ "op": "redact",
+ "about": "消す前に、同じ文字列のある所を一覧で見る。文字列は標準入力で渡す",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "redact",
+  "--match",
+  "-",
+  "--dry-run",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--op",
+  "01QAP8QZ00PACWBQMH2JMJCYMB",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00PACWBQMH2JMJCYMB",
+  "data": {
+   "found": [
+    {
+     "ref": "kbp:entry/01QAP87FN0Q6P07CZBS9Y0ENJE",
+     "field": "body",
+     "count": 1
+    },
+    {
+     "ref": "kbp:source/01QAP3FGC06M7H1FGQYFKAETK5@1#line=44",
+     "field": "archive",
+     "count": 1
+    }
+   ],
+   "erased": false,
+   "pending": false,
+   "backups_erased": 0,
+   "outside": [
+    {
+     "kind": "backup_copy",
+     "place": "外付けの保存場所",
+     "at": "2030-04-01T09:40:00.000Z"
+    },
+    {
+     "kind": "original",
+     "place": "旧版のDBの控え",
+     "at": null
+    },
+    {
+     "kind": "source",
+     "place": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17",
+     "at": "2030-04-01T10:31:00.000Z"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

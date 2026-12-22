@@ -1,0 +1,43 @@
+{
+ "name": "init.ok",
+ "op": "init",
+ "about": "領域を作る。WMHを先に用意したときは、その管理者を最初の人にし、WMHを読むときに使う自動処理の担当も渡す。cosmos.toml には、同じ場所が書いてある",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "init",
+  "--data",
+  "D:/cosmos",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00NT9TMWC8GWBJWW7E",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "admin": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "automation": "wmh:actor/01QAP386009DMAPE27ZVD7TV32"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00NT9TMWC8GWBJWW7E",
+  "data": {
+   "data_root": "D:/cosmos",
+   "settings": "same",
+   "admin": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK"
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

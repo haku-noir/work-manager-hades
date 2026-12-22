@@ -1,0 +1,63 @@
+{
+ "name": "proposal-accept.restore",
+ "op": "proposal accept",
+ "about": "伏せられた知識を、元の公開範囲に戻す",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "proposal",
+  "accept",
+  "kbp:proposal/01QAP8ET10X1EY15PYQ9FPT0B1@1",
+  "--expect",
+  "1",
+  "--channel",
+  "screen",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ009BEYYQAKKE9BP9D3",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {},
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ009BEYYQAKKE9BP9D3",
+  "data": {
+   "items": [
+    {
+     "ref": "kbp:proposal/01QAP8ET10X1EY15PYQ9FPT0B1@1",
+     "state": "accepted",
+     "version": 1,
+     "rev": 2,
+     "made": false
+    },
+    {
+     "ref": "kbp:knowledge/01QAP602G011MTP3EAJV5HZZJR@1",
+     "state": "current",
+     "version": 1,
+     "rev": 5,
+     "made": false,
+     "ai": {
+      "all": "allow",
+      "except": {}
+     }
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

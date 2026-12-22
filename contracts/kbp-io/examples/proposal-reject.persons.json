@@ -1,0 +1,65 @@
+{
+ "name": "proposal-reject.persons",
+ "op": "proposal reject",
+ "about": "人が書いた変更案を、エージェントが却下しようとした",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "proposal",
+  "reject",
+  "kbp:proposal/01QAP8GMM071X6NCQJJY3PNZWS@1",
+  "--expect",
+  "1",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00JD7PFDXN3RTMB4K9",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "reason": "似た知識がある"
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00JD7PFDXN3RTMB4K9",
+  "error": {
+   "rule": "KBP-7",
+   "refs": [
+    "kbp:proposal/01QAP8GMM071X6NCQJJY3PNZWS@1"
+   ],
+   "missing": [],
+   "next": [
+    "proposal return"
+   ],
+   "code": "not_permitted",
+   "message": "人が書いた変更案は却下できない。差し戻しはできる"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

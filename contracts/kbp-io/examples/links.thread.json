@@ -1,0 +1,331 @@
+{
+ "name": "links.thread",
+ "op": "links",
+ "about": "会話を消す前に、結んだものと、抜粋の残る知識を確かめる。箇所を省くと、会話の全部を調べる",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "links",
+  "acz:thread/01QAP30VM0NM418HTA2QJPQM4A",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "results": [
+    {
+     "ref": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A",
+     "items": [
+      {
+       "ref": "kbp:entry/01QAP87FN0Q6P07CZBS9Y0ENJE",
+       "role": "basis",
+       "title": "回転した写真で、日付が読めないことがある",
+       "state": "unhandled",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17",
+       "match": "object",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:entry/01QAP87FN0Q6P07CZBS9Y0ENJE",
+       "role": "source",
+       "title": "回転した写真で、日付が読めないことがある",
+       "state": "unhandled",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17",
+       "match": "object",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:knowledge/01QAP6P1M0F3AADN9MSQ0EH7WR@1",
+       "role": "basis",
+       "title": "撮影日のない写真が、一定の割合で混ざる",
+       "state": "current",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=13",
+       "match": "object",
+       "other_version": false,
+       "impact": "normal",
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:knowledge/01QAP6P1M0F3AADN9MSQ0EH7WR@1",
+       "role": "origin",
+       "title": "撮影日のない写真が、一定の割合で混ざる",
+       "state": "current",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=13",
+       "match": "object",
+       "other_version": false,
+       "impact": "normal",
+       "excerpt_bytes": 33,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:knowledge/01QAP7KB40SQSYGEVKK6K3V0HV@1",
+       "role": "basis",
+       "title": "一覧の色分けは、三つまでにする",
+       "state": "retired",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=9",
+       "match": "object",
+       "other_version": false,
+       "impact": "normal",
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:knowledge/01QAP7KB40SQSYGEVKK6K3V0HV@1",
+       "role": "origin",
+       "title": "一覧の色分けは、三つまでにする",
+       "state": "retired",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=9",
+       "match": "object",
+       "other_version": false,
+       "impact": "normal",
+       "excerpt_bytes": 42,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:proposal/01QAP7FNY006WFRZ7X27VEE3JM@1",
+       "role": "basis",
+       "title": "一覧の色分けは、三つまでにする",
+       "state": "returned",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=9",
+       "match": "object",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:proposal/01QAP7FNY006WFRZ7X27VEE3JM@1",
+       "role": "origin",
+       "title": "一覧の色分けは、三つまでにする",
+       "state": "returned",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=9",
+       "match": "object",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 42,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:proposal/01QAP7FNY006WFRZ7X27VEE3JM@1",
+       "role": "source",
+       "title": "一覧の色分けは、三つまでにする",
+       "state": "returned",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=9",
+       "match": "object",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:proposal/01QAP7FNY006WFRZ7X27VEE3JM@1",
+       "role": "source",
+       "title": "一覧の色分けは、三つまでにする",
+       "state": "returned",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=10",
+       "match": "object",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:proposal/01QAP7Q0A09TJSZCGEGEAHZ85D@1",
+       "role": "source",
+       "title": "取り込みは、1枚ずつ保存する",
+       "state": "accepted",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=11",
+       "match": "object",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:proposal/01QAP81ZW0ZBM15RXY8XKAWRXX@1",
+       "role": "source",
+       "title": "並べ替えの順は、画面ごとに覚える",
+       "state": "returned",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=14",
+       "match": "object",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:proposal/01QAP85N20EQQAQWJ11MN8KJYA@1",
+       "role": "source",
+       "title": "撮影日は、写真の中の記録から読む",
+       "state": "accepted",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=14",
+       "match": "object",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:proposal/01QAP85N20EQQAQWJ11MN8KJYA@1",
+       "role": "source",
+       "title": "撮影日は、写真の中の記録から読む",
+       "state": "accepted",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=15",
+       "match": "object",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:proposal/01QAP8B4V0PA7TBGHJ8K8T0XH7@1",
+       "role": "basis",
+       "title": "撮影日は、写真の中の記録から読む",
+       "state": "open",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17",
+       "match": "object",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:proposal/01QAP8B4V0PA7TBGHJ8K8T0XH7@1",
+       "role": "origin",
+       "title": "撮影日は、写真の中の記録から読む",
+       "state": "open",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17",
+       "match": "object",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 52,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:proposal/01QAP8B4V0PA7TBGHJ8K8T0XH7@1",
+       "role": "source",
+       "title": "撮影日は、写真の中の記録から読む",
+       "state": "open",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17",
+       "match": "object",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:proposal/01QAP8JF70DKG82DH9DATB71NG@1",
+       "role": "source",
+       "title": "預かった写真は、撮影日のあるものから試す",
+       "state": "open",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17",
+       "match": "object",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {
+         "codex": "deny"
+        }
+       }
+      },
+      {
+       "ref": "kbp:proposal/01QAP8M9T00ZJDWYXAWA6G201J@1",
+       "role": "source",
+       "title": "撮影日の読み方を変えたら、並べ替えも確かめる",
+       "state": "open",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=18",
+       "match": "object",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {
+         "codex": "deny"
+        }
+       }
+      }
+     ],
+     "restricted": []
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

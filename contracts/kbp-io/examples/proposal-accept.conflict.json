@@ -1,0 +1,47 @@
+{
+ "name": "proposal-accept.conflict",
+ "op": "proposal accept",
+ "about": "見ていた後に、変更案が直されている",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "proposal",
+  "accept",
+  "kbp:proposal/01QAP8CZE0CQCG8T4KDM7D87J7@2",
+  "--expect",
+  "1",
+  "--channel",
+  "screen",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ004VKWP1RWRKVQZ42K",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {},
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ004VKWP1RWRKVQZ42K",
+  "error": {
+   "rule": "KBP-3",
+   "refs": [
+    "kbp:proposal/01QAP8CZE0CQCG8T4KDM7D87J7@2"
+   ],
+   "missing": [],
+   "next": [
+    "proposal show"
+   ],
+   "code": "conflict",
+   "message": "見ていた後に変わっている。読み直してください"
+  }
+ }
+}

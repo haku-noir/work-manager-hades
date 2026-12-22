@@ -1,0 +1,32 @@
+{
+ "name": "resolve.unsupported",
+ "op": "resolve",
+ "about": "知らない種類の参照",
+ "env": {
+  "ACZ_FOR": "ai:claude"
+ },
+ "argv": [
+  "acz",
+  "resolve",
+  "acz:note/01QAP4F2T0R9D5W3E7H1K8B6CQ",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 2,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": null,
+  "error": {
+   "code": "unsupported",
+   "message": "acz:note は、この版では開けません",
+   "rule": null,
+   "refs": [],
+   "missing": [],
+   "next": []
+  }
+ }
+}

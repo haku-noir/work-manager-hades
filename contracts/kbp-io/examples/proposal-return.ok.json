@@ -1,0 +1,70 @@
+{
+ "name": "proposal-return.ok",
+ "op": "proposal return",
+ "about": "理由を付けて差し戻す",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "proposal",
+  "return",
+  "kbp:proposal/01QAP8B4V0PA7TBGHJ8K8T0XH7@1",
+  "--expect",
+  "1",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00A0DSEQ8WQDRCMS5T",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "reason": "3枚だけでは、ほかの形式でも成り立つか分からない"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00A0DSEQ8WQDRCMS5T",
+  "data": {
+   "items": [
+    {
+     "ref": "kbp:proposal/01QAP8B4V0PA7TBGHJ8K8T0XH7@1",
+     "state": "returned",
+     "version": 1,
+     "rev": 2,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

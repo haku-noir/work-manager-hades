@@ -1,0 +1,86 @@
+{
+ "name": "open.level5-wmh",
+ "op": "open",
+ "about": "原本がWMHにある。参照だけを返し、呼んだ側が開く",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "open",
+  "wmh:report/01QAP71160XHZ012TZ9M2W8EJK",
+  "--level",
+  "5",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "level": 5,
+   "heading": {
+    "ref": "wmh:report/01QAP71160XHZ012TZ9M2W8EJK",
+    "class": "report",
+    "title": "取り込み中の表示を付ける（1回目）",
+    "summary": "取り込みの途中でも、一覧が2秒で開く",
+    "state": "available",
+    "collection": "WMH",
+    "updated_at": "2030-04-01T10:10:00.000Z",
+    "frozen": false,
+    "branch": null,
+    "other_versions": 0,
+    "ai": {
+     "all": "allow",
+     "except": {}
+    },
+    "external": "none"
+   },
+   "parts": [],
+   "next": [],
+   "owner": {
+    "product": "wmh",
+    "ref": "wmh:report/01QAP71160XHZ012TZ9M2W8EJK",
+    "command": "show"
+   }
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "wmh:report/01QAP71160XHZ012TZ9M2W8EJK",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

@@ -1,0 +1,111 @@
+{
+ "name": "search.tool",
+ "op": "search",
+ "about": "用途で道具を探す",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "search",
+  "日付",
+  "--class",
+  "tool",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "words": [
+    "日付"
+   ],
+   "partial": false,
+   "indexed_at": "2030-04-01T10:36:00.000Z",
+   "knowledge": {
+    "items": [],
+    "limited": 0,
+    "next": null
+   },
+   "documents": {
+    "items": [
+     {
+      "ref": "kbp:source/01QAP3BV60VACMXJJDJ8XR35HH@2",
+      "class": "tool",
+      "title": "datepeek",
+      "summary": "写真の中の日付の記録を一覧にする",
+      "state": "available",
+      "collection": null,
+      "updated_at": "2030-04-01T09:06:00.000Z",
+      "frozen": false,
+      "branch": null,
+      "other_versions": 0,
+      "ai": {
+       "all": "allow",
+       "except": {}
+      },
+      "external": "none",
+      "place": "datepeek <写真>",
+      "caution": "日本語のフォルダ名では、引用符で囲む",
+      "terms": "MIT",
+      "own": false,
+      "version_check": "datepeek --version",
+      "hit": {
+       "ref": "kbp:source/01QAP3BV60VACMXJJDJ8XR35HH@2",
+       "heading": null,
+       "excerpt": "写真の中の日付の記録を一覧にする",
+       "bytes": 48
+      }
+     }
+    ],
+    "limited": 0,
+    "next": null
+   },
+   "past": {
+    "items": [],
+    "limited": 0,
+    "next": null
+   },
+   "restricted": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": null,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:source/01QAP3BV60VACMXJJDJ8XR35HH@2",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

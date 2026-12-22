@@ -1,0 +1,66 @@
+{
+ "name": "proposal-accept.examples-hidden",
+ "op": "proposal accept",
+ "about": "外れる照合例が、codex に送れない知識のもの。どの知識か、どんな例かは示さない",
+ "env": {
+  "KBP_FOR": "ai:codex",
+  "KBP_ACTOR": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "proposal",
+  "accept",
+  "kbp:proposal/01QAP8B4V0PA7TBGHJ8K8T0XH7@1",
+  "--expect",
+  "1",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00MJD1PBWXWMSSE5SR",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {},
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00MJD1PBWXWMSSE5SR",
+  "error": {
+   "rule": "KBP-14",
+   "refs": [],
+   "missing": [
+    {
+     "field": "examples",
+     "message": "codex に送れない知識の例。人か、見られる担当に直してもらってください"
+    }
+   ],
+   "next": [
+    "proposal return"
+   ],
+   "code": "blocked",
+   "message": "この変更で、通っていた照合例が外れる"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

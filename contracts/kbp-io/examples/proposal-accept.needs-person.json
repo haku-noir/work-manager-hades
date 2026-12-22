@@ -1,0 +1,63 @@
+{
+ "name": "proposal-accept.needs-person",
+ "op": "proposal accept",
+ "about": "人だけが決める変更を、エージェントが採用しようとした",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "proposal",
+  "accept",
+  "kbp:proposal/01QAP8CZE0CQCG8T4KDM7D87J7@2",
+  "--expect",
+  "2",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ009NJMVJVX9HS6KECW",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {},
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ009NJMVJVX9HS6KECW",
+  "error": {
+   "rule": "KBP-7",
+   "refs": [
+    "kbp:knowledge/01QAP5WDA0RTFV0V8ZCQZMGR7F@1"
+   ],
+   "missing": [],
+   "next": [
+    "inbox"
+   ],
+   "code": "needs_person",
+   "message": "影響が「大」の知識の廃止は、利用者が本人として決める"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

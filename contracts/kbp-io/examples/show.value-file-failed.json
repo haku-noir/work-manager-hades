@@ -1,0 +1,82 @@
+{
+ "name": "show.value-file-failed",
+ "op": "show",
+ "about": "会話の値のファイルに書き足せない。制限のないものだけを返す",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "show",
+  "kbp:entry/01QAP87FN0Q6P07CZBS9Y0ENJE",
+  "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "kbp:entry/01QAP87FN0Q6P07CZBS9Y0ENJE",
+     "status": "ok",
+     "title": "回転した写真で、日付が読めないことがある",
+     "summary": null,
+     "state": "unhandled",
+     "version": null,
+     "current_version": null,
+     "changed": false,
+     "rev": 1,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T10:31:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    },
+    {
+     "ref": "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1",
+     "status": "unavailable"
+    }
+   ]
+  },
+  "warnings": [
+   {
+    "code": "value_file_failed",
+    "message": "会話の値のファイルに書き足せない。制限のあるものは返さない"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

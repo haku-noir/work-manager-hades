@@ -1,0 +1,41 @@
+{
+ "name": "init.other-place",
+ "op": "init",
+ "about": "cosmos.toml に、別の場所が書いてある",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "init",
+  "--data",
+  "D:/cosmos",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ005BSPHQ40V3F9H468",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "admin_name": "利用者"
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ005BSPHQ40V3F9H468",
+  "error": {
+   "rule": null,
+   "refs": [],
+   "missing": [],
+   "next": [
+    "init"
+   ],
+   "code": "blocked",
+   "message": "データの根元は、設定ファイルで E:/cosmos に決まっている。3製品で同じ場所を使うため、別の場所には作れない"
+  }
+ }
+}

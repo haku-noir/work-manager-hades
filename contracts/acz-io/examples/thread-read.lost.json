@@ -1,0 +1,37 @@
+{
+ "name": "thread-read.lost",
+ "op": "thread read",
+ "about": "削除した会話。中身は返さない",
+ "env": {
+  "ACZ_FOR": "ai:claude"
+ },
+ "argv": [
+  "acz",
+  "thread",
+  "read",
+  "acz:thread/01QAP30VM0GQ6T1MZB0W4K7E2D#turn=3",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "ref": "acz:thread/01QAP30VM0GQ6T1MZB0W4K7E2D#turn=3",
+   "status": "lost",
+   "title": null,
+   "turns": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}
