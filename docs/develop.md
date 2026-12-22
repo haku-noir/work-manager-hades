@@ -21,7 +21,7 @@
 1. `cargo fmt --check`
 2. `cargo clippy --all-targets -- -D warnings`
 3. `cargo test`
-4. 入出力の例の確かめ（`contracts/check.py`、`contracts/test_check.py`）
+4. 約束の写しが変わっていないかの確かめ（`contracts/bundle.py verify`）と、入出力の例の確かめ（`contracts/wmh-io/check.py`、`test_check.py`）。`contracts/` は `integration-kronos` の写しなので、ここでは直さない
 5. `wmh-rules` の文字と依存の確かめ
 6. `wmh-rules` を、`std` のない `x86_64-unknown-none` でビルド
 7. 全部のcrateのライセンスの記載
@@ -42,3 +42,19 @@
 - `wmh-rules` の依存を足すときは、DB、時刻、ファイル、環境変数に触れないことを確かめ、`tools/check.py` の `RULES_DEPENDENCIES` に足す。試験だけで使うものは `[dev-dependencies]` に書き、`RULES_TEST_DEPENDENCIES` に足す。
 - crateや依存を足すときは、ライセンスがApache-2.0と両立することを確かめる。
 - 試験のデータは架空にし、一時フォルダにだけ作って、終わりに消す。
+
+## コミットしてはいけないものの検査
+
+絶対パス、鍵、メールアドレスなどを、コミットの前に `repo-guard` で調べる。使い始めに、一度だけ入れる。
+
+```sh
+cargo run --manifest-path tools/repo-guard/Cargo.toml -- install --words <語の一覧>
+```
+
+`main` に取り込む前には、必ず全部の履歴を調べる。
+
+```sh
+cargo run --manifest-path tools/repo-guard/Cargo.toml -- history
+```
+
+命令と設定の意味は [tools/repo-guard/README.md](../tools/repo-guard/README.md) にある。

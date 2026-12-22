@@ -1,0 +1,123 @@
+{
+ "name": "match.given",
+ "op": "match",
+ "about": "作業の種類と対象を指定する。作業の途中で道具が変わったときにも使う",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "match",
+  "--input",
+  "-",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "title": "速さを測る準備",
+  "topics": [
+   "写真ファイル"
+  ],
+  "works": [
+   "migrate"
+  ]
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "picked": {
+    "works": [
+     "measure",
+     "migrate"
+    ],
+    "topics": [
+     "写真ファイル"
+    ]
+   },
+   "items": [
+    {
+     "ref": "kbp:knowledge/01QAP5WDA0RTFV0V8ZCQZMGR7F@1",
+     "title": "元の写真ファイルを書き換えない",
+     "summary": "直した結果は別に持つ。書き換えると、元の写真に戻せない",
+     "kind": "method",
+     "works": [
+      "build",
+      "fix",
+      "migrate"
+     ],
+     "topics": [
+      "写真ファイル"
+     ],
+     "applies_when": "写真の向きや日付を直す機能を作るとき",
+     "has_exceptions": false,
+     "has_conflict": false,
+     "support": "confirmed",
+     "state": "current",
+     "impact": "high",
+     "marks": [],
+     "version": 1,
+     "current_version": 1,
+     "updated_at": "2030-04-01T09:58:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "result": "match",
+     "reasons": [
+      {
+       "axis": "topic",
+       "name": "写真ファイル",
+       "word": "写真ファイル"
+      },
+      {
+       "axis": "work",
+       "name": "migrate",
+       "word": "migrate"
+      }
+     ],
+     "unknown": [],
+     "bytes": 725
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": null,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:knowledge/01QAP5WDA0RTFV0V8ZCQZMGR7F@1",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

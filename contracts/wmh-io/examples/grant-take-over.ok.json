@@ -1,0 +1,48 @@
+{
+ "name": "grant-take-over.ok",
+ "op": "grant take-over",
+ "about": "管理者が、対象の権利を引き取る。前の決定権者が任せた権利は止まる",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "grant",
+  "take-over",
+  "wmh:task/01QAP4GF20BQB7YZXSRMMWPA14",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ004YRK55P03773RZDG",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {},
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ004YRK55P03773RZDG",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:task/01QAP4GF20BQB7YZXSRMMWPA14@1",
+     "state": "in_progress",
+     "version": 1,
+     "rev": 7,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

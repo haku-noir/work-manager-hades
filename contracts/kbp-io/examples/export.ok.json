@@ -1,0 +1,45 @@
+{
+ "name": "export.ok",
+ "op": "export",
+ "about": "すべての表を、1行に1件のJSONで書き出す。書いた場所と日時は残り、後で本文を消すときに示す",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "export",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ0075XQQQH39QXX3XC0",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "to": "外付けの保存場所/kbp-20300401.jsonl"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ0075XQQQH39QXX3XC0",
+  "data": {
+   "place": "外付けの保存場所/kbp-20300401.jsonl",
+   "at": "2030-04-01T10:40:00.000Z",
+   "schema": 1,
+   "objects": 25,
+   "bytes": 48210,
+   "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,77 @@
+{
+ "name": "thread-read.paged",
+ "op": "thread read",
+ "about": "箇所を省くと、初めから順に返す。limited は、上限で省いたTurnの数。続きは next を --after に渡す",
+ "env": {
+  "ACZ_FOR": "ai:claude"
+ },
+ "argv": [
+  "acz",
+  "thread",
+  "read",
+  "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE",
+  "--limit",
+  "1",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "ref": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE",
+   "status": "ok",
+   "title": "写真整理アプリの相談",
+   "turns": [
+    {
+     "no": 1,
+     "status": "ok",
+     "state": "completed",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "started_at": "2030-04-01T09:01:00.000Z",
+     "ended_at": "2030-04-01T09:02:00.000Z",
+     "provider": "claude",
+     "model": "claude-opus-5-6",
+     "utterances": [
+      {
+       "no": 1,
+       "at": "2030-04-01T09:01:00.000Z",
+       "speaker": {
+        "kind": "person",
+        "name": "利用者",
+        "actor": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK"
+       },
+       "text": "写真を整理するアプリを作りたい。",
+       "masked": 0
+      },
+      {
+       "no": 2,
+       "at": "2030-04-01T09:02:00.000Z",
+       "speaker": {
+        "kind": "agent",
+        "name": "claude",
+        "actor": "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8"
+       },
+       "text": "まず、何枚くらいの写真を、どう探したいかを教えてください。",
+       "masked": 0
+      }
+     ]
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 17,
+   "withheld": 0,
+   "next": "2"
+  }
+ }
+}

@@ -1,0 +1,87 @@
+{
+ "name": "links.restricted",
+ "op": "links",
+ "about": "会話の値より厳しいものは、参照だけを分ける。リンクだけに制限があるときも同じ",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "links",
+  "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE@1",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "results": [
+    {
+     "ref": "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE@1",
+     "items": [],
+     "restricted": [
+      {
+       "ref": "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@2",
+       "ai": {
+        "all": "allow",
+        "except": {
+         "codex": "deny"
+        }
+       }
+      },
+      {
+       "ref": "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1",
+       "ai": {
+        "all": "allow",
+        "except": {
+         "codex": "deny"
+        }
+       }
+      },
+      {
+       "ref": "kbp:proposal/01QAP8JF70DKG82DH9DATB71NG@1",
+       "ai": {
+        "all": "allow",
+        "except": {
+         "codex": "deny"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

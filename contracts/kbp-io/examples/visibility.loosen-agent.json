@@ -1,0 +1,65 @@
+{
+ "name": "visibility.loosen-agent",
+ "op": "visibility",
+ "about": "エージェントが、公開範囲を緩めようとした",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "visibility",
+  "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00DW9D8B7D3AMJXWY9",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "ai": {
+   "all": "allow",
+   "except": {}
+  }
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00DW9D8B7D3AMJXWY9",
+  "error": {
+   "rule": "KBP-7",
+   "refs": [
+    "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1"
+   ],
+   "missing": [],
+   "next": [
+    "proposal add"
+   ],
+   "code": "needs_person",
+   "message": "公開範囲を緩められるのは、人が本人として行うときだけ"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

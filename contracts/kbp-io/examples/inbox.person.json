@@ -1,0 +1,101 @@
+{
+ "name": "inbox.person",
+ "op": "inbox",
+ "about": "利用者だけが決める変更案と、まだ確かめていない代理の記録。二つ目は、エージェントが伏せた影響の大きい知識を、元に戻すかどうか",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "inbox",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "kind": "proposal",
+     "ref": "kbp:proposal/01QAP8CZE0CQCG8T4KDM7D87J7@2",
+     "rev": 2,
+     "title": "元の写真ファイルを書き換えない",
+     "summary": "写真ファイルの扱いを変えたので、廃止する",
+     "action": "retire",
+     "why": "high_impact",
+     "why_text": "影響が「大」の知識を廃止するため",
+     "before": "current",
+     "after": "retired",
+     "reason": "書き込みを止める仕組みを入れたので、知識として持つ必要がなくなったため",
+     "from": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+     "since": "2030-04-01T10:34:00.000Z",
+     "target": "kbp:knowledge/01QAP5WDA0RTFV0V8ZCQZMGR7F@1",
+     "impact": "high",
+     "bytes": 611
+    },
+    {
+     "kind": "proposal",
+     "ref": "kbp:proposal/01QAP8ET10X1EY15PYQ9FPT0B1@1",
+     "rev": 1,
+     "title": "公開する前に、位置の記録を消す",
+     "summary": "エージェントが伏せた知識を、元に戻すか",
+     "action": "scope",
+     "why": "hidden_high_impact",
+     "why_text": "影響が「大」の知識が、AIに送らない設定に変わったため",
+     "before": "{\"all\": \"deny\", \"except\": {}}",
+     "after": "{\"all\": \"allow\", \"except\": {}}",
+     "reason": "リードが、送れない資料に基づくと考えて、すべてのAIに送らない設定にした",
+     "from": "wmh:actor/01QAP386009DMAPE27ZVD7TV32",
+     "since": "2030-04-01T10:35:00.000Z",
+     "target": "kbp:knowledge/01QAP602G011MTP3EAJV5HZZJR@1",
+     "impact": "high",
+     "bytes": 699
+    },
+    {
+     "kind": "proxy_review",
+     "ref": "kbp:proposal/01QAP85N20EQQAQWJ11MN8KJYA@1",
+     "rev": 2,
+     "title": "撮影日は、写真の中の記録から読む",
+     "summary": "ファイルの更新日を使わない、と加える",
+     "record": "01QAP89A800HNWAYHQNJND7EWF",
+     "judgment": "proposal accept",
+     "by_author": true,
+     "from": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+     "since": "2030-04-01T10:32:00.000Z",
+     "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=15",
+     "target": "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@2",
+     "bytes": 483
+    },
+    {
+     "kind": "proxy_review",
+     "ref": "kbp:proposal/01QAP7Q0A09TJSZCGEGEAHZ85D@1",
+     "rev": 2,
+     "title": "取り込みは、1枚ずつ保存する",
+     "summary": "途中で止まったときの扱いを加える",
+     "record": "01QAP7TNG0YGJC8JVPM93RFFQ6",
+     "judgment": "proposal accept",
+     "by_author": false,
+     "from": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+     "since": "2030-04-01T10:24:00.000Z",
+     "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=16",
+     "target": "kbp:knowledge/01QAP63QP0RW8FGP0885WWP7PX@2",
+     "bytes": 470
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

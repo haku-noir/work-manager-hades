@@ -1,0 +1,38 @@
+{
+ "name": "match.empty",
+ "op": "match",
+ "about": "渡すものがない",
+ "env": {
+  "KBP_FOR": "ai:claude"
+ },
+ "argv": [
+  "kbp",
+  "match",
+  "--input",
+  "-",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {},
+ "exit": 2,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": null,
+  "error": {
+   "rule": null,
+   "refs": [],
+   "missing": [
+    {
+     "field": "title",
+     "message": "照合する文がない"
+    }
+   ],
+   "next": [],
+   "code": "invalid_input",
+   "message": "題、目的、範囲、語のどれかが要る"
+  }
+ }
+}

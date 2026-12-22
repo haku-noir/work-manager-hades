@@ -1,0 +1,632 @@
+"""examples/ の例を書き出す。使い方: python -I -B make_examples.py"""
+import json
+import os
+import re
+import sys
+from urllib.parse import quote
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.dont_write_bytecode = True
+import rules  # noqa: E402
+from world import (ALLOW, BACKUP, COMMIT_MINUTE, PATH_VALUES, EVENTS, GENERATION, C1, C3, C8, CONTRACT, DENY, DOCS, E, K, NO_CODEX, NOW, OLD, OLD_IDS, P, REPO, S, SPACE, TOPICS, WORKS, WORK_WORDS,  # noqa: E402
+                   at, eref, kref, pref, sref, thread, ulid, wmh)
+
+OUT, EX = os.path.join(HERE, "examples"), {}
+size = lambda x: len((x if isinstance(x, str) else json.dumps(x, ensure_ascii=False, separators=(",", ":"))).encode("utf-8"))
+START = [{"ai": ALLOW}]                 # Turnの始めにACZが書いた1行
+NO_AGY = {"all": "allow", "except": {"agy": "deny"}}
+stricter = lambda session, value: rules.combine([rules.session_value(session), value]) != rules.session_value(session)      # 返すと、会話の値が厳しくなるか
+
+
+def refs_with_value(x, out):
+    """返す中身のうち、値の付いた参照。会話の値のファイルに書き足すもの。題を伏せた一覧と、元にした資料の一覧は除く。"""
+    if isinstance(x, dict):
+        if "ai" in x and "ref" in x and x.get("status", "ok") in ("ok", "lost"):
+            out.append((x["ref"], x["ai"]))
+        for name, v in x.items():
+            if name not in ("restricted", "basis"):
+                refs_with_value(v, out)
+    elif isinstance(x, list):
+        for v in x:
+            refs_with_value(v, out)
+    return out
+
+
+def ex(name, op, about, args, data=None, error=None, who=None, reader="ai:claude", session=None, given=None, limited=0, withheld=0, nxt=None,
+       warnings=(), failed=False):
+    """who: 担当の短い名前。人は --as、ほかは環境変数で渡す。session: 呼ぶ前のファイルの行。None はファイルなし。"""
+    change = op in ("capture", "visibility", "review", "redact", "init", "export", "backup create", "backup restore") or op.startswith("proposal ") and op != "proposal show"
+    opid = ulid("op-" + name, NOW) if change else None
+    env, argv = {"KBP_FOR": reader}, ["kbp"] + op.split() + list(args)
+    if who:
+        actor = who if ":" in who else wmh(who)
+        if who == "U":
+            argv += ["--as", actor]
+        else:
+            env["KBP_ACTOR"] = actor
+    if session is not None:
+        env["KBP_AI"] = "@run/thread-K/ai.jsonl"
+    if given is not None:
+        argv += ["--input", "-"]
+    if opid:
+        argv += ["--op", opid]
+    argv += ["--space", SPACE, "--json"]
+    out = {"contract": CONTRACT, "ok": error is None, "space": SPACE, "op": opid}
+    if error is None:
+        out.update(data=data, warnings=[dict(zip(("code", "message", "ref"), w)) for w in warnings],
+                   more={"limited": limited, "withheld": withheld, "next": nxt})
+        code = 0
+    else:
+        code = {"invalid_input": 2, "unsupported": 2, "busy": 3, "unavailable": 3, "internal": 4}.get(error["code"], 1)
+        out["error"] = dict({"rule": None, "refs": [], "missing": [], "next": []}, **error)
+    e = {"name": name, "op": op, "about": about, "env": env, "argv": argv, "input": given, "exit": code, "stdout": out}
+    if session is not None:
+        lines = [] if error or change or failed else [{"ref": r, "ai": v} for r, v in {r: v for r, v in refs_with_value(data, [])}.items()]
+        e["ai_file"] = {"before": session, "after": session + lines}
+    assert name not in EX, name
+    EX[name] = e
+
+
+# ---- 部品 ----
+def head_k(key, version=None):
+    k = K[key]
+    return {"ref": kref(key, version), "title": k["title"], "summary": k["summary"], "kind": k["kind"], "works": k["works"], "topics": k["topics"],
+            "applies_when": k["applies_when"], "has_exceptions": bool(k["exceptions"]), "has_conflict": any(r[0] == "conflict" for r in k["relations"]),
+            "support": k["support"], "state": k["state"], "impact": k["impact"], "marks": k["marks"], "version": version or k["version"],
+            "current_version": k["version"], "updated_at": k["updated"], "ai": k["ai"], "external": k["external"]}
+
+
+def head_d(key):
+    d = DOCS[key]
+    return {"ref": d["ref"], "class": d["cls"], "title": d["title"], "summary": d["summary"], "state": "available", "collection": d["collection"],
+            "updated_at": d["updated"], "frozen": d["frozen"], "branch": d["branch"], "other_versions": d["others"], "ai": d["ai"], "external": "none"}
+
+
+def head_s(key):
+    s = S[key]
+    h = {"ref": sref(key), "class": s["kind"], "title": s["title"], "summary": s["summary"], "state": s["state"], "collection": None,
+         "updated_at": at(s["minute"]), "frozen": False, "branch": None, "other_versions": 0, "ai": s["ai"], "external": "none"}
+    if s["kind"] in ("tool", "skill"):
+        h.update(place=s["place"], caution=s["caution"], terms=s["terms"], own=s["own"], version_check=s.get("version_check"))
+    return h
+
+
+def sections(key):
+    if key in DOCS:
+        return DOCS[key]["sections"]
+    return re.findall(r"## ([^\n]+)\n\n(.*?)\n(?=\n## |\Z)", K[key]["body"], re.S)
+
+
+def sec_ref(base, heading):
+    return "%s#sec=%s" % (base, quote(heading))
+
+
+def hit(base, heading, text, word):
+    i = text.find(word)
+    s = max(0, i - 12)
+    return {"ref": sec_ref(base, heading), "heading": heading, "excerpt": ("…" if s else "") + text[s:s + 60].strip().replace("\n", " "), "bytes": size(text)}
+
+
+def found(key, word):
+    head, base = (head_d(key), DOCS[key]["ref"]) if key in DOCS else (head_k(key), kref(key))
+    secs = sections(key)
+    h, text = next(((h, t) for h, t in secs if word in t), secs[0])
+    return dict(head, hit=hit(base, h, text, word))
+
+
+def item(reference, title, summary, state, version, current, rev, updated, ai=ALLOW, replaced_by=None, changed=None, status="ok", **more):
+    return dict({"ref": reference, "status": status, "title": title, "summary": summary, "state": state, "version": version, "current_version": current,
+                 "changed": (version != current) if changed is None else changed, "rev": rev, "replaced_by": replaced_by, "updated_at": updated,
+                 "ai": ai, "external": "none"}, **more)
+
+
+def k_item(key, version=None, **more):
+    k = K[key]
+    v = version or k["version"]
+    return item(kref(key, v), k["title"], k["summary"], k["state"], v, k["version"], k["rev"], k["updated"], k["ai"],
+                kref(k["replaced_by"]) if k["replaced_by"] else None, **more)
+
+
+def group(items, limited=0, nxt=None):
+    return {"items": items, "limited": limited, "next": nxt}
+
+
+def searched(words, knowledge=(), documents=(), past=(), restricted=(), partial=False, indexed=96, **kw):
+    return dict({"words": list(words), "partial": partial, "indexed_at": at(indexed), "knowledge": group(list(knowledge)), "documents": group(list(documents)),
+                 "past": group(list(past)), "restricted": list(restricted)}, **kw)
+
+
+def matched(text, reader, **given):
+    live = [k for k in K.values() if k["state"] == "current" and rules.readable(k["ai"], reader)]
+    works, topics, rows = rules.match(text, WORK_WORDS, TOPICS, live, given.get("works", ()), given.get("topics", ()))
+    items = []
+    for key, result, reasons, unknown in rows:
+        h = head_k(key)
+        items.append(dict(h, result=result, reasons=reasons, unknown=unknown, bytes=size(dict(h, reasons=reasons))))
+    return {"picked": {"works": works, "topics": topics}, "items": items}
+
+
+def ev(row, reader):
+    name, r, role, depth, excerpt, now, ai = row
+    return {"id": ulid(name, 1), "ref": r, "role": role, "depth": depth, "excerpt": excerpt, "note": None, "now": now, "ai": ai}
+
+
+def part(name, text=None, items=None, **more):
+    return dict({"name": name, "bytes": size(text if items is None else items)}, **dict({"text": text} if items is None else {"items": items}, **more))
+
+
+def counts(key):
+    out = {}
+    for row in K[key]["evidence"]:
+        out[row[2]] = out.get(row[2], 0) + 1
+    return out
+
+
+def level2(key):
+    k = K[key]
+    toc = [{"heading": h, "ref": sec_ref(kref(key), h), "bytes": size(t)} for h, t in sections(key)]
+    parts = [part("applies_when", k["applies_when"]), part("not_when", k["not_when"]), part("exceptions", items=[{"text": x} for x in k["exceptions"]]),
+             part("checked_scope", k["checked_scope"]), part("toc", items=toc), part("evidence_counts", items=[{"role": r, "count": n} for r, n in counts(key).items()])]
+    nxt = [{"level": 3, "ref": t["ref"], "label": t["heading"], "bytes": t["bytes"]} for t in toc] + \
+          [{"level": 4, "ref": kref(key), "label": "根拠 %d件" % len(k["evidence"]), "bytes": size([ev(r, None) for r in k["evidence"]])}]
+    return {"level": 2, "heading": head_k(key), "parts": parts, "next": nxt}
+
+
+def changed(reference, state, version, rev, made=False, ai=None):
+    return dict({"ref": reference, "state": state, "version": version, "rev": rev, "made": made}, **({"ai": ai} if ai else {}))
+
+
+WHY = {"high_impact": "影響が「大」の知識を廃止するため", "hidden_high_impact": "影響が「大」の知識が、AIに送らない設定に変わったため", "loosen": "公開範囲を緩めるため",
+       "conflict": "矛盾を、新しい根拠なしに決着させるため"}
+show_value = lambda v: v if isinstance(v, str) or v is None else json.dumps(v, ensure_ascii=False)
+
+
+def inbox_item(key):
+    p = P[key]
+    field, before, after = p["changes"][0]
+    if p["action"] == "scope":          # 伏せられた知識：採用すると、前の値に戻る
+        before, after = DENY, p["new_ai"]
+    x = {"kind": "proposal", "ref": pref(key), "rev": p["rev"], "title": p["title"], "summary": p["summary"], "action": p["action"], "why": p["why"],
+         "why_text": WHY[p["why"]], "before": show_value(before), "after": show_value(after), "reason": p["reason"], "from": wmh(p["author"]),
+         "since": p["created"], "target": kref(p["target"]) if p["target"] else None, "impact": K[p["target"]]["impact"] if p["target"] else None}
+    return dict(x, bytes=size(x))
+
+
+def proxy_item(key):
+    p, d = P[key], P[key]["decisions"][-1]
+    x = {"kind": "proxy_review", "ref": pref(key), "rev": p["rev"], "title": p["title"], "summary": p["summary"], "record": d["record"], "judgment": "proposal accept",
+         "by_author": d["by_author"], "from": wmh(d["recorded"]), "since": at(d["minute"]), "source": d["source"], "target": kref(p["target"], d["made"])}
+    return dict(x, bytes=size(x))
+
+
+def event_op(ref, minute):
+    """変更案の状態が変わった操作のID。changes の op と、判断の記録の op は、同じ値になる。"""
+    return next(ulid("op-event-%d" % n, m) for n, r, t, _, _, m in EVENTS if (r, t, m) == (ref, "state", minute))
+
+
+def withdrawal(key, w):
+    return w and {"decided_by": wmh(w[0]), "recorded_by": wmh(w[0]), "channel": "screen", "source": None, "at": at(w[1]), "op": event_op(pref(key), w[1]), "reason": w[2]}
+
+
+def proposal(key, similar=()):
+    p = P[key]
+    t = K.get(p["target"])
+    return {"ref": pref(key), "state": p["state"], "rev": p["rev"], "version": p["version"], "title": p["title"], "summary": p["summary"], "action": p["action"],
+            "needed": p["needed"], "why": p["why"], "target": {"ref": kref(p["target"], p["base"]), "base_version": p["base"], "current_version": t["version"],
+                                                              "stale": p["base"] != t["version"]} if t else None,
+            "replaces": [], "changes": [{"field": f, "before": b, "after": a} for f, b, a in p["changes"]], "reason": p["reason"], "authors": [wmh(p["author"])],
+            "evidence": [ev(r, None) for r in p["evidence"]], "basis": [{"ref": kref(b, p["base"]) if b in K else b, "ai": K[b]["ai"] if b in K else ALLOW} for b in p["basis"]],
+            "checks": [{"code": c, "ok": ok, "message": m} for c, ok, m in p["checks"]], "similar": [{"ref": kref(x), "title": K[x]["title"]} for x in similar],
+            "decisions": [{"result": d["result"], "decided_by": wmh(d["by"]), "recorded_by": wmh(d["recorded"]), "channel": d["channel"], "source": d["source"],
+                           "at": at(d["minute"]), "reason": d["reason"], "proxy": d["proxy"], "by_author": d["by_author"], "record": d["record"],
+                           "op": event_op(pref(key), d["minute"]), "withdrawn": withdrawal(key, d["withdrawn"])} for d in p["decisions"]],
+            "ai": p["ai"], "external": p["external"]}
+
+
+err = lambda code, message, **more: dict({"code": code, "message": message}, **more)
+UNKNOWN = "kbp:knowledge/" + ulid("ない知識", 1) + "@1"
+G1 = DOCS["G1"]["ref"]
+
+# ---- 読む：参照 ----
+ex("version.ok", "version", "製品、約束、DBの形の版", [], {"product": "0.1.0", "contract": CONTRACT, "schema": 1}, reader="human")
+ex("kinds.ok", "kinds", "作業の種類の一覧", [], {"kinds": [{"code": c, "label": n, "description": d, "example": e} for c, n, d, e, _ in WORKS]})
+p1, s2 = P["P1"], S["S2"]
+ex("resolve.ok", "resolve", "いくつかの参照を一度に確かめる。古い版、送れないもの、ほかの製品、存在しないものが混ざる",
+   [kref("K1", 1), pref("P1"), eref("E1"), sref("S2", 1), "git:%s@%s:docs/design/DATES.md" % (REPO, C1), kref("K5"), wmh("T2"), UNKNOWN],
+   {"items": [k_item("K1", 1), item(pref("P1"), p1["title"], p1["summary"], p1["state"], 1, 1, p1["rev"], p1["updated"]),
+              item(eref("E1"), "回転した写真で、日付が読めないことがある", None, "unhandled", None, None, 1, at(91)),
+              item(sref("S2", 1), s2["title"], s2["summary"], s2["state"], 1, 2, None, at(6)),
+              item("git:%s@%s:docs/design/DATES.md" % (REPO, C1), DOCS["G1"]["title"], DOCS["G1"]["summary"], "available", None, None, None, DOCS["G1"]["updated"],
+                   changed=True, note="今の版は " + G1),
+              {"ref": kref("K5"), "status": "withheld"}, {"ref": wmh("T2"), "status": "foreign"}, {"ref": UNKNOWN, "status": "not_found"}]},
+   who="L", reader="ai:codex", session=START, withheld=1)
+AD, X1 = "ad:thread/0a1b2c3d4e5f#seq=11762..11765", "x-0123456789abcdef"
+commit = "git:%s@%s" % (REPO, C3)
+whole = rules.combine([v for _, v in PATH_VALUES])       # どのファイルを含むか決めつけず、取り込み元で最も厳しい値にする
+gone = "git:%s@%s" % ("0123456789abcdef" * 2 + "01234567", C1)
+ex("resolve.commit", "resolve", "パスのないGitの参照は、コミットの全体を指す。コミット文は、パスごとの公開範囲では守れないので、題に使わない。値は、その取り込み元で最も厳しいもの。登録していないリポジトリは、値を決められないので返さない", [commit, gone],
+   {"items": [item(commit, "%s のコミット %s" % (DOCS["G1"]["collection"], C3[:12]), None, "available", None, None, None, at(COMMIT_MINUTE), ai=whole, changed=False),
+              {"ref": gone, "status": "not_found", "note": "このリポジトリは、取り込み元に登録されていない"}]}, who="K", session=START)
+ex("resolve.commit-codex", "resolve", "取り込み元に codex に送れない文書があるので、コミットの題も返さない", [commit], {"items": [{"ref": commit, "status": "withheld"}]}, who="L", reader="ai:codex",
+   session=START, withheld=1)
+ex("resolve.old-refs", "resolve", "旧い参照と、裸のID。今の参照を replaced_by に返す。写しにない会話は、その理由を示す",
+   [AD, X1, "ad:thread/ffff00001111#seq=3..3"],
+   {"items": [item(AD, S["S4"]["title"], S["S4"]["summary"], "archived", None, None, None, at(8), replaced_by=sref("S4", 1, "#line=41-47")),
+              item(X1, "日付の読み取りを試す", "写真20枚で、更新日から日付を決めた", "archived", None, None, None, at(1), replaced_by=OLD_IDS[X1]),
+              {"ref": "ad:thread/ffff00001111#seq=3..3", "status": "not_found", "note": "この会話は、写しに入れていない"}]}, who="L", session=START)
+ex("resolve.unavailable", "resolve", "取り込み元のフォルダが読めない。索引にあるものとしては返さず、今は確かめられないと示す", [G1],
+   {"items": [{"ref": G1, "status": "unavailable", "note": "写真整理アプリのフォルダを読めない。最後に読めたのは " + at(76)}]}, who="K", session=START)
+k1 = K["K1"]
+ex("resolve.lost-version", "resolve", "控えから戻して失われた版。中身と一緒に値も失われたので、題も値も返さない。使う側は、前に確かめた値を使う", [kref("K7", 4), kref("K7")], {"items": [
+   {"ref": kref("K7", 4), "status": "lost", "note": "控えから戻したときに失われた。今の版は第3版"}, k_item("K7")]}, who="K", session=START)
+ex("show.knowledge", "show", "知識の全体", [kref("K1")], {"items": [k_item("K1", detail={
+    "kind": k1["kind"], "applies_when": k1["applies_when"], "not_when": k1["not_when"], "env_note": k1["env_note"], "exceptions": k1["exceptions"],
+    "checked_scope": k1["checked_scope"], "body": k1["body"], "works": k1["works"], "topics": k1["topics"], "cues": k1["cues"], "support": k1["support"],
+    "impact": k1["impact"], "marks": k1["marks"], "relations": [{"kind": "supersedes", "ref": kref("K4")}], "evidence_counts": counts("K1"),
+    "created_by": wmh(k1["by"]), "created_at": k1["created"]})]}, who="K", session=START)
+ex("show.superseded", "show", "置き換えられた知識。当時の本文と、置き換え先を返す", [kref("K4")], {"items": [k_item("K4", detail={
+    "kind": "method", "applies_when": K["K4"]["applies_when"], "not_when": K["K4"]["not_when"], "env_note": "", "exceptions": [], "checked_scope": K["K4"]["checked_scope"],
+    "body": K["K4"]["body"], "works": K["K4"]["works"], "topics": K["K4"]["topics"], "cues": [], "support": "confirmed", "impact": "normal", "marks": [],
+    "relations": [], "evidence_counts": {}, "created_by": wmh("K"), "created_at": K["K4"]["created"]})]}, who="K", session=START)
+ex("show.value-file-failed", "show", "会話の値のファイルに書き足せない。制限のないものだけを返す", [eref("E1"), kref("K5")], {"items": [item(eref("E1"), "回転した写真で、日付が読めないことがある", None,
+   "unhandled", None, None, 1, at(91)), {"ref": kref("K5"), "status": "unavailable"}]}, who="K", session=START, failed=True,
+   warnings=[("value_file_failed", "会話の値のファイルに書き足せない。制限のあるものは返さない")])
+e1 = E["E1"]
+ex("show.entry", "show", "投入の全体。まだ変更案に使われていない", [eref("E1")], {"items": [item(eref("E1"), "回転した写真で、日付が読めないことがある", None, "unhandled", None, None, 1,
+   at(91), detail={"body": e1["body"], "refs": e1["refs"], "created_by": wmh("K"), "created_at": at(91), "used_in": None, "dropped_reason": None})]}, who="L", session=START)
+ex("show.tool", "show", "道具の台帳", [sref("S2")], {"items": [item(sref("S2"), s2["title"], s2["summary"], s2["state"], 2, 2, None, at(6), detail={
+    "class": "tool", "place": s2["place"], "caution": s2["caution"], "terms": s2["terms"], "own": False, "version_check": s2["version_check"], "toc": [], "files": []})]},
+   who="K", session=START)
+
+# ---- 読む：検索 ----
+hide = [{"ref": kref("K5"), "ai": NO_CODEX}, {"ref": DOCS["N3"]["ref"], "ai": NO_CODEX}]
+both = lambda: dict(knowledge=[found("K1", "撮影日"), found("K2", "撮影日")], documents=[found("N1", "撮影日"), found("G1", "撮影日")], past=[found("O1", "撮影日")])
+ex("search.ok", "search", "三つの欄に分けて返す。会話がより厳しく制限されるものは、題を出さずに restricted に並べる", ["撮影日"],
+   searched(["撮影日"], restricted=hide, **both()), who="K", session=START, withheld=None)
+ex("search.show-restricted", "search", "制限のあるものも題を出す。会話の値のファイルに書き足され、この会話は codex に送れなくなる", ["撮影日", "--show-restricted"],
+   searched(["撮影日"], knowledge=[found("K1", "撮影日"), found("K2", "撮影日"), found("K5", "写し")],
+            documents=[found("N1", "撮影日"), found("G1", "撮影日"), found("N3", "撮影日")], past=[found("O1", "撮影日")]), who="K", session=START, withheld=None)
+ex("search.already-limited", "search", "会話が既に codex に送れないときは、同じ制限のものを普通に返す", ["預かった写真"],
+   searched(["預かった写真"], knowledge=[found("K5", "写し")], documents=[found("N3", "撮影日")]), who="K", session=START + [{"ref": kref("K5"), "ai": NO_CODEX}], withheld=None)
+ex("search.codex", "search", "codex に送れないものは、あることも示さない", ["預かった写真"], searched(["預かった写真"]), who="L", reader="ai:codex", session=START, withheld=None)
+ex("search.no-value-file", "search", "ACZを使わないとき。制限のあるものは題を出し、元にして書くなら挙げるよう知らせる", ["預かった写真"],
+   searched(["預かった写真"], knowledge=[found("K5", "写し")], documents=[found("N3", "撮影日")]), who="K", withheld=None,
+   warnings=[("cite_source", "codex には送れない。この内容を元に書くときは、basis に挙げてください", kref("K5")),
+             ("cite_source", "codex には送れない。この内容を元に書くときは、basis に挙げてください", DOCS["N3"]["ref"])])
+ex("search.partial", "search", "すべての語を含むものがない。文を語に分け、多く含む順に返す", ["横向きの写真で撮影日がずれる原因"],
+   searched(["横向", "写真", "撮影日", "原因"], partial=True, **both()), who="K", session=START, withheld=None)
+ex("search.all", "search", "置き換え済みの知識も探す。state で、今のものではないと分かる", ["撮影日", "--in", "knowledge", "--all"], searched(["撮影日"], knowledge=[found("K1", "撮影日"), found("K2", "撮影日"),
+   found("K4", "更新日")], restricted=hide[:1]), who="K", session=START, withheld=None)
+ex("search.none", "search", "見つからない", ["地図"], searched(["地図"]), who="K", session=START, withheld=None)
+ex("search.tool", "search", "用途で道具を探す", ["日付", "--class", "tool"], searched(["日付"], documents=[dict(head_s("S2"), hit={
+    "ref": sref("S2"), "heading": None, "excerpt": s2["summary"], "bytes": size(s2["summary"])})]), who="K", session=START, withheld=None)
+ex("search.stale", "search", "読めない取り込み元がある。前の索引のまま答え、いつの時点かを示す", ["読み取り"],
+   searched(["読み取り"], documents=[found("G1", "読む")], indexed=76), who="K", session=START, withheld=None,
+   warnings=[("collection_unreadable", "写真整理アプリのフォルダを読めない。%s の索引で答えた" % at(76))])
+ex("search.value-file-unreadable", "search", "会話の値のファイルが読めない。制限のあるものは、すべて参照だけに分ける", ["撮影日"], searched(["撮影日"], restricted=hide, **both()), who="K", session=START,
+   withheld=None, failed=True, warnings=[("value_file_failed", "会話の値のファイルを読めない。制限のあるものは、参照だけを返した")])
+ex("search.resync", "search", "続きの位置が、索引の作り直しで使えなくなった", ["撮影日", "--in", "documents", "--after", "s1:10"], error=err("resync", "続きの位置は、索引を作り直す前のもの。初めから探してください",
+   next=["search"]), who="K", session=START)
+ex("search.unsupported", "search", "盲検の資料は、最小版では扱わない", ["撮影日", "--class", "dataset"], error=err("unsupported", "dataset は、この版では扱えない"), who="K", session=START)
+ex("search.internal", "search", "内部の異常", ["撮影日"], error=err("internal", "索引を読めなかった。同じ指定でやり直してください", next=["sync"]), who="K", session=START)
+
+# ---- 読む：照合 ----
+TASK = {"title": "撮った日の読み取りを直す", "purpose": "回転した写真でも、日付を読めるようにする", "scope": "写真ファイルの読み取り"}
+text = "\n".join(TASK.values())
+ex("match.ok", "match", "作業の始めに、ACZが題、目的、範囲を渡す。影響の大きいものが先に出る", [], matched(text, "ai:claude"), given=TASK, withheld=None)
+ex("match.codex", "match", "同じ作業を codex に頼む。送れない知識は、あることも件数も示さない", [], matched(text, "ai:codex"), reader="ai:codex", given=TASK, withheld=None)
+ex("match.conversation", "match", "作業の途中で、担当が照合する。見落とさないよう、制限のある知識も見出しを出し、会話が厳しくなることを知らせる", [], matched(text, "ai:claude"), given=TASK, who="K", session=START,
+   withheld=None, warnings=[("conversation_stricter", "codex には送れない。この会話は、これから codex に送れなくなる", kref("K5"))])
+ex("match.wmh-mismatch", "match", "WMHの約束の版が合わない。WMHは読まず、最後に確かめた値で答え、更新する製品を示す", [], matched(text, "ai:claude"), given=TASK, withheld=None, warnings=[
+   ("product_mismatch", "wmh の約束は0.8で、この kbp（0.9）とつながらない。wmh を更新してください"), ("stale_source", "WMHを読めない。公開範囲は %s に確かめた値" % at(80))])
+none = {"title": "画面の色を選べるようにする", "purpose": "見やすい色で使えるようにする", "scope": "一覧の画面"}
+ex("match.no-words", "match", "辞書の語を一つも拾えない。ないとは言い切らず、探し方を示す", [], matched("\n".join(none.values()), "ai:claude"), given=none, withheld=None,
+   warnings=[("no_words", "対象の語を拾えなかった。search で探すか、topics で指定してください")])
+more = {"title": "速さを測る準備", "topics": ["写真ファイル"], "works": ["migrate"]}
+ex("match.given", "match", "作業の種類と対象を指定する。作業の途中で道具が変わったときにも使う", [], matched(more["title"], "ai:claude", topics=more["topics"], works=more["works"]),
+   given=more, who="K", session=START, withheld=None)
+ex("match.wmh-down", "match", "WMHに届かない。最後に確かめた値で返し、いつ確かめたかを示す", [], matched(text, "ai:claude"), given=TASK, withheld=None,
+   warnings=[("stale_source", "WMHに届かない。公開範囲は %s に確かめた値" % at(80))])
+ex("match.empty", "match", "渡すものがない", [], error=err("invalid_input", "題、目的、範囲、語のどれかが要る", missing=[{"field": "title", "message": "照合する文がない"}]), given={})
+
+# ---- 読む：段ごと ----
+ex("open.level1", "open", "見出しだけ", [kref("K1"), "--level", "1"], {"level": 1, "heading": head_k("K1"), "parts": [],
+   "next": [{"level": 2, "ref": kref("K1"), "label": "要点", "bytes": size(level2("K1")["parts"])}]}, who="K", session=START)
+ex("open.level2", "open", "条件と例外の全文、目次、根拠の件数", [kref("K1")], level2("K1"), who="K", session=START)
+h3, t3 = sections("K1")[1]
+ex("open.level3", "open", "指定した節の本文", [sec_ref(kref("K1"), h3), "--level", "3"], {"level": 3, "heading": head_k("K1"), "parts": [part("section", t3, ref=sec_ref(kref("K1"), h3))],
+   "next": [{"level": 4, "ref": kref("K1"), "label": "根拠 4件", "bytes": size([ev(r, None) for r in k1["evidence"]])}]}, who="K", session=START)
+for reader, who, name, about, more_args in (
+        ("ai:claude", "K", "open.level4", "根拠と抜粋。会話の値より厳しい根拠は、参照だけを restricted に分ける", []),
+        ("ai:claude", "K", "open.level4-show-restricted", "分けた根拠も出す。会話の値のファイルに書き足され、この会話は codex に送れなくなる", ["--show-restricted"]),
+        ("ai:codex", "L", "open.level4-codex", "送れない根拠は、そのリンクだけを伏せ、件数を withheld に示す", [])):
+    sent = [ev(r, reader) for r in k1["evidence"] if rules.readable(r[6], reader)]
+    apart = [] if more_args else [r for r in sent if stricter(START, r["ai"])]
+    rows = [r for r in sent if r not in apart]
+    ex(name, "open", about, [kref("K1"), "--level", "4"] + more_args, {"level": 4, "heading": head_k("K1"), "parts": [part("evidence", items=rows)], "next": [
+        {"level": 5, "ref": r["ref"], "label": "原本", "bytes": None} for r in rows], "restricted": [{"ref": r["ref"], "ai": r["ai"]} for r in apart]},
+       who=who, reader=reader, session=START, withheld=len(k1["evidence"]) - len(sent))
+g_sec = sections("G1")
+ex("open.level5-git", "open", "Gitの文書の該当箇所と、その前後", [sec_ref(G1, "元の写真"), "--level", "5"], {"level": 5, "heading": head_d("G1"), "parts": [
+    part("section", g_sec[2][1], ref=sec_ref(G1, "元の写真")), part("before", g_sec[1][1], ref=sec_ref(G1, "読み取りの順"))],
+   "next": [{"level": 5, "ref": G1, "label": "全体（--all）", "bytes": size("".join(t for _, t in g_sec))}]}, who="K", session=START)
+r4 = DOCS["R4"]["ref"]
+ex("open.wmh-copy", "open", "WMHの文書の目次と本文は、索引の写しから返す", [DOCS["N1"]["ref"], "--level", "3"], {"level": 3, "heading": head_d("N1"), "parts": [
+    part("section", sections("N1")[0][1], ref=sec_ref(DOCS["N1"]["ref"], sections("N1")[0][0]))], "next": [
+    {"level": 5, "ref": DOCS["N1"]["ref"], "label": "原本（WMH）", "bytes": None}]}, who="K", session=START)
+ex("open.level5-wmh", "open", "原本がWMHにある。参照だけを返し、呼んだ側が開く", [r4, "--level", "5"], {"level": 5, "heading": head_d("R4"), "parts": [], "next": [],
+   "owner": {"product": "wmh", "ref": r4, "command": "show"}}, who="K", session=START)
+o1 = DOCS["O1"]["ref"]
+ex("open.frozen", "open", "凍結したリポジトリの、本線にない文書。枝の名前と、ほかの版の数が分かる", [o1], {"level": 2, "heading": head_d("O1"), "parts": [
+    part("toc", items=[{"heading": h, "ref": sec_ref(o1, h), "bytes": size(t)} for h, t in sections("O1")])], "next": [
+    {"level": 3, "ref": sec_ref(o1, h), "label": h, "bytes": size(t)} for h, t in sections("O1")]}, who="K", session=START)
+line = sref("S4", 1, "#line=41-47")
+talk = "［利用者］日付は、ファイルの更新日でよいですか。\n［担当］写しを作ると変わるので、写真の中の記録を先に見ます。\n"
+ex("open.old-ref", "open", "旧い会話の参照から、写しの該当箇所を開く", [AD, "--level", "3"], {"level": 3, "heading": head_s("S4"), "parts": [part("section", talk, ref=line)], "next": [
+    {"level": 2, "ref": sref("S4"), "label": "会話の目次", "bytes": None}], "old_ref": AD}, who="K", session=START)
+AD2 = "ad:thread/0a1b2c3d4e5f#seq=11770..11770"
+ex("open.old-ref-no-talk", "open", "番号がツールの結果を指している。前後の発言を返し、そのことを知らせる", [AD2, "--level", "3"], {"level": 3, "heading": head_s("S4"), "parts": [
+    part("section", talk, ref=line)], "next": [], "old_ref": AD2}, who="K", session=START, warnings=[("not_in_archive", "11770 は発言ではなく、写しにない。前の発言を返した", AD2)])
+ex("open.not-found", "open", "存在しない", [UNKNOWN], error=err("not_found", "見つからない"), who="K", session=START)
+ex("open.lost-version", "open", "控えから戻して失われた版", [kref("K7", 4)], error=err("not_found", "控えから戻したときに失われた版。今の版は第3版", rule="KBP-33", refs=[kref("K7", 4)], next=["open"]),
+   who="K", session=START)
+ex("open.reader-changed", "open", "codex の担当が、引数で claude を名乗った", [kref("K5"), "--for", "ai:claude"], error=err("not_permitted", "読む相手は ai:codex として渡されている。引数では、ほかの相手に替えられない",
+   rule="KBP-35"), who="L", reader="ai:codex", session=START)
+ex("open.withheld", "open", "読む相手に送れない", [kref("K5")], error=err("withheld", "codex には送れない", rule="KBP-11", refs=[kref("K5")]), who="L", reader="ai:codex", session=START)
+ex("open.value-file-failed", "open", "会話の値のファイルに書き足せない。制限のあるものは返さない", [kref("K5")], error=err("unavailable",
+   "会話の値のファイルに書き足せないため、制限のある内容は返せない", rule="KBP-28", refs=[kref("K5")]), who="K", session=START)
+
+
+# ---- 読む：逆引き ----
+def link_rows(target):
+    """この参照に結んだものを、結び方ごとに1行にする。リンクだけが送れないこともあるので、値はリンクと合わせる。"""
+    rows = []
+
+    def add(ref, title, state, role, to, ai, excerpt=None, impact=None, link_ai=ALLOW):
+        got = rules.link_match(target, to)
+        if got:
+            rows.append({"ref": ref, "role": role, "title": title, "state": state, "to": to, "match": got[0], "other_version": got[1], "impact": impact,
+                         "excerpt_bytes": size(excerpt) if excerpt else 0, "ai": rules.combine([ai, link_ai])})
+    for key, k in K.items():
+        for r in k["evidence"]:
+            add(kref(key), k["title"], k["state"], r[2], r[1], k["ai"], r[4], k["impact"], r[6])
+        for b in k["basis"]:
+            add(kref(key), k["title"], k["state"], "basis", b, k["ai"], None, k["impact"])
+    for key, p in P.items():
+        for r in p["evidence"]:
+            add(pref(key), p["title"], p["state"], r[2], r[1], p["ai"], r[4], None, r[6])
+        for b in p["basis"]:
+            add(pref(key), p["title"], p["state"], "basis", kref(b, p["base"]) if b in K else b, p["ai"])
+        for s in [p["source"]] + [d["source"] for d in p["decisions"]]:
+            if s:
+                add(pref(key), p["title"], p["state"], "source", s, p["ai"])
+    for key, e in E.items():
+        for role, tos in (("basis", e["basis"]), ("source", [e["source"]])):
+            for to in tos:
+                add(eref(key), e["title"], e["state"], role, to, e["ai"])
+    return sorted(rows, key=lambda r: (r["other_version"], r["ref"], r["role"]))
+
+
+def linked(targets, reader, session=None):
+    """返す data と、送れずに省いた件数"""
+    results, dropped = [], 0
+    for target in targets:
+        rows = link_rows(target)
+        sent = [r for r in rows if rules.readable(r["ai"], reader)]
+        apart = [r for r in sent if session and stricter(session, r["ai"])]
+        dropped += len(rows) - len(sent)
+        results.append({"ref": target, "items": [r for r in sent if r not in apart], "restricted": [dict(x) for x in {(r["ref"], json.dumps(r["ai"])): {"ref": r["ref"], "ai": r["ai"]} for r in apart}.values()]})
+    return {"results": results}, dropped
+
+
+def ex_links(name, about, targets, who, reader="ai:claude", session=START):
+    data, dropped = linked(targets, reader, session)
+    ex(name, "links", about, targets, data, who=who, reader=reader, session=session, withheld=dropped)
+
+
+ex_links("links.ok", "この報告を根拠にしている知識。根拠と、本文の元の、結び方ごとに1行で返す", [wmh("R2"), wmh("R4")], "K")
+ex_links("links.thread", "会話を消す前に、結んだものと、抜粋の残る知識を確かめる。箇所を省くと、会話の全部を調べる", [thread("K")], "U", "human", None)
+ex_links("links.range", "箇所を付けると、範囲が重なるものだけを返す。そのTurnの発言を受けて書いた投入と変更案は、source で分かる", [thread("K", "12-13"), thread("K", 17), thread("K", "1-5")], "L")
+ex_links("links.other-version", "違う版へのリンクも、印を付けて返す", [wmh("N1", 1)], "K")
+ex_links("links.restricted", "会話の値より厳しいものは、参照だけを分ける。リンクだけに制限があるときも同じ", [wmh("N3", 1)], "K")
+ex_links("links.commit", "パスのないGitの参照で引く。コミットの全体に結んだものだけを返し、ファイルごとのものは混ぜない", [commit], "U", "human", None)
+ex_links("links.codex", "送れないものは、件数だけを withheld に示す", [wmh("N3", 1)], "L", "ai:codex")
+
+
+# ---- 読む：変化（WMHと同じ形） ----
+VALUE = dict({kref(k): v["ai"] for k, v in K.items()}, **{pref(k): v["ai"] for k, v in P.items()}, **{eref(k): v["ai"] for k, v in E.items()})
+place = lambda n: "%s:%d" % (GENERATION, n)
+
+
+def ex_changes(name, about, after=None, types=None, limit=None, wait=None, who="X", reader="index", session=None):
+    rows = [e for e in EVENTS if after is not None and e[0] > after and (not types or e[2] in types)]
+    sent = rows[:limit] if limit else rows
+    shown = [e for e in sent if reader in ("human", "index") or rules.readable(VALUE[e[1]], reader)]
+    last = sent[-1][0] if limit and len(sent) < len(rows) else EVENTS[-1][0]
+    args = (["--after", place(after)] if after is not None else []) + (["--type", ",".join(types)] if types else []) + (["--limit", str(limit)] if limit else []) + (["--wait", str(wait)] if wait else [])
+    ex(name, "changes", about, args, {"position": place(last), "items": [{"ref": r, "type": t, "source": s, "actor": wmh(a), "op": ulid("op-event-%d" % n, m), "at": at(m)} for n, r, t, s, a, m in shown]},
+       who=who, reader=reader, session=session, limited=len(rows) - len(sent), withheld=len(sent) - len(shown), nxt=place(last) if len(sent) < len(rows) else None)
+
+
+ex_changes("changes.start", "今の位置だけを知る。渡した知識の全体を読み直す前に呼ぶ")
+ex_changes("changes.ok", "位置の後に変わったもの。変更案の状態、公開範囲、消した。題と要点は含めない。source は、変更案を書いた会話", 107)
+ex_changes("changes.visibility", "AIに渡す直前に、公開範囲と消去だけを読む。どこにも送れなくなったものも、参照は返す", 107, types=["visibility", "redacted"])
+ex_changes("changes.more", "上限で切れたとき。position は返した所まで。limited が0になるまで、その位置から続ける", 107, limit=2)
+ex_changes("changes.withdrawn", "代わりに記録された採用と、その取り消し。1件ずつ出る。op を proposal show の decisions と比べれば、同じ知らせを二度届けない", 105, types=["state"], limit=2)
+ex_changes("changes.agent", "読む相手がAIのとき。見せられないものは、件数だけを withheld に示す", 107, who="K", reader="ai:claude", session=START)
+ex_changes("changes.wait-timeout", "待っても変化がなかったとき", 112, wait=30)
+ex("changes.resync", "changes", "控えから戻した後。渡した知識を、すべて読み直す", ["--after", ulid("kbp-generation-0") + ":96"], error=err("resync", "渡された位置は、控えから戻す前のもの。全体を読み直してください", next=["resolve", "changes"]),
+   who="X", reader="index")
+
+# ---- 変える：公開範囲 ----
+def tightened(root, new, reader):
+    """厳しくしたものと、それを直接か間接に元にしたもの。読む相手に見せられなかったものは、件数だけにする。"""
+    nodes = dict(K, **P, **E)
+    before = {n: x["ai"] for n, x in nodes.items()}
+    after = rules.after_change({n: x["basis"] for n, x in nodes.items()}, before, root, new)
+    names = [root] + sorted(n for n in nodes if n != root and after[n] != before[n])
+    row = lambda n: changed(kref(n), K[n]["state"], K[n]["version"], K[n]["rev"] + 1, ai=after[n]) if n in K else changed(pref(n), P[n]["state"], P[n]["version"], P[n]["rev"] + 1, ai=after[n]) \
+        if n in P else changed(eref(n), E[n]["state"], None, 2, ai=after[n])
+    shown = [n for n in names if rules.readable(before[n], reader)]
+    return [row(n) for n in shown], len(names) - len(shown)
+
+
+every = lambda key: kref(key).split("@")[0]          # 版を省くと、すべての版に効く
+items, _ = tightened("K1", NO_CODEX, "ai:claude")
+ex("visibility.ok", "visibility", "知識のすべての版を厳しくする。それを元にした変更案にも伝わり、変わったものをすべて返す。題は付けない", [every("K1")], {"items": items}, who="L", session=START,
+   given={"ai": NO_CODEX, "reason": "例外の書き方に、外へ出さない写真の話が入っている"})
+items, dropped = tightened("K1", NO_AGY, "ai:codex")
+ex("visibility.codex", "visibility", "codex の担当が厳しくする。変わったもののうち、codex に見せられないものは件数だけにする", [every("K1")], {"items": items}, who="L", reader="ai:codex", session=START, withheld=dropped,
+   given={"ai": NO_AGY})
+items, _ = tightened("K3", DENY, "ai:claude")
+ex("visibility.high-impact", "visibility", "影響の大きい知識を伏せた。元に戻すかを利用者に尋ねる変更案ができる", [every("K3")], {"items": items + [
+   changed("kbp:proposal/%s@1" % ulid("new-restore", NOW), "open", 1, 1, True, DENY)]}, who="L", session=START, given={"ai": DENY, "reason": "送れない資料に基づくと分かった"},
+   warnings=[("restore_proposed", "影響が「大」のため、元に戻すかを利用者に尋ねる", kref("K3"))])
+items, _ = tightened("K2", NO_CODEX, "ai:claude")
+ex("visibility.note-failed", "visibility", "控えの後の記録を書けない。厳しくすることは止めず、知らせて、次の操作で足す", [every("K2")], {"items": items}, who="L", session=START, given={"ai": NO_CODEX},
+   warnings=[("backup_note_failed", "控えの後の記録を書けなかった。次の操作で足す。その前にDBが壊れると、戻したときに緩む")])
+ex("visibility.loosen-agent", "visibility", "エージェントが、公開範囲を緩めようとした", [kref("K5")], error=err("needs_person", "公開範囲を緩められるのは、人が本人として行うときだけ", rule="KBP-7", refs=[kref("K5")],
+   next=["proposal add"]), who="K", session=START, given={"ai": ALLOW})
+ex("visibility.loosen-knowledge", "visibility", "知識は、本人でもこの操作では緩められない。変更案で行う", [kref("K5")], error=err("blocked", "知識の公開範囲を緩めるときは、変更案で理由を残す", rule="KBP-7",
+   refs=[kref("K5")], next=["proposal add"]), who="U", reader="human", given={"ai": ALLOW})
+
+# ---- 変える：投入 ----
+memo = {"body": "回転した3枚で、日付の場所が違った。回転する前の記録を読むと合う。", "refs": [thread("K", 17)], "basis": [thread("K", 17)]}
+new = lambda name: "kbp:entry/" + ulid("new-" + name, NOW)
+ex("capture.ok", "capture", "気づきを投入する", [], {"items": [changed(new("a"), "unhandled", None, 1, True, ALLOW)]}, who="K", session=START, given=memo)
+ex("capture.thread", "capture", "担当のない会話からの投入。この会話は、WMHとACZの例には出てこない", [], {"items": [changed(new("b"), "unhandled", None, 1, True, ALLOW)]}, who=thread("Z"), session=START,
+   given={"body": "一覧の色分けは、三つまでが見やすかった。"})
+lim = START + [{"ref": kref("K5"), "ai": NO_CODEX}]
+ex("capture.conversation-value", "capture", "制限のある知識を読んだ後の投入。元に挙げていなくても、会話の値より緩くならない", [], {"items": [changed(new("c"), "unhandled", None, 1, True,
+   rules.write_value(ALLOW, [], lim))]}, who="K", session=lim, given={"body": "試す場所を分けると、手元の一覧に混ざらない。"},
+   warnings=[("stricter_applied", "会話で読んだものに合わせ、codex に送れない値にした")])
+ex("capture.no-actor", "capture", "操作する人の指定がない", [], error=err("invalid_input", "操作する人の指定がない", missing=[{"field": "as", "message": "--as か KBP_ACTOR が要る"}]), given=memo)
+ex("capture.commit", "capture", "本文の元に、コミットの全体を挙げた。どのファイルかが決まらないので、取り込み元で最も厳しい値にする", [], {"items": [changed(new("d"), "unhandled", None, 1, True,
+   rules.write_value(ALLOW, [whole], START))]}, who="K", session=START, given={"body": "撮影日を読む順を決めた変更で、並べ替えの見直しも要ると分かった。", "basis": [commit]},
+   warnings=[("stricter_applied", "元にしたコミットのリポジトリに、codex に送れない文書がある。codex に送れない値にした", commit)])
+ex("capture.secret", "capture", "秘密らしい文字列がある。場所だけを知らせる", [], error=err("blocked", "body の1行目に、鍵の形をした文字列がある。消すか、秘密ではないと確かめてください", rule="KBP-30",
+   next=["capture --secret-checked"]), who="K", session=START, given={"body": "（鍵を含む本文）"})
+ex("capture.op-mismatch", "capture", "同じ操作IDで、内容が違う", [], error=err("op_mismatch", "この操作IDは、別の内容で使われている", rule="KBP-5"), who="K", session=START, given=memo)
+ex("capture.value-file-unreadable", "capture", "会話の値のファイルが読めない。書くものの値を決められないので、エージェントの書き込みを断る", [], error=err("unavailable", "会話の値のファイルを読めない", rule="KBP-29"), who="K",
+   session=START, given=memo)
+ex("capture.busy", "capture", "混み合っている。ほかの変更、控え、控えから戻す操作のどれかが行われている", [], error=err("busy", "ほかの操作が書き込んでいる。同じ操作IDでやり直してください"), who="K", session=START, given=memo)
+
+# ---- 変える：変更案 ----
+ex("inbox.person", "inbox", "利用者だけが決める変更案と、まだ確かめていない代理の記録。二つ目は、エージェントが伏せた影響の大きい知識を、元に戻すかどうか", [], {"items": [
+    inbox_item("P2"), inbox_item("P4"), proxy_item("P7"), proxy_item("P8")]}, who="U", reader="human")
+ex("proposal-show.person", "proposal show", "利用者が、採否を決める前に中身を見る", [pref("P2")], proposal("P2"), who="U", reader="human")
+ex("proposal-show.agent", "proposal show", "確認するエージェントが、根拠と機械検査の結果を見る", [pref("P1")], proposal("P1", ["K2"]), who="L", session=START)
+ex("proposal-show.stale", "proposal show", "対象の知識が先に改訂されている。直さないと採用できない", [pref("P6")], proposal("P6"), who="L", session=START)
+ex("proposal-show.withdrawn", "proposal show", "代わりに記録された採用を、利用者が取り消した。理由と、取り消した操作のIDが withdrawn に付く。op は、changes の op と同じ値", [pref("P10")], proposal("P10"), who="K", session=START)
+ex("proposal-show.commit-evidence", "proposal show", "コミットの全体を根拠にした変更案。該当箇所がないので、抜粋は null、照合の深さは unchecked になる", [pref("P11")], proposal("P11"), who="K", session=START)
+hidden = proposal("P3")
+hidden["decisions"][0]["reason"] = None
+ex("proposal-show.hidden-reason", "proposal show", "差し戻しの理由だけが codex に送れない。変更案は返し、伏せた項目の名前を示す", [pref("P3")], dict(hidden, hidden=["decisions.0.reason"]), who="L",
+   reader="ai:codex", session=START)
+as_screen = ["--channel", "screen"]
+ex("proposal-accept.person", "proposal accept", "利用者が、影響の大きい知識の廃止を採用する", [pref("P2"), "--expect", "2"] + as_screen, {"items": [
+    changed(pref("P2"), "accepted", 2, 3), changed(kref("K3"), "retired", 1, 4)]}, who="U", reader="human", given={"note": "仕組みで止まることを確かめた"})
+ex("proposal-accept.restore", "proposal accept", "伏せられた知識を、元の公開範囲に戻す", [pref("P4"), "--expect", "1"] + as_screen, {"items": [
+    changed(pref("P4"), "accepted", 1, 2), changed(kref("K6"), "current", 1, 5, ai=ALLOW)]}, who="U", reader="human", given={})
+ex("proposal-accept.agent", "proposal accept", "別のエージェントが、改訂を採用する。新しい版ができる", [pref("P1"), "--expect", "1"], {"items": [
+    changed(pref("P1"), "accepted", 1, 2), changed(kref("K1", 3), "current", 3, 7, ai=ALLOW)]}, who="L", session=START, given={"note": "3枚の結果と合う"})
+ex("proposal-accept.needs-person", "proposal accept", "人だけが決める変更を、エージェントが採用しようとした", [pref("P2"), "--expect", "2"], error=err("needs_person",
+   "影響が「大」の知識の廃止は、利用者が本人として決める", rule="KBP-7", refs=[kref("K3")], next=["inbox"]), who="K", session=START, given={})
+ex("proposal-accept.own", "proposal accept", "自分が書いた変更案を採用しようとした", [pref("P1"), "--expect", "1"], error=err("not_permitted", "自分が書いた変更案は採用できない", rule="KBP-6",
+   refs=[pref("P1")]), who="K", session=START, given={})
+said = ["--decided-by", wmh("U"), "--source", thread("L", 21)]
+ex("proposal-accept.by-proxy", "proposal accept", "利用者が会話で採ると答えた。担当が代わりに記録する", [pref("P2"), "--expect", "2"] + said, {"items": [
+    changed(pref("P2"), "accepted", 2, 3), changed(kref("K3"), "retired", 1, 4)]}, who="L", session=START, given={},
+   warnings=[("proxy_unreviewed", "代理の記録。利用者が確かめるまで「未確認」と示す", pref("P2"))])
+ex("proposal-accept.proxy-loosen", "proposal accept", "公開範囲を緩める変更は、代わりに記録できない", [pref("P4"), "--expect", "1"] + said, error=err("needs_person",
+   "公開範囲を緩める変更は、利用者が画面かコマンドで決める", rule="KBP-7", refs=[kref("K6")], next=["inbox"]), who="L", session=START, given={})
+ex("proposal-accept.proxy-no-source", "proposal accept", "代理の記録に、発端の発言がない", [pref("P2"), "--expect", "2", "--decided-by", wmh("U")], error=err("invalid_input",
+   "代わりに記録するときは、利用者の発言への参照が要る", rule="KBP-31", missing=[{"field": "source", "message": "発端の発言"}]), who="L", session=START, given={})
+ex("proposal-accept.proxy-for-agent", "proposal accept", "ほかのエージェントの判断を、代わりに記録しようとした", [pref("P1"), "--expect", "1", "--decided-by", wmh("L"), "--source", thread("K", 19)],
+   error=err("not_permitted", "エージェントの判断は、本人だけが記録できる", rule="KBP-31"), who="K", session=START, given={})
+ex("proposal-accept.conflict", "proposal accept", "見ていた後に、変更案が直されている", [pref("P2"), "--expect", "1"] + as_screen, error=err("conflict", "見ていた後に変わっている。読み直してください",
+   rule="KBP-3", refs=[pref("P2")], next=["proposal show"]), who="U", reader="human", given={})
+ex("proposal-accept.stale", "proposal accept", "対象の知識が、先に改訂されている", [pref("P6"), "--expect", "1"], error=err("conflict", "対象の知識は第2版に進んでいる。今の版に合わせて直してください",
+   rule="KBP-3", refs=[kref("K1")], next=["proposal revise"]), who="K", session=START, given={})
+ex("proposal-accept.examples", "proposal accept", "採用すると、ほかの知識の照合例が外れる", [pref("P1"), "--expect", "1"], error=err("blocked", "この変更で、通っていた照合例が1件外れる", rule="KBP-14",
+   refs=[kref("K2")], missing=[{"field": "examples", "message": "「撮影日のない写真を数える」に、K2の知識が出なくなる"}], next=["proposal revise"]), who="L", session=START, given={})
+ex("proposal-accept.examples-hidden", "proposal accept", "外れる照合例が、codex に送れない知識のもの。どの知識か、どんな例かは示さない", [pref("P1"), "--expect", "1"], error=err("blocked",
+   "この変更で、通っていた照合例が外れる", rule="KBP-14", missing=[{"field": "examples", "message": "codex に送れない知識の例。人か、見られる担当に直してもらってください"}], next=["proposal return"]), who="L",
+   reader="ai:codex", session=START, given={})
+ex("proposal-accept.source-unknown", "proposal accept", "元にした資料の公開範囲を、今は確かめられない", [pref("P5"), "--expect", "1"], error=err("unavailable",
+   "WMHに届かず、元にした報告の公開範囲を確かめられない。確かめられるまで採用を待つ", rule="KBP-8", refs=[wmh("R0")]), who="L", session=START, given={})
+ex("proposal-return.ok", "proposal return", "理由を付けて差し戻す", [pref("P1"), "--expect", "1"], {"items": [changed(pref("P1"), "returned", 1, 2)]}, who="L", session=START,
+   given={"reason": "3枚だけでは、ほかの形式でも成り立つか分からない"})
+ex("proposal-return.no-reason", "proposal return", "理由がない", [pref("P1"), "--expect", "1"], error=err("invalid_input", "差し戻す理由がない", missing=[{"field": "reason",
+   "message": "作成者が直せるように、理由が要る"}]), who="L", session=START, given={})
+ex("proposal-reject.ok", "proposal reject", "利用者が、伏せたままにすると決める", [pref("P4"), "--expect", "1"] + as_screen, {"items": [changed(pref("P4"), "rejected", 1, 2)]}, who="U", reader="human",
+   given={"reason": "位置の扱いは、外に出さない資料に基づくため"})
+ex("proposal-reject.persons", "proposal reject", "人が書いた変更案を、エージェントが却下しようとした", [pref("P5"), "--expect", "1"], error=err("not_permitted",
+   "人が書いた変更案は却下できない。差し戻しはできる", rule="KBP-7", refs=[pref("P5")], next=["proposal return"]), who="L", session=START, given={"reason": "似た知識がある"})
+
+# ---- 変える：代理の記録を確かめる ----
+rec7, rec8 = P["P7"]["decisions"][0]["record"], P["P8"]["decisions"][0]["record"]
+ex("review.confirm", "review", "代理の記録を、自分の判断として認める", [], {"items": [changed(pref("P7"), "accepted", 1, 3)]}, who="U", reader="human", given={"items": [{"record": rec7, "action": "confirm"}]})
+ex("review.cancel", "review", "代理の記録を取り消す。前の内容で新しい版を作り、変更案は差し戻しになる", [], {"items": [changed(pref("P7"), "returned", 1, 3),
+    dict(changed(kref("K1", 3), "current", 3, 7, ai=ALLOW), restored_from=kref("K1", 1))]}, who="U", reader="human",
+   given={"items": [{"record": rec7, "action": "cancel", "reason": "まだ決めていない"}]})
+ex("review.cancel-later", "review", "採用の後に、ほかの改訂がある。戻さずに見直しの印を付ける", [], {"items": [changed(pref("P8"), "accepted", 1, 3), changed(kref("K7"), "current", 3, 6)]}, who="U",
+   reader="human", given={"items": [{"record": rec8, "action": "cancel", "reason": "続け方は決めていない"}]},
+   warnings=[("not_restored", "採用の後に改訂があるため、戻していない。見直しの印を付けた", kref("K7"))])
+ex("review.agent", "review", "エージェントが、代理の記録を確かめたことにしようとした", [], error=err("needs_person", "代理の記録を確かめられるのは、判断したとされた本人だけ", rule="KBP-31"), who="K",
+   session=START, given={"items": [{"record": rec7, "action": "confirm"}]})
+
+# ---- 変える：消去。後で足す：公開前の点検 ----
+spots = [{"ref": eref("E1"), "field": "body", "count": 1}, {"ref": sref("S4", 1, "#line=44"), "field": "archive", "count": 1}]
+outside = [{"kind": "backup_copy", "place": "外付けの保存場所", "at": at(40)}, {"kind": "original", "place": "旧版のDBの控え", "at": None},
+           {"kind": "source", "place": E["E1"]["source"], "at": at(91)}]
+ex("redact.look", "redact", "消す前に、同じ文字列のある所を一覧で見る。文字列は標準入力で渡す", ["--match", "-", "--dry-run"], {"found": spots, "erased": False, "pending": False,
+   "backups_erased": 0, "outside": outside}, who="U", reader="human")
+ex("redact.ok", "redact", "本文、写し、索引、KBPの控えから消す。ほかの場所のものと、その文章が書かれた会話は、一覧で知らせる", ["--match", "-", "--reason", "鍵を貼り付けていた"], {"found": spots, "erased": True, "pending": False,
+   "backups_erased": 7, "outside": outside}, who="U", reader="human", warnings=[("revoke_secret", "AIに送った分は消えない。鍵そのものを無効にしてください")])
+ex("redact.agent", "redact", "エージェントが消そうとした", ["--match", "-", "--reason", "鍵らしい文字列"], error=err("needs_person", "本文を消せるのは、人が本人として行うときだけ", rule="KBP-2"), who="K", session=START)
+ex("source-check.ok", "source check", "公開するファイルに、台帳の資料と同じものがないかを調べる（最小版の後）", [], {"checked": 2, "matches": [{"name": "docs/dates.pdf", "sha256": "a" * 64,
+   "source": sref("S1"), "title": S["S1"]["title"], "class": "paper"}]}, who="K", given={"files": [{"name": "docs/dates.pdf", "sha256": "a" * 64, "bytes": 120000},
+   {"name": "README.md", "sha256": "c" * 64, "bytes": 2100}]})
+
+# ---- 初めの設定と控え（WMHと同じ形） ----
+root = ["--data", "D:/cosmos"]
+ex("init.ok", "init", "領域を作る。WMHを先に用意したときは、その管理者を最初の人にし、WMHを読むときに使う自動処理の担当も渡す。cosmos.toml には、同じ場所が書いてある", root, {"data_root": "D:/cosmos", "settings": "same", "admin": wmh("U")}, reader="human",
+   given={"admin": wmh("U"), "automation": wmh("X")})
+ex("init.alone", "init", "KBPだけを使う。名前だけの担当を作り、cosmos.toml がないので作る", root, {"data_root": "D:/cosmos", "settings": "created", "admin": "name:利用者"}, reader="human", given={"admin_name": "利用者"})
+ex("init.other-place", "init", "cosmos.toml に、別の場所が書いてある", root, error=err("blocked", "データの根元は、設定ファイルで E:/cosmos に決まっている。3製品で同じ場所を使うため、別の場所には作れない", next=["init"]), reader="human",
+   given={"admin_name": "利用者"})
+kept = {"id": BACKUP["id"], "at": BACKUP["at"], "by": None, "place": BACKUP["place"], "schema": 1, "position": GENERATION + ":31", "objects": BACKUP["objects"]}
+made = {"id": ulid("kbp-backup-2", NOW), "at": at(NOW), "by": wmh("X"), "place": "backups/kbp-20300401-1040.sqlite3", "schema": 1, "position": GENERATION + ":112", "objects": len(K) + len(P) + len(E) + len(S)}
+ex("export.ok", "export", "すべての表を、1行に1件のJSONで書き出す。書いた場所と日時は残り、後で本文を消すときに示す", [], {"place": "外付けの保存場所/kbp-20300401.jsonl", "at": at(NOW), "schema": 1, "objects": made["objects"],
+   "bytes": 48210, "sha256": "e" * 64}, who="U", reader="human", given={"to": "外付けの保存場所/kbp-20300401.jsonl"})
+ex("export.agent", "export", "エージェントが書き出そうとした。公開範囲の確かめを通らずに、全部が読めてしまう", [], error=err("needs_person", "全部の本文を書き出せるのは、人が本人として行うときだけ", rule="KBP-37"), who="K",
+   session=START, given={"to": "work/all.jsonl"})
+ex("backup-create.ok", "backup create", "控えを作り、開けることと件数を確かめる。by は作り手。自動で作ったものは null", [], {"backup": made}, who="X", reader="index", given={})
+ex("backup-create.to-by-person", "backup create", "人が、控えをほかの場所へ書く。控えの後の記録も一緒に写す", [], {"backup": dict(made, by=wmh("U"), place="外付けの保存場所/kbp-20300401-1040.sqlite3")}, who="U", reader="human",
+   given={"to": "外付けの保存場所"})
+ex("backup-create.to-by-agent", "backup create", "エージェントが、控えを作業フォルダへ書こうとした。DBの全部が読めてしまう", [], error=err("needs_person", "控えをほかの場所へ書けるのは、人が本人として行うときだけ", rule="KBP-37"),
+   who="K", session=START, given={"to": "work/kbp.sqlite3"})
+ex("backup-list.ok", "backup list", "控えの一覧", [], {"backups": [kept]}, who="X", reader="index")
+ex("backup-verify.ok", "backup verify", "控えが壊れていないかを確かめる", [BACKUP["id"]], {"backup": kept, "good": True, "problems": []}, who="X", reader="index")
+again = {"backup": BACKUP["id"]}
+ex("backup-restore.ok", "backup restore", "控えから戻す。今のDBが読めたので、番号を引き継ぎ、厳しくした公開範囲と消した本文を当て直した", [], {"backup": kept, "position": ulid("kbp-generation-2", NOW) + ":34", "numbers": "carried",
+   "reapplied": {"visibility": 2, "redacted": 1}, "previous_place": "backups/before-restore-20300401-1040.sqlite3"}, who="U", reader="human", given=again)
+ex("backup-restore.database-broken", "backup restore", "今のDBが読めない。番号は飛ばし、控えの後の記録から当て直した。壊れたファイルは移して残した", [], {"backup": kept, "position": ulid("kbp-generation-2", NOW) + ":34", "numbers": "skipped",
+   "reapplied": {"visibility": 2, "redacted": 1}, "previous_place": "backups/broken-20300401-1040"}, who="U", reader="human", given=again)
+ex("backup-restore.cannot-reapply", "backup restore", "控えの後に厳しくした公開範囲と、消した本文を、当て直せない", [], error=err("blocked",
+   "今のDBも、控えの場所の記録も読めない。控えの後に厳しくした公開範囲と消した本文が、元に戻る。承知の上なら続けられる", rule="KBP-34", next=["backup restore --accept-loss"]), who="U", reader="human",
+   given={"place": "外付けの保存場所/kbp-0325.sqlite3"})
+ex("backup-restore.agent", "backup restore", "エージェントが戻そうとした", [], error=err("needs_person", "控えから戻せるのは、人が本人として行うときだけ", rule="KBP-34"), who="K", session=START, given=again)
+
+if __name__ == "__main__":
+    os.makedirs(OUT, exist_ok=True)
+    for f in os.listdir(OUT):
+        if f.endswith(".json"):
+            os.remove(os.path.join(OUT, f))
+    for name, e in EX.items():
+        with open(os.path.join(OUT, name + ".json"), "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(e, fh, ensure_ascii=False, indent=1)
+            fh.write("\n")
+    print("例 %d" % len(EX))

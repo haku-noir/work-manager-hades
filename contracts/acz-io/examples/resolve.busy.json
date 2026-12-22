@@ -1,0 +1,32 @@
+{
+ "name": "resolve.busy",
+ "op": "resolve",
+ "about": "控えを入れ替えている間",
+ "env": {
+  "ACZ_FOR": "ai:claude"
+ },
+ "argv": [
+  "acz",
+  "resolve",
+  "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=12",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 3,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": null,
+  "error": {
+   "code": "busy",
+   "message": "控えから戻している途中です",
+   "rule": null,
+   "refs": [],
+   "missing": [],
+   "next": []
+  }
+ }
+}

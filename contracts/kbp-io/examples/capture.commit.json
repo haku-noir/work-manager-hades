@@ -1,0 +1,81 @@
+{
+ "name": "capture.commit",
+ "op": "capture",
+ "about": "本文の元に、コミットの全体を挙げた。どのファイルかが決まらないので、取り込み元で最も厳しい値にする",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "capture",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00P5FFW582MNPW7CYF",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "body": "撮影日を読む順を決めた変更で、並べ替えの見直しも要ると分かった。",
+  "basis": [
+   "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa"
+  ]
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00P5FFW582MNPW7CYF",
+  "data": {
+   "items": [
+    {
+     "ref": "kbp:entry/01QAP8QZ007T0347KX0HADF5J4",
+     "state": "unhandled",
+     "version": null,
+     "rev": 1,
+     "made": true,
+     "ai": {
+      "all": "allow",
+      "except": {
+       "codex": "deny"
+      }
+     }
+    }
+   ]
+  },
+  "warnings": [
+   {
+    "code": "stricter_applied",
+    "message": "元にしたコミットのリポジトリに、codex に送れない文書がある。codex に送れない値にした",
+    "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

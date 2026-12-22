@@ -1,0 +1,57 @@
+{
+ "name": "redact.agent",
+ "op": "redact",
+ "about": "エージェントが消そうとした",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "redact",
+  "--match",
+  "-",
+  "--reason",
+  "鍵らしい文字列",
+  "--op",
+  "01QAP8QZ00ZPKN6FGJP1TZACTT",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00ZPKN6FGJP1TZACTT",
+  "error": {
+   "rule": "KBP-2",
+   "refs": [],
+   "missing": [],
+   "next": [],
+   "code": "needs_person",
+   "message": "本文を消せるのは、人が本人として行うときだけ"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

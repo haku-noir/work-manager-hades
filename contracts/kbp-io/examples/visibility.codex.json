@@ -1,0 +1,117 @@
+{
+ "name": "visibility.codex",
+ "op": "visibility",
+ "about": "codex の担当が厳しくする。変わったもののうち、codex に見せられないものは件数だけにする",
+ "env": {
+  "KBP_FOR": "ai:codex",
+  "KBP_ACTOR": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "visibility",
+  "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00XZPEFFTAWBSGTQ8W",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "ai": {
+   "all": "allow",
+   "except": {
+    "agy": "deny"
+   }
+  }
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00XZPEFFTAWBSGTQ8W",
+  "data": {
+   "items": [
+    {
+     "ref": "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@2",
+     "state": "current",
+     "version": 2,
+     "rev": 7,
+     "made": false,
+     "ai": {
+      "all": "allow",
+      "except": {
+       "agy": "deny"
+      }
+     }
+    },
+    {
+     "ref": "kbp:proposal/01QAP8B4V0PA7TBGHJ8K8T0XH7@1",
+     "state": "open",
+     "version": 1,
+     "rev": 2,
+     "made": false,
+     "ai": {
+      "all": "allow",
+      "except": {
+       "agy": "deny"
+      }
+     }
+    },
+    {
+     "ref": "kbp:proposal/01QAP711608Q4501D3AJ2JVEKR@1",
+     "state": "open",
+     "version": 1,
+     "rev": 2,
+     "made": false,
+     "ai": {
+      "all": "allow",
+      "except": {
+       "agy": "deny"
+      }
+     }
+    },
+    {
+     "ref": "kbp:proposal/01QAP85N20EQQAQWJ11MN8KJYA@1",
+     "state": "accepted",
+     "version": 1,
+     "rev": 3,
+     "made": false,
+     "ai": {
+      "all": "allow",
+      "except": {
+       "agy": "deny"
+      }
+     }
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 1,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

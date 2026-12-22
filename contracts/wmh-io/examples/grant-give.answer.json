@@ -1,0 +1,54 @@
+{
+ "name": "grant-give.answer",
+ "op": "grant give",
+ "about": "自分宛ての問いに、先に答えることを任せる。on_behalf_of は誰宛ての問いかで、省くと任せる本人",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "grant",
+  "give",
+  "wmh:task/01QAP4QSE0086G3SDS4SVT76BC",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ004WN0J0TSZPJM26R6",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "right": "answer",
+  "to": "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
+  "may_delegate": true,
+  "on_behalf_of": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ004WN0J0TSZPJM26R6",
+  "data": {
+   "grant": "01QAP8QZ00563AT8Y7VHMCJP7Y",
+   "items": [
+    {
+     "ref": "wmh:task/01QAP4QSE0086G3SDS4SVT76BC@1",
+     "state": "in_progress",
+     "version": 1,
+     "rev": 7,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,89 @@
+{
+ "name": "resolve.commit",
+ "op": "resolve",
+ "about": "パスのないGitの参照は、コミットの全体を指す。コミット文は、パスごとの公開範囲では守れないので、題に使わない。値は、その取り込み元で最も厳しいもの。登録していないリポジトリは、値を決められないので返さない",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "resolve",
+  "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa",
+  "git:0123456789abcdef0123456789abcdef01234567@1111aaaa2222bbbb3333cccc4444dddd5555eeee",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa",
+     "status": "ok",
+     "title": "写真整理アプリ のコミット 3333cccc4444",
+     "summary": null,
+     "state": "available",
+     "version": null,
+     "current_version": null,
+     "changed": false,
+     "rev": null,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T10:16:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {
+       "codex": "deny"
+      }
+     },
+     "external": "none"
+    },
+    {
+     "ref": "git:0123456789abcdef0123456789abcdef01234567@1111aaaa2222bbbb3333cccc4444dddd5555eeee",
+     "status": "not_found",
+     "note": "このリポジトリは、取り込み元に登録されていない"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa",
+    "ai": {
+     "all": "allow",
+     "except": {
+      "codex": "deny"
+     }
+    }
+   }
+  ]
+ }
+}

@@ -1,0 +1,116 @@
+{
+ "name": "proposal-show.hidden-reason",
+ "op": "proposal show",
+ "about": "差し戻しの理由だけが codex に送れない。変更案は返し、伏せた項目の名前を示す",
+ "env": {
+  "KBP_FOR": "ai:codex",
+  "KBP_ACTOR": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "proposal",
+  "show",
+  "kbp:proposal/01QAP81ZW0ZBM15RXY8XKAWRXX@1",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "ref": "kbp:proposal/01QAP81ZW0ZBM15RXY8XKAWRXX@1",
+   "state": "returned",
+   "rev": 3,
+   "version": 1,
+   "title": "並べ替えの順は、画面ごとに覚える",
+   "summary": "選んだ順を、画面ごとに残す",
+   "action": "new",
+   "needed": "other",
+   "why": null,
+   "target": null,
+   "replaces": [],
+   "changes": [
+    {
+     "field": "title",
+     "before": null,
+     "after": "並べ替えの順は、画面ごとに覚える"
+    }
+   ],
+   "reason": "利用者が選び直す手間を減らすため",
+   "authors": [
+    "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16"
+   ],
+   "evidence": [],
+   "basis": [],
+   "checks": [
+    {
+     "code": "examples",
+     "ok": true,
+     "message": "照合例2件が通った"
+    }
+   ],
+   "similar": [],
+   "decisions": [
+    {
+     "result": "returned",
+     "decided_by": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+     "recorded_by": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+     "channel": "cli",
+     "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=18",
+     "at": "2030-04-01T10:30:00.000Z",
+     "reason": null,
+     "proxy": null,
+     "by_author": false,
+     "record": "01QAP85N20SNQRBJRV0H92VAPA",
+     "op": "01QAP85N207HF5261JF650079T",
+     "withdrawn": null
+    }
+   ],
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "hidden": [
+    "decisions.0.reason"
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:proposal/01QAP81ZW0ZBM15RXY8XKAWRXX@1",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

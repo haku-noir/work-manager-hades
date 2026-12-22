@@ -1,0 +1,42 @@
+{
+ "name": "init.alone",
+ "op": "init",
+ "about": "KBPだけを使う。名前だけの担当を作り、cosmos.toml がないので作る",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "init",
+  "--data",
+  "D:/cosmos",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ007SQ6DTPW9R5A2B28",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "admin_name": "利用者"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ007SQ6DTPW9R5A2B28",
+  "data": {
+   "data_root": "D:/cosmos",
+   "settings": "created",
+   "admin": "name:利用者"
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

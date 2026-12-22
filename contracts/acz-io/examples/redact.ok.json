@@ -1,0 +1,76 @@
+{
+ "name": "redact.ok",
+ "op": "redact",
+ "about": "消す。控えの中も消す。プロバイダ側と作業フォルダに残るものは、一覧で知らせる",
+ "env": {
+  "ACZ_FOR": "human"
+ },
+ "argv": [
+  "acz",
+  "redact",
+  "--match",
+  "-",
+  "--reason",
+  "鍵を貼り付けていた",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--op",
+  "01QAP8QZ00M6V3H9Q2E7J5S0YD",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00M6V3H9Q2E7J5S0YD",
+  "data": {
+   "found": [
+    {
+     "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=7",
+     "field": "utterance",
+     "count": 1
+    },
+    {
+     "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=7",
+     "field": "tool_result",
+     "count": 2
+    },
+    {
+     "ref": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=14",
+     "field": "message",
+     "count": 1
+    }
+   ],
+   "erased": true,
+   "pending": false,
+   "backups_erased": 9,
+   "outside": [
+    {
+     "kind": "provider_history",
+     "place": "claude",
+     "at": "2030-04-01T09:41:00.000Z"
+    },
+    {
+     "kind": "workspace_file",
+     "place": "写真整理アプリ: .env",
+     "at": null
+    }
+   ]
+  },
+  "warnings": [
+   {
+    "code": "revoke_secret",
+    "message": "AIに送った分は消せない。鍵は、発行した側で無効にする"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

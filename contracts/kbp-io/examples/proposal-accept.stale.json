@@ -1,0 +1,63 @@
+{
+ "name": "proposal-accept.stale",
+ "op": "proposal accept",
+ "about": "対象の知識が、先に改訂されている",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "proposal",
+  "accept",
+  "kbp:proposal/01QAP711608Q4501D3AJ2JVEKR@1",
+  "--expect",
+  "1",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ008P11RK5TY9Q5PDBG",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {},
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ008P11RK5TY9Q5PDBG",
+  "error": {
+   "rule": "KBP-3",
+   "refs": [
+    "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@2"
+   ],
+   "missing": [],
+   "next": [
+    "proposal revise"
+   ],
+   "code": "conflict",
+   "message": "対象の知識は第2版に進んでいる。今の版に合わせて直してください"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

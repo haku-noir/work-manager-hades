@@ -1,0 +1,57 @@
+{
+ "name": "export.agent",
+ "op": "export",
+ "about": "エージェントが書き出そうとした。公開範囲の確かめを通らずに、全部が読めてしまう",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "export",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00HS5534H7M2029SD3",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "to": "work/all.jsonl"
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00HS5534H7M2029SD3",
+  "error": {
+   "rule": "KBP-37",
+   "refs": [],
+   "missing": [],
+   "next": [],
+   "code": "needs_person",
+   "message": "全部の本文を書き出せるのは、人が本人として行うときだけ"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

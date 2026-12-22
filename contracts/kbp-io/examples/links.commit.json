@@ -1,0 +1,76 @@
+{
+ "name": "links.commit",
+ "op": "links",
+ "about": "パスのないGitの参照で引く。コミットの全体に結んだものだけを返し、ファイルごとのものは混ぜない",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "links",
+  "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "results": [
+    {
+     "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa",
+     "items": [
+      {
+       "ref": "kbp:proposal/01QAP8M9T00ZJDWYXAWA6G201J@1",
+       "role": "basis",
+       "title": "撮影日の読み方を変えたら、並べ替えも確かめる",
+       "state": "open",
+       "to": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa",
+       "match": "object",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {
+         "codex": "deny"
+        }
+       }
+      },
+      {
+       "ref": "kbp:proposal/01QAP8M9T00ZJDWYXAWA6G201J@1",
+       "role": "case",
+       "title": "撮影日の読み方を変えたら、並べ替えも確かめる",
+       "state": "open",
+       "to": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa",
+       "match": "object",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {
+         "codex": "deny"
+        }
+       }
+      }
+     ],
+     "restricted": []
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

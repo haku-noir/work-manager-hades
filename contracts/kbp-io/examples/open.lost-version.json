@@ -1,0 +1,56 @@
+{
+ "name": "open.lost-version",
+ "op": "open",
+ "about": "控えから戻して失われた版",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "open",
+  "kbp:knowledge/01QAP63QP0RW8FGP0885WWP7PX@4",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": null,
+  "error": {
+   "rule": "KBP-33",
+   "refs": [
+    "kbp:knowledge/01QAP63QP0RW8FGP0885WWP7PX@4"
+   ],
+   "missing": [],
+   "next": [
+    "open"
+   ],
+   "code": "not_found",
+   "message": "控えから戻したときに失われた版。今の版は第3版"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

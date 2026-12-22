@@ -1,0 +1,89 @@
+{
+ "name": "show.tool",
+ "op": "show",
+ "about": "道具の台帳",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "show",
+  "kbp:source/01QAP3BV60VACMXJJDJ8XR35HH@2",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "kbp:source/01QAP3BV60VACMXJJDJ8XR35HH@2",
+     "status": "ok",
+     "title": "datepeek",
+     "summary": "写真の中の日付の記録を一覧にする",
+     "state": "available",
+     "version": 2,
+     "current_version": 2,
+     "changed": false,
+     "rev": null,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:06:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "detail": {
+      "class": "tool",
+      "place": "datepeek <写真>",
+      "caution": "日本語のフォルダ名では、引用符で囲む",
+      "terms": "MIT",
+      "own": false,
+      "version_check": "datepeek --version",
+      "toc": [],
+      "files": []
+     }
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:source/01QAP3BV60VACMXJJDJ8XR35HH@2",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

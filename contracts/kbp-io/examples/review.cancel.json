@@ -1,0 +1,66 @@
+{
+ "name": "review.cancel",
+ "op": "review",
+ "about": "代理の記録を取り消す。前の内容で新しい版を作り、変更案は差し戻しになる",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "review",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ000X8FVJ4Q6ET2M7BY",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "items": [
+   {
+    "record": "01QAP89A800HNWAYHQNJND7EWF",
+    "action": "cancel",
+    "reason": "まだ決めていない"
+   }
+  ]
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ000X8FVJ4Q6ET2M7BY",
+  "data": {
+   "items": [
+    {
+     "ref": "kbp:proposal/01QAP85N20EQQAQWJ11MN8KJYA@1",
+     "state": "returned",
+     "version": 1,
+     "rev": 3,
+     "made": false
+    },
+    {
+     "ref": "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@3",
+     "state": "current",
+     "version": 3,
+     "rev": 7,
+     "made": false,
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "restored_from": "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@1"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,103 @@
+{
+ "name": "visibility.high-impact",
+ "op": "visibility",
+ "about": "影響の大きい知識を伏せた。元に戻すかを利用者に尋ねる変更案ができる",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "visibility",
+  "kbp:knowledge/01QAP5WDA0RTFV0V8ZCQZMGR7F",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00XH3TBF9EEZGDJ1ZG",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "ai": {
+   "all": "deny",
+   "except": {}
+  },
+  "reason": "送れない資料に基づくと分かった"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00XH3TBF9EEZGDJ1ZG",
+  "data": {
+   "items": [
+    {
+     "ref": "kbp:knowledge/01QAP5WDA0RTFV0V8ZCQZMGR7F@1",
+     "state": "current",
+     "version": 1,
+     "rev": 4,
+     "made": false,
+     "ai": {
+      "all": "deny",
+      "except": {}
+     }
+    },
+    {
+     "ref": "kbp:proposal/01QAP8CZE0CQCG8T4KDM7D87J7@2",
+     "state": "open",
+     "version": 2,
+     "rev": 3,
+     "made": false,
+     "ai": {
+      "all": "deny",
+      "except": {}
+     }
+    },
+    {
+     "ref": "kbp:proposal/01QAP8QZ006MC3EGMF115F859Q@1",
+     "state": "open",
+     "version": 1,
+     "rev": 1,
+     "made": true,
+     "ai": {
+      "all": "deny",
+      "except": {}
+     }
+    }
+   ]
+  },
+  "warnings": [
+   {
+    "code": "restore_proposed",
+    "message": "影響が「大」のため、元に戻すかを利用者に尋ねる",
+    "ref": "kbp:knowledge/01QAP5WDA0RTFV0V8ZCQZMGR7F@1"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

@@ -1,0 +1,95 @@
+{
+ "name": "capture.conversation-value",
+ "op": "capture",
+ "about": "制限のある知識を読んだ後の投入。元に挙げていなくても、会話の値より緩くならない",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "capture",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00WNXYME4X9PY7KAZ2",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "body": "試す場所を分けると、手元の一覧に混ざらない。"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00WNXYME4X9PY7KAZ2",
+  "data": {
+   "items": [
+    {
+     "ref": "kbp:entry/01QAP8QZ0021G697DHAMACABPN",
+     "state": "unhandled",
+     "version": null,
+     "rev": 1,
+     "made": true,
+     "ai": {
+      "all": "allow",
+      "except": {
+       "codex": "deny"
+      }
+     }
+    }
+   ]
+  },
+  "warnings": [
+   {
+    "code": "stricter_applied",
+    "message": "会話で読んだものに合わせ、codex に送れない値にした"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1",
+    "ai": {
+     "all": "allow",
+     "except": {
+      "codex": "deny"
+     }
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1",
+    "ai": {
+     "all": "allow",
+     "except": {
+      "codex": "deny"
+     }
+    }
+   }
+  ]
+ }
+}

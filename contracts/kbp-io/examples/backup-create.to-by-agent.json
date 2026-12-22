@@ -1,0 +1,58 @@
+{
+ "name": "backup-create.to-by-agent",
+ "op": "backup create",
+ "about": "エージェントが、控えを作業フォルダへ書こうとした。DBの全部が読めてしまう",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "backup",
+  "create",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00XZYNDKYZJHVYM94H",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "to": "work/kbp.sqlite3"
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00XZYNDKYZJHVYM94H",
+  "error": {
+   "rule": "KBP-37",
+   "refs": [],
+   "missing": [],
+   "next": [],
+   "code": "needs_person",
+   "message": "控えをほかの場所へ書けるのは、人が本人として行うときだけ"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

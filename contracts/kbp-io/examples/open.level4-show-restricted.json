@@ -1,0 +1,210 @@
+{
+ "name": "open.level4-show-restricted",
+ "op": "open",
+ "about": "分けた根拠も出す。会話の値のファイルに書き足され、この会話は codex に送れなくなる",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "open",
+  "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@2",
+  "--level",
+  "4",
+  "--show-restricted",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "level": 4,
+   "heading": {
+    "ref": "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@2",
+    "title": "撮影日は、写真の中の記録から読む",
+    "summary": "写真の中の記録を先に見る。なければ日付なしとし、ファイルの更新日は使わない",
+    "kind": "method",
+    "works": [
+     "build",
+     "fix"
+    ],
+    "topics": [
+     "撮影日"
+    ],
+    "applies_when": "写真の並べ替えや検索に、撮った日を使うとき",
+    "has_exceptions": true,
+    "has_conflict": false,
+    "support": "confirmed",
+    "state": "current",
+    "impact": "normal",
+    "marks": [],
+    "version": 2,
+    "current_version": 2,
+    "updated_at": "2030-04-01T10:32:00.000Z",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    },
+    "external": "none"
+   },
+   "parts": [
+    {
+     "name": "evidence",
+     "bytes": 1045,
+     "items": [
+      {
+       "id": "01QAP32P707FY2D5CMXXJ94A79",
+       "ref": "wmh:report/01QAP85N20TS9V05PV3PMFBCVF",
+       "role": "origin",
+       "depth": "checked",
+       "excerpt": "撮影日のある写真20枚と、ない写真5枚で確かめた。",
+       "note": null,
+       "now": "same",
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "id": "01QAP32P70ZC2DSDMQ1S63T63K",
+       "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
+       "role": "origin",
+       "depth": "checked",
+       "excerpt": "写真の中の記録を先に見る。なければ、日付なしとする。",
+       "note": null,
+       "now": "same",
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "id": "01QAP32P70W3978YWTPYNVDTV5",
+       "ref": "wmh:report/01QAP65J90MY8KCVVFC80JAKPW",
+       "role": "case",
+       "depth": "checked",
+       "excerpt": "撮影日のある写真で、日付を読み取れることを確かめた。",
+       "note": null,
+       "now": "same",
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "id": "01QAP32P70HRWA3TJWD0E8X6G8",
+       "ref": "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE@1",
+       "role": "case",
+       "depth": "summary",
+       "excerpt": "預かった写真でも、同じ場所に記録があった。",
+       "note": null,
+       "now": "same",
+       "ai": {
+        "all": "allow",
+        "except": {
+         "codex": "deny"
+        }
+       }
+      }
+     ]
+    }
+   ],
+   "next": [
+    {
+     "level": 5,
+     "ref": "wmh:report/01QAP85N20TS9V05PV3PMFBCVF",
+     "label": "原本",
+     "bytes": null
+    },
+    {
+     "level": 5,
+     "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
+     "label": "原本",
+     "bytes": null
+    },
+    {
+     "level": 5,
+     "ref": "wmh:report/01QAP65J90MY8KCVVFC80JAKPW",
+     "label": "原本",
+     "bytes": null
+    },
+    {
+     "level": 5,
+     "ref": "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE@1",
+     "label": "原本",
+     "bytes": null
+    }
+   ],
+   "restricted": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@2",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "wmh:report/01QAP85N20TS9V05PV3PMFBCVF",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "wmh:report/01QAP65J90MY8KCVVFC80JAKPW",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE@1",
+    "ai": {
+     "all": "allow",
+     "except": {
+      "codex": "deny"
+     }
+    }
+   }
+  ]
+ }
+}

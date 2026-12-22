@@ -1,0 +1,95 @@
+{
+ "name": "open.wmh-copy",
+ "op": "open",
+ "about": "WMHの文書の目次と本文は、索引の写しから返す",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "open",
+  "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
+  "--level",
+  "3",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "level": 3,
+   "heading": {
+    "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
+    "class": "document",
+    "title": "撮影日の読み取り方の検討",
+    "summary": "写真の中の記録を先に見て、なければ日付なしとする",
+    "state": "available",
+    "collection": "WMH",
+    "updated_at": "2030-04-01T10:01:00.000Z",
+    "frozen": false,
+    "branch": null,
+    "other_versions": 0,
+    "ai": {
+     "all": "allow",
+     "except": {}
+    },
+    "external": "none"
+   },
+   "parts": [
+    {
+     "name": "section",
+     "bytes": 121,
+     "text": "写真の中の記録を先に見る。なければ、日付なしとする。ファイルの更新日は使わない。\n",
+     "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2#sec=%E6%92%AE%E5%BD%B1%E6%97%A5%E3%81%AE%E8%AA%AD%E3%81%BF%E5%8F%96%E3%82%8A%E6%96%B9%E3%81%AE%E6%A4%9C%E8%A8%8E"
+    }
+   ],
+   "next": [
+    {
+     "level": 5,
+     "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
+     "label": "原本（WMH）",
+     "bytes": null
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

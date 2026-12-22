@@ -1,0 +1,54 @@
+{
+ "name": "search.unsupported",
+ "op": "search",
+ "about": "盲検の資料は、最小版では扱わない",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "search",
+  "撮影日",
+  "--class",
+  "dataset",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 2,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": null,
+  "error": {
+   "rule": null,
+   "refs": [],
+   "missing": [],
+   "next": [],
+   "code": "unsupported",
+   "message": "dataset は、この版では扱えない"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

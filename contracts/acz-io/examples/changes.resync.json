@@ -1,0 +1,36 @@
+{
+ "name": "changes.resync",
+ "op": "changes",
+ "about": "控えから戻した後。全体を読み直す",
+ "env": {
+  "ACZ_FOR": "index"
+ },
+ "argv": [
+  "acz",
+  "changes",
+  "--after",
+  "01QAP30VM02B6K1W5Y8G3S7RXE:41",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": null,
+  "error": {
+   "code": "resync",
+   "message": "渡された位置は、控えから戻す前のもの。全体を読み直してください",
+   "rule": null,
+   "refs": [],
+   "missing": [],
+   "next": [
+    "resolve",
+    "changes"
+   ]
+  }
+ }
+}

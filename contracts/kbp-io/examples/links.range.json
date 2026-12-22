@@ -1,0 +1,209 @@
+{
+ "name": "links.range",
+ "op": "links",
+ "about": "箇所を付けると、範囲が重なるものだけを返す。そのTurnの発言を受けて書いた投入と変更案は、source で分かる",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "links",
+  "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=12-13",
+  "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17",
+  "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=1-5",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "results": [
+    {
+     "ref": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=12-13",
+     "items": [
+      {
+       "ref": "kbp:knowledge/01QAP6P1M0F3AADN9MSQ0EH7WR@1",
+       "role": "basis",
+       "title": "撮影日のない写真が、一定の割合で混ざる",
+       "state": "current",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=13",
+       "match": "overlap",
+       "other_version": false,
+       "impact": "normal",
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:knowledge/01QAP6P1M0F3AADN9MSQ0EH7WR@1",
+       "role": "origin",
+       "title": "撮影日のない写真が、一定の割合で混ざる",
+       "state": "current",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=13",
+       "match": "overlap",
+       "other_version": false,
+       "impact": "normal",
+       "excerpt_bytes": 33,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      }
+     ],
+     "restricted": []
+    },
+    {
+     "ref": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17",
+     "items": [
+      {
+       "ref": "kbp:entry/01QAP87FN0Q6P07CZBS9Y0ENJE",
+       "role": "basis",
+       "title": "回転した写真で、日付が読めないことがある",
+       "state": "unhandled",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17",
+       "match": "overlap",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:entry/01QAP87FN0Q6P07CZBS9Y0ENJE",
+       "role": "source",
+       "title": "回転した写真で、日付が読めないことがある",
+       "state": "unhandled",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17",
+       "match": "overlap",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:proposal/01QAP8B4V0PA7TBGHJ8K8T0XH7@1",
+       "role": "basis",
+       "title": "撮影日は、写真の中の記録から読む",
+       "state": "open",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17",
+       "match": "overlap",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:proposal/01QAP8B4V0PA7TBGHJ8K8T0XH7@1",
+       "role": "origin",
+       "title": "撮影日は、写真の中の記録から読む",
+       "state": "open",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17",
+       "match": "overlap",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 52,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:proposal/01QAP8B4V0PA7TBGHJ8K8T0XH7@1",
+       "role": "source",
+       "title": "撮影日は、写真の中の記録から読む",
+       "state": "open",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17",
+       "match": "overlap",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      }
+     ],
+     "restricted": [
+      {
+       "ref": "kbp:proposal/01QAP8JF70DKG82DH9DATB71NG@1",
+       "ai": {
+        "all": "allow",
+        "except": {
+         "codex": "deny"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "ref": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=1-5",
+     "items": [],
+     "restricted": []
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:knowledge/01QAP6P1M0F3AADN9MSQ0EH7WR@1",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:entry/01QAP87FN0Q6P07CZBS9Y0ENJE",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:proposal/01QAP8B4V0PA7TBGHJ8K8T0XH7@1",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

@@ -1,0 +1,85 @@
+{
+ "name": "proposal-accept.by-proxy",
+ "op": "proposal accept",
+ "about": "利用者が会話で採ると答えた。担当が代わりに記録する",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "proposal",
+  "accept",
+  "kbp:proposal/01QAP8CZE0CQCG8T4KDM7D87J7@2",
+  "--expect",
+  "2",
+  "--decided-by",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--source",
+  "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=21",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00DWQKESPQGH6DVHFM",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {},
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00DWQKESPQGH6DVHFM",
+  "data": {
+   "items": [
+    {
+     "ref": "kbp:proposal/01QAP8CZE0CQCG8T4KDM7D87J7@2",
+     "state": "accepted",
+     "version": 2,
+     "rev": 3,
+     "made": false
+    },
+    {
+     "ref": "kbp:knowledge/01QAP5WDA0RTFV0V8ZCQZMGR7F@1",
+     "state": "retired",
+     "version": 1,
+     "rev": 4,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [
+   {
+    "code": "proxy_unreviewed",
+    "message": "代理の記録。利用者が確かめるまで「未確認」と示す",
+    "ref": "kbp:proposal/01QAP8CZE0CQCG8T4KDM7D87J7@2"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

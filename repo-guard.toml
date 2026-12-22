@@ -1,0 +1,6 @@
+# このリポジトリの repo-guard の設定。意味は tools/repo-guard/README.md。
+max_bytes = 1048576
+extensions = ["cfg", "json", "md", "py", "rs", "tla", "toml"]
+files = [".gitattributes", ".gitignore", "Cargo.lock", "LICENSE", "NOTICE", "pre-commit", "commit-msg", "guard.sh"]
+authors = ["haku-noir"]
+automation_emails = ["noreply@anthropic.com"]

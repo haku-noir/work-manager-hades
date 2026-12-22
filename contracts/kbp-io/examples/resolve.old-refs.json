@@ -1,0 +1,111 @@
+{
+ "name": "resolve.old-refs",
+ "op": "resolve",
+ "about": "旧い参照と、裸のID。今の参照を replaced_by に返す。写しにない会話は、その理由を示す",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "resolve",
+  "ad:thread/0a1b2c3d4e5f#seq=11762..11765",
+  "x-0123456789abcdef",
+  "ad:thread/ffff00001111#seq=3..3",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "ad:thread/0a1b2c3d4e5f#seq=11762..11765",
+     "status": "ok",
+     "title": "日付の読み取りの相談",
+     "summary": "前のアプリで、日付の読み方を相談した会話",
+     "state": "archived",
+     "version": null,
+     "current_version": null,
+     "changed": false,
+     "rev": null,
+     "replaced_by": "kbp:source/01QAP3FGC06M7H1FGQYFKAETK5@1#line=41-47",
+     "updated_at": "2030-04-01T09:08:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    },
+    {
+     "ref": "x-0123456789abcdef",
+     "status": "ok",
+     "title": "日付の読み取りを試す",
+     "summary": "写真20枚で、更新日から日付を決めた",
+     "state": "archived",
+     "version": null,
+     "current_version": null,
+     "changed": false,
+     "rev": null,
+     "replaced_by": "git:7c6b5a49382716055f4e3d2c1b0a99887766554a@9999bbbb0000cccc1111dddd2222eeee3333ffff:docs/ai-context/x-0123456789abcdef/RESULT.md",
+     "updated_at": "2030-04-01T09:01:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    },
+    {
+     "ref": "ad:thread/ffff00001111#seq=3..3",
+     "status": "not_found",
+     "note": "この会話は、写しに入れていない"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "ad:thread/0a1b2c3d4e5f#seq=11762..11765",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "x-0123456789abcdef",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

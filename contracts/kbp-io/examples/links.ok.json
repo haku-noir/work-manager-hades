@@ -1,0 +1,141 @@
+{
+ "name": "links.ok",
+ "op": "links",
+ "about": "この報告を根拠にしている知識。根拠と、本文の元の、結び方ごとに1行で返す",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "links",
+  "wmh:report/01QAP85N20TS9V05PV3PMFBCVF",
+  "wmh:report/01QAP71160XHZ012TZ9M2W8EJK",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "results": [
+    {
+     "ref": "wmh:report/01QAP85N20TS9V05PV3PMFBCVF",
+     "items": [
+      {
+       "ref": "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@2",
+       "role": "basis",
+       "title": "撮影日は、写真の中の記録から読む",
+       "state": "current",
+       "to": "wmh:report/01QAP85N20TS9V05PV3PMFBCVF",
+       "match": "object",
+       "other_version": false,
+       "impact": "normal",
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@2",
+       "role": "origin",
+       "title": "撮影日は、写真の中の記録から読む",
+       "state": "current",
+       "to": "wmh:report/01QAP85N20TS9V05PV3PMFBCVF",
+       "match": "object",
+       "other_version": false,
+       "impact": "normal",
+       "excerpt_bytes": 69,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      }
+     ],
+     "restricted": []
+    },
+    {
+     "ref": "wmh:report/01QAP71160XHZ012TZ9M2W8EJK",
+     "items": [
+      {
+       "ref": "kbp:knowledge/01QAP63QP0RW8FGP0885WWP7PX@3",
+       "role": "basis",
+       "title": "取り込みは、1枚ずつ保存する",
+       "state": "current",
+       "to": "wmh:report/01QAP71160XHZ012TZ9M2W8EJK",
+       "match": "object",
+       "other_version": false,
+       "impact": "normal",
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:knowledge/01QAP63QP0RW8FGP0885WWP7PX@3",
+       "role": "origin",
+       "title": "取り込みは、1枚ずつ保存する",
+       "state": "current",
+       "to": "wmh:report/01QAP71160XHZ012TZ9M2W8EJK",
+       "match": "object",
+       "other_version": false,
+       "impact": "normal",
+       "excerpt_bytes": 81,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      }
+     ],
+     "restricted": []
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@2",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:knowledge/01QAP63QP0RW8FGP0885WWP7PX@3",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

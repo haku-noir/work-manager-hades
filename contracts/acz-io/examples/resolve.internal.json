@@ -1,0 +1,32 @@
+{
+ "name": "resolve.internal",
+ "op": "resolve",
+ "about": "内部の異常",
+ "env": {
+  "ACZ_FOR": "ai:claude"
+ },
+ "argv": [
+  "acz",
+  "resolve",
+  "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=12",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 4,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": null,
+  "error": {
+   "code": "internal",
+   "message": "結果を作れませんでした",
+   "rule": null,
+   "refs": [],
+   "missing": [],
+   "next": []
+  }
+ }
+}

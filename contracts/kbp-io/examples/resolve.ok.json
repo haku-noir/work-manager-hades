@@ -1,0 +1,199 @@
+{
+ "name": "resolve.ok",
+ "op": "resolve",
+ "about": "いくつかの参照を一度に確かめる。古い版、送れないもの、ほかの製品、存在しないものが混ざる",
+ "env": {
+  "KBP_FOR": "ai:codex",
+  "KBP_ACTOR": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "resolve",
+  "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@1",
+  "kbp:proposal/01QAP8B4V0PA7TBGHJ8K8T0XH7@1",
+  "kbp:entry/01QAP87FN0Q6P07CZBS9Y0ENJE",
+  "kbp:source/01QAP3BV60VACMXJJDJ8XR35HH@1",
+  "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@1111aaaa2222bbbb3333cccc4444dddd5555eeee:docs/design/DATES.md",
+  "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1",
+  "wmh:task/01QAP4EMF01XGQQACED87M4S8Q",
+  "kbp:knowledge/01QAP32P703NMFZYR0R9TQ9C5T@1",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@1",
+     "status": "ok",
+     "title": "撮影日は、写真の中の記録から読む",
+     "summary": "写真の中の記録を先に見る。なければ日付なしとし、ファイルの更新日は使わない",
+     "state": "current",
+     "version": 1,
+     "current_version": 2,
+     "changed": true,
+     "rev": 6,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T10:32:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    },
+    {
+     "ref": "kbp:proposal/01QAP8B4V0PA7TBGHJ8K8T0XH7@1",
+     "status": "ok",
+     "title": "撮影日は、写真の中の記録から読む",
+     "summary": "回転した写真の扱いを、例外に足す",
+     "state": "open",
+     "version": 1,
+     "current_version": 1,
+     "changed": false,
+     "rev": 1,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T10:34:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    },
+    {
+     "ref": "kbp:entry/01QAP87FN0Q6P07CZBS9Y0ENJE",
+     "status": "ok",
+     "title": "回転した写真で、日付が読めないことがある",
+     "summary": null,
+     "state": "unhandled",
+     "version": null,
+     "current_version": null,
+     "changed": false,
+     "rev": 1,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T10:31:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    },
+    {
+     "ref": "kbp:source/01QAP3BV60VACMXJJDJ8XR35HH@1",
+     "status": "ok",
+     "title": "datepeek",
+     "summary": "写真の中の日付の記録を一覧にする",
+     "state": "available",
+     "version": 1,
+     "current_version": 2,
+     "changed": true,
+     "rev": null,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:06:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    },
+    {
+     "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@1111aaaa2222bbbb3333cccc4444dddd5555eeee:docs/design/DATES.md",
+     "status": "ok",
+     "title": "撮影日の扱い",
+     "summary": "撮影日を読む順と、日付のない写真の出し方",
+     "state": "available",
+     "version": null,
+     "current_version": null,
+     "changed": true,
+     "rev": null,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T10:16:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "note": "今の版は git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa:docs/design/DATES.md"
+    },
+    {
+     "ref": "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1",
+     "status": "withheld"
+    },
+    {
+     "ref": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q",
+     "status": "foreign"
+    },
+    {
+     "ref": "kbp:knowledge/01QAP32P703NMFZYR0R9TQ9C5T@1",
+     "status": "not_found"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 1,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@1",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:proposal/01QAP8B4V0PA7TBGHJ8K8T0XH7@1",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:entry/01QAP87FN0Q6P07CZBS9Y0ENJE",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:source/01QAP3BV60VACMXJJDJ8XR35HH@1",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@1111aaaa2222bbbb3333cccc4444dddd5555eeee:docs/design/DATES.md",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

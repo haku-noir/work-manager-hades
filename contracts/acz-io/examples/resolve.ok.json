@@ -1,0 +1,143 @@
+{
+ "name": "resolve.ok",
+ "op": "resolve",
+ "about": "Threadだけの参照の値は、全部のTurnを合わせたもの。箇所を付けると、そのTurnの値になる。作業場所のフォルダの場所は返さない",
+ "env": {
+  "ACZ_FOR": "human"
+ },
+ "argv": [
+  "acz",
+  "resolve",
+  "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=12",
+  "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y",
+  "acz:message/01QAP4F2T0R9D5W3E7H1K8B6CQ",
+  "acz:profile/01QAP30VM0B2Y7Q4Z9S5A1G3HN",
+  "acz:workspace/01QAP30VM0E8J3M6X1T5R9V2WC",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=12",
+     "status": "ok",
+     "title": "写真整理アプリの相談",
+     "summary": null,
+     "state": "completed",
+     "version": null,
+     "current_version": null,
+     "changed": false,
+     "rev": 1,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:53:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "actor": "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
+     "turns": [
+      {
+       "no": 12,
+       "state": "completed",
+       "undone": false,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      }
+     ]
+    },
+    {
+     "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y",
+     "status": "ok",
+     "title": "撮った日で並べ替える",
+     "summary": "撮影日の読み取りと一覧の並べ替えを分けて進める",
+     "state": "active",
+     "version": null,
+     "current_version": null,
+     "changed": false,
+     "rev": 18,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T10:30:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {
+       "codex": "deny"
+      }
+     },
+     "external": "none",
+     "actor": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y"
+    },
+    {
+     "ref": "acz:message/01QAP4F2T0R9D5W3E7H1K8B6CQ",
+     "status": "ok",
+     "title": "依頼：撮った日で並べ替える",
+     "summary": null,
+     "state": "accepted",
+     "version": null,
+     "current_version": null,
+     "changed": false,
+     "rev": 1,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:26:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    },
+    {
+     "ref": "acz:profile/01QAP30VM0B2Y7Q4Z9S5A1G3HN",
+     "status": "ok",
+     "title": "リード",
+     "summary": null,
+     "state": "active",
+     "version": null,
+     "current_version": null,
+     "changed": false,
+     "rev": 1,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:00:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    },
+    {
+     "ref": "acz:workspace/01QAP30VM0E8J3M6X1T5R9V2WC",
+     "status": "ok",
+     "title": "写真整理アプリ",
+     "summary": null,
+     "state": "active",
+     "version": null,
+     "current_version": null,
+     "changed": false,
+     "rev": 1,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:00:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

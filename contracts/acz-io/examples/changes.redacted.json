@@ -1,0 +1,45 @@
+{
+ "name": "changes.redacted",
+ "op": "changes",
+ "about": "人が文章を消した。写しを持つ側は、そのTurnから写したものを消す",
+ "env": {
+  "ACZ_FOR": "index"
+ },
+ "argv": [
+  "acz",
+  "changes",
+  "--after",
+  "01QAP30VM0H4N8P2C6F0Q9D7ZA:57",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "position": "01QAP30VM0H4N8P2C6F0Q9D7ZA:58",
+   "items": [
+    {
+     "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y",
+     "type": "redacted",
+     "first_turn": 7,
+     "source": null,
+     "actor": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "op": "01QAP8QZ00M6V3H9Q2E7J5S0YD",
+     "at": "2030-04-01T10:41:00.000Z"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

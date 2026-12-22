@@ -1,0 +1,35 @@
+{
+ "name": "redact.agent",
+ "op": "redact",
+ "about": "エージェントは消せない",
+ "env": {
+  "ACZ_FOR": "ai:claude"
+ },
+ "argv": [
+  "acz",
+  "redact",
+  "--match",
+  "-",
+  "--op",
+  "01QAP8QZ00F8B1Z6R4P0G3K7WN",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00F8B1Z6R4P0G3K7WN",
+  "error": {
+   "code": "needs_person",
+   "message": "消せるのは、利用者だけです。画面か、自分の端末から行ってください",
+   "rule": null,
+   "refs": [],
+   "missing": [],
+   "next": []
+  }
+ }
+}

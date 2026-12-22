@@ -1,0 +1,117 @@
+{
+ "name": "kinds.ok",
+ "op": "kinds",
+ "about": "作業の種類の一覧",
+ "env": {
+  "KBP_FOR": "ai:claude"
+ },
+ "argv": [
+  "kbp",
+  "kinds",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "kinds": [
+    {
+     "code": "research",
+     "label": "調査",
+     "description": "分からないことを調べ、事実と出典をそろえる。候補の比較も含む",
+     "example": "字幕を読み取る道具を比べる"
+    },
+    {
+     "code": "design",
+     "label": "設計",
+     "description": "作る前に、形、分担、守る決まりを決める",
+     "example": "画面の構成と保存の形を決める"
+    },
+    {
+     "code": "build",
+     "label": "実装",
+     "description": "新しい機能や道具を作る、今あるものに足す",
+     "example": "検索の画面を足す"
+    },
+    {
+     "code": "fix",
+     "label": "修正",
+     "description": "期待と違う動きの原因を突き止めて直す",
+     "example": "書き出すと字幕が遅れるのを直す"
+    },
+    {
+     "code": "improve",
+     "label": "改良",
+     "description": "できることを変えずに、速く、軽く、分かりやすくする",
+     "example": "起動を速くする。使わない機能を除く"
+    },
+    {
+     "code": "test",
+     "label": "試験",
+     "description": "決めたとおりに動くかを確かめる",
+     "example": "配る前に一通り動かす"
+    },
+    {
+     "code": "measure",
+     "label": "計測",
+     "description": "速さ、量、精度、良し悪しを数で表す",
+     "example": "二つの方式の精度を測る"
+    },
+    {
+     "code": "review",
+     "label": "レビュー",
+     "description": "ほかの人やAIが作ったものを、基準と照らして確かめる",
+     "example": "設計書を点検する"
+    },
+    {
+     "code": "migrate",
+     "label": "移行",
+     "description": "データや仕組みを、新しい場所や形に移す",
+     "example": "記録を新しい製品へ移す"
+    },
+    {
+     "code": "configure",
+     "label": "設定",
+     "description": "道具を入れる、設定や権限を変える、環境を整える",
+     "example": "新しいPCで開発できるようにする"
+    },
+    {
+     "code": "release",
+     "label": "公開",
+     "description": "版を決めて配る、使える場所に出す、外へ見せる",
+     "example": "新しい版を配る。動画を公開する"
+    },
+    {
+     "code": "operate",
+     "label": "運用",
+     "description": "動いているものを見守り、止まったら戻す。控えと復元も含む",
+     "example": "止まったサーバーを戻す"
+    },
+    {
+     "code": "write",
+     "label": "執筆",
+     "description": "説明書、報告、論文、記事などの文章を書く、直す",
+     "example": "使い方の説明を書く"
+    },
+    {
+     "code": "produce",
+     "label": "制作",
+     "description": "動画、画像、音声、台本、ゲームの素材などを作る",
+     "example": "動画の台本を作る"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}
