@@ -23,6 +23,7 @@
 | [docs/io.md](docs/io.md) | コマンドの入出力の形。例は `contracts/examples/` |
 | [docs/reasons.md](docs/reasons.md) | 決めた理由 |
 | [model/README.md](model/README.md) | 状態の決まりのモデル（TLA+） |
+| [docs/develop.md](docs/develop.md) | ビルド、試験、検査の流し方 |
 
 ## ほかの製品
 
