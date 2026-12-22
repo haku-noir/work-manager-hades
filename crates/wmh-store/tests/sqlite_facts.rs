@@ -73,13 +73,22 @@ fn wal_of(db: &Path) -> PathBuf {
     name.into()
 }
 
-/// ファイルのバイト列に秘密があるか。ファイルがなければ偽
-fn holds_secret(path: &Path) -> bool {
+fn holds(path: &Path, needle: &[u8]) -> bool {
     match fs::read(path) {
-        Ok(bytes) => bytes.windows(SECRET.len()).any(|w| w == SECRET.as_bytes()),
+        Ok(bytes) => bytes.windows(needle.len()).any(|w| w == needle),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
         Err(e) => panic!("{e}"),
     }
+}
+
+/// ファイルに、秘密か、その8バイト以上の切れ端があるか
+fn holds_secret(path: &Path) -> bool {
+    SECRET.as_bytes().windows(8).any(|part| holds(path, part))
+}
+
+/// 4,096バイトのページで、秘密がページの境をまたぐ長い本文
+fn straddling() -> String {
+    format!("{}{SECRET}{}", "a".repeat(466), "b".repeat(7726))
 }
 
 /// 秘密を含む短い文章と長い文章（1ページに収まらない）を足す
@@ -97,20 +106,44 @@ fn add_secrets(conn: &Connection) {
 fn create_texts(conn: &Connection) {
     conn.execute_batch(
         "CREATE TABLE texts(id INTEGER PRIMARY KEY, body TEXT NOT NULL);
-         INSERT INTO texts(body) VALUES ('関係のない文章');",
+         INSERT INTO texts(body) VALUES ('関係のない文章');
+         INSERT INTO texts(body) VALUES (printf('%.9000c', 'z'));",
     )
     .unwrap();
 }
 
 /// 秘密を「［消去］」に置き換える
 fn erase(conn: &Connection) {
-    let changed = conn
-        .execute(
-            "UPDATE texts SET body = replace(body, ?1, '［消去］') WHERE instr(body, ?1) > 0",
-            [SECRET],
-        )
+    conn.execute(
+        "UPDATE texts SET body = replace(body, ?1, '［消去］') WHERE instr(body, ?1) > 0",
+        [SECRET],
+    )
+    .unwrap();
+}
+
+type Bodies = Vec<(i64, String)>;
+
+/// 全部の行の、IDと本文
+fn bodies(conn: &Connection) -> Bodies {
+    let mut all = conn
+        .prepare("SELECT id, body FROM texts ORDER BY id")
         .unwrap();
-    assert!(changed >= 2);
+    let rows = all.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    rows.map(Result::unwrap).collect()
+}
+
+/// 開き直して、秘密がSQLで0件で、秘密の所のほかは `before` と同じことを確かめる
+fn assert_erased(path: &Path, before: &Bodies) {
+    let conn = Connection::open(path).unwrap();
+    let hits = "SELECT count(*) FROM texts WHERE instr(body, ?1) > 0";
+    let hits: i64 = conn.query_row(hits, [SECRET], |r| r.get(0)).unwrap();
+    assert_eq!(hits, 0);
+    let expected: Bodies = before
+        .iter()
+        .map(|(id, body)| (*id, body.replace(SECRET, "［消去］")))
+        .collect();
+    assert_eq!(bodies(&conn), expected);
+    assert_eq!(integrity(&conn), "ok");
 }
 
 fn integrity(conn: &Connection) -> String {
@@ -144,10 +177,13 @@ fn wmh_27_default_settings_leave_rewritten_text_in_the_file() {
     add_secrets(&conn);
     assert!(truncate_wal(&conn));
     assert!(holds_secret(&db));
+    let before = bodies(&conn);
 
     erase(&conn);
     assert!(truncate_wal(&conn));
     assert!(holds_secret(&db));
+    drop(conn);
+    assert_erased(&db, &before);
 }
 
 /// WMH-27
@@ -162,11 +198,35 @@ fn wmh_27_secure_delete_and_truncation_remove_text_from_db_and_wal() {
     assert!(truncate_wal(&conn));
     add_secrets(&conn);
     assert!(holds_secret(&db) && holds_secret(&wal_of(&db)));
+    let before = bodies(&conn);
 
     erase(&conn);
     assert!(truncate_wal(&conn));
     assert!(!holds_secret(&db));
     assert!(!holds_secret(&wal_of(&db)));
+    drop(conn);
+    assert_erased(&db, &before);
+}
+
+/// WMH-27。ページの境をまたぐ秘密は、全体を探すだけでは見つからない
+#[test]
+fn wmh_27_text_across_pages_is_removed() {
+    let dir = TempDir::new("across");
+    let db = dir.join("wmh.sqlite3");
+    let conn = open(&db);
+    overwrite_on_delete(&conn);
+    create_texts(&conn);
+    conn.execute("INSERT INTO texts(body) VALUES (?1)", [straddling()])
+        .unwrap();
+    assert!(truncate_wal(&conn));
+    assert!(!holds(&db, SECRET.as_bytes()) && holds_secret(&db));
+    let before = bodies(&conn);
+
+    erase(&conn);
+    assert!(truncate_wal(&conn));
+    assert!(!holds_secret(&db) && !holds_secret(&wal_of(&db)));
+    drop(conn);
+    assert_erased(&db, &before);
 }
 
 /// WMH-27。読み取りが続く間は、WALにもDBファイルにも残り得る
@@ -193,6 +253,7 @@ fn wmh_27_a_reader_blocks_truncation_until_it_ends() {
             .unwrap()
     };
     assert_eq!(count(), 4);
+    let before = bodies(&conn);
 
     erase(&conn);
     assert!(!truncate_wal(&conn));
@@ -203,45 +264,51 @@ fn wmh_27_a_reader_blocks_truncation_until_it_ends() {
     assert!(truncate_wal(&conn));
     assert!(!holds_secret(&db));
     assert!(!holds_secret(&wal_of(&db)));
+    drop((reader, conn));
+    assert_erased(&db, &before);
 }
 
 /// WMH-27。WMH-36・WMH-37 の前提
 #[test]
 fn wmh_27_text_is_removed_from_a_backup_by_rewriting_a_copy_and_swapping() {
-    let dir = TempDir::new("backup-erase");
-    let live = open(&dir.join("wmh.sqlite3"));
-    create_texts(&live);
-    add_secrets(&live);
-    let backups = dir.join("backups");
-    fs::create_dir(&backups).unwrap();
-    let backup = backups.join("1.sqlite3");
-    let copy = backups.join("1.sqlite3.new");
-    copy_database(&live, &mut Connection::open(&backup).unwrap());
-    assert!(holds_secret(&backup));
+    // 本文の並びで残り方が変わるので、ページの境をまたぐ本文がない控えと、ある控えで確かめる
+    for across_pages in [false, true] {
+        let dir = TempDir::new("backup-erase");
+        let live = open(&dir.join("wmh.sqlite3"));
+        create_texts(&live);
+        add_secrets(&live);
+        if across_pages {
+            live.execute("INSERT INTO texts(body) VALUES (?1)", [straddling()])
+                .unwrap();
+        }
+        let backups = dir.join("backups");
+        fs::create_dir(&backups).unwrap();
+        let backup = backups.join("1.sqlite3");
+        let copy = backups.join("1.sqlite3.new");
+        copy_database(&live, &mut Connection::open(&backup).unwrap());
+        assert!(holds_secret(&backup));
+        let before = bodies(&live);
+        assert_eq!(bodies(&Connection::open(&backup).unwrap()), before);
 
-    fs::copy(&backup, &copy).unwrap();
-    {
-        let conn = open(&copy);
-        overwrite_on_delete(&conn);
-        erase(&conn);
-        assert_eq!(integrity(&conn), "ok");
-        assert!(truncate_wal(&conn));
+        fs::copy(&backup, &copy).unwrap();
+        {
+            let conn = open(&copy);
+            overwrite_on_delete(&conn);
+            erase(&conn);
+            assert_eq!(integrity(&conn), "ok");
+            assert!(truncate_wal(&conn));
+        }
+        fs::rename(&copy, &backup).unwrap();
+
+        // 控えの場所に、秘密が残り得るほかのファイルがない
+        let names: Vec<_> = fs::read_dir(&backups)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["1.sqlite3"]);
+        assert!(!holds_secret(&backup));
+        assert_erased(&backup, &before);
     }
-    fs::rename(&copy, &backup).unwrap();
-
-    // 控えの場所に、秘密が残り得るほかのファイルがない
-    let names: Vec<_> = fs::read_dir(&backups)
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    assert_eq!(names, ["1.sqlite3"]);
-    assert!(!holds_secret(&backup));
-    let conn = Connection::open(&backup).unwrap();
-    assert_eq!(integrity(&conn), "ok");
-    let rows: i64 = conn
-        .query_row("SELECT count(*) FROM texts", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(rows, 3);
 }
 
 const ROWS: i64 = 2000;
@@ -252,6 +319,24 @@ fn counts(conn: &Connection) -> [i64; 3] {
         conn.query_row("SELECT count(*) FROM t WHERE v = ?1", [v], |r| r.get(0))
             .unwrap()
     })
+}
+
+/// 全部の行の、ID、値、`pad`
+fn rows(conn: &Connection) -> Vec<(i64, String, String)> {
+    let mut all = conn
+        .prepare("SELECT id, v, pad FROM t ORDER BY id")
+        .unwrap();
+    let rows = all
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap();
+    rows.map(Result::unwrap).collect()
+}
+
+/// 控えにあるはずの全部の行
+fn backed_up() -> Vec<(i64, String, String)> {
+    (1..=ROWS)
+        .map(|i| (i, "old".into(), format!("{i:0100}")))
+        .collect()
 }
 
 /// 値はどれも3文字にして、控えと今のDBでページの並びを同じにする
@@ -270,6 +355,7 @@ fn crashed_database(dir: &TempDir) -> (PathBuf, PathBuf) {
     ))
     .unwrap();
     copy_database(&live, &mut Connection::open(&backup).unwrap());
+    assert_eq!(rows(&Connection::open(&backup).unwrap()), backed_up());
     live.execute("UPDATE t SET v = 'nw1'", []).unwrap();
     assert!(truncate_wal(&live));
     live.execute("UPDATE t SET v = 'nw2' WHERE id <= 1300", [])
@@ -309,7 +395,7 @@ fn restoring_with_the_backup_function_does_not_mix_contents() {
     let (crashed, backup) = crashed_database(&dir);
     let mut conn = open(&crashed);
     copy_database(&Connection::open(&backup).unwrap(), &mut conn);
-    assert_eq!(counts(&conn), [ROWS, 0, 0]);
+    assert_eq!(rows(&conn), backed_up());
     assert_eq!(integrity(&conn), "ok");
 }
 
@@ -323,7 +409,7 @@ fn restoring_works_while_another_connection_is_open() {
     assert_eq!(counts(&other), [0, 700, 1300]);
 
     copy_database(&Connection::open(&backup).unwrap(), &mut conn);
-    assert_eq!(counts(&other), [ROWS, 0, 0]);
+    assert_eq!(rows(&other), backed_up());
     assert_eq!(integrity(&other), "ok");
 }
 
@@ -342,7 +428,7 @@ fn restoring_works_while_another_connection_is_reading() {
     // 読み取りが終わるまでは前の内容、終わると控えの内容が見える
     assert_eq!(counts(&reader), [0, 700, 1300]);
     reader.execute_batch("COMMIT").unwrap();
-    assert_eq!(counts(&reader), [ROWS, 0, 0]);
+    assert_eq!(rows(&reader), backed_up());
     assert_eq!(integrity(&reader), "ok");
 }
 
@@ -353,6 +439,7 @@ fn a_backup_can_be_made_while_holding_the_write_right() {
     let db = dir.join("wmh.sqlite3");
     let writer = open(&db);
     create_texts(&writer);
+    let committed = bodies(&writer);
     writer
         .execute_batch("BEGIN IMMEDIATE; INSERT INTO texts(body) VALUES ('未確定')")
         .unwrap();
@@ -368,11 +455,7 @@ fn a_backup_can_be_made_while_holding_the_write_right() {
     // 別の接続を元にすると作れて、確定した分だけが入る
     let backup = dir.join("backup.sqlite3");
     copy_database(&other, &mut Connection::open(&backup).unwrap());
-    let rows = |conn: &Connection| -> i64 {
-        conn.query_row("SELECT count(*) FROM texts", [], |r| r.get(0))
-            .unwrap()
-    };
-    assert_eq!(rows(&Connection::open(&backup).unwrap()), 1);
+    assert_eq!(bodies(&Connection::open(&backup).unwrap()), committed);
     writer.execute_batch("COMMIT").unwrap();
-    assert_eq!(rows(&writer), 2);
+    assert_eq!(bodies(&writer).len(), committed.len() + 1);
 }
