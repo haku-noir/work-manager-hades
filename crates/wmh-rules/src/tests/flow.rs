@@ -105,6 +105,11 @@ pub fn read(dice: &[u8], world: &World) -> (Request, Op) {
     let expect = (roll(3) > 1).then(|| Rev(roll(3) as u32 + 1));
     let text = |at: usize| ["a", "b", "c", ""].get(at).map(|text| String::from(*text));
     let state = [None, None, Some(Life::Active), Some(Life::Retired)][roll(4)];
+    let closed = Ai::new(Permission::Deny, Default::default());
+    let given = Audience {
+        ai: deny("other"),
+        external: External::Public,
+    };
     let op = match roll(8) {
         0..3 => Op::ProjectEdit(ProjectEdit {
             project: project(&mut roll),
@@ -118,9 +123,24 @@ pub fn read(dice: &[u8], world: &World) -> (Request, Op) {
             title: text(roll(20).min(3) ^ 3).unwrap(),
             summary: text(roll(6)),
             parent: (roll(2) > 0).then(|| project(&mut roll)),
-            ai: [None, Some(deny("codex")), Some(deny("other"))][roll(3)].clone(),
+            ai: [
+                None,
+                None,
+                Some(deny("codex")),
+                Some(deny("other")),
+                Some(closed.clone()),
+            ][roll(5)]
+            .clone(),
             external: [None, Some(External::Limited), Some(External::Public)][roll(3)],
-            derived_from: (0..roll(3)).map(|_| from(project(&mut roll))).collect(),
+            derived_from: (0..roll(3))
+                .map(|_| {
+                    let audience = (roll(3) == 0).then(|| given.clone());
+                    Origin {
+                        audience,
+                        ..from(project(&mut roll))
+                    }
+                })
+                .collect(),
         }),
         5 => {
             let kinds = [ActorKind::Agent, ActorKind::Person, ActorKind::Automation];
@@ -150,6 +170,17 @@ fn allows(value: &Audience, provider: &str) -> bool {
     own.map_or(value.ai.all(), |(_, own)| own) == Permission::Allow
 }
 
+/// 読む相手に送れるか。
+fn sends(value: &Audience, reader: &Reader) -> bool {
+    let mut providers = ["claude", "codex", "other", "newcomer"].iter();
+    match reader {
+        Reader::Human => true,
+        Reader::Index => providers.any(|to| allows(value, to)),
+        Reader::AnyAi => providers.all(|to| allows(value, to)),
+        Reader::Ai(provider) => allows(value, provider.as_str()),
+    }
+}
+
 /// `a` を送れる相手には、`b` も送れる。
 fn within(a: &Audience, b: &Audience) -> bool {
     let providers = ["claude", "codex", "other", "newcomer"];
@@ -170,6 +201,21 @@ impl Before {
         let actors = world.actors.iter().map(|id| world.actor(*id)).collect();
         let projects = world.projects.iter().map(|id| world.project(*id)).collect();
         Self { actors, projects }
+    }
+
+    fn has(&self, obj: Obj) -> bool {
+        let actors = self.actors.iter().map(|own| Obj::from(own.id));
+        actors
+            .chain(self.projects.iter().map(|own| own.id.into()))
+            .any(|own| own == obj)
+    }
+
+    fn children(&self, id: ProjectId) -> BTreeSet<ProjectId> {
+        let below = self
+            .projects
+            .iter()
+            .filter(|own| own.now.parent == Some(id));
+        below.map(|own| own.id).collect()
     }
 
     fn actor(&self, id: ActorId) -> &Actor {
@@ -218,93 +264,213 @@ fn check(world: &World, before: &Before, request: &Request, op: &Op, outcome: &O
     // WMH-8、23：人の登録、Actorの変更、Projectの登録と変更は、管理者の判断だけ
     let open = matches!(op, Op::ActorAdd(add) if add.kind != ActorKind::Person);
     assert!(open || is_admin(judge), "{op:?}");
+    // WMH-11、17：読んだ後に変わったもの、読む相手に送れないものは、変えられない
+    let reader = request.given.reader_arg.as_ref();
+    let reader = reader
+        .or(request.given.reader_env.as_ref())
+        .unwrap_or(&Reader::AnyAi);
+    let own_name = |own: &Actor| world.texts[&own.now.name].audience.clone();
+    let shown = |own: &Actor| own_name(own).is_none_or(|value| sends(&value, reader));
+    let mut used = Vec::new();
+    let (target, expect) = match op {
+        Op::ActorAdd(_) => (Obj::from(after.actors.last().unwrap().id), None),
+        Op::ActorEdit(edit) => {
+            assert!(shown(before.actor(edit.actor)));
+            (edit.actor.into(), edit.expect)
+        }
+        Op::ProjectAdd(add) => {
+            let made = after.projects.last().unwrap();
+            for origin in &add.derived_from {
+                let Ref::Wmh(obj, ..) = origin.to else {
+                    unreachable!()
+                };
+                used.push(ProjectId(obj.id));
+                // WMH-26：添えて渡された値も合わせる
+                let given = origin.audience.as_ref();
+                assert!(given.is_none_or(|value| within(&made.now.audience, value)));
+            }
+            used.extend(add.parent);
+            (made.id.into(), None)
+        }
+        Op::ProjectEdit(edit) => {
+            let old = before
+                .projects
+                .iter()
+                .find(|own| own.id == edit.project)
+                .unwrap();
+            let moved = edit.parent.is_some_and(|parent| parent != old.now.parent);
+            used.extend(old.now.parent.filter(|_| moved));
+            used.extend(edit.parent.flatten());
+            used.push(edit.project);
+            (edit.project.into(), edit.expect)
+        }
+    };
+    for old in before.projects.iter().filter(|own| used.contains(&own.id)) {
+        assert!(sends(&old.now.audience, reader), "{reader:?} {old:?}");
+    }
+
     // WMH-25：代理の記録には、発端と、確かめを待つ記録が一つずつ残る
     let proxies = outcome.changes.iter().filter_map(|change| match change {
-        Change::Add(Fixed::Proxy(own)) => Some(own.act),
+        Change::Add(Fixed::Proxy(own)) => Some((own.obj, own.decision, own.act)),
         _ => None,
     });
     let proxies: Vec<_> = proxies.collect();
     if act.by == act.decided_by || outcome.changes.is_empty() {
         assert_eq!(proxies, []);
     } else {
+        let decision = match op {
+            Op::ActorAdd(_) | Op::ProjectAdd(_) => Decision::Register,
+            Op::ActorEdit(_) | Op::ProjectEdit(_) => Decision::Edit,
+        };
         assert_eq!((by.kind, judge.kind), (ActorKind::Agent, ActorKind::Person));
-        assert_eq!(proxies, [act]);
-        let source = |change: &Change| matches!(change, Change::Add(Fixed::Ref { id, role: Role::Source, .. }) if Some(*id) == act.source);
-        assert!(outcome.changes.iter().any(source));
+        assert_eq!(proxies, [(target, decision, act)]);
+        let source = outcome.changes.iter().find_map(|change| match change {
+            Change::Add(Fixed::Ref {
+                id,
+                role: Role::Source,
+                from,
+                ..
+            }) => Some((*id, *from)),
+            _ => None,
+        });
+        assert_eq!(source, act.source.map(|id| (id, target)));
     }
 
-    // WMH-11：渡された更新番号が今と違えば、通らない
-    let (target, expect) = match op {
-        Op::ActorEdit(edit) => (Some(edit.actor.into()), edit.expect),
-        Op::ProjectEdit(edit) => (Some(edit.project.into()), edit.expect),
-        _ => (None, None),
-    };
-    // WMH-13：変わるのは今の状態だけ。更新番号は、変わった対象だけが1増える
+    // 前と後の行の違いから、履歴、更新番号、返す対象を求める
+    let mut events = Vec::new();
     let mut numbers = Vec::new();
     for old in &before.actors {
         let new = world.actor(old.id);
+        let mut event = |kind, field, from, to| events.push((kind, old.id.into(), field, from, to));
+        // WMH-13：種別と、登録したときの記録は変わらない
         assert_eq!((new.kind, new.made), (old.kind, old.made));
-        if new.now.admin != old.now.admin {
-            // 管理者の指名は、人が本人として行う
+        if new.now.admin != old.now.admin || (is_admin(&new) && !is_admin(old)) {
+            // 管理の権利は、人が本人として動かす。戻るときも同じ
             assert_eq!((act.by, by.kind), (act.decided_by, ActorKind::Person));
         }
-        numbers.push((Obj::from(old.id), old.now.rev, new.now.rev, new == *old));
+        if new.now.name != old.now.name {
+            let (from, to) = (Value::Text(old.now.name), Value::Text(new.now.name));
+            event(EventKind::Edited, Some(Field::Name), Some(from), Some(to));
+        }
+        if new.now.admin != old.now.admin {
+            let (from, to) = (Value::Flag(old.now.admin), Value::Flag(new.now.admin));
+            event(EventKind::Rights, None, Some(from), Some(to));
+        }
+        if new.now.state != old.now.state {
+            let [from, to] =
+                [old.now.state, new.now.state].map(|own| Value::State(State::Life(own)));
+            event(EventKind::State, None, Some(from), Some(to));
+        }
+        let same = ActorNow {
+            rev: old.now.rev,
+            ..new.now.clone()
+        } == old.now;
+        numbers.push((
+            Obj::from(old.id),
+            old.now.rev,
+            new.now.rev,
+            !same,
+            shown(&new),
+        ));
     }
     for old in &before.projects {
         let new = world.project(old.id);
+        let mut event = |kind, field, from, to| events.push((kind, old.id.into(), field, from, to));
         assert_eq!(new.made, old.made);
         // WMH-26：公開範囲は、これらの操作では緩まない
         assert!(within(&new.now.audience, &old.now.audience));
-        numbers.push((Obj::from(old.id), old.now.rev, new.now.rev, new == *old));
-    }
-    for (obj, old, new, same) in numbers {
-        assert!(expect.is_none_or(|rev| target != Some(obj) || rev == old));
-        assert_eq!(new.0, old.0 + u32::from(!same), "{obj}");
-        let item = outcome.items.iter().find(|item| item.obj == obj);
-        assert_eq!(item.is_some(), !same || target == Some(obj), "{obj}");
-        assert!(item.is_none_or(|item| item.rev == new && !item.made));
-    }
-
-    // WMH-17：送れないProjectを、相手にも、親にも、内容の元にも使えない
-    let reader = request
-        .given
-        .reader_arg
-        .clone()
-        .or(request.given.reader_env.clone());
-    let used: Vec<_> = match op {
-        Op::ProjectEdit(edit) => [edit.project]
-            .into_iter()
-            .chain(edit.parent.flatten())
-            .collect(),
-        Op::ProjectAdd(add) => {
-            let origins = add.derived_from.iter().map(|origin| match origin.to {
-                Ref::Wmh(obj, ..) => ProjectId(obj.id),
-                _ => unreachable!(),
-            });
-            origins.chain(add.parent).collect()
+        let text = |id: TextId| Some(Value::Text(id));
+        if new.now.title != old.now.title {
+            let field = Some(Field::Title);
+            event(
+                EventKind::Edited,
+                field,
+                text(old.now.title),
+                text(new.now.title),
+            );
         }
-        _ => Vec::new(),
-    };
-    for old in before.projects.iter().filter(|own| used.contains(&own.id)) {
-        let value = &old.now.audience;
-        let readable = match &reader {
-            Some(Reader::Human | Reader::Index) => true,
-            Some(Reader::Ai(provider)) => allows(value, provider.as_str()),
-            _ => ["claude", "codex", "other"]
-                .iter()
-                .all(|to| allows(value, to)),
-        };
-        assert!(readable, "{reader:?} {value:?}");
+        if new.now.summary != old.now.summary {
+            let [from, to] = [old.now.summary, new.now.summary].map(|own| own.and_then(text));
+            event(EventKind::Edited, Some(Field::Summary), from, to);
+        }
+        if new.now.parent != old.now.parent {
+            let parents = [old.now.parent, new.now.parent];
+            let [from, to] = parents.map(|own| own.map(|id| Value::Obj(id.into())));
+            event(EventKind::Link, None, from, to);
+        }
+        if new.now.state != old.now.state {
+            let [from, to] =
+                [old.now.state, new.now.state].map(|own| Value::State(State::Life(own)));
+            event(EventKind::State, None, Some(from), Some(to));
+        }
+        if new.now.audience != old.now.audience {
+            let [from, to] = [&old.now, &new.now].map(|own| Value::Audience(own.audience.clone()));
+            event(EventKind::Visibility, None, Some(from), Some(to));
+        }
+        let same = ProjectNow {
+            rev: old.now.rev,
+            ..new.now.clone()
+        } == old.now;
+        let children = before.children(old.id) != after.children(old.id);
+        let shown = sends(&new.now.audience, reader);
+        numbers.push((
+            Obj::from(old.id),
+            old.now.rev,
+            new.now.rev,
+            !same || children,
+            shown,
+        ));
     }
+    let happened = outcome.changes.iter().filter_map(|change| match change {
+        Change::Event(own) if own.kind == EventKind::Created => {
+            assert_eq!((own.obj, before.has(own.obj)), (target, false));
+            None
+        }
+        Change::Event(own) => Some((
+            own.kind,
+            own.obj,
+            own.field,
+            own.from.clone(),
+            own.to.clone(),
+        )),
+        _ => None,
+    });
+    let happened: Vec<_> = happened.collect();
+    assert_eq!(happened.len(), events.len(), "{happened:?} {events:?}");
+    assert!(
+        events.iter().all(|event| happened.contains(event)),
+        "{happened:?} {events:?}"
+    );
 
-    // WMH-33：エージェントが書いた題、要点、名前は、会話の値より緩くない
+    let mut withheld = 0;
+    for (obj, old, new, changed, shown) in numbers {
+        assert!(expect.is_none_or(|rev| target != obj || rev == old));
+        assert_eq!(new.0, old.0 + u32::from(changed), "{obj}");
+        // WMH-17：変わったものか、操作の相手だけを、送れるときにだけ返す
+        let item = outcome.items.iter().find(|item| item.obj == obj);
+        assert_eq!(item.is_some(), shown && (changed || target == obj), "{obj}");
+        assert!(item.is_none_or(|item| item.rev == new && !item.made));
+        withheld += u32::from(changed && !shown);
+    }
+    assert_eq!(outcome.withheld, withheld);
+    let made = outcome
+        .items
+        .iter()
+        .filter(|item| item.made)
+        .map(|item| item.obj);
+    let new = (!before.has(target)).then_some(target);
+    assert_eq!(made.collect::<Vec<_>>(), Vec::from_iter(new));
+
+    // WMH-33：エージェントが書いた文章は、会話の値より緩くない
     for change in &outcome.changes {
         let Change::Text(text) = change else { continue };
-        if by.kind != ActorKind::Agent || text.field == Field::Reference {
+        if by.kind != ActorKind::Agent {
             continue;
         }
         let value = match text.of.kind {
-            Kind::Project => world.project(ProjectId(text.of.id)).now.audience,
+            Kind::Project if text.field != Field::Reference => {
+                world.project(ProjectId(text.of.id)).now.audience
+            }
             _ => text.audience.clone().unwrap(),
         };
         let limit = match &request.conversation {
@@ -342,6 +508,7 @@ fn run(steps: &[Dice], seen: &mut BTreeSet<String>) {
                 });
                 let spread = spread.count() > 1;
                 seen.extend(spread.then(|| "Spread".into()));
+                seen.extend((outcome.withheld > 0).then(|| "NotReturned".into()));
             }
             Err(Stop::Reject(reject)) => {
                 let name = format!("{:?}", reject.reason);
@@ -386,6 +553,7 @@ fn every_outcome_happens() {
         "ProjectEdit",
         "Warning",
         "Spread",
+        "NotReturned",
         "Missing(As)",
         "Missing(Source)",
         "Missing(Name)",

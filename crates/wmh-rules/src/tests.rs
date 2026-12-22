@@ -1,12 +1,13 @@
 //! 操作を、メモリの上の世界に当てて確かめる。
 
-use std::{convert::Infallible, string::String, vec::Vec};
+use std::{collections::BTreeMap, convert::Infallible, string::String, vec::Vec};
 
 use crate::{change::*, ids::*, refs::*, reject::*, rows::*, view::Overlay, *};
 
 mod broken;
 mod examples;
 mod flow;
+mod leaks;
 
 /// 何もない状態。
 pub struct Empty;
@@ -15,6 +16,14 @@ impl View for Empty {
     type Error = Infallible;
 
     fn object(&self, _: Obj) -> Result<Option<Object>, Infallible> {
+        Ok(None)
+    }
+
+    fn is_empty(&self) -> Result<bool, Infallible> {
+        Ok(true)
+    }
+
+    fn text_audience(&self, _: TextId) -> Result<Option<Audience>, Infallible> {
         Ok(None)
     }
 
@@ -47,6 +56,7 @@ pub struct World {
     pub ids: Counter,
     pub actors: Vec<ActorId>,
     pub projects: Vec<ProjectId>,
+    pub texts: BTreeMap<TextId, NewText>,
 }
 
 pub type Decided = Result<Outcome, Stop<Infallible>>;
@@ -54,37 +64,15 @@ pub type Decided = Result<Outcome, Stop<Infallible>>;
 impl World {
     /// 最初の管理者だけがいる。
     pub fn new() -> Self {
-        let mut ids = Counter(1000);
-        let id = ActorId(ids.next());
-        let name = TextId(ids.next());
-        let made = Act {
-            by: id,
-            decided_by: id,
-            channel: Channel::Cli,
-            source: None,
-            at: Time(0),
-            op: OpId(ids.next()),
-        };
-        let (kind, state) = (ActorKind::Person, Life::Active);
-        let now = ActorNow {
-            name,
-            admin: true,
-            state,
-            rev: Rev(1),
-        };
         let mut world = Self {
             now: Overlay::new(&Empty),
-            ids,
-            actors: [id].into(),
+            ids: Counter(1000),
+            actors: Vec::new(),
             projects: Vec::new(),
+            texts: BTreeMap::new(),
         };
-        let first = Object::Actor(Actor {
-            id,
-            kind,
-            made,
-            now,
-        });
-        world.now.push(Change::Make(first)).unwrap();
+        let first = init(&world.now, &mut world.ids, &first("名前")).unwrap();
+        world.apply(&first);
         world
     }
 
@@ -115,6 +103,7 @@ impl World {
     pub fn apply(&mut self, outcome: &Outcome) {
         for change in &outcome.changes {
             match change {
+                Change::Text(text) => drop(self.texts.insert(text.id, text.clone())),
                 Change::Make(Object::Actor(own)) => self.actors.push(own.id),
                 Change::Make(Object::Project(own)) => self.projects.push(own.id),
                 _ => {}
@@ -143,6 +132,16 @@ impl World {
             Some(Object::Project(own)) => own,
             other => panic!("{other:?}"),
         }
+    }
+}
+
+pub fn first(name: &str) -> Init {
+    Init {
+        admin_name: name.into(),
+        channel: Channel::Cli,
+        at: Time(0),
+        op: OpId(Ulid::from_bits(6)),
+        conversation: Conversation::NotGiven,
     }
 }
 

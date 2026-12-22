@@ -56,7 +56,7 @@ pub fn caller<V: View>(view: &V, given: &Given) -> Result<Caller, Stop<V::Error>
     }
     match (reader, kind) {
         (Reader::Human | Reader::Index, None) => Err(Reason::Missing(Input::As).stop()),
-        (Reader::Human, Some(ActorKind::Agent))
+        (Reader::Human, Some(ActorKind::Agent | ActorKind::Automation))
         | (Reader::Index, Some(ActorKind::Agent | ActorKind::Person)) => {
             Err(Reason::ReaderNotAllowed.stop())
         }

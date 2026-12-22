@@ -1,8 +1,15 @@
 //! 今の状態の読み出し。
 
-use alloc::{collections::BTreeMap, string::String, vec::Vec};
+use alloc::{collections::BTreeMap, vec::Vec};
 
-use crate::{change::Change, ids::*, refs::*, reject::Stop, rows::*};
+use crate::{
+    audience::{Audience, Reader},
+    change::{Change, NewText},
+    ids::*,
+    refs::*,
+    reject::Stop,
+    rows::*,
+};
 
 /// 今の状態。保存の側がDBの上に作る。
 ///
@@ -10,6 +17,9 @@ use crate::{change::Change, ids::*, refs::*, reject::Stop, rows::*};
 pub trait View {
     /// 読み出しの失敗。
     type Error;
+
+    /// 対象が一つもないか。
+    fn is_empty(&self) -> Result<bool, Self::Error>;
 
     fn object(&self, obj: Obj) -> Result<Option<Object>, Self::Error>;
 
@@ -19,7 +29,10 @@ pub trait View {
     /// 文章が `body` と同じか。その文章がなければ `false`。
     fn same_text(&self, id: TextId, body: &str) -> Result<bool, Self::Error>;
 
-    /// `of` を直接、内容の元にした対象。版は問わず、外した参照は除く。
+    /// 文章だけの値。`texts` の行に値がないか、行がなければ `None`。
+    fn text_audience(&self, id: TextId) -> Result<Option<Audience>, Self::Error>;
+
+    /// `of` を直接、内容の元にした対象。版は問わず、外した参照は除く。Actorと実行は、内容の元にならない。
     ///
     /// - `of` を `derived_from` か `made_from` で挙げたもの
     /// - `of` がTaskなら、その報告
@@ -45,13 +58,35 @@ find! {
     project: ProjectId => Project,
 }
 
+/// 対象を、読む相手に送ってよいか（WMH-17）。読む操作は、送れないものを `withheld` とする。
+///
+/// Actorは名前の文章の値、実行はTaskの値で決まる。
+pub fn readable<V: View>(
+    view: &V,
+    object: &Object,
+    reader: &Reader,
+) -> Result<bool, Stop<V::Error>> {
+    let own = match object {
+        Object::Actor(own) => view.text_audience(own.now.name)?,
+        Object::Run(run) => match view.object(run.task.into())? {
+            Some(Object::Task(task)) => Some(task.now.held.audience),
+            _ => return Err(Stop::Broken("実行のTaskがない")),
+        },
+        _ => object.audience().cloned(),
+    };
+    Ok(own.is_none_or(|own| own.readable(reader)))
+}
+
 /// 変更を重ねた状態。元の状態は変えない。
 ///
 /// 一つの操作の中で、前の段の変更を次の段が読むために使う。
+///
+/// [`Change::End`]、[`Change::Unlink`] は、残すだけで読み出しに反映しない。参照を外す変更を
+/// 重ねても、[`View::derived`] は外す前の答えを返し、同じ行を二度終わらせても断らない。
 pub(crate) struct Overlay<'a, V> {
     base: &'a V,
     objects: BTreeMap<Obj, Object>,
-    texts: BTreeMap<TextId, String>,
+    texts: BTreeMap<TextId, NewText>,
     changes: Vec<Change>,
 }
 
@@ -69,7 +104,7 @@ impl<'a, V: View> Overlay<'a, V> {
     pub fn push(&mut self, change: Change) -> Result<(), Stop<V::Error>> {
         match &change {
             Change::Text(text) => {
-                if self.texts.insert(text.id, text.body.clone()).is_some() {
+                if self.texts.insert(text.id, text.clone()).is_some() {
                     return Err(Stop::Broken("同じIDの文章がある"));
                 }
             }
@@ -105,6 +140,10 @@ impl<'a, V: View> Overlay<'a, V> {
 impl<V: View> View for Overlay<'_, V> {
     type Error = V::Error;
 
+    fn is_empty(&self) -> Result<bool, V::Error> {
+        Ok(self.objects.is_empty() && self.base.is_empty()?)
+    }
+
     fn object(&self, obj: Obj) -> Result<Option<Object>, V::Error> {
         match self.objects.get(&obj) {
             Some(object) => Ok(Some(object.clone())),
@@ -124,8 +163,15 @@ impl<V: View> View for Overlay<'_, V> {
 
     fn same_text(&self, id: TextId, body: &str) -> Result<bool, V::Error> {
         match self.texts.get(&id) {
-            Some(text) => Ok(text == body),
+            Some(text) => Ok(text.body == body),
             None => self.base.same_text(id, body),
+        }
+    }
+
+    fn text_audience(&self, id: TextId) -> Result<Option<Audience>, V::Error> {
+        match self.texts.get(&id) {
+            Some(text) => Ok(text.audience.clone()),
+            None => self.base.text_audience(id),
         }
     }
 

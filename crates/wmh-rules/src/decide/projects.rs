@@ -7,9 +7,10 @@ type Done<V> = Result<(Obj, Decision), Stop<<V as View>::Error>>;
 impl<V: View> Desk<'_, V> {
     pub(super) fn add_project(&mut self, add: &ProjectAdd) -> Done<V> {
         let (parent, origins) = (add.parent, &add.derived_from);
+        let unspecified = Audience::unspecified();
         let own = Audience {
-            ai: add.ai.clone().unwrap_or_else(Ai::open),
-            external: add.external.unwrap_or(External::None),
+            ai: add.ai.clone().unwrap_or(unspecified.ai),
+            external: add.external.unwrap_or(unspecified.external),
         };
         if let Some(parent) = parent {
             self.project(parent, &[parent])?;
@@ -55,7 +56,10 @@ impl<V: View> Desk<'_, V> {
     pub(super) fn edit_project(&mut self, edit: &ProjectEdit) -> Done<V> {
         let id = edit.project;
         let old = self.project(id, &[])?;
-        if let Some(Some(parent)) = edit.parent {
+        // 親の子が変わるので、前の親も、新しい親と同じに確かめる
+        let moved = edit.parent.is_some_and(|parent| parent != old.now.parent);
+        let before = old.now.parent.filter(|_| moved);
+        for parent in edit.parent.flatten().into_iter().chain(before) {
             self.project(parent, &[parent])?;
         }
         self.needs_admin()?;
@@ -157,25 +161,18 @@ impl<V: View> Desk<'_, V> {
         Ok(false)
     }
 
-    /// 内容の元の値。WMHの対象は今の値と、渡された値の両方、ほかは渡された値。
+    /// 内容の元の値。WMHの対象は、今の値と、渡された値の両方。ほかは、渡された値。
     fn origin(&self, origin: &Origin) -> Result<Vec<Audience>, Stop<V::Error>> {
-        let Ref::Wmh(obj, version, _) = origin.to else {
-            let missing = || Reason::Missing(Input::DerivedFrom).stop();
-            return Ok([origin.audience.clone().ok_or_else(missing)?].into());
-        };
-        let refs = || [(obj, version)].into();
-        let mut object = self
-            .now
-            .object(obj)?
-            .ok_or_else(|| Reason::NotFound.about(refs()))?;
-        if let Object::Run(run) = &object {
-            let task = self.now.object(run.task.into())?;
-            object = task.ok_or(Stop::Broken("実行のTaskがない"))?;
+        let mut values = Vec::from_iter(origin.audience.clone());
+        if let Ref::Wmh(obj, version, _) = origin.to {
+            let refs = || [(obj, version)].into();
+            let object = self.now.object(obj)?;
+            let object = object.ok_or_else(|| Reason::NotFound.about(refs()))?;
+            if !readable(&self.now, &object, &self.reader)? {
+                return Err(Reason::Withheld.about(refs()));
+            }
+            values.extend(object.audience().cloned());
         }
-        let own = object.audience().cloned();
-        if own.as_ref().is_some_and(|own| !own.readable(&self.reader)) {
-            return Err(Reason::Withheld.about(refs()));
-        }
-        Ok(own.into_iter().chain(origin.audience.clone()).collect())
+        Ok(values)
     }
 }

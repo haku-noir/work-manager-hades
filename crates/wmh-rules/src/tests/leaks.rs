@@ -1,0 +1,327 @@
+//! 送れない内容と、人だけの操作の、抜け道になり得る場面。
+
+use std::{format, vec};
+
+use super::{examples::*, *};
+
+fn reads(mut request: Request, provider: &str) -> Request {
+    request.given.reader_env = Some(Reader::Ai(Provider::new(provider)));
+    request
+}
+
+fn tells(mut request: Request, provider: &str) -> Request {
+    request.conversation = Conversation::Value(deny(provider));
+    request
+}
+
+fn edit(edit: ProjectEdit) -> Op {
+    Op::ProjectEdit(edit)
+}
+
+/// `codex` に送れないProjectを足す。
+fn add_secret(world: &mut World, derived_from: Vec<Origin>) -> ProjectId {
+    let ai = Some(deny("codex"));
+    let secret = ProjectAdd {
+        ai,
+        derived_from,
+        ..add_project()
+    };
+    world.run(&by(world.actors[0]), &Op::ProjectAdd(secret));
+    *world.projects.last().unwrap()
+}
+
+/// WMH-17：送れない親の下からは、外すことも、付け替えることもできない。
+#[test]
+fn wmh_17_a_withheld_parent_is_not_changed_from_below() {
+    let (mut world, [admin, _, agent, _]) = team();
+    let secret = add_secret(&mut world, vec![]);
+    let parent = Some(secret);
+    let mut sees_all = by(admin);
+    sees_all.given.reader_arg = Some(Reader::Human);
+    world.run(
+        &sees_all,
+        &Op::ProjectAdd(ProjectAdd {
+            parent,
+            ..add_project()
+        }),
+    );
+    let child = *world.projects.last().unwrap();
+    for parent in [None, Some(world.projects[0])] {
+        let parent = Some(parent);
+        let op = edit(ProjectEdit {
+            parent,
+            ..edit_project(child)
+        });
+        let reject = refused(world.decide(&reads(proxy(agent, admin), "codex"), &op));
+        assert_eq!(
+            (reject.reason, reject.refs),
+            (Reason::Withheld, vec![(secret.into(), None)])
+        );
+        assert!(
+            world
+                .decide(&reads(proxy(agent, admin), "claude"), &op)
+                .is_ok()
+        );
+    }
+    // 親を変えなければ、子は直せる
+    let title = Some("別の題".into());
+    let op = edit(ProjectEdit {
+        title,
+        ..edit_project(child)
+    });
+    assert!(
+        world
+            .decide(&reads(proxy(agent, admin), "codex"), &op)
+            .is_ok()
+    );
+}
+
+/// WMH-17、32：伝わって変わった対象のうち、送れないものは、保存だけして返さない。
+#[test]
+fn wmh_17_withheld_objects_are_not_returned() {
+    let (mut world, [admin, _, agent, _]) = team();
+    let [source, open] = [world.projects[0], world.projects[1]];
+    let secret = add_secret(&mut world, vec![from(source)]);
+    let title = Some("別の題".into());
+    let op = edit(ProjectEdit {
+        title,
+        ..edit_project(source)
+    });
+    let request = tells(reads(proxy(agent, admin), "codex"), "claude");
+    let outcome = world.run(&request, &op);
+    assert_eq!(world.project(secret).now.rev, Rev(2));
+    let items = outcome.items.iter().map(|item| item.obj);
+    assert_eq!(items.collect::<Vec<_>>(), [source, open].map(Obj::from));
+    assert_eq!(outcome.withheld, 1);
+    // 新しく作ったものは、送れなくても返す
+    let hidden = ProjectAdd {
+        ai: Some(deny("codex")),
+        ..add_project()
+    };
+    let outcome = world.run(&reads(by(admin), "codex"), &Op::ProjectAdd(hidden));
+    assert_eq!((outcome.items.len(), outcome.withheld), (1, 0));
+}
+
+/// WMH-33：発端に添えたパスと見出しも、会話の値より緩くしない。対象の値は変えない。
+#[test]
+fn wmh_33_texts_in_references_are_limited() {
+    let (mut world, [admin, _, agent, _]) = team();
+    let mut request = tells(proxy(agent, admin), "codex");
+    request.source = Ref::parse("git:9f1c2d3@1111aaaa:docs/list.md#sec=a");
+    let state = Some(Life::Retired);
+    let project = world.projects[0];
+    let retire = edit(ProjectEdit {
+        state,
+        ..edit_project(project)
+    });
+    for op in [retire, add_actor(ActorKind::Agent, false)] {
+        let outcome = world.run(&request, &op);
+        let texts = outcome.changes.iter().filter_map(|change| match change {
+            Change::Text(text) if text.field == Field::Reference => Some(text.audience.clone()),
+            _ => None,
+        });
+        let texts: Vec<_> = texts.map(|value| value.map(|value| value.ai)).collect();
+        assert_eq!(texts, [Some(deny("codex")), Some(deny("codex"))]);
+    }
+    assert_eq!(world.project(project).now.audience.ai, Ai::open());
+}
+
+/// WMH-17：送れない名前は、変更の結果の違いから当てられない。
+#[test]
+fn wmh_17_a_withheld_name_cannot_be_guessed() {
+    let (mut world, [admin, _, agent, _]) = team();
+    world.run(
+        &tells(by(agent), "codex"),
+        &add_actor(ActorKind::Agent, false),
+    );
+    let named = *world.actors.last().unwrap();
+    for name in ["名前", "違う名前"] {
+        let name = Some(name.into());
+        let op = Op::ActorEdit(ActorEdit {
+            name,
+            ..edit_actor(named)
+        });
+        let reject = refused(world.decide(&reads(proxy(agent, admin), "codex"), &op));
+        assert_eq!((reject.reason, reject.refs), (Reason::Withheld, vec![]));
+        assert!(
+            world
+                .decide(&reads(proxy(agent, admin), "claude"), &op)
+                .is_ok()
+        );
+    }
+}
+
+/// WMH-26、32：公開範囲をたどれないものは、内容の元に挙げられない。
+#[test]
+fn wmh_26_untraceable_origins_are_refused() {
+    let (mut world, [admin, ..]) = team();
+    let secret = add_secret(&mut world, vec![]);
+    let audience = Some(Audience {
+        ai: Ai::open(),
+        external: External::Public,
+    });
+    let actor = Obj::from(admin);
+    let run = Obj::from(RunId(Ulid::from_bits(9)));
+    let secret = Obj::from(secret);
+    for text in [
+        format!("{actor}"),
+        format!("{run}"),
+        format!("{secret}@4294967296"),
+        format!("{secret}@0"),
+        format!("{secret}#"),
+        "wmh:project/short".into(),
+    ] {
+        let (to, audience) = (Ref::parse(&text).unwrap(), audience.clone());
+        let derived_from = vec![Origin { to, audience }];
+        let op = Op::ProjectAdd(ProjectAdd {
+            derived_from,
+            ..add_project()
+        });
+        let reject = refused(world.decide(&by(admin), &op));
+        assert_eq!(reject.code(), Code::InvalidInput, "{text}");
+    }
+}
+
+/// 管理の権利が戻る活動の再開も、管理者の指名と同じく、本人が行う。
+#[test]
+fn an_admin_comes_back_only_by_a_person() {
+    let (mut world, [admin, person, agent, _]) = team();
+    world.run(&by(admin), &nominate(person));
+    world.run(&by(admin), &retire(person));
+    world.run(&by(admin), &retire(agent));
+    world.run(&by(admin), &add_actor(ActorKind::Agent, false));
+    let other = *world.actors.last().unwrap();
+    let back = |actor| {
+        let state = Some(Life::Active);
+        Op::ActorEdit(ActorEdit {
+            state,
+            ..edit_actor(actor)
+        })
+    };
+    let reject = refused(world.decide(&proxy(other, admin), &back(person)));
+    assert_eq!(reject.reason, Reason::NeedsPerson);
+    assert!(world.decide(&by(admin), &back(person)).is_ok());
+    // 管理者でないActorの再開は、代理で記録できる
+    assert!(world.decide(&proxy(other, admin), &back(agent)).is_ok());
+}
+
+/// `human` は人だけ、`index` は自動処理だけが使える。
+#[test]
+fn readers_belong_to_their_kinds() {
+    let (world, [admin, _, agent, automation]) = team();
+    for (actor, reader, allowed) in [
+        (admin, Reader::Human, true),
+        (agent, Reader::Human, false),
+        (automation, Reader::Human, false),
+        (admin, Reader::Index, false),
+        (agent, Reader::Index, false),
+        (automation, Reader::Index, true),
+    ] {
+        let mut given = by(actor).given;
+        given.reader_arg = Some(reader.clone());
+        assert_eq!(
+            caller(&world.now, &given).is_ok(),
+            allowed,
+            "{actor:?} {reader:?}"
+        );
+    }
+}
+
+/// WMH-24、33：最初の管理者は、何もない領域にだけ作れる。
+#[test]
+fn wmh_24_the_first_admin_needs_an_empty_space() {
+    let mut ids = Counter(0);
+    let outcome = init(&Empty, &mut ids, &first("名前")).unwrap();
+    let [item] = outcome.items.as_slice() else {
+        panic!()
+    };
+    assert_eq!((item.obj, item.made), (outcome.act.by.into(), true));
+    let mut world = World::new();
+    let own = world.actor(world.actors[0]);
+    assert_eq!((own.kind, own.now.admin), (ActorKind::Person, true));
+    let again = refused(init(&world.now, &mut world.ids, &first("名前")));
+    assert_eq!(
+        (again.reason, again.code()),
+        (Reason::NotEmpty, Code::Blocked)
+    );
+
+    let refuse = |init_: Init| refused(init(&Empty, &mut Counter(0), &init_)).reason;
+    assert_eq!(refuse(first(" ")), Reason::Missing(Input::AdminName));
+    let conversation = Conversation::Unreadable;
+    let unread = Init {
+        conversation,
+        ..first("名前")
+    };
+    assert_eq!(refuse(unread), Reason::ConversationUnreadable);
+    let conversation = Conversation::Value(deny("codex"));
+    let told = Init {
+        conversation,
+        ..first("名前")
+    };
+    let outcome = init(&Empty, &mut ids, &told).unwrap();
+    let Change::Text(name) = &outcome.changes[0] else {
+        panic!()
+    };
+    assert_eq!(name.audience.as_ref().unwrap().ai, deny("codex"));
+}
+
+/// WMH-17：実行を送れるかは、Taskの値で決まる。
+#[test]
+fn wmh_17_a_run_follows_its_task() {
+    let (mut world, [admin, ..]) = team();
+    let made = world.actor(admin).made;
+    let (id, task, rev) = (
+        RunId(Ulid::from_bits(8)),
+        TaskId(Ulid::from_bits(9)),
+        Rev(1),
+    );
+    let now = RunNow {
+        state: RunState::Running,
+        ended_at: None,
+        rev,
+    };
+    let task_version = Ver::new(1).unwrap();
+    let run = Object::Run(Run {
+        id,
+        task,
+        task_version,
+        executor: admin,
+        made,
+        now,
+    });
+    let codex = Reader::Ai(Provider::new("codex"));
+    let missing = readable(&world.now, &run, &codex);
+    assert!(matches!(missing, Err(Stop::Broken(_))));
+    let audience = Audience {
+        ai: deny("codex"),
+        external: External::None,
+    };
+    let held = Held {
+        requester: None,
+        owner: admin,
+        rev,
+        audience,
+    };
+    let now = TaskNow {
+        held,
+        title: TextId(Ulid::from_bits(10)),
+        summary: None,
+        state: TaskState::Draft,
+        version: Version::default(),
+        draft: None,
+        assignee: None,
+        parent: None,
+        in_review: None,
+    };
+    let task = Object::Task(Task {
+        id: task,
+        made,
+        now,
+    });
+    world.now.push(Change::Make(task)).unwrap();
+    assert_eq!(readable(&world.now, &run, &codex), Ok(false));
+    assert_eq!(
+        readable(&world.now, &run, &Reader::Ai(Provider::new("claude"))),
+        Ok(true)
+    );
+}

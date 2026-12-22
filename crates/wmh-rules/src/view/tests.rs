@@ -167,6 +167,12 @@ fn a_failed_read_is_passed_on() {
         fn object(&self, _: Obj) -> Result<Option<Object>, Self::Error> {
             Err("object")
         }
+        fn is_empty(&self) -> Result<bool, Self::Error> {
+            Err("empty")
+        }
+        fn text_audience(&self, _: TextId) -> Result<Option<Audience>, Self::Error> {
+            Err("audience")
+        }
         fn admins(&self) -> Result<Vec<ActorId>, Self::Error> {
             Err("admins")
         }
@@ -184,6 +190,8 @@ fn a_failed_read_is_passed_on() {
         Err(Stop::Read("object"))
     );
     assert_eq!(over.admins(), Err("admins"));
+    assert_eq!(over.is_empty(), Err("empty"));
+    assert_eq!(over.text_audience(TextId(id(1))), Err("audience"));
     assert_eq!(over.same_text(TextId(id(1)), ""), Err("text"));
     assert_eq!(over.derived(ActorId(id(1)).into()), Err("derived"));
     assert_eq!(over.into_changes(), []);

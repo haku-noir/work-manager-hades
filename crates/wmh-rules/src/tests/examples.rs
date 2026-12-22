@@ -4,7 +4,7 @@ use std::{format, vec};
 
 use super::*;
 
-fn refused(stop: Decided) -> Reject {
+pub fn refused(stop: Decided) -> Reject {
     match stop {
         Err(Stop::Reject(reject)) => reject,
         other => panic!("{other:?}"),
@@ -12,7 +12,7 @@ fn refused(stop: Decided) -> Reject {
 }
 
 /// 管理者、管理者でない人、エージェント、自動処理。
-fn team() -> (World, [ActorId; 4]) {
+pub fn team() -> (World, [ActorId; 4]) {
     let world = World::team();
     let actors = world.actors.clone().try_into().unwrap();
     (world, actors)
@@ -257,7 +257,7 @@ fn who_may_register_and_change() {
     }
 }
 
-fn nominate(actor: ActorId) -> Op {
+pub fn nominate(actor: ActorId) -> Op {
     let admin = Some(true);
     Op::ActorEdit(ActorEdit {
         admin,
@@ -265,7 +265,7 @@ fn nominate(actor: ActorId) -> Op {
     })
 }
 
-fn retire(actor: ActorId) -> Op {
+pub fn retire(actor: ActorId) -> Op {
     let state = Some(Life::Retired);
     Op::ActorEdit(ActorEdit {
         state,
@@ -400,6 +400,7 @@ fn wmh_33_the_conversation_limits_what_an_agent_writes() {
     let both = [source, world.projects[1]];
     let mut request = proxy(agent, admin);
     request.conversation = Conversation::Value(deny("codex"));
+    request.given.reader_env = Some(Reader::Ai(Provider::new("claude")));
 
     // 文章を書かなければ、値は変わらない
     let state = Some(Life::Retired);

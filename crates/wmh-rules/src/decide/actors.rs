@@ -38,10 +38,14 @@ impl<V: View> Desk<'_, V> {
     pub(super) fn edit_actor(&mut self, edit: &ActorEdit) -> Done<V> {
         let id = edit.actor;
         let old = actor(&self.now, id)?.ok_or_else(|| Reason::NotFound.stop())?;
+        if !readable(&self.now, &Object::Actor(old.clone()), &self.reader)? {
+            return Err(Reason::Withheld.stop());
+        }
         let mut new = old.clone();
         new.now.admin = edit.admin.unwrap_or(old.now.admin);
         new.now.state = edit.state.unwrap_or(old.now.state);
-        if new.now.admin != old.now.admin {
+        // 活動の再開で管理の権利が戻るときも、管理者の指名と同じに扱う
+        if new.now.admin != old.now.admin || (is_admin(&new) && !is_admin(&old)) {
             self.needs_person()?;
         }
         self.needs_admin()?;
@@ -88,14 +92,7 @@ impl<V: View> Desk<'_, V> {
 
     /// 名前を書く。Actorは公開範囲を持たないので、エージェントが書いた名前は、文章ごとに値を持つ。
     fn write_name(&mut self, id: ActorId, name: &str) -> Result<TextId, Stop<V::Error>> {
-        let own = Audience {
-            ai: Ai::open(),
-            external: External::None,
-        };
-        let audience = match self.by.kind {
-            ActorKind::Agent => Some(self.written(&own, [])?),
-            _ => None,
-        };
+        let audience = self.own_audience()?;
         self.write(id.into(), Field::Name, name, audience)
     }
 

@@ -13,11 +13,14 @@ use crate::{
     refs::*,
     reject::{Input, Reason, Stop},
     rows::*,
-    view::{Overlay, View, actor, project},
+    view::{Overlay, View, actor, project, readable},
 };
 
 mod actors;
+mod init;
 mod projects;
+
+pub use init::{Init, init};
 
 /// 新しいID。使ったことのないものを返す。
 pub trait Ids {
@@ -87,7 +90,7 @@ pub struct ProjectEdit {
     pub state: Option<Life>,
 }
 
-/// 内容の元。ほかの製品のものには、その値が要る。
+/// 内容の元。ほかの製品のものには、その値が要る。Actorと実行は挙げられない。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Origin {
     pub to: Ref,
@@ -104,7 +107,10 @@ pub fn decide<V: View>(
     match op {
         Op::ActorAdd(add) => filled(Some(&add.name), Input::Name)?,
         Op::ActorEdit(edit) => filled(edit.name.as_ref(), Input::Name)?,
-        Op::ProjectAdd(add) => filled(Some(&add.title), Input::Title)?,
+        Op::ProjectAdd(add) => {
+            filled(Some(&add.title), Input::Title)?;
+            add.derived_from.iter().try_for_each(traceable)?;
+        }
         Op::ProjectEdit(edit) => filled(edit.title.as_ref(), Input::Title)?,
     }
     let caller = caller(view, &request.given)?;
@@ -147,6 +153,20 @@ fn filled<E>(text: Option<&String>, input: Input) -> Result<(), Stop<E>> {
     match text.is_some_and(|text| text.trim().is_empty()) {
         true => Err(Reason::Missing(input).stop()),
         false => Ok(()),
+    }
+}
+
+/// 公開範囲をたどれる元か（WMH-26、32）。形の分からない `wmh:` の参照を外のものとして通すと、
+/// 元の対象の値を確かめられない。
+fn traceable<E>(origin: &Origin) -> Result<(), Stop<E>> {
+    match &origin.to {
+        Ref::Wmh(obj, version, _) if matches!(obj.kind, Kind::Actor | Kind::Run) => {
+            Err(Reason::OriginNotAllowed.about([(*obj, *version)].into()))
+        }
+        Ref::Wmh(..) => Ok(()),
+        Ref::Unknown(text) if text.starts_with("wmh:") => Err(Reason::MalformedOrigin.stop()),
+        _ if origin.audience.is_none() => Err(Reason::Missing(Input::DerivedFrom).stop()),
+        _ => Ok(()),
     }
 }
 
@@ -230,6 +250,14 @@ impl<V: View> Desk<'_, V> {
 
     // ---- 変える ----
 
+    /// 対象の値とは別に、文章だけに付ける値。エージェントが書いたものだけに付ける（WMH-33）。
+    fn own_audience(&self) -> Result<Option<Audience>, Stop<V::Error>> {
+        match self.by.kind {
+            ActorKind::Agent => self.written(&Audience::unspecified(), []).map(Some),
+            _ => Ok(None),
+        }
+    }
+
     /// 発端を、操作の相手に結ぶ。
     fn open(&mut self, obj: Obj) -> Result<(), Stop<V::Error>> {
         if let Some(source) = &self.request.source {
@@ -264,9 +292,9 @@ impl<V: View> Desk<'_, V> {
             texts.push((id, body));
             id
         });
-        let (of, field) = (from, Field::Reference);
+        let (of, field, audience) = (from, Field::Reference, self.own_audience()?);
         for (id, body) in texts {
-            let audience = None;
+            let audience = audience.clone();
             self.now.push(Change::Text(NewText {
                 id,
                 of,
@@ -284,7 +312,7 @@ impl<V: View> Desk<'_, V> {
         self.now.push(Change::Event(event))
     }
 
-    fn make(&mut self, mut object: Object) -> Result<(), Stop<V::Error>> {
+    fn make(&mut self, object: Object) -> Result<(), Stop<V::Error>> {
         let item = object.item(true);
         self.touched.push((item.obj, true));
         self.now.push(Change::Make(object))?;
@@ -300,7 +328,7 @@ impl<V: View> Desk<'_, V> {
         let obj = object.obj();
         if self.touched.iter().all(|(other, _)| *other != obj) {
             self.touched.push((obj, false));
-            let rev = object.rev();
+            let rev = object.rev_mut();
             rev.0 = rev
                 .0
                 .checked_add(1)
@@ -348,8 +376,8 @@ impl<V: View> Desk<'_, V> {
             &after,
             |of| Ok(now.derived(*of)?),
             |of| {
-                let mut object = now.object(*of)?;
-                let own = object.as_mut().and_then(Object::audience).cloned();
+                let object = now.object(*of)?;
+                let own = object.as_ref().and_then(Object::audience).cloned();
                 // 値を持たないものは、何も変わらない値として扱う
                 Ok::<_, Stop<V::Error>>(own.unwrap_or_else(Audience::closed))
             },
@@ -358,7 +386,7 @@ impl<V: View> Desk<'_, V> {
             let Some(mut object) = self.now.object(obj)? else {
                 continue;
             };
-            let Some(own) = object.audience() else {
+            let Some(own) = object.audience_mut() else {
                 continue;
             };
             let before = core::mem::replace(own, after.clone());
@@ -385,33 +413,38 @@ impl<V: View> Desk<'_, V> {
     fn finish(mut self, obj: Obj, decision: Decision) -> Result<Outcome, Stop<V::Error>> {
         if self.touched.is_empty() {
             self.act.source = None;
-            let mut object = self
+            let object = self
                 .now
                 .object(obj)?
                 .ok_or(Stop::Broken("操作の相手がない"))?;
+
             let items = [object.item(false)].into();
             let (act, warnings) = (self.act, self.warnings);
             return Ok(Outcome {
                 act,
                 changes: Vec::new(),
                 items,
+                withheld: 0,
                 grant: None,
                 warnings,
             });
         }
-        let mut items = Vec::new();
+        let (mut items, mut withheld) = (Vec::new(), 0);
         for (obj, made) in &self.touched {
-            let mut object = self
+            let object = self
                 .now
                 .object(*obj)?
                 .ok_or(Stop::Broken("変えた対象がない"))?;
-            items.push(object.item(*made));
+            match *made || readable(&self.now, &object, &self.reader)? {
+                true => items.push(object.item(*made)),
+                false => withheld += 1,
+            }
         }
         if self.act.by != self.act.decided_by {
-            let version = items
-                .iter()
-                .find(|item| item.obj == obj)
-                .and_then(|item| item.version);
+            let version = self
+                .now
+                .object(obj)?
+                .and_then(|own| own.item(false).version);
             self.now.push(Change::Add(Fixed::Proxy(Proxy {
                 id: ProxyId(self.ids.next()),
                 decision,
@@ -426,6 +459,7 @@ impl<V: View> Desk<'_, V> {
             act: self.act,
             changes: self.now.into_changes(),
             items,
+            withheld,
             grant: None,
             warnings: self.warnings,
         })

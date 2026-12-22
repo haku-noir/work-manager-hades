@@ -431,33 +431,55 @@ rows! {
     Doc(DocId, DocNow),
 }
 
-impl Object {
-    pub(crate) fn rev(&mut self) -> &mut Rev {
-        match self {
-            Self::Project(own) => &mut own.now.rev,
-            Self::Actor(own) => &mut own.now.rev,
-            Self::Goal(own) => &mut own.now.held.rev,
-            Self::Question(own) => &mut own.now.held.rev,
-            Self::Task(own) => &mut own.now.held.rev,
-            Self::Run(own) => &mut own.now.rev,
-            Self::Report(own) => &mut own.now.rev,
-            Self::Artifact(own) => &mut own.now.held.rev,
-            Self::Doc(own) => &mut own.now.held.rev,
+/// どの対象にもある更新番号を指す。
+macro_rules! rev_of {
+    ($object:expr, $($borrow:tt)+) => {
+        match $object {
+            Object::Project(own) => $($borrow)+ own.now.rev,
+            Object::Actor(own) => $($borrow)+ own.now.rev,
+            Object::Goal(own) => $($borrow)+ own.now.held.rev,
+            Object::Question(own) => $($borrow)+ own.now.held.rev,
+            Object::Task(own) => $($borrow)+ own.now.held.rev,
+            Object::Run(own) => $($borrow)+ own.now.rev,
+            Object::Report(own) => $($borrow)+ own.now.rev,
+            Object::Artifact(own) => $($borrow)+ own.now.held.rev,
+            Object::Doc(own) => $($borrow)+ own.now.held.rev,
         }
+    };
+}
+
+/// 公開範囲を指す。
+macro_rules! audience_of {
+    ($object:expr, $($borrow:tt)+) => {
+        match $object {
+            Object::Project(own) => Some($($borrow)+ own.now.audience),
+            Object::Actor(_) | Object::Run(_) => None,
+            Object::Goal(own) => Some($($borrow)+ own.now.held.audience),
+            Object::Question(own) => Some($($borrow)+ own.now.held.audience),
+            Object::Task(own) => Some($($borrow)+ own.now.held.audience),
+            Object::Report(own) => Some($($borrow)+ own.now.audience),
+            Object::Artifact(own) => Some($($borrow)+ own.now.held.audience),
+            Object::Doc(own) => Some($($borrow)+ own.now.held.audience),
+        }
+    };
+}
+
+impl Object {
+    pub(crate) fn rev(&self) -> Rev {
+        *rev_of!(self, &)
     }
 
-    /// 公開範囲。Actorは持たず、実行はTaskのものに従う。
-    pub(crate) fn audience(&mut self) -> Option<&mut Audience> {
-        match self {
-            Self::Project(own) => Some(&mut own.now.audience),
-            Self::Actor(_) | Self::Run(_) => None,
-            Self::Goal(own) => Some(&mut own.now.held.audience),
-            Self::Question(own) => Some(&mut own.now.held.audience),
-            Self::Task(own) => Some(&mut own.now.held.audience),
-            Self::Report(own) => Some(&mut own.now.audience),
-            Self::Artifact(own) => Some(&mut own.now.held.audience),
-            Self::Doc(own) => Some(&mut own.now.held.audience),
-        }
+    pub(crate) fn rev_mut(&mut self) -> &mut Rev {
+        rev_of!(self, &mut)
+    }
+
+    /// 対象が持つ公開範囲。Actorは名前の文章が、実行はTaskが持つので、`None`。
+    pub(crate) fn audience(&self) -> Option<&Audience> {
+        audience_of!(self, &)
+    }
+
+    pub(crate) fn audience_mut(&mut self) -> Option<&mut Audience> {
+        audience_of!(self, &mut)
     }
 }
 

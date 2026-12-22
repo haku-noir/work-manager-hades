@@ -21,6 +21,7 @@ names! {
         As = "as",
         Source = "source",
         Name = "name",
+        AdminName = "admin_name",
         Title = "title",
         DerivedFrom = "derived_from",
     }
@@ -50,6 +51,10 @@ pub enum Reason {
     NotFound,
     /// 読む相手に送れない。
     Withheld,
+    /// 形が正しくない `wmh:` の参照を、内容の元に挙げた。
+    MalformedOrigin,
+    /// Actorか実行を、内容の元に挙げた。実行の内容は、報告を挙げる。
+    OriginNotAllowed,
     /// 人が本人として行う操作。
     NeedsPerson,
     /// 自動処理は判断できない。
@@ -66,6 +71,8 @@ pub enum Reason {
     LastAdmin,
     /// 親子が循環する。
     Cycle,
+    /// 領域には、もう対象がある。
+    NotEmpty,
 }
 
 impl Reason {
@@ -76,6 +83,7 @@ impl Reason {
             Self::Missing(Input::Source) => (InvalidInput, Some(25), None),
             Self::Missing(_) => (InvalidInput, None, None),
             Self::PersonByEnvironment => (InvalidInput, None, Some(Next::AsOption)),
+            Self::MalformedOrigin | Self::OriginNotAllowed => (InvalidInput, Some(26), None),
             Self::OtherActor | Self::OtherReader => (NotPermitted, Some(40), None),
             Self::ReaderNotAllowed => (NotPermitted, Some(17), None),
             Self::Retired | Self::NotAdmin => (NotPermitted, Some(8), None),
@@ -88,6 +96,7 @@ impl Reason {
             Self::Changed { .. } => (Conflict, Some(11), Some(Next::Show)),
             Self::AdminNotPerson | Self::LastAdmin => (Blocked, Some(24), None),
             Self::Cycle => (Blocked, Some(5), None),
+            Self::NotEmpty => (Blocked, None, None),
         }
     }
 }

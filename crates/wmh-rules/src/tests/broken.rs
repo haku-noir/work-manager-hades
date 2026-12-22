@@ -38,6 +38,15 @@ impl View for Broken {
         self.read(self.objects.get(&obj).cloned())
     }
 
+    fn is_empty(&self) -> Result<bool, Self::Error> {
+        self.read(self.objects.is_empty())
+    }
+
+    fn text_audience(&self, id: TextId) -> Result<Option<Audience>, Self::Error> {
+        let hidden = id.0.bits().is_multiple_of(5);
+        self.read(hidden.then(Audience::closed))
+    }
+
     fn admins(&self) -> Result<Vec<ActorId>, Self::Error> {
         self.read(self.admins.clone())
     }
@@ -85,7 +94,7 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
             4 => broken.derived.push((one, other)),
             5 => broken.left.set(usize::from(fault[1]) % 12 + 1),
             kind => match broken.objects.get_mut(&one) {
-                Some(own) if kind == 6 => *own.rev() = Rev(u32::MAX),
+                Some(own) if kind == 6 => *own.rev_mut() = Rev(u32::MAX),
                 Some(Object::Project(own)) => {
                     own.now.parent =
                         Some(world.projects[usize::from(fault[2]) % world.projects.len()])

@@ -79,7 +79,7 @@ pub struct NewText {
     pub of: Obj,
     pub field: Field,
     pub body: String,
-    /// 添えた文章の値。なければ、対象の値に従う。
+    /// 文章だけの値。なければ、対象の値に従う。値を持たないActorの文章では、制限しない。
     pub audience: Option<Audience>,
 }
 
@@ -177,8 +177,8 @@ pub struct Item {
 }
 
 impl Object {
-    pub(crate) fn item(&mut self, made: bool) -> Item {
-        let (state, version) = match &*self {
+    pub(crate) fn item(&self, made: bool) -> Item {
+        let (state, version) = match self {
             Self::Project(own) => (State::Life(own.now.state), None),
             Self::Actor(own) => (State::Life(own.now.state), None),
             Self::Goal(own) => (State::Goal(own.now.state), own.now.version.now),
@@ -189,7 +189,7 @@ impl Object {
             Self::Artifact(own) => (State::Artifact(own.now.availability), own.now.version.now),
             Self::Doc(own) => (State::Doc(own.now.state), own.now.version.now),
         };
-        let (obj, rev) = (self.obj(), *self.rev());
+        let (obj, rev) = (self.obj(), self.rev());
         Item {
             obj,
             state,
@@ -207,12 +207,15 @@ pub struct Warning {
     pub obj: Option<(Obj, Option<Ver>)>,
 }
 
-/// 一つの操作の結果。`items`、`grant`、`warnings` は `requests` にも残し、再送の返事を作る。
+/// 一つの操作の結果。`changes` のほかは `requests` にも残し、再送の返事を作る。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outcome {
     pub act: Act,
     pub changes: Vec<Change>,
+    /// 読む相手に送れるものと、この操作で作ったもの。
     pub items: Vec<Item>,
+    /// 変わったが、読む相手に送れないので `items` に入れなかった件数。
+    pub withheld: u32,
     /// `grant give` で作った権利か許可のID。
     pub grant: Option<Ulid>,
     pub warnings: Vec<Warning>,
