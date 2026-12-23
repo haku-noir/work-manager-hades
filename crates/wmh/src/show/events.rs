@@ -88,14 +88,21 @@ fn watch(
     let deadline = Instant::now() + wait;
     let mut withheld = 0;
     loop {
-        let mut found = store.read(|view| read(view, after, asked))?;
-        withheld += found.withheld;
+        let found = store.read(|view| read(view, after, asked));
         let left = deadline.saturating_duration_since(Instant::now());
-        if !found.items.is_empty() || found.limited > 0 || left.is_zero() {
-            found.withheld = withheld;
-            return Ok(found);
+        match found {
+            Ok(mut found) => {
+                withheld += found.withheld;
+                if !found.items.is_empty() || found.limited > 0 || left.is_zero() {
+                    found.withheld = withheld;
+                    return Ok(found);
+                }
+                after = found.position;
+            }
+            // ほかの書き込みと重なっただけなら、次に見る
+            Err(busy) if busy.code == "busy" && !left.is_zero() => {}
+            Err(other) => return Err(other),
         }
-        after = found.position;
         sleep(left.min(interval));
     }
 }
