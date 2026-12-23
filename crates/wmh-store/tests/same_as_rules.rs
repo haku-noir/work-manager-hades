@@ -4,18 +4,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::collection::vec as many;
-use wmh_rules::change::Change;
-use wmh_rules::ids::{RunId, TaskId, TextId, Ulid, Ver};
+use wmh_rules::change::{Change, Event, EventKind, State, Value};
+use wmh_rules::ids::{GoalId, RunId, TaskId, TextId, Ulid, Ver};
 use wmh_rules::refs::{Obj, Ref};
 use wmh_rules::rows::{
-    End, Fixed, Handed, Node, Object, ReportState, Right, Role, RunState, TaskState,
+    Assessed, Availability, End, Fixed, Handed, Node, Object, ReportState, Right, Role, Row,
+    RunState, TaskState,
 };
 use wmh_rules::{
-    Ai, CriterionInput, DependKind, Ending, GoalAdd, GoalEdit, GoalFields, GoalRequire, GoalStep,
-    GoalTurn, GrantGive, GrantRevoke, GrantTakeOver, Op, Origin, Permission, Power, ProjectAdd,
-    Reader, Reported, Request, RunReport, RunSettle, Settled, TaskAccept, TaskAdd, TaskCancel,
-    TaskCorrect, TaskDepend, TaskEdit, TaskFields, TaskReopen, TaskReturn, TaskStep, TaskWait,
-    View, Visibility, WaitKind, WaitStep, audience_of,
+    Ai, CriterionInput, DependKind, Ending, GoalAchieve, GoalAdd, GoalAssess, GoalEdit, GoalFields,
+    GoalRequire, GoalStep, GoalTurn, GrantGive, GrantRevoke, GrantTakeOver, Op, Origin, Permission,
+    Power, ProjectAdd, Reader, Reported, Request, RunReport, RunSettle, Settled, TaskAccept,
+    TaskAdd, TaskCancel, TaskCorrect, TaskDepend, TaskEdit, TaskFields, TaskReopen, TaskReturn,
+    TaskStep, TaskWait, View, Visibility, WaitKind, WaitStep, audience_of,
 };
 use wmh_store::{Position, StoreError};
 
@@ -27,11 +28,6 @@ use both::world::{
     add_project, by, close_only, deny, dice, fixed, from, provider, proxy, read, read_all,
     read_only_goals, read_only_visibility,
 };
-
-/// 条件の評価と達成は、まだ保存できないので飛ばす
-fn is_stored(op: &Op) -> bool {
-    !matches!(op, Op::GoalAssess(_) | Op::GoalAchieve(_))
-}
 
 /// 権利と許可を渡し、それぞれを取り消す
 fn hand_and_end(both: &mut Both) {
@@ -76,9 +72,6 @@ fn the_database_answers_like_the_world_in_memory() {
                     }
                     for dice in steps {
                         let (request, op) = read(dice, &both.world);
-                        if !is_stored(&op) {
-                            continue;
-                        }
                         let name = match both.step(&request, &op) {
                             Ok(()) => format!("{op:?}").split('(').next().unwrap().into(),
                             Err(reason) => reason,
@@ -141,9 +134,6 @@ fn tasks_are_the_same_in_the_database() {
                         // 4回に3回は、Taskの操作にする
                         *dice.last_mut().unwrap() = if at % 4 == 0 { 0 } else { 3 };
                         let (request, op) = read_all(&dice, &both.world);
-                        if !is_stored(&op) {
-                            continue;
-                        }
                         let name = match both.step(&request, &op) {
                             Ok(()) => format!("{op:?}").split('(').next().unwrap().into(),
                             Err(reason) => reason,
@@ -733,18 +723,16 @@ fn goals_are_the_same_in_the_database() {
             scope.spawn(move || {
                 let mut seen = BTreeSet::new();
                 for (at, steps) in sequences.iter().enumerate() {
-                    let mut both = Both::with_nodes(&format!("same-goals-{part}-{at}"));
+                    // 根拠にできる、受け入れた報告と成果物がある
+                    let mut both = put_tasks(Both::with_nodes(&format!("same-goals-{part}-{at}")));
                     pass_goal_steps(&mut both);
-                    seen.insert("GoalStart".into());
+                    seen.extend(["GoalStart", "GoalAchieve", "CriteriaUnmet"].map(String::from));
                     for (at, dice) in steps.iter().enumerate() {
                         // 4回に3回は、Goalの操作にする
                         let (request, op) = match at % 4 {
                             0 => read_all(dice, &both.world),
                             _ => read_only_goals(dice, &both.world),
                         };
-                        if !is_stored(&op) {
-                            continue;
-                        }
                         let name = match both.step(&request, &op) {
                             Ok(()) => format!("{op:?}").split('(').next().unwrap().into(),
                             Err(reason) => reason,
@@ -767,6 +755,9 @@ fn goals_are_the_same_in_the_database() {
         "GoalRequire",
         "GoalAbandon",
         "GoalReopen",
+        "GoalAssess",
+        "GoalAchieve",
+        "CriteriaUnmet",
         "GoalNotReady(GoalLack",
         "Unfit(Criteria)",
         "WrongState",
@@ -860,6 +851,196 @@ fn pass_goal_steps(both: &mut Both) {
     }
     let revisions: Vec<_> = criteria(both).into_iter().map(|own| own.1).collect();
     assert_eq!(revisions, [4, 1, 1]);
+
+    // 必要な子を達成し、それを根拠に、親の条件の一つを「満たした」とする
+    let achieve = |both: &Both| {
+        let Object::Goal(own) = &both.world.objects[&goals[1].into()] else {
+            panic!()
+        };
+        Op::GoalAchieve(GoalAchieve {
+            goal: goals[1],
+            expect: Some(own.now.held.rev),
+            note: None,
+        })
+    };
+    let op = achieve(both);
+    assert_eq!(both.step(&admin, &op), Err("CriteriaUnmet".into()));
+    let assess = |goal, criterion, evidence: &[&str]| {
+        let evidence = evidence.iter().map(|to| Ref::parse(to).unwrap());
+        Op::GoalAssess(GoalAssess {
+            goal,
+            expect: None,
+            criterion,
+            result: Assessed::Met,
+            evidence: evidence.collect(),
+            note: None,
+        })
+    };
+    let Object::Goal(child) = both.world.objects[&goals[1].into()].clone() else {
+        panic!()
+    };
+    for (criterion, _) in both.world.goal_now(&child).criteria {
+        let op = assess(goals[1], criterion, &["git:9f1c2d3@1111aaaa:docs/list.md"]);
+        both.step(&admin, &op).unwrap();
+    }
+    let op = achieve(both);
+    both.step(&proxy(lead, person), &op).unwrap();
+    both.step(&admin, &assess(goals[0], first.0, &[])).unwrap();
+    both.compare();
+}
+
+/// WMH-6、7、25。評価し、達成し、取り消し、根拠が崩れても、答えと状態が同じになる
+#[test]
+fn wmh_6_goal_judgements_are_the_same_in_the_database() {
+    let mut both = Both::with_nodes("goal-judgements");
+    let [person, lead, worker] = [0, 2, 4].map(|at| both.world.actors[at]);
+    let task =
+        both.place(|world| world.put_fixed_task(person, Some(worker), TaskState::InProgress));
+    let mut desk = Desk::on(both, task);
+    let (report, artifact) = hand_in_result(&mut desk, &[]);
+    accept(&mut desk, &report);
+    both = desk.both;
+    let goals = [None, Some(0)].map(|_| {
+        let add = GoalAdd {
+            title: "架空の目標".into(),
+            fields: GoalFields {
+                criteria: Some(vec![CriterionInput {
+                    text: "架空の条件".into(),
+                    ..CriterionInput::default()
+                }]),
+                ..GoalFields::default()
+            },
+            requester: Some(person),
+            assignee: Some(lead),
+            ..GoalAdd::default()
+        };
+        both.step(&by(person), &Op::GoalAdd(add)).unwrap();
+        let Some(Node::Goal(goal)) = both.world.nodes.last().copied() else {
+            panic!()
+        };
+        both.step(&by(person), &Op::GoalStart(GoalStep { goal, expect: None }))
+            .unwrap();
+        goal
+    });
+    let [child, parent] = goals;
+    let own = |both: &Both, id: GoalId| match &both.world.objects[&id.into()] {
+        Object::Goal(own) => own.clone(),
+        other => panic!("{other:?}"),
+    };
+    let criterion = |both: &Both, id| both.world.goal_now(&own(both, id)).criteria[0].0;
+    let require = Op::GoalRequire(GoalRequire {
+        goal: parent,
+        expect: None,
+        criterion: criterion(&both, parent),
+        child,
+        remove: false,
+    });
+    both.step(&by(person), &require).unwrap();
+    let assess = |both: &Both, goal, evidence: &[&str]| {
+        let evidence = evidence.iter().map(|to| Ref::parse(to).unwrap());
+        Op::GoalAssess(GoalAssess {
+            goal,
+            expect: None,
+            criterion: criterion(both, goal),
+            result: Assessed::Met,
+            evidence: evidence.collect(),
+            note: Some("架空の注記".into()),
+        })
+    };
+    let achieve = |both: &Both, goal| {
+        Op::GoalAchieve(GoalAchieve {
+            goal,
+            expect: Some(own(both, goal).now.held.rev),
+            note: None,
+        })
+    };
+    let reopen = |goal| {
+        Op::GoalReopen(GoalTurn {
+            goal,
+            expect: None,
+            reason: "架空の理由".into(),
+        })
+    };
+    let step = |both: &mut Both, request: &Request, op: &Op, refused: Option<&str>| {
+        let got = both.step(request, op);
+        assert_eq!(got, refused.map_or(Ok(()), |own| Err(own.into())), "{op:?}");
+        both.compare();
+    };
+    let (admin, proxied) = (by(person), proxy(lead, person));
+    let to_report = Obj::from(report.id).to_string();
+    let outside = "git:9f1c2d3@1111aaaa:docs/list.md";
+
+    // 子を達成し、それだけで親を達成する。代理でも同じ
+    let op = assess(&both, parent, &[]);
+    step(&mut both, &by(lead), &op, Some("ChildNotAchieved"));
+    let op = assess(&both, child, &[&to_report, outside]);
+    step(&mut both, &by(lead), &op, None);
+    let op = achieve(&both, child);
+    step(&mut both, &proxied, &op, None);
+    let op = assess(&both, parent, &[]);
+    step(&mut both, &proxied, &op, None);
+    let op = achieve(&both, parent);
+    step(&mut both, &admin, &op, None);
+    // 子を取り消すと、親は要再確認になる。達成し直しても、評価し直すまで達成できない
+    step(&mut both, &proxied, &reopen(child), None);
+    let op = achieve(&both, child);
+    step(&mut both, &admin, &op, None);
+    step(&mut both, &admin, &reopen(parent), None);
+    let op = achieve(&both, parent);
+    step(&mut both, &admin, &op, Some("CriteriaUnmet"));
+
+    // 受入を取り消す
+    step(&mut both, &admin, &reopen(child), None);
+    let correct = TaskCorrect {
+        task,
+        expect: None,
+        reason: "架空の理由".into(),
+    };
+    step(&mut both, &admin, &Op::TaskCorrect(correct), None);
+    let op = achieve(&both, child);
+    step(&mut both, &admin, &op, Some("CriteriaUnmet"));
+    let op = assess(&both, child, &[&to_report]);
+    step(&mut both, &admin, &op, Some("EvidenceNotAccepted"));
+
+    // 参照の中のパスが消される
+    let op = assess(&both, child, &[outside]);
+    step(&mut both, &admin, &op, None);
+    let last = both.world.assessments.last().unwrap().evidence[0].0;
+    let mut texts = Vec::new();
+    let _ = both.world.refs[&last].2.clone().map(|id| texts.push(id));
+    let sql = "UPDATE texts SET body = '［消去］', erasures = erasures + 1 WHERE id = ?1";
+    for id in texts {
+        assert_eq!(both.raw().execute(sql, [id.0.to_string()]), Ok(1));
+        both.world.texts.get_mut(&id).unwrap().body = "［消去］".into();
+        both.world.erased.insert(id);
+    }
+    let op = achieve(&both, child);
+    step(&mut both, &admin, &op, Some("CriteriaUnmet"));
+
+    // 成果物の版が失われる
+    let to_artifact = format!("{}@1", Obj::from(artifact.id));
+    let op = assess(&both, child, &[&to_artifact]);
+    step(&mut both, &admin, &op, None);
+    let Object::Artifact(mut lost) = both.world.objects[&artifact.id.into()].clone() else {
+        panic!()
+    };
+    let state = |own| Some(Value::State(State::Artifact(own)));
+    let event = Event {
+        kind: EventKind::Lost,
+        obj: artifact.id.into(),
+        version: lost.now.version.now,
+        field: None,
+        from: state(lost.now.availability),
+        to: state(Availability::Lost),
+        reason: None,
+    };
+    (lost.now.availability, lost.now.held.rev.0) = (Availability::Lost, lost.now.held.rev.0 + 1);
+    let put = Change::Put(Row::Artifact(lost.id, lost.now));
+    both.hand(|_| vec![put, Change::Event(event)]).unwrap();
+    let op = achieve(&both, child);
+    step(&mut both, &admin, &op, Some("CriteriaUnmet"));
+    let op = assess(&both, child, &[&to_artifact]);
+    step(&mut both, &admin, &op, Some("EvidenceLost"));
 }
 
 /// WMH-26。GoalとProjectを結び、外しても、答えと状態が同じになる

@@ -671,23 +671,26 @@ impl View for DbView<'_> {
         Ok(text.into_iter().next().map(|text| (text, children)))
     }
 
-    /// 条件の評価は、まだ保存できない
-    fn assessment(&self, _: CriterionId, _: u32) -> Result<Option<Assessment>, StoreError> {
-        Err(StoreError::Internal("条件の評価は、まだ読めない".into()))
+    fn assessment(
+        &self,
+        criterion: CriterionId,
+        revision: u32,
+    ) -> Result<Option<Assessment>, StoreError> {
+        DbView::assessment(self, criterion, revision)
     }
 
-    /// 達成は、まだ保存できない
-    fn achievement(&self, _: GoalId) -> Result<Option<AchievementId>, StoreError> {
-        Err(StoreError::Internal("達成は、まだ読めない".into()))
+    fn achievement(&self, goal: GoalId) -> Result<Option<AchievementId>, StoreError> {
+        DbView::achievement(self, goal)
     }
 
-    /// 根拠に使う操作を、まだ保存できない
-    fn is_lost(&self, _: Obj, _: Option<Ver>) -> Result<bool, StoreError> {
-        Err(StoreError::Internal("失われたかは、まだ読めない".into()))
+    fn is_lost(&self, of: Obj, version: Option<Ver>) -> Result<bool, StoreError> {
+        DbView::is_lost(self, of, version)
     }
 
-    fn is_erased(&self, _: TextId) -> Result<bool, StoreError> {
-        Err(StoreError::Internal("消されたかは、まだ読めない".into()))
+    fn is_erased(&self, id: TextId) -> Result<bool, StoreError> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM texts WHERE id = ?1 AND erasures > 0)";
+        let own = [id.0.to_string()];
+        Ok(self.0.query_row(sql, own, |row| row.get(0))?)
     }
 
     /// 問いは、まだ保存できない

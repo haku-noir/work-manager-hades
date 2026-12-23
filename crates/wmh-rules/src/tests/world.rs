@@ -603,7 +603,12 @@ impl World {
                 Change::Link(Edge::Question { question, on }) => {
                     self.question_links.push((question, on));
                 }
-                Change::Add(Fixed::ArtifactVersion(own)) => self.artifact_versions.push(own),
+                Change::Add(Fixed::ArtifactVersion(own)) => {
+                    if own.availability == Availability::Lost {
+                        self.lost.insert((own.artifact.into(), Some(own.version)));
+                    }
+                    self.artifact_versions.push(own);
+                }
                 Change::Add(Fixed::GoalVersion {
                     goal, version, def, ..
                 }) => {
@@ -620,6 +625,12 @@ impl World {
                 }
                 Change::End(End::Ref { id, .. }) => assert!(self.refs.remove(&id).is_some()),
                 Change::Add(_) | Change::End(_) | Change::Unlink(_) => {}
+                // 成果物の版が失われたかは、版を付けた最後の履歴で決まる
+                Change::Event(own) if own.obj.kind == Kind::Artifact => match own.kind {
+                    EventKind::Lost => drop(self.lost.insert((own.obj, own.version))),
+                    EventKind::State => drop(self.lost.remove(&(own.obj, own.version))),
+                    _ => {}
+                },
                 Change::Event(_) => {}
             }
             self.changes.push(change.clone());
