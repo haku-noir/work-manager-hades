@@ -130,6 +130,16 @@ impl DbView<'_> {
         Ok(found.pop())
     }
 
+    /// 成果物を一緒に登録した報告
+    fn registered_with(&self, artifact: ArtifactId) -> Result<Vec<Obj>, StoreError> {
+        self.all(
+            "SELECT id FROM artifact_versions JOIN run_artifacts USING (artifact, version)
+             JOIN reports ON id = report AND run = made_by WHERE artifact = ?1",
+            [artifact.0.to_string()],
+            |row| Ok(ReportId(ulid(row, "id")?).into()),
+        )
+    }
+
     /// 担当の記録の、最後の人。記録がないか、外したままなら `None`
     pub(crate) fn assigned(&self, on: Obj) -> Result<Option<ActorId>, StoreError> {
         let last = self.all(
@@ -191,6 +201,62 @@ impl DbView<'_> {
         })
     }
 
+    /// 報告に挙げた、成果物の版
+    fn listed(&self, report: ReportId) -> Result<Vec<(ArtifactId, Ver)>, StoreError> {
+        self.all(
+            "SELECT artifact, version FROM run_artifacts WHERE report = ?1 ORDER BY no",
+            [report.0.to_string()],
+            |row| Ok((ArtifactId(ulid(row, "artifact")?), number(row, "version")?)),
+        )
+    }
+
+    fn artifact(&self, id: ArtifactId) -> Result<Option<Object>, StoreError> {
+        let sql = "SELECT * FROM artifacts LEFT JOIN acts ON op_id = made_op WHERE id = ?1";
+        self.one(sql, id.0.to_string(), |row| {
+            Ok(Object::Artifact(Artifact {
+                id,
+                kind: TextId(ulid(row, "kind")?),
+                made: act(row)?,
+                now: ArtifactNow {
+                    held: held(row)?,
+                    title: TextId(ulid(row, "title")?),
+                    summary: text_id(row, "summary")?,
+                    version: version(row)?,
+                    availability: named(row, "state", Availability::from_name)?,
+                },
+            }))
+        })
+    }
+
+    /// 成果物の版
+    pub fn artifact_version(
+        &self,
+        artifact: ArtifactId,
+        version: Ver,
+    ) -> Result<Option<ArtifactVersion>, StoreError> {
+        let own = (artifact.0.to_string(), version.number());
+        let made_from = self.all(
+            "SELECT ref FROM artifact_made_from WHERE artifact = ?1 AND version = ?2 ORDER BY no",
+            (&own.0, own.1),
+            |row| Ok(RefId(ulid(row, "ref")?)),
+        )?;
+        let sql = "SELECT * FROM artifact_versions LEFT JOIN acts USING (op_id)
+                   WHERE artifact = ?1 AND version = ?2";
+        let mut found = self.all(sql, own, |row| {
+            Ok(ArtifactVersion {
+                artifact,
+                version,
+                place: text_id(row, "place")?,
+                digest: text_id(row, "digest")?,
+                availability: named(row, "availability", Availability::from_name)?,
+                made_from: made_from.clone(),
+                made_by: optional_ulid(row, "made_by")?.map(RunId),
+                act: act(row)?,
+            })
+        })?;
+        Ok(found.pop())
+    }
+
     fn run(&self, id: RunId) -> Result<Option<Object>, StoreError> {
         let sql = "SELECT * FROM runs LEFT JOIN acts ON op_id = made_op WHERE id = ?1";
         self.one(sql, id.0.to_string(), |row| {
@@ -225,7 +291,7 @@ impl DbView<'_> {
                 body: TextId(ulid(row, "body")?),
                 checked: text_id(row, "checked")?,
                 unchecked: text_id(row, "unchecked")?,
-                artifacts: Vec::new(),
+                artifacts: self.listed(id)?,
                 corrects: optional_ulid(row, "corrects")?.map(ReportId),
                 made: act(row)?,
                 now: ReportNow {
@@ -414,7 +480,8 @@ impl View for DbView<'_> {
             Kind::Doc => self.doc(DocId(obj.id)),
             Kind::Run => self.run(RunId(obj.id)),
             Kind::Report => self.report(ReportId(obj.id)),
-            _ => Ok(None),
+            Kind::Artifact => self.artifact(ArtifactId(obj.id)),
+            Kind::Question => Ok(None),
         }
     }
 
@@ -448,7 +515,11 @@ impl View for DbView<'_> {
             "SELECT DISTINCT from_kind, from_id FROM refs
              WHERE target = ?1 AND role IN ('derived_from', 'made_from') AND ended_op IS NULL
              UNION
-             SELECT 'report', id FROM reports WHERE ?2 = 'task' AND task = ?3",
+             SELECT 'report', id FROM reports WHERE ?2 = 'task' AND task = ?3
+             UNION
+             SELECT 'artifact', artifact FROM reports JOIN run_artifacts ON report = id
+             JOIN artifact_versions USING (artifact, version)
+             WHERE ?2 = 'report' AND id = ?3 AND made_by = run",
             (of.to_string(), of.kind.name(), of.id.to_string()),
             |row| {
                 Ok(Obj {
@@ -470,18 +541,19 @@ impl View for DbView<'_> {
             *role == Role::DerivedFrom && !matches!(to, Ref::Wmh(..))
         };
         let outside = all.iter().filter(outside).map(|_| Source::Outside);
-        // 同じ対象を何度挙げても、元としては一つ
-        let task = match self.object(of)? {
-            Some(Object::Report(own)) => Some(own.task.into()),
-            _ => None,
+        let with = match self.object(of)? {
+            Some(Object::Report(own)) => vec![own.task.into()],
+            Some(Object::Artifact(own)) => self.registered_with(own.id)?,
+            _ => Vec::new(),
         };
+        // 同じ対象を何度挙げても、元としては一つ
         let inside: BTreeSet<Obj> = all
             .iter()
             .filter_map(|(_, to)| match to {
                 Ref::Wmh(obj, ..) => Some(*obj),
                 _ => None,
             })
-            .chain(task)
+            .chain(with)
             .collect();
         Ok(inside.into_iter().map(Source::Wmh).chain(outside).collect())
     }
@@ -504,16 +576,20 @@ impl View for DbView<'_> {
         })
     }
 
-    /// 成果物は、まだ保存できない
-    fn tasks_of(&self, _: ArtifactId) -> Result<Vec<TaskId>, StoreError> {
-        Ok(Vec::new())
+    fn tasks_of(&self, artifact: ArtifactId) -> Result<Vec<TaskId>, StoreError> {
+        self.all(
+            "SELECT DISTINCT task FROM artifact_versions JOIN runs ON id = made_by
+             WHERE artifact = ?1 ORDER BY task",
+            [artifact.0.to_string()],
+            |row| Ok(TaskId(ulid(row, "task")?)),
+        )
     }
 
     fn task_def(&self, task: TaskId, version: Ver) -> Result<Option<TaskDef>, StoreError> {
         self.task_definition(task, Some(version))
     }
 
-    /// 問いと成果物は、まだ保存できない
+    /// 問いは、まだ保存できない
     fn has_version(&self, of: Obj, version: Ver) -> Result<bool, StoreError> {
         let sql = match of.kind {
             Kind::Goal => {
@@ -524,6 +600,10 @@ impl View for DbView<'_> {
             }
             Kind::Doc => {
                 "SELECT EXISTS (SELECT 1 FROM document_versions WHERE doc = ?1 AND version = ?2)"
+            }
+            Kind::Artifact => {
+                "SELECT EXISTS (SELECT 1 FROM artifact_versions
+                                WHERE artifact = ?1 AND version = ?2)"
             }
             _ => return Ok(false),
         };
@@ -569,17 +649,47 @@ impl View for DbView<'_> {
         Ok(self.0.query_row(sql, own, |row| row.get(0))?)
     }
 
-    /// 受入と取り込みは、まだ保存できない
-    fn accepted(&self, _: TaskId) -> Result<Option<Acceptance>, StoreError> {
-        Ok(None)
+    fn accepted(&self, task: TaskId) -> Result<Option<Acceptance>, StoreError> {
+        let sql = "SELECT * FROM acceptances LEFT JOIN acts USING (op_id)
+                   WHERE task = ?1 AND ended_op IS NULL";
+        self.one(sql, task.0.to_string(), |row| {
+            let report = ReportId(ulid(row, "report")?);
+            Ok(Acceptance {
+                id: AcceptanceId(ulid(row, "id")?),
+                task,
+                task_version: number(row, "task_version")?,
+                report,
+                // 受け入れるのは、報告に挙げた版のすべて
+                artifacts: self.listed(report)?,
+                meets_current: row.get("meets_current")?,
+                own_result: row.get("own_result")?,
+                by_entrusted: row.get("by_entrusted")?,
+                note: text_id(row, "note")?,
+                act: act(row)?,
+            })
+        })
     }
 
-    fn integrated_into(&self, _: ArtifactId, _: Ver) -> Result<Vec<TextId>, StoreError> {
-        Ok(Vec::new())
+    fn integrated_into(&self, of: ArtifactId, version: Ver) -> Result<Vec<TextId>, StoreError> {
+        self.all(
+            "SELECT into_text FROM integrations WHERE artifact = ?1 AND version = ?2 ORDER BY seq",
+            (of.0.to_string(), version.number()),
+            |row| Ok(TextId(ulid(row, "into_text")?)),
+        )
     }
 
-    fn used_corrected(&self, _: TaskId, _: TaskId) -> Result<bool, StoreError> {
-        Ok(false)
+    /// 操作の順は、`acts` の番号で比べる
+    fn used_corrected(&self, task: TaskId, on: TaskId) -> Result<bool, StoreError> {
+        let sql = "SELECT EXISTS (
+            SELECT 1 FROM acceptances own
+            JOIN acts began ON began.op_id = own.op_id
+            JOIN acts ended ON ended.op_id = own.ended_op
+            JOIN (SELECT max(seq) AS seq FROM runs JOIN acts ON op_id = made_op
+                  WHERE task = ?1) used
+              ON began.seq < used.seq AND used.seq < ended.seq
+            WHERE own.task = ?2)";
+        let own = (task.0.to_string(), on.0.to_string());
+        Ok(self.0.query_row(sql, own, |row| row.get(0))?)
     }
 
     fn running(&self, task: TaskId) -> Result<Option<RunId>, StoreError> {
@@ -625,7 +735,7 @@ impl View for DbView<'_> {
 
     fn entrusted(&self, by: ActorId) -> Result<Vec<ActorId>, StoreError> {
         self.all(
-            "SELECT to_actor FROM entrustments WHERE from_actor = ?1 ORDER BY rowid",
+            "SELECT to_actor FROM entrustments WHERE from_actor = ?1 ORDER BY seq",
             [by.0.to_string()],
             |row| Ok(ActorId(ulid(row, "to_actor")?)),
         )

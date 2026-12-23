@@ -92,9 +92,9 @@ impl DbView<'_> {
         });
         // 対応する `acts` がない履歴も選び、読むときに壊れているものとして止める
         let chosen = "FROM events LEFT JOIN acts USING (op_id)
-             WHERE seq > ?1 AND (?2 IS NULL OR kind IN (SELECT value FROM json_each(?2)))";
+             WHERE events.seq > ?1 AND (?2 IS NULL OR kind IN (SELECT value FROM json_each(?2)))";
         let mut items = self.all(
-            &format!("SELECT * {chosen} ORDER BY seq LIMIT ?3"),
+            &format!("SELECT events.seq AS place, * {chosen} ORDER BY place LIMIT ?3"),
             (from, &kinds, limit),
             recorded,
         )?;
@@ -149,7 +149,7 @@ fn recorded(row: &Row) -> Result<Recorded, StoreError> {
         reason: optional_ulid(row, "reason")?.map(TextId),
     };
     Ok(Recorded {
-        seq: unsigned(row, "seq")?,
+        seq: unsigned(row, "place")?,
         event,
         act: act(row)?,
         origin: None,

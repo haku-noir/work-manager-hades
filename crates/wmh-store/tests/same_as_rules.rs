@@ -7,17 +7,21 @@ use proptest::collection::vec as many;
 use wmh_rules::change::Change;
 use wmh_rules::ids::{TaskId, TextId, Ulid, Ver};
 use wmh_rules::refs::{Obj, Ref};
-use wmh_rules::rows::{End, Handed, Node, Right, Role, TaskState};
+use wmh_rules::rows::{End, Fixed, Handed, Node, Right, Role, TaskState};
 use wmh_rules::{
     Ai, DependKind, GrantGive, GrantRevoke, GrantTakeOver, Op, Permission, Power, ProjectAdd,
-    Reader, TaskAdd, TaskDepend, TaskEdit, TaskFields, View, Visibility, audience_of,
+    Reader, TaskAdd, TaskDepend, TaskEdit, TaskFields, TaskWait, View, Visibility, WaitKind,
+    WaitStep, audience_of,
 };
 use wmh_store::{Position, StoreError};
 
 mod both;
 
 use both::Both;
-use both::world::{add_project, by, deny, dice, fixed, from, read, read_all, read_only_visibility};
+use both::desk::{Desk, accept, hand_in_result};
+use both::world::{
+    add_project, by, deny, dice, fixed, from, proxy, read, read_all, read_only_visibility,
+};
 
 /// 権利と許可を渡し、それぞれを取り消す
 fn hand_and_end(both: &mut Both) {
@@ -113,17 +117,13 @@ fn tasks_are_the_same_in_the_database() {
             scope.spawn(move || {
                 let mut seen = BTreeSet::new();
                 for (at, steps) in sequences.iter().enumerate() {
-                    let mut both = Both::with_nodes(&format!("same-tasks-{part}-{at}"));
-                    put_tasks(&mut both);
+                    let both = Both::with_nodes(&format!("same-tasks-{part}-{at}"));
+                    let mut both = put_tasks(both);
                     for (at, dice) in steps.iter().enumerate() {
                         let mut dice = dice.clone();
                         // 4回に3回は、Taskの操作にする
                         *dice.last_mut().unwrap() = if at % 4 == 0 { 0 } else { 3 };
                         let (request, op) = read_all(&dice, &both.world);
-                        // 待つ理由の履歴は、まだ保存できない
-                        if matches!(op, Op::TaskWait(_)) {
-                            continue;
-                        }
                         let name = match both.step(&request, &op) {
                             Ok(()) => format!("{op:?}").split('(').next().unwrap().into(),
                             Err(reason) => reason,
@@ -132,6 +132,8 @@ fn tasks_are_the_same_in_the_database() {
                     }
                     both.compare();
                     let world = &both.world;
+                    let ended = world.waits.values().any(|(_, live)| !live);
+                    seen.extend(ended.then(|| "EndedWait".into()));
                     let compared = both.store.read(|view| {
                         for ((task, version), def) in &world.task_versions {
                             assert_eq!(view.task_def(*task, *version)?.as_ref(), Some(def));
@@ -168,6 +170,8 @@ fn tasks_are_the_same_in_the_database() {
         "TaskReady",
         "TaskTake",
         "TaskDepend",
+        "TaskWait",
+        "EndedWait",
         "NotTied",
         "WrongState",
         "NotReady(Lack",
@@ -308,8 +312,8 @@ fn wmh_5_16_task_ties_are_the_same_in_the_database() {
     }
 }
 
-/// `World::with_tasks` のうち、保存できるもの。受入待ちと完了は、受入の表ができるまで置けない
-fn put_tasks(both: &mut Both) {
+/// `World::with_tasks` と同じTaskと、成果物のある報告を持つ、受入待ちと完了のTaskを置く
+fn put_tasks(mut both: Both) -> Both {
     let [person, lead, automation, worker] = [0, 2, 3, 4].map(|at| both.world.actors[at]);
     let Node::Task(upper) = both.world.nodes[2] else {
         panic!()
@@ -320,6 +324,7 @@ fn put_tasks(both: &mut Both) {
     let take_over = GrantTakeOver { on, expect: None };
     both.step(&by(person), &Op::GrantTakeOver(take_over))
         .unwrap();
+    let mut waiting = upper;
     for (owner, assignee, state) in [
         (lead, None, TaskState::Draft),
         (person, None, TaskState::Ready),
@@ -327,12 +332,48 @@ fn put_tasks(both: &mut Both) {
         (lead, Some(worker), TaskState::InProgress),
         (person, Some(worker), TaskState::InProgress),
         (lead, None, TaskState::Cancelled),
+        (lead, Some(worker), TaskState::InReview),
+        (person, Some(worker), TaskState::Done),
     ] {
         let task = both.place(|world| world.put_fixed_task(owner, assignee, state));
         if (owner, state) == (person, TaskState::InProgress) {
             both.place(|world| world.put_running(task, worker));
+            waiting = task;
         }
     }
+    // 無作為の列ではまれにしか起きないので、待つ理由を足し、外す列を必ず通す。一つは残す
+    let mut wait = |step| {
+        let expect = None;
+        let op = Op::TaskWait(TaskWait {
+            task: waiting,
+            expect,
+            step,
+        });
+        both.step(&by(person), &op).unwrap();
+        *both.world.waits.last_key_value().unwrap().0
+    };
+    for text in [Some("架空の都合"), None, Some("残す都合")] {
+        let id = wait(WaitStep::Add {
+            kind: WaitKind::External,
+            on: None,
+            text: text.map(Into::into),
+            blocks: true,
+        });
+        if text != Some("残す都合") {
+            wait(WaitStep::Clear(id));
+        }
+    }
+    for (owner, done) in [(lead, false), (person, true)] {
+        let working = TaskState::InProgress;
+        let task = both.place(|world| world.put_fixed_task(owner, Some(worker), working));
+        let mut desk = Desk::on(both, task);
+        let (own, _) = hand_in_result(&mut desk, &[]);
+        let accepted = done.then(|| accept(&mut desk, &own).row.id);
+        let read = desk.read(|view| view.accepted(task));
+        assert_eq!(read.map(|own| own.id), accepted);
+        both = desk.both;
+    }
+    both
 }
 
 /// 半分を公開範囲の操作にした列でも、答えと状態が同じになる
@@ -460,6 +501,27 @@ fn wmh_26_32_visibility_follows_the_stored_rows() {
     let refused = both.step(&admin, &turn(goal.into(), open(), Some(true)));
     assert_eq!(refused, Err("SourceStillClosed".into()));
     assert_eq!(closed(&both), [true; 4]);
+}
+
+/// WMH-25。二つの対象の公開範囲を代理で変えると、確かめを待つ記録が、対象ごとに一つ残る
+#[test]
+fn wmh_25_a_proxied_visibility_is_noted_for_each_target() {
+    let mut both = Both::with_nodes("proxied-visibility");
+    let [admin, agent] = [0, 2].map(|at| both.world.actors[at]);
+    let targets = [0, 1].map(|_| both.place(|world| world.put_task(admin, None, &[])));
+    let close = Op::Visibility(Visibility {
+        targets: targets.map(|task| (task.into(), None)).into(),
+        ai: Some(deny("codex")),
+        external: None,
+        linked: None,
+        reason: None,
+    });
+    let before = both.world.changes.len();
+    both.step(&proxy(agent, admin), &close).unwrap();
+    let noted = both.world.changes[before..].iter();
+    let noted = noted.filter(|own| matches!(own, Change::Add(Fixed::Proxy(_))));
+    assert_eq!(noted.count(), 2);
+    both.compare();
 }
 
 /// 同じものを二度、内容の元に挙げても、元としては一度だけ答える

@@ -10,9 +10,15 @@ use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj, Ref, Spot};
 use wmh_rules::rows::*;
 
-use crate::codec::{ai_text, event_value, number, read_reply, read_tagged, reply_text};
+use crate::codec::{
+    ai_text, event_value, named, number, optional_ulid, read_reply, read_tagged, reply_text, ulid,
+};
 use crate::request::Key;
 use crate::{DbView, Reply, StoreError};
+
+mod results;
+
+use results::Results;
 
 /// 返事と、変更のすべてを書く。一つでも当てられなければ、呼んだ側が全部を取り消す
 pub(crate) fn apply(tx: &Transaction, key: &Key, outcome: &Outcome) -> Result<Reply, StoreError> {
@@ -77,6 +83,7 @@ fn write_all(
         used: Vec::new(),
         reasons: BTreeMap::new(),
         reasoned: Vec::new(),
+        noted: Vec::new(),
         handed: Vec::new(),
         told: Vec::new(),
         before: BTreeMap::new(),
@@ -86,9 +93,12 @@ fn write_all(
         dropped: BTreeSet::new(),
         edited_inputs: BTreeSet::new(),
         replaced: Vec::new(),
-        returned: BTreeMap::new(),
         ties: Vec::new(),
         told_ties: Vec::new(),
+        waits: Vec::new(),
+        told_waits: Vec::new(),
+        about: BTreeSet::new(),
+        results: Results::default(),
     };
     for change in changes {
         #[cfg(test)]
@@ -119,16 +129,20 @@ fn turn_of(event: &Event) -> Result<Option<(Obj, Option<State>, State)>, StoreEr
         Some(Value::State(own)) => Some(*own),
         _ => None,
     };
+    // 成果物が失われたことだけは、`lost` で残す
+    let lost = state(&event.to) == Some(State::Artifact(Availability::Lost));
     let fits = match event.kind {
         EventKind::Created => event.from.is_none(),
-        EventKind::State => !matches!(event.obj.kind, Kind::Run | Kind::Report),
+        EventKind::State => !matches!(event.obj.kind, Kind::Run | Kind::Report) && !lost,
+        EventKind::Lost => lost,
         EventKind::Run => event.obj.kind == Kind::Run,
         EventKind::Acceptance => event.obj.kind == Kind::Report,
         EventKind::Replaced => matches!(event.obj.kind, Kind::Report | Kind::Doc),
         _ => false,
     };
     match (state(&event.from), state(&event.to)) {
-        (None, None) => Ok(None),
+        // 受入の履歴は、必ず報告の移り変わりを示す
+        (None, None) if event.kind != EventKind::Acceptance => Ok(None),
         (from, Some(to)) if fits && (from.is_some() || event.kind == EventKind::Created) => {
             Ok(Some((event.obj, from, to)))
         }
@@ -155,7 +169,12 @@ fn facts(object: &Object) -> Option<(State, Option<Ver>, Rev)> {
         }
         Object::Run(own) => (State::Run(own.now.state), None, own.now.rev),
         Object::Report(own) => (State::Report(own.now.state), None, own.now.rev),
-        _ => return None,
+        Object::Artifact(own) => {
+            let now = &own.now;
+            let state = State::Artifact(now.availability);
+            (state, now.version.now, now.held.rev)
+        }
+        Object::Question(_) => return None,
     })
 }
 
@@ -200,6 +219,8 @@ struct Writer<'a> {
     /// この操作で書いた理由と、それを指す履歴の種類と対象
     reasons: BTreeMap<TextId, Obj>,
     reasoned: Vec<(TextId, EventKind, Obj)>,
+    /// 履歴のない記録に付けた理由と、その対象
+    noted: Vec<(TextId, Obj)>,
     /// 渡したか取り消した行と、履歴に残したもの
     handed: Vec<RightsChange>,
     told: Vec<RightsChange>,
@@ -214,12 +235,18 @@ struct Writer<'a> {
     /// 外した資料と、その履歴
     dropped: BTreeSet<(RefId, Obj)>,
     edited_inputs: BTreeSet<Obj>,
-    /// 訂正の履歴を残した報告と、差し戻しの記録
+    /// 訂正の履歴を残した報告
     replaced: Vec<Obj>,
-    returned: BTreeMap<Obj, (ReturnKind, TextId)>,
     /// 結んだか外した組と、履歴に残したもの
     ties: Vec<Tie>,
     told_ties: Vec<Tie>,
+    /// 足したか外した待つ理由と、履歴に残したもの。外した理由、足した理由の順
+    waits: Vec<(Obj, Option<Value>, Option<Value>)>,
+    told_waits: Vec<(Obj, Option<Value>, Option<Value>)>,
+    /// 履歴に付けた、対象の版
+    about: BTreeSet<(Obj, Ver)>,
+    /// 成果物、取り込み、受入と、代理の記録
+    results: Results,
 }
 
 impl Writer<'_> {
@@ -310,13 +337,7 @@ impl Writer<'_> {
                 )
             }
             Change::Add(Fixed::Wait(wait)) => self.wait(wait),
-            Change::End(End::Wait { id, act }) => {
-                self.same_act(act)?;
-                self.write(
-                    "UPDATE task_waits SET ended_op = ?2 WHERE id = ?1 AND ended_op IS NULL",
-                    params![id.0.to_string(), self.op],
-                )
-            }
+            Change::End(End::Wait { id, act }) => self.end_wait(*id, act),
             Change::End(End::Ref { id, act }) => self.drop_input(*id, act),
             Change::End(End::Report {
                 id,
@@ -324,6 +345,24 @@ impl Writer<'_> {
                 reason,
                 act,
             }) => self.returned(*id, *kind, *reason, act),
+            Change::Add(Fixed::ArtifactVersion(own)) => self.artifact_version(own),
+            Change::Add(Fixed::Integration {
+                artifact,
+                version,
+                into,
+                integrated,
+                act,
+            }) => self.integration((*artifact, *version), *into, *integrated, act),
+            Change::Add(Fixed::Acceptance(own)) => self.acceptance(own),
+            Change::End(End::Acceptance { id, reason, act }) => {
+                self.end_acceptance(*id, *reason, act)
+            }
+            Change::End(End::Proxy {
+                id,
+                result,
+                reason,
+                act,
+            }) => self.review(*id, *result, *reason, act),
             Change::Link(edge) => self.link(edge),
             Change::Unlink(edge) => self.unlink(edge),
             Change::End(End::Grant { id, reason, act }) => self.end("grants", id.0, *reason, act),
@@ -370,7 +409,8 @@ impl Writer<'_> {
             let shared = *kind == EventKind::Visibility && self.written.contains_key(on);
             self.reasons.get(id).is_some_and(|of| of == on || shared)
         };
-        if !self.reasoned.iter().all(fits) {
+        let noted = |(id, on): &(TextId, Obj)| self.reasons.get(id) == Some(on);
+        if !self.reasoned.iter().all(fits) || !self.noted.iter().all(noted) {
             return Err(internal("理由が、履歴の対象に、この操作で書いたものでない"));
         }
         self.handed.sort();
@@ -380,10 +420,14 @@ impl Writer<'_> {
             return Err(internal("権利の変更が、履歴か更新した対象に合わない"));
         }
         self.check_versions()?;
+        self.check_told_versions()?;
         self.check_ties()?;
+        self.check_waits()?;
         self.check_turns()?;
         self.check_dropped()?;
         self.check_reports()?;
+        self.check_artifacts()?;
+        self.check_judgements()?;
         self.check_tasks()?;
         for obj in self.written.keys().chain(&self.pointed) {
             let assignee = match view.object(*obj)? {
@@ -417,6 +461,22 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// 履歴に付ける版は、その対象に実際にある版。実行と報告では、その作業の版
+    fn check_told_versions(&self) -> Result<(), StoreError> {
+        let view = DbView(self.tx);
+        for (obj, version) in &self.about {
+            let of = match view.object(*obj)? {
+                Some(Object::Run(own)) => own.task.into(),
+                Some(Object::Report(own)) => own.task.into(),
+                _ => *obj,
+            };
+            if !view.has_version(of, *version)? {
+                return Err(internal("履歴の版が、対象にない"));
+            }
+        }
+        Ok(())
+    }
+
     /// 作ったときの結び付きは `created` に含まれるので、履歴がなくてよい
     fn check_ties(&mut self) -> Result<(), StoreError> {
         for tie in &self.ties {
@@ -430,6 +490,20 @@ impl Writer<'_> {
         match self.told_ties.is_empty() {
             true => Ok(()),
             false => Err(internal("履歴の結び付きを、変えていない")),
+        }
+    }
+
+    /// 待つ理由は、足したことも外したことも、履歴と、更新した作業に、一つずつ合う
+    fn check_waits(&mut self) -> Result<(), StoreError> {
+        let mut fits = self.waits.len() == self.told_waits.len();
+        for own in &self.waits {
+            let at = self.told_waits.iter().position(|told| told == own);
+            let told = at.map(|at| self.told_waits.swap_remove(at));
+            fits &= told.is_some() && self.written.contains_key(&own.0);
+        }
+        match fits {
+            true => Ok(()),
+            false => Err(internal("待つ理由の変更が、履歴か更新した作業に合わない")),
         }
     }
 
@@ -487,7 +561,8 @@ impl Writer<'_> {
         }
     }
 
-    /// 報告は、この操作で決めた実行の結果、訂正、差し戻しの記録と、一つずつ合う
+    /// 報告は、この操作で決めた実行の結果と、訂正に、一つずつ合う。受入と差し戻しは
+    /// [`Writer::check_judgements`] で照らす
     fn check_reports(&mut self) -> Result<(), StoreError> {
         let view = DbView(self.tx);
         let (mut moved, mut reported) = (BTreeMap::new(), BTreeSet::new());
@@ -511,9 +586,12 @@ impl Writer<'_> {
                         Some(old) => corrects.insert((Obj::from(old), own.id)),
                         None => reported.insert(own.run),
                     };
-                    // 訂正と差し戻しは、前からある報告にだけ付く
-                    if own.now.corrected_by.is_some() || own.now.state == ReportState::Returned {
-                        return Err(internal("新しい報告が、訂正か差し戻しの後になっている"));
+                    // 訂正と、受入や差し戻しは、前からある報告にだけ付く
+                    let first = [ReportState::Pending, ReportState::Recorded];
+                    if own.now.corrected_by.is_some() || !first.contains(&own.now.state) {
+                        return Err(internal(
+                            "新しい報告が、訂正か受入か差し戻しの後になっている",
+                        ));
                     }
                     &own.now
                 }
@@ -533,20 +611,6 @@ impl Writer<'_> {
                     return Err(internal("訂正の前後の状態が合わない"));
                 }
             }
-            // 差し戻しは受入待ちから、取り消しは受入の後から。履歴にも、同じ理由を残す
-            let back = own.now.state == ReportState::Returned && old.state != own.now.state;
-            let kind = match old.state {
-                ReportState::Accepted => ReturnKind::Withdrawn,
-                _ => ReturnKind::Returned,
-            };
-            let told = |(own, reason): &(ReturnKind, TextId)| {
-                let told = (*reason, EventKind::Acceptance, *obj);
-                *own == kind && self.reasoned.contains(&told)
-            };
-            let record = self.returned.get(obj);
-            if record.is_some() != back || !record.is_none_or(told) {
-                return Err(internal("差し戻しの状態、記録、履歴が合わない"));
-            }
         }
         self.replaced.sort();
         if corrects != marked || !marked.iter().map(|(old, _)| old).eq(&self.replaced) {
@@ -563,7 +627,7 @@ impl Writer<'_> {
     }
 
     /// 動いている実行があるのは、作業中の作業だけ（WMH-2）。受入待ちの報告は、受入待ちの作業が指す
-    /// 一つだけ
+    /// 一つだけ。完了した作業には、今の版への有効な受入が一つあり、ほかの作業にはない（WMH-1、3）
     fn check_tasks(&self) -> Result<(), StoreError> {
         let view = DbView(self.tx);
         let mut tasks = BTreeSet::new();
@@ -584,6 +648,17 @@ impl Writer<'_> {
             }
             if view.pending(id)? != Vec::from_iter(own.now.in_review) {
                 return Err(internal("受入待ちの報告が、作業の指すものと違う"));
+            }
+            // 有効な受入が一つまでなのは、表の制約が守る。受入の行は、報告の移り変わりと必ず組になるので、
+            // その作業は、ここで必ず照らされる
+            let live = view.accepted(id)?;
+            let version = live.map(|own| own.task_version);
+            let fits = match own.now.state {
+                TaskState::Done => version.is_some() && version == own.now.version.now,
+                _ => version.is_none(),
+            };
+            if !fits {
+                return Err(internal("有効な受入が、作業の状態か版に合わない"));
             }
         }
         Ok(())
@@ -708,6 +783,7 @@ impl Writer<'_> {
                 self.save(own.id.into(), "runs", Some(&own.made), own.now.rev, columns)
             }
             Object::Report(own) => self.report(own),
+            Object::Artifact(own) => self.artifact(own.id, Some((&own.made, own.kind)), &own.now),
             _ => Err(internal("まだ保存できない対象")),
         }
     }
@@ -730,6 +806,7 @@ impl Writer<'_> {
             Row::Report(id, now) => {
                 self.save((*id).into(), "reports", None, now.rev, report_columns(now))
             }
+            Row::Artifact(id, now) => self.artifact(*id, None, now),
             _ => Err(internal("まだ保存できない対象")),
         }
     }
@@ -939,6 +1016,8 @@ impl Writer<'_> {
             return Err(internal("まだ保存できない問い"));
         }
         self.uses(wait.text, wait.task.into(), Field::Wait);
+        let text = wait.text.map(Value::Text);
+        self.waits.push((wait.task.into(), None, text));
         self.write(
             "INSERT INTO task_waits(id, task, text, blocks, op_id) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
@@ -949,6 +1028,22 @@ impl Writer<'_> {
                 self.op
             ],
         )
+    }
+
+    fn end_wait(&mut self, id: WaitId, act: &Act) -> Result<(), StoreError> {
+        self.same_act(act)?;
+        let own = id.0.to_string();
+        self.write(
+            "UPDATE task_waits SET ended_op = ?2 WHERE id = ?1 AND ended_op IS NULL",
+            params![own, self.op],
+        )?;
+        let sql = "SELECT task, text FROM task_waits WHERE id = ?1";
+        let ended = DbView(self.tx).all(sql, [own], |row| {
+            let text = optional_ulid(row, "text")?.map(|id| Value::Text(TextId(id)));
+            Ok((TaskId(ulid(row, "task")?).into(), text, None))
+        })?;
+        self.waits.extend(ended);
+        Ok(())
     }
 
     fn link(&mut self, edge: &Edge) -> Result<(), StoreError> {
@@ -1031,10 +1126,18 @@ impl Writer<'_> {
     }
 
     fn report(&mut self, own: &Report) -> Result<(), StoreError> {
-        if !own.artifacts.is_empty() {
-            return Err(internal("まだ保存できない成果物"));
-        }
         let obj = Obj::from(own.id);
+        for (no, (artifact, version)) in own.artifacts.iter().enumerate() {
+            self.write(
+                "INSERT INTO run_artifacts(report, no, artifact, version) VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    own.id.0.to_string(),
+                    no as i64,
+                    artifact.0.to_string(),
+                    version.number()
+                ],
+            )?;
+        }
         self.uses(Some(own.summary), obj, Field::Summary);
         self.uses(Some(own.body), obj, Field::Body);
         self.uses(own.checked, obj, Field::Checked);
@@ -1066,7 +1169,7 @@ impl Writer<'_> {
         self.same_act(act)?;
         self.uses(Some(reason), id.into(), Field::Reason);
         self.remember(id.into())?;
-        self.returned.insert(id.into(), (kind, reason));
+        self.results.returned.insert(id.into(), (kind, reason));
         self.write(
             "UPDATE reports SET returned_op = ?2, return_kind = ?3, return_reason = ?4
              WHERE id = ?1",
@@ -1191,6 +1294,7 @@ impl Writer<'_> {
         to: &Ref<TextId>,
     ) -> Result<(), StoreError> {
         self.pointed.insert(from);
+        self.results.refer(id, from, role);
         if role == Role::DerivedFrom {
             let other = match to {
                 Ref::Wmh(obj, ..) => Some(*obj),
@@ -1280,9 +1384,14 @@ impl Writer<'_> {
 
     fn event(&mut self, event: &Event) -> Result<(), StoreError> {
         self.pointed.insert(event.obj);
+        self.about.extend(event.version.map(|own| (event.obj, own)));
         self.reasoned
             .extend(event.reason.map(|id| (id, event.kind, event.obj)));
         match event.kind {
+            EventKind::Link if event.field == Some(Field::Wait) => {
+                let (from, to) = (event.from.clone(), event.to.clone());
+                self.told_waits.push((event.obj, from, to));
+            }
             EventKind::Link => self.tell_ties(event)?,
             EventKind::Edited if event.field == Some(Field::Reference) => {
                 self.edited_inputs.insert(event.obj);
@@ -1293,6 +1402,7 @@ impl Writer<'_> {
             _ => {}
         }
         self.turns.extend(turn_of(event)?);
+        self.results.tell(event);
         if event.kind == EventKind::Rights {
             for (value, given) in [(&event.from, false), (&event.to, true)] {
                 if let Some(Value::Record(id)) = value {
@@ -1345,6 +1455,7 @@ impl Writer<'_> {
     fn proxy(&mut self, proxy: &Proxy) -> Result<(), StoreError> {
         self.same_act(&proxy.act)?;
         self.pointed.insert(proxy.obj);
+        self.results.propose(proxy);
         self.write(
             "INSERT INTO proxy_reviews(id, decision, obj_kind, obj_id, version, record,
                                        own_result, op_id)
@@ -1389,6 +1500,7 @@ fn version_of(object: Option<&Object>) -> Version {
         Some(Object::Goal(own)) => own.now.version,
         Some(Object::Task(own)) => own.now.version,
         Some(Object::Doc(own)) => own.now.version,
+        Some(Object::Artifact(own)) => own.now.version,
         _ => Version::default(),
     }
 }
