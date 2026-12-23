@@ -67,6 +67,11 @@ pub struct RunReport {
     pub checked: Option<String>,
     pub unchecked: Option<String>,
     pub artifacts: Vec<(ArtifactId, Ver)>,
+    /// 訂正する、前の報告。`on` は、その報告の実行かTask。
+    pub corrects: Option<ReportId>,
+    /// 実行した人。省くと、記録する人か、実行を始めた人。ほかの人の分を記録できるのは、エージェントが、
+    /// 発端を付けて、人の実行を記録するときだけ。
+    pub executor: Option<ActorId>,
     pub ai: Option<Ai>,
     pub external: Option<External>,
     pub derived_from: Vec<Origin>,
@@ -88,6 +93,12 @@ impl RunReport {
     }
 }
 
+/// 報告の値を決める元と、挙げる成果物の版。
+struct Content {
+    sources: Vec<Audience>,
+    artifacts: Vec<(ArtifactId, Ver)>,
+}
+
 /// 代理にならない操作の、判断の種類。代理の記録を作らないので、どこにも残らない。
 const NOT_JUDGED: Decision = Decision::Register;
 
@@ -103,12 +114,16 @@ impl<V: View> Desk<'_, V> {
 
         let id = RunId(self.ids.next());
         self.open(id.into())?;
-        self.begin_run(id, &own)?;
+        self.begin_run(id, &own, by)?;
         self.put(Object::Task(own.clone()))?;
         Ok(([id.into(), own.id.into()].into(), NOT_JUDGED))
     }
 
     pub(super) fn report_run(&mut self, report: &RunReport) -> Done<V> {
+        let given = report.executor.map(|id| self.other_actor(id)).transpose()?;
+        if let Some(old) = report.corrects {
+            return self.correct_report(report, old, given.as_ref());
+        }
         let (known, mut own) = match report.on {
             Reported::Run(id) => {
                 let (run, own) = self.run_and_task(id)?;
@@ -121,30 +136,23 @@ impl<V: View> Desk<'_, V> {
                 (known.map(|own| own.0), own)
             }
         };
-        let sources = self.sources(
-            Kind::Report,
-            Basis {
-                derived_from: &report.derived_from,
-                ties: &[own.id.into()],
-                ..Basis::default()
-            },
-        )?;
-        let mut artifacts = Vec::new();
-        for listed in &report.artifacts {
-            let to = Ref::Wmh(listed.0.into(), Some(listed.1), None);
-            self.cited(&[to])?;
-            if !artifacts.contains(listed) {
-                artifacts.push(*listed);
-            }
-        }
+        let content = self.read_content(report, &own)?;
         let by = self.works()?;
-        if own.now.assignee != Some(by) {
-            match &known {
-                Some(run) if run.executor == by => {}
-                Some(_) => return Err(Reason::NotExecutor.stop()),
-                None => return Err(Reason::NotAssignee.stop()),
+        let executor = match &known {
+            Some(run) => {
+                let stands = run.executor == by || own.now.assignee == Some(by);
+                self.may_record(given.as_ref(), run.executor, stands)?;
+                run.executor
             }
-        }
+            None => {
+                let executor = given.as_ref().map_or(by, |own| own.id);
+                if own.now.assignee != Some(executor) {
+                    return Err(Reason::NotAssignee.stop());
+                }
+                self.may_record(given.as_ref(), executor, executor == by)?;
+                executor
+            }
+        };
         match (report.on, &known) {
             (Reported::Run(_), Some(run)) => self.expect_run(report.expect, run)?,
             _ => self.expect_task(report.expect, &own)?,
@@ -156,68 +164,91 @@ impl<V: View> Desk<'_, V> {
         }
 
         let id = ReportId(self.ids.next());
-        let obj = Obj::from(id);
-        self.open(obj)?;
+        self.open(id.into())?;
         let mut run = match known {
             Some(run) => run,
             None => {
                 let id = RunId(self.ids.next());
-                self.begin_run(id, &own)?
+                self.begin_run(id, &own, executor)?
             }
         };
         self.turn_run(&mut run, report.result.into(), None)?;
-        let given = (report.ai.clone(), report.external);
-        let audience = self.made_value(obj, given, &sources)?;
-        self.derive(obj, &report.derived_from)?;
-        let summary = self.write(obj, Field::Summary, &report.summary, None)?;
-        let body = self.write(obj, Field::Body, &report.body, None)?;
-        let [checked, unchecked] = [
-            (Field::Checked, &report.checked),
-            (Field::Unchecked, &report.unchecked),
-        ]
-        .map(|(field, text)| {
-            let text = text.as_ref().filter(|text| !text.trim().is_empty());
-            text.map(|text| self.write(obj, field, text, None))
-                .transpose()
-        });
         // 遅れて届いた報告は、作業中で、ほかに動いている実行がないときだけ、受入の対象になる
         let others = self.now.running(own.id)?.is_some_and(|on| on != run.id);
         let reviewed =
             report.result == Ending::Succeeded && own.now.state == TaskState::InProgress && !others;
-        self.make(Object::Report(Report {
-            id,
-            task: own.id,
-            task_version: run.task_version,
-            run: run.id,
-            executor: run.executor,
-            result: run.now.state,
-            summary,
-            body,
-            checked: checked?,
-            unchecked: unchecked?,
-            artifacts,
-            corrects: None,
-            made: self.act,
-            now: ReportNow {
-                state: match reviewed {
-                    true => ReportState::Pending,
-                    false => ReportState::Recorded,
-                },
-                corrected_by: None,
-                rev: Rev(1),
-                audience,
-            },
-        }))?;
-        if own.now.version.now != Some(run.task_version) {
-            self.warn(WarningCode::OlderVersion, obj);
-        }
+        self.file_report(id, report, content, (&run, &own), reviewed)?;
         let event = reviewed.then(|| turn(&mut own, TaskState::InReview));
         if reviewed {
             own.now.in_review = Some(id);
         }
         self.put(Object::Task(own.clone()))?;
         self.tell(&own, Vec::from_iter(event), None)?;
-        Ok(([run.id.into(), obj, own.id.into()].into(), NOT_JUDGED))
+        let targets = [run.id.into(), id.into(), own.id.into()];
+        Ok((targets.into(), NOT_JUDGED))
+    }
+
+    /// 前の報告を書き換えずに、新しい報告で置き換える（WMH-13）。受入待ちなら、代わりに受入の対象に
+    /// なる。そのほかでは、前の報告とTaskの状態は変わらない。
+    fn correct_report(
+        &mut self,
+        report: &RunReport,
+        old: ReportId,
+        given: Option<&Actor>,
+    ) -> Done<V> {
+        let (item, mut own) = match report.on {
+            Reported::Run(id) => {
+                let (run, own) = self.run_and_task(id)?;
+                (Object::Run(run).item(false), own)
+            }
+            Reported::Task(id) => {
+                let own = self.task(id)?;
+                (Object::Task(own.clone()).item(false), own)
+            }
+        };
+        let refs = || Vec::from([(Obj::from(old), None)]);
+        self.seen(old.into(), refs)?;
+        let mut old =
+            crate::view::report(&self.now, old)?.ok_or(Stop::Broken("訂正する報告がない"))?;
+        let fits = match report.on {
+            Reported::Run(id) => old.run == id,
+            Reported::Task(id) => old.task == id,
+        };
+        if !fits {
+            return Err(Reason::Unfit(Input::Corrects).about(refs()));
+        }
+        let mut content = self.read_content(report, &own)?;
+        content.sources.push(old.now.audience.clone());
+        let by = self.works()?;
+        let stands = [old.executor, old.made.by].contains(&by) || own.now.assignee == Some(by);
+        self.may_record(given, old.executor, stands)?;
+        self.expect(report.expect, item)?;
+        if old.result != report.result.into() {
+            return Err(Reason::ResultFixed.about(refs()));
+        }
+        if let Some(by) = old.now.corrected_by {
+            let shown = self.shown(by.into())?.then_some((by.into(), None));
+            return Err(Reason::AlreadyCorrected.about(Vec::from_iter(shown)));
+        }
+
+        let id = ReportId(self.ids.next());
+        self.open(id.into())?;
+        let (run, _) = self.run_and_task(old.run)?;
+        let pending = old.now.state == ReportState::Pending;
+        self.file_report(id, report, content, (&run, &own), pending)?;
+        old.now.corrected_by = Some(id);
+        let mut event = Event::new(EventKind::Replaced, old.id.into());
+        if pending {
+            let from = core::mem::replace(&mut old.now.state, ReportState::Corrected);
+            let states = [from, ReportState::Corrected];
+            [event.from, event.to] = states.map(|own| Some(Value::State(State::Report(own))));
+            own.now.in_review = Some(id);
+        }
+        let targets = [id.into(), old.id.into(), own.id.into()];
+        self.put(Object::Report(old))?;
+        self.event(event)?;
+        self.put(Object::Task(own))?;
+        Ok((targets.into(), NOT_JUDGED))
     }
 
     pub(super) fn settle_run(&mut self, settle: &RunSettle) -> Done<V> {
@@ -245,6 +276,104 @@ impl<V: View> Desk<'_, V> {
     }
 
     // ---- 部品 ----
+
+    /// 報告の元と、挙げた成果物の版を読む。どれも、あって、読む相手に送れるものだけ（WMH-17）。
+    fn read_content(&self, report: &RunReport, own: &Task) -> Result<Content, Stop<V::Error>> {
+        let sources = self.sources(
+            Kind::Report,
+            Basis {
+                derived_from: &report.derived_from,
+                ties: &[own.id.into()],
+                ..Basis::default()
+            },
+        )?;
+        let mut artifacts = Vec::new();
+        for listed in &report.artifacts {
+            let to = Ref::Wmh(listed.0.into(), Some(listed.1), None);
+            self.cited(&[to])?;
+            if !artifacts.contains(listed) {
+                artifacts.push(*listed);
+            }
+        }
+        Ok(Content { sources, artifacts })
+    }
+
+    /// `executor` の実行を、操作した人が記録してよいか。`stands` は、自分として報告できるか。
+    /// できなければ、エージェントが、発端を付けて、示した人の分を記録するときだけ許す（WMH-25）。
+    fn may_record(
+        &self,
+        given: Option<&Actor>,
+        executor: ActorId,
+        stands: bool,
+    ) -> Result<(), Stop<V::Error>> {
+        let about = |own: &Actor| Vec::from([(own.id.into(), None)]);
+        match given {
+            Some(own) if own.id != executor => {
+                Err(Reason::Unfit(Input::Executor).about(about(own)))
+            }
+            _ if stands => Ok(()),
+            None => Err(Reason::NotExecutor.stop()),
+            Some(own) if (self.by.kind, own.kind) != (ActorKind::Agent, ActorKind::Person) => {
+                Err(Reason::ProxyNotAllowed.stop())
+            }
+            Some(own) if own.now.state == Life::Retired => Err(Reason::Retired.about(about(own))),
+            Some(_) if self.request.source.is_none() => Err(Reason::Missing(Input::Source).stop()),
+            Some(_) => Ok(()),
+        }
+    }
+
+    /// 報告を足す。実行、版、実行した人、結果は、実行のものになる。
+    fn file_report(
+        &mut self,
+        id: ReportId,
+        report: &RunReport,
+        content: Content,
+        (run, own): (&Run, &Task),
+        reviewed: bool,
+    ) -> Result<(), Stop<V::Error>> {
+        let obj = Obj::from(id);
+        let given = (report.ai.clone(), report.external);
+        let audience = self.made_value(obj, given, &content.sources)?;
+        self.derive(obj, &report.derived_from)?;
+        let summary = self.write(obj, Field::Summary, &report.summary, None)?;
+        let body = self.write(obj, Field::Body, &report.body, None)?;
+        let [checked, unchecked] = [
+            (Field::Checked, &report.checked),
+            (Field::Unchecked, &report.unchecked),
+        ]
+        .map(|(field, text)| {
+            let text = text.as_ref().filter(|text| !text.trim().is_empty());
+            text.map(|text| self.write(obj, field, text, None))
+                .transpose()
+        });
+        if own.now.version.now != Some(run.task_version) {
+            self.warn(WarningCode::OlderVersion, obj);
+        }
+        self.make(Object::Report(Report {
+            id,
+            task: own.id,
+            task_version: run.task_version,
+            run: run.id,
+            executor: run.executor,
+            result: run.now.state,
+            summary,
+            body,
+            checked: checked?,
+            unchecked: unchecked?,
+            artifacts: content.artifacts,
+            corrects: report.corrects,
+            made: self.act,
+            now: ReportNow {
+                state: match reviewed {
+                    true => ReportState::Pending,
+                    false => ReportState::Recorded,
+                },
+                corrected_by: None,
+                rev: Rev(1),
+                audience,
+            },
+        }))
+    }
 
     /// 実行と、そのTask。
     fn run_and_task(&self, id: RunId) -> Result<(Run, Task), Stop<V::Error>> {
@@ -296,14 +425,19 @@ impl<V: View> Desk<'_, V> {
         }
     }
 
-    /// 操作した人の実行を、Taskの今の版で始める。
-    pub(super) fn begin_run(&mut self, id: RunId, own: &Task) -> Result<Run, Stop<V::Error>> {
+    /// `executor` の実行を、Taskの今の版で始める。
+    pub(super) fn begin_run(
+        &mut self,
+        id: RunId,
+        own: &Task,
+        executor: ActorId,
+    ) -> Result<Run, Stop<V::Error>> {
         let version = own.now.version.now;
         let run = Run {
             id,
             task: own.id,
             task_version: version.ok_or(Stop::Broken("Taskの版がない"))?,
-            executor: self.by.id,
+            executor,
             made: self.act,
             now: RunNow {
                 state: RunState::Running,

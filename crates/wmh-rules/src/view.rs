@@ -38,6 +38,7 @@ pub trait View {
     /// - `of` がTaskなら、その報告
     /// - `of` が報告なら、一緒に登録した成果物。報告に挙げた版のうち、その実行が作ったもの。前からある
     ///   版を挙げただけなら、含まない
+    /// - `of` が報告なら、その訂正
     fn derived(&self, of: Obj) -> Result<Vec<Obj>, Self::Error>;
 
     /// `of` が直接、内容の元にしたもの。[`View::derived`] の逆に、ほかの製品の `derived_from` を足したもの。
@@ -162,6 +163,7 @@ typed! {
     task: TaskId => Task,
     question: QuestionId => Question,
     run: RunId => Run,
+    report: ReportId => Report,
 }
 
 /// 対象の公開範囲。Actorは名前の文章の値、実行はTaskの値で決まる。
@@ -359,6 +361,11 @@ impl<V: View> View for Overlay<'_, V> {
                 continue;
             };
             if of == report.task.into() && !derived.contains(&report.id.into()) {
+                derived.push(report.id.into());
+            }
+            if report.corrects.is_some_and(|old| of == old.into())
+                && !derived.contains(&report.id.into())
+            {
                 derived.push(report.id.into());
             }
             if of == report.id.into() {

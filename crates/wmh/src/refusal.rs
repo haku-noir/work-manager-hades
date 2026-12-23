@@ -80,9 +80,18 @@ impl From<Reject> for Refusal {
             };
             (input.name(), hint)
         });
+        let mut missing: Vec<_> = missing.collect();
+        // 合わない項目も、どれかが分かるように挙げる
+        if let Reason::Unfit(input) = reject.reason {
+            let hint = match input {
+                Input::OnBehalfOf => "answer のときだけ".into(),
+                _ => format!("{}を直す", label(input)),
+            };
+            missing.push((input.name(), hint));
+        }
         Self {
             rule: reject.rule(),
-            missing: missing.collect(),
+            missing,
             next: reject.next().iter().map(|next| next.name()).collect(),
             refs: reject
                 .refs
@@ -179,12 +188,15 @@ pub fn label(input: Input) -> &'static str {
         Input::Keep => "残すTask",
         Input::Summary => "要点",
         Input::Body => "本文",
+        Input::Corrects => "訂正する報告",
+        Input::Executor => "実行した人",
     }
 }
 
 fn sentence(reason: Reason) -> String {
     let text = match reason {
         Reason::Missing(input) => return format!("{}がない", label(input)),
+        Reason::Unfit(Input::OnBehalfOf) => "on_behalf_of は、answer を任せるときだけ使える",
         Reason::Unfit(input) => return format!("{}が、対象かほかの項目に合わない", label(input)),
         Reason::NotReady(lack) => {
             let lacking: Vec<_> = lack.inputs().into_iter().map(label).collect();
@@ -200,7 +212,7 @@ fn sentence(reason: Reason) -> String {
         Reason::ReaderNotAllowed => "操作する人の種別では、その読む相手を使えない",
         Reason::Retired => "活動を終えたActorは、操作も判断もできない",
         Reason::ProxyNotAllowed => {
-            "代わりに記録できるのは、エージェントが、人の判断を記録するときだけ"
+            "代わりに記録できるのは、エージェントが、人の判断か実行を記録するときだけ"
         }
         Reason::ConversationUnreadable => "会話の値のファイルが読めない",
         Reason::NotFound => "対象が存在しない",
@@ -242,6 +254,10 @@ fn sentence(reason: Reason) -> String {
         Reason::RunsLeft => {
             "動いている実行がある。先に終わらせるか、分からなければ end_runs を付けてください"
         }
+        Reason::ResultFixed => {
+            "実行の結果は、訂正では変えられない。違っていたら、差し戻してもらってください"
+        }
+        Reason::AlreadyCorrected => "もう訂正してある。直すなら、その訂正を直してください",
         Reason::Unmeetable => "満たしようのない依存",
         Reason::AlreadyTied => "もう結んである",
         Reason::NotTied => "外す結び付きがない",
@@ -268,7 +284,7 @@ pub fn warning(code: WarningCode) -> &'static str {
             "制限のある内容。元にして書くときは、derived_from に挙げてください"
         }
         WarningCode::ValueFileFailed => {
-            "会話の値のファイルに書き足せない。制限のあるものは返さない"
+            "会話の値のファイルを読めないか、書き足せない。制限のあるものは返さない"
         }
         WarningCode::BackupNoteFailed => {
             "厳しくしたことか消したことを、控えの場所の記録に書けなかった。次の操作で足す"

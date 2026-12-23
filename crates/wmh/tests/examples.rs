@@ -600,3 +600,110 @@ fn history_matches_the_example() {
     assert_eq!(ends(&got), ends(&example["stdout"]));
     assert_eq!(got["data"]["ref"], example["stdout"]["data"]["ref"]);
 }
+
+#[test]
+fn refused_visibility_and_grants_match_the_examples() {
+    let place = Place::new();
+    World::new(&place).tasks();
+    for name in [
+        // 人だけができること（WMH-25、26）
+        "visibility.agent-loosens",
+        "visibility.agent-reaches-links",
+        "grant-take-over.by-agent",
+        "grant-give.on-behalf-misplaced",
+        // WMH-22
+        "grant-give.own-results-refused",
+    ] {
+        same(&place, &example(name));
+    }
+}
+
+/// 互いに関わらないTaskを変えるもの
+#[test]
+fn grants_match_the_examples() {
+    let place = Place::new();
+    World::new(&place).tasks();
+    let known = |example: Value| {
+        let mut own = example["data"]["grants"].as_array().unwrap().clone();
+        own.retain(|own| own["target"] == "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93");
+        own
+    };
+    // 任せた対象のGoalはまだ作れないので、T1の1件を比べる
+    let list = example("grant-list.ok");
+    assert_eq!(known(play(&place, &list)), known(list["stdout"].clone()));
+    for name in [
+        // リードがディレクターに何かを任せると、許可を受けられなくなるので、先に試す（WMH-22）
+        "grant-give.own-results-by-director",
+        "grant-give.own-results",
+        "grant-give.ok",
+        "grant-give.answer",
+        "grant-revoke.ok",
+    ] {
+        let example = example(name);
+        let mut got = play(&place, &example);
+        assert_eq!(got["ok"], true, "{name}: {got}");
+        let mut wanted = example["stdout"].clone();
+        // 新しい権利のIDは、約束の形だけを確かめてある
+        for own in [&mut got, &mut wanted] {
+            let own = own["data"].as_object_mut().unwrap();
+            assert_eq!(
+                own.remove("grant").is_some(),
+                name.starts_with("grant-give")
+            );
+        }
+        assert_eq!(got, wanted, "{name}");
+    }
+    let place = Place::new();
+    World::new(&place).tasks();
+    same(&place, &example("grant-take-over.ok"));
+}
+
+/// 問いは保存できず、作った実行のない成果物には伝わらない。報告と成果物の更新番号は、例と始まりが違う。
+/// 残りを、順番も含めて比べる
+#[test]
+fn visibility_matches_the_examples() {
+    for (name, missing) in [
+        ("visibility.person-loosens", &[][..]),
+        ("visibility.stricter", &["wmh:question", "wmh:artifact"]),
+        ("visibility.only-this", &["wmh:artifact"]),
+        ("visibility.report", &[]),
+        ("visibility.note-failed", &[]),
+    ] {
+        let place = Place::new();
+        let mut world = World::new(&place);
+        world.tasks();
+        if name == "visibility.only-this" {
+            // 例の利用者は、T2の公開範囲を変える権利を持たない。任せてから比べる
+            let refused = play(&place, &example(name));
+            assert_eq!(refused["error"]["code"], "not_permitted");
+            world.give(2, "T2", wmh_rules::rows::Right::Manage, 0);
+        }
+        let mut example = example(name);
+        if ["visibility.report", "visibility.note-failed"].contains(&name) {
+            // 作った実行のない成果物を変えられるのは、登録した人だけ
+            let [lead, worker] = [2, 3].map(|at| world.actors[at].0.to_string());
+            example = replaced(&example, &[(&lead, &worker)]);
+        }
+        let part = |mut reply: Value| {
+            let items = reply["data"]["items"].as_array_mut().unwrap();
+            items.retain(|own| {
+                let own = own["ref"].as_str().unwrap();
+                !missing.iter().any(|kind| own.starts_with(kind))
+            });
+            for own in items {
+                let to = own["ref"].as_str().unwrap();
+                if !to.starts_with("wmh:task") || name == "visibility.only-this" {
+                    own["rev"] = Value::Null;
+                }
+            }
+            // 控えの場所の記録は、まだない
+            if name == "visibility.note-failed" {
+                reply["warnings"] = json!([]);
+            }
+            even(reply)
+        };
+        let got = play(&place, &example);
+        assert_eq!(got["ok"], true, "{name}: {got}");
+        assert_eq!(part(got), part(example["stdout"].clone()), "{name}");
+    }
+}

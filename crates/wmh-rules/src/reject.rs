@@ -38,6 +38,8 @@ names! {
         Keep = "keep",
         Summary = "summary",
         Body = "body",
+        Corrects = "corrects",
+        Executor = "executor",
     }
     /// 次にできること。
     Next {
@@ -45,6 +47,7 @@ names! {
         Show = "show",
         BackupCreate = "backup create",
         TaskEdit = "task edit",
+        TaskReturn = "task return",
         RunReport = "run report",
         RunSettle = "run settle",
         CancelEndRuns = "task cancel --end-runs",
@@ -88,7 +91,7 @@ pub enum Reason {
     ReaderNotAllowed,
     /// 活動を終えたActorが操作したか、その判断を記録しようとした。
     Retired,
-    /// 代理で記録できるのは、エージェントが、人の判断を記録するときだけ。
+    /// 代理で記録できるのは、エージェントが、人の判断か実行を記録するときだけ。
     ProxyNotAllowed,
     /// 会話の値が読めない。
     ConversationUnreadable,
@@ -153,6 +156,10 @@ pub enum Reason {
     NothingToIntegrate,
     /// 中止するTaskに、動いている実行が残っている。
     RunsLeft,
+    /// 実行の結果は、訂正では変えられない。違っていたら、差し戻してもらう。
+    ResultFixed,
+    /// もう訂正してある。直すなら、その訂正を直す。
+    AlreadyCorrected,
     /// 満たしようのない依存。先のTaskが中止されているか、取り込み先の予定がない。
     Unmeetable,
     /// もう結んである。
@@ -218,6 +225,8 @@ impl Reason {
             Self::AlreadyRunning => (Blocked, Some(19), &[Next::RunReport, Next::RunSettle]),
             Self::StillWaiting | Self::NothingToIntegrate => (Blocked, Some(15), &[]),
             Self::RunsLeft => (Blocked, Some(2), &[Next::RunSettle, Next::CancelEndRuns]),
+            Self::ResultFixed => (Blocked, Some(13), &[Next::TaskReturn]),
+            Self::AlreadyCorrected => (Blocked, Some(13), &[Next::Show]),
             Self::Unmeetable => (Blocked, Some(16), &[]),
             Self::RequesterFixed
             | Self::AlreadyTied

@@ -991,7 +991,7 @@ pub fn check(
     let added: Vec<_> = added.collect();
     assert_eq!(added.len(), usize::from(starts));
     for (other, own) in added {
-        let run = runs::begun(world, RunId(other.id), id, act);
+        let run = runs::begun(world, RunId(other.id), id, act.by, act);
         assert_eq!(*own, Object::Run(run));
         items.push((*other, Rev(1), true));
         seen.insert("一度に始める".into());

@@ -3,9 +3,10 @@
 use serde_json::Value;
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj, Ref};
-use wmh_rules::rows::{ActorKind, Life};
+use wmh_rules::rows::{ActorKind, Life, Node};
 use wmh_rules::*;
 
+use super::Target;
 use crate::input::{Fields, SUMMARY, TITLE};
 use crate::refusal::Refusal;
 use crate::unsupported::Part;
@@ -13,20 +14,19 @@ use crate::unsupported::Part;
 type Made = Result<Op, Refusal>;
 
 /// 操作の対象。版は、呼ぶ側が今の版と比べるので、ここでは見ない
+fn object(text: &str) -> Option<Obj> {
+    let Some(Ref::Wmh(obj, version, None)) = Ref::parse(text) else {
+        return None;
+    };
+    let versioned = !matches!(obj.kind, Kind::Actor | Kind::Project | Kind::Run);
+    (versioned || version.is_none()).then_some(obj)
+}
+
 fn on(text: &str, kind: Kind) -> Result<Ulid, Refusal> {
-    match Ref::parse(text) {
-        Some(Ref::Wmh(obj, version, None)) if obj.kind == kind => {
-            let versioned = !matches!(kind, Kind::Actor | Kind::Project | Kind::Run);
-            if versioned || version.is_none() {
-                return Ok(obj.id);
-            }
-        }
-        _ => {}
-    }
+    let own = object(text).filter(|own| own.kind == kind);
     let kind = kind.name();
-    Err(Refusal::invalid(format!(
-        "対象は、wmh:{kind}/<ID> の形で渡す"
-    )))
+    let bad = || Refusal::invalid(format!("対象は、wmh:{kind}/<ID> の形で渡す"));
+    Ok(own.ok_or_else(bad)?.id)
 }
 
 fn task(text: &str) -> Result<TaskId, Refusal> {
@@ -255,12 +255,8 @@ pub fn run_report(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
             Listed::New => return Err(Part::NewArtifact.into()),
         }
     }
-    if fields.object("corrects", Kind::Report)?.is_some() {
-        return Err(Part::Correction.into());
-    }
-    if fields.object("executor", Kind::Actor)?.is_some() {
-        return Err(Part::OtherExecutor.into());
-    }
+    let corrects = fields.object("corrects", Kind::Report)?;
+    let executor = fields.object("executor", Kind::Actor)?;
     Ok(Op::RunReport(RunReport {
         on,
         expect,
@@ -270,6 +266,8 @@ pub fn run_report(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
         checked: fields.text("checked")?,
         unchecked: fields.text("unchecked")?,
         artifacts,
+        corrects: corrects.map(|own| ReportId(own.id)),
+        executor: executor.map(|own| ActorId(own.id)),
         ai: fields.ai()?,
         external: fields.external()?,
         derived_from: fields.derived_from()?,
@@ -285,4 +283,59 @@ pub fn run_settle(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
         to: needed(to, "to", "決める状態", hint)?,
         reason: fields.text("reason")?.unwrap_or_default(),
     }))
+}
+
+pub fn visibility(fields: &mut Fields, all: &[Target]) -> Made {
+    let targets = all.iter().map(|(text, expect)| {
+        let bad = || Refusal::invalid("対象は、wmh:<種類>/<ID> の形で渡す");
+        Ok((object(text).ok_or_else(bad)?, *expect))
+    });
+    Ok(Op::Visibility(Visibility {
+        targets: targets.collect::<Result<_, Refusal>>()?,
+        ai: fields.ai()?,
+        external: fields.external()?,
+        linked: fields.flag("linked")?,
+        reason: fields.text("reason")?,
+    }))
+}
+
+/// 権利を任せられる対象
+fn node(text: &str) -> Result<Node, Refusal> {
+    let own = object(text);
+    let own = own.and_then(|own| match own.kind {
+        Kind::Goal => Some(Node::Goal(GoalId(own.id))),
+        Kind::Task => Some(Node::Task(TaskId(own.id))),
+        Kind::Doc => Some(Node::Doc(DocId(own.id))),
+        _ => None,
+    });
+    own.ok_or_else(|| Refusal::invalid("対象は、wmh:goal、wmh:task、wmh:doc のどれかで渡す"))
+}
+
+pub fn grant_give(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    let right = fields.named("right", Power::from_name)?;
+    let to = fields.object("to", Kind::Actor)?;
+    let asked = fields.object("on_behalf_of", Kind::Actor)?;
+    let hint = "manage、plan、accept、achieve、answer、own-results のどれかが要る";
+    Ok(Op::GrantGive(GrantGive {
+        on: node(own)?,
+        expect,
+        power: needed(right, "right", "任せる権利", hint)?,
+        to: ActorId(needed(to, "to", "任せる相手", "任せる相手は必ず要る")?.id),
+        may_delegate: fields.flag("may_delegate")?.unwrap_or(false),
+        on_behalf_of: asked.map(|own| ActorId(own.id)),
+    }))
+}
+
+pub fn grant_revoke(fields: &mut Fields, _: &str, expect: Option<Rev>) -> Made {
+    let grant = fields.named("grant", Ulid::parse)?;
+    Ok(Op::GrantRevoke(GrantRevoke {
+        grant: needed(grant, "grant", "取り消す権利のID", "必ず要る")?,
+        expect,
+        reason: fields.text("reason")?,
+    }))
+}
+
+pub fn grant_take_over(_: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    let on = node(own)?;
+    Ok(Op::GrantTakeOver(GrantTakeOver { on, expect }))
 }

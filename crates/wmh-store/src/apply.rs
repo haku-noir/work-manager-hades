@@ -467,16 +467,11 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// 履歴に付ける版は、その対象に実際にある版。実行と報告では、その作業の版
+    /// 履歴に付ける版は、その対象に実際にある版。版を持たない対象の履歴には付けない
     fn check_told_versions(&self) -> Result<(), StoreError> {
         let view = DbView(self.tx);
         for (obj, version) in &self.about {
-            let of = match view.object(*obj)? {
-                Some(Object::Run(own)) => own.task.into(),
-                Some(Object::Report(own)) => own.task.into(),
-                _ => *obj,
-            };
-            if !view.has_version(of, *version)? {
+            if !view.has_version(*obj, *version)? {
                 return Err(internal("履歴の版が、対象にない"));
             }
         }

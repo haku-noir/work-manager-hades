@@ -359,7 +359,7 @@ fn node(row: &Row, kind: &str, id: &str) -> Result<Node, StoreError> {
     }
 }
 
-fn grant(row: &Row) -> Result<Grant, StoreError> {
+pub(crate) fn grant(row: &Row) -> Result<Grant, StoreError> {
     Ok(Grant {
         id: GrantId(ulid(row, "id")?),
         on: node(row, "on_kind", "on_id")?,
@@ -371,7 +371,7 @@ fn grant(row: &Row) -> Result<Grant, StoreError> {
     })
 }
 
-fn permit(row: &Row) -> Result<Permit, StoreError> {
+pub(crate) fn permit(row: &Row) -> Result<Permit, StoreError> {
     Ok(Permit {
         id: PermitId(ulid(row, "id")?),
         task: TaskId(ulid(row, "task")?),
@@ -517,6 +517,8 @@ impl View for DbView<'_> {
              UNION
              SELECT 'report', id FROM reports WHERE ?2 = 'task' AND task = ?3
              UNION
+             SELECT 'report', id FROM reports WHERE ?2 = 'report' AND corrects = ?3
+             UNION
              SELECT 'artifact', artifact FROM reports JOIN run_artifacts ON report = id
              JOIN artifact_versions USING (artifact, version)
              WHERE ?2 = 'report' AND id = ?3 AND made_by = run",
@@ -542,7 +544,10 @@ impl View for DbView<'_> {
         };
         let outside = all.iter().filter(outside).map(|_| Source::Outside);
         let with = match self.object(of)? {
-            Some(Object::Report(own)) => vec![own.task.into()],
+            Some(Object::Report(own)) => {
+                let old = own.corrects.map(Obj::from);
+                old.into_iter().chain([own.task.into()]).collect()
+            }
             Some(Object::Artifact(own)) => self.registered_with(own.id)?,
             _ => Vec::new(),
         };

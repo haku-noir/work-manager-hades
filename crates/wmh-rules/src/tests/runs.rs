@@ -65,9 +65,9 @@ pub fn allowed(world: &World, request: &Request, op: &Op, by: ActorId) -> bool {
     let shows = |obj: Obj| shown(world, obj, reader);
     let find = |id: TaskId| shows(id.into()).then(|| task(world, id));
     let find_run = |id: RunId| shows(id.into()).then(|| run_of(world, id));
-    let begins = |own: &Task| {
+    let begins = |own: &Task, executor: ActorId| {
         own.now.state == TaskState::InProgress
-            && own.now.assignee == Some(by)
+            && own.now.assignee == Some(executor)
             && running(world, own.id).is_empty()
             && !waits(world, own.id)
     };
@@ -77,19 +77,58 @@ pub fn allowed(world: &World, request: &Request, op: &Op, by: ActorId) -> bool {
     request.decided_by.is_none_or(|own| own == by)
         && match op {
             Op::RunStart(own) => find(own.task)
-                .is_some_and(|task| same(own.expect, task.now.held.rev) && begins(&task)),
+                .is_some_and(|task| same(own.expect, task.now.held.rev) && begins(&task, by)),
             Op::RunReport(own) => {
+                // 実行した人として示せるのは本人だけ。自分として報告できなければ、エージェントが
+                // 発端を付けて、活動中の人の分を記録するときだけ
+                let records = |executor: ActorId, stands: bool| {
+                    let person = world.actor(executor);
+                    let proxied = own.executor.is_some()
+                        && world.actor(by).kind == ActorKind::Agent
+                        && person.kind == ActorKind::Person
+                        && person.now.state == Life::Active
+                        && request.source.is_some();
+                    own.executor.is_none_or(|id| id == executor) && (stands || proxied)
+                };
                 let told = |run: &Run| {
-                    stands(run) && [RunState::Running, RunState::Unknown].contains(&run.now.state)
+                    records(run.executor, stands(run))
+                        && [RunState::Running, RunState::Unknown].contains(&run.now.state)
+                };
+                let executor = own.executor.unwrap_or(by);
+                let known = own.executor.is_none_or(|id| shows(id.into()));
+                let corrects = |id: ReportId| {
+                    let old = report_of(world, id.into());
+                    let now = match own.on {
+                        Reported::Run(id) => find_run(id)
+                            .filter(|_| old.run == id)
+                            .map(|own| own.now.rev),
+                        Reported::Task(id) => find(id)
+                            .filter(|_| old.task == id)
+                            .map(|own| own.now.held.rev),
+                    };
+                    let mine = [old.executor, old.made.by].contains(&by)
+                        || task(world, old.task).now.assignee == Some(by);
+                    now.is_some_and(|now| same(own.expect, now))
+                        && records(old.executor, mine)
+                        && old.now.corrected_by.is_none()
+                        && old.result == own.result.into()
                 };
                 let on = match own.on {
+                    _ if !known => false,
+                    _ if own.corrects.is_some() => {
+                        let old = own.corrects.filter(|id| shows((*id).into()));
+                        old.is_some_and(corrects)
+                    }
                     Reported::Run(id) => {
                         find_run(id).is_some_and(|run| same(own.expect, run.now.rev) && told(&run))
                     }
                     Reported::Task(id) => find(id).is_some_and(|task| {
                         let known = running(world, id);
                         let known = known.first().map(|id| told(&run_of(world, *id)));
-                        same(own.expect, task.now.held.rev) && known.unwrap_or(begins(&task))
+                        same(own.expect, task.now.held.rev)
+                            && known.unwrap_or_else(|| {
+                                begins(&task, executor) && records(executor, executor == by)
+                            })
                     }),
                 };
                 on && filled(&own.summary).is_some()
@@ -119,12 +158,12 @@ pub fn allowed(world: &World, request: &Request, op: &Op, by: ActorId) -> bool {
 type Told = (Obj, EventKind, Option<Value>, Option<Value>);
 
 /// 始めたばかりの実行の、あるはずの行。
-pub fn begun(world: &World, id: RunId, on: TaskId, act: Act) -> Run {
+pub fn begun(world: &World, id: RunId, on: TaskId, executor: ActorId, act: Act) -> Run {
     Run {
         id,
         task: on,
         task_version: task(world, on).now.version.now.unwrap(),
-        executor: act.by,
+        executor,
         made: act,
         now: RunNow {
             state: RunState::Running,
@@ -157,6 +196,12 @@ pub fn check(
     let (known, on) = match op {
         Op::RunStart(own) => (None, own.task),
         Op::RunSettle(own) => (Some(own.run), run_of(old, own.run).task),
+        Op::RunReport(RunReport {
+            corrects: Some(id), ..
+        }) => {
+            let own = report_of(old, (*id).into());
+            (Some(own.run), own.task)
+        }
         Op::RunReport(own) => match own.on {
             Reported::Run(id) => (Some(id), run_of(old, id).task),
             Reported::Task(id) => (running(old, id).first().copied(), id),
@@ -169,12 +214,17 @@ pub fn check(
             let id = RunId(made(Kind::Run).unwrap().id);
             let to = run_state(RunState::Running);
             events.push((id.into(), EventKind::Created, None, to));
-            begun(old, id, on, act)
+            let given = match op {
+                Op::RunReport(own) => own.executor,
+                _ => None,
+            };
+            begun(old, id, on, given.unwrap_or(act.by), act)
         }
     };
     let was = run.now.state;
     let ends = match op {
         Op::RunStart(_) => None,
+        Op::RunReport(own) if own.corrects.is_some() => None,
         Op::RunReport(own) => Some(RunState::from(own.result)),
         Op::RunSettle(own) => Some(own.to.into()),
         other => panic!("{other:?}"),
@@ -195,10 +245,18 @@ pub fn check(
         let obj = made(Kind::Report).unwrap();
         order.insert(1, obj);
         let new = report_of(world, obj);
+        let replaced = told.corrects.map(|id| report_of(old, id.into()));
+        if let Some(old) = &replaced {
+            order = vec![obj, old.id.into(), on.into()];
+        }
         // WMH-2、18：受入待ちになるのは、作業中で、ほかに動いている実行がないときの成功だけ
         let busy = running(old, on).iter().any(|id| *id != run.id);
         let free = own.now.state == TaskState::InProgress && !busy;
-        let reviewed = told.result == Ending::Succeeded && free;
+        let was_pending = |own: &Report| own.now.state == ReportState::Pending;
+        let reviewed = match &replaced {
+            Some(old) => was_pending(old),
+            None => told.result == Ending::Succeeded && free,
+        };
         let state = [ReportState::Recorded, ReportState::Pending][usize::from(reviewed)];
         // WMH-26、33：値
         let both = |a: Bits, b: Bits| -> Bits { array::from_fn(|at| a[at] && b[at]) };
@@ -208,6 +266,9 @@ pub fn check(
             external: told.external.unwrap_or(External::None),
         });
         let mut closed = both(given, value(on.into()));
+        if let Some(old) = &replaced {
+            closed = both(closed, value(old.id.into()));
+        }
         for origin in &told.derived_from {
             closed = both(closed, origin.audience.as_ref().map_or([true; 6], bits));
             if let Ref::Wmh(obj, ..) = origin.to {
@@ -231,7 +292,7 @@ pub fn check(
             executor: run.executor,
             result: told.result.into(),
             artifacts: listed,
-            corrects: None,
+            corrects: told.corrects,
             made: act,
             now: ReportNow {
                 state,
@@ -254,7 +315,20 @@ pub fn check(
             assert_eq!(id.map(|id| body(world, id)), text);
             texts.extend(text.map(|text| (field, text)));
         }
-        if reviewed {
+        if let Some(mut old) = replaced.clone() {
+            // WMH-13：前の報告は、印と、受入待ちだったときの状態だけが変わる
+            let states = [ReportState::Pending, ReportState::Corrected];
+            let states = states.map(|own| Some(Value::State(State::Report(own))));
+            let [from, to] = if reviewed { states } else { [None, None] };
+            events.push((old.id.into(), EventKind::Replaced, from, to));
+            old.now.corrected_by = Some(ReportId(obj.id));
+            old.now.rev.0 += 1;
+            if reviewed {
+                old.now.state = ReportState::Corrected;
+                own.now.in_review = Some(ReportId(obj.id));
+            }
+            expected.insert(old.id.into(), Object::Report(old));
+        } else if reviewed {
             let [from, to] = [TaskState::InProgress, TaskState::InReview].map(task_state);
             events.push((on.into(), EventKind::State, from, to));
             (own.now.state, own.now.in_review) = (TaskState::InReview, Some(ReportId(obj.id)));
@@ -271,17 +345,37 @@ pub fn check(
         let origins = origins.filter(|own| own.1 == Role::DerivedFrom);
         assert_eq!(origins.count(), told.derived_from.len());
         let late = was == RunState::Unknown;
+        let first = replaced.is_none();
+        let stands = [run.executor, own.now.assignee.unwrap_or(act.by)].contains(&act.by);
+        for (name, happened) in [
+            ("訂正で置き換える", !first && reviewed),
+            ("訂正だけを残す", !first && !reviewed),
+            (
+                "訂正を直す",
+                replaced.is_some_and(|own| own.corrects.is_some()),
+            ),
+            ("人の分を記録する", first && !stands),
+            ("人の分を始めて記録する", !stands && known.is_none()),
+        ] {
+            seen.extend(happened.then(|| name.into()));
+        }
         for (name, happened) in [
             ("始めて報告する", known.is_none()),
-            ("受入待ちに進む", reviewed),
-            ("遅れて受入待ちに進む", reviewed && late),
-            ("中止の後に報告する", own.now.state == TaskState::Cancelled),
-            ("ほかの実行の間に報告する", busy),
+            ("受入待ちに進む", first && reviewed),
+            ("遅れて受入待ちに進む", first && reviewed && late),
+            (
+                "中止の後に報告する",
+                first && own.now.state == TaskState::Cancelled,
+            ),
+            ("ほかの実行の間に報告する", first && busy),
             (
                 "前の担当が報告する",
                 run.executor == act.by && own.now.assignee != Some(act.by),
             ),
-            ("替わった担当が報告する", run.executor != act.by),
+            (
+                "替わった担当が報告する",
+                first && stands && run.executor != act.by,
+            ),
             ("古い版で報告する", old_version),
         ] {
             seen.extend(happened.then(|| name.into()));
@@ -381,6 +475,8 @@ pub fn told(on: Reported, result: Ending) -> RunReport {
         checked: None,
         unchecked: None,
         artifacts: vec![],
+        corrects: None,
+        executor: None,
         ai: None,
         external: None,
         derived_from: vec![],
@@ -994,4 +1090,371 @@ fn wmh_11_the_named_target_has_not_changed() {
             }
         }
     }
+}
+
+fn correct(world: &World, old: ReportId) -> RunReport {
+    let own = report_of(world, old.into());
+    let result = match own.result {
+        RunState::Succeeded => Ending::Succeeded,
+        RunState::Failed => Ending::Failed,
+        _ => Ending::Interrupted,
+    };
+    RunReport {
+        corrects: Some(old),
+        ..told(Reported::Run(own.run), result)
+    }
+}
+
+fn corrected(world: &mut World, who: ActorId, old: ReportId) -> ReportId {
+    let op = Op::RunReport(correct(world, old));
+    let outcome = world.run(&by(who), &op);
+    ReportId(outcome.items[0].obj.id)
+}
+
+/// 3章「実行と報告」、WMH-13：受入待ちの訂正は、代わりに受入待ちになる。何度でも、最後の訂正を直す。
+#[test]
+fn wmh_13_a_correction_takes_the_place_of_a_pending_report() {
+    use ReportState::*;
+    let (mut world, [user, _, _, worker, _]) = team_of_five();
+    let task = world.put_fixed_task(user, Some(worker), TaskState::InReview);
+    let first = self::task(&world, task).now.in_review.unwrap();
+    let before = report_of(&world, first.into());
+
+    let op = Op::RunReport(correct(&world, first));
+    let outcome = world.run(&by(worker), &op);
+    let second = ReportId(outcome.items[0].obj.id);
+    let rows = outcome
+        .items
+        .iter()
+        .map(|own| (own.obj, own.rev.0, own.made));
+    let rows: Vec<_> = rows.collect();
+    assert_eq!(
+        rows,
+        [
+            (second.into(), 1, true),
+            (first.into(), 2, false),
+            (task.into(), 2, false)
+        ]
+    );
+    let told = outcome.changes.iter().filter_map(|change| match change {
+        Change::Event(own) if own.obj == first.into() => Some((own.kind, own.to.clone())),
+        _ => None,
+    });
+    let to = Some(Value::State(State::Report(Corrected)));
+    assert!(told.eq([(EventKind::Replaced, to)]));
+    let third = corrected(&mut world, worker, second);
+    let own = [first, second, third].map(|id| report_of(&world, id.into()));
+    assert_eq!(
+        own.each_ref()
+            .map(|own| (own.now.state, own.now.corrected_by)),
+        [
+            (Corrected, Some(second)),
+            (Corrected, Some(third)),
+            (Pending, None)
+        ]
+    );
+    assert_eq!(
+        own.each_ref().map(|own| own.corrects),
+        [None, Some(first), Some(second)]
+    );
+    let now = self::task(&world, task).now;
+    assert_eq!(
+        (now.state, now.in_review),
+        (TaskState::InReview, Some(third))
+    );
+    // 前の報告の中身と、実行、版、結果は変わらない
+    let kept = Report {
+        now: before.now.clone(),
+        ..own[0].clone()
+    };
+    assert_eq!(kept, before);
+    assert!(own.iter().all(|own| {
+        (own.run, own.task_version, own.executor, own.result)
+            == (
+                before.run,
+                before.task_version,
+                before.executor,
+                before.result,
+            )
+    }));
+
+    // 訂正は、前の報告ごとに一つまで。読めない訂正は示さない
+    let again = Op::RunReport(correct(&world, first));
+    let reject = refused(world.decide(&by(worker), &again));
+    assert_eq!(
+        (reject.reason, reject.rule(), reject.refs),
+        (
+            Reason::AlreadyCorrected,
+            Some(13),
+            vec![(second.into(), None)]
+        )
+    );
+    let mut hidden = world.clone();
+    let own = hidden.objects.get_mut(&second.into()).unwrap();
+    own.audience_mut().unwrap().ai = deny("codex");
+    let got = hidden.decide(&by(worker), &again);
+    assert_eq!(why(got), (Reason::AlreadyCorrected, vec![]));
+}
+
+/// 3章「実行と報告」：受入待ちでない報告の訂正は、記録だけを足し、元の状態も受入も変えない。
+#[test]
+fn a_correction_elsewhere_changes_no_state() {
+    use ReportState::*;
+    let (mut world, [user, _, _, worker, _]) = team_of_five();
+    for (state, kept) in [
+        (TaskState::Done, Accepted),
+        (TaskState::InProgress, Recorded),
+        (TaskState::Cancelled, Recorded),
+    ] {
+        let task = world.put_fixed_task(user, Some(worker), state);
+        let old = match state {
+            TaskState::Done => world.accepted(task).unwrap().unwrap().report,
+            _ => world.put_report(task, worker, &[]).1,
+        };
+        assert_eq!(report_of(&world, old.into()).now.state, kept);
+        let (before, accepted) = (self::task(&world, task).now, world.accepted(task));
+        let new = corrected(&mut world, worker, old);
+        let old = report_of(&world, old.into());
+        assert_eq!((old.now.state, old.now.corrected_by), (kept, Some(new)));
+        assert_eq!(report_of(&world, new.into()).now.state, Recorded);
+        let now = self::task(&world, task).now;
+        assert_eq!((now.state, now.in_review), (before.state, None));
+        assert_eq!(world.accepted(task), accepted);
+    }
+}
+
+/// 3章「実行と報告」：訂正できるのは、実行した本人、報告を記録した人、担当。
+#[test]
+fn who_corrects_a_report() {
+    let (mut world, [user, other, lead, worker, _]) = team_of_five();
+    let task = world.put_fixed_task(user, Some(worker), TaskState::InProgress);
+    let run = world.put_running(task, worker);
+    world.run(&by(user), &assign(task, Some(other)));
+    // 実行はworker、記録はother、今の担当はlead
+    let outcome = world.run(&by(other), &report(run, Ending::Succeeded));
+    let old = ReportId(outcome.items[1].obj.id);
+    world.run(&by(user), &assign(task, Some(lead)));
+    let op = Op::RunReport(correct(&world, old));
+    for who in [worker, other, lead] {
+        let mut world = world.clone();
+        let outcome = world.run(&by(who), &op);
+        let own = report_of(&world, outcome.items[0].obj);
+        assert_eq!((own.executor, own.made.by), (worker, who));
+    }
+    assert_eq!(why(world.decide(&by(user), &op)).0, Reason::NotExecutor);
+    assert_eq!(
+        why(world.decide(&proxy(lead, user), &op)).0,
+        Reason::ProxyNotAllowed
+    );
+}
+
+/// WMH-13：実行、版、結果は、訂正では変えられない。
+#[test]
+fn wmh_13_a_correction_keeps_the_result() {
+    let (mut world, [user, _, _, worker, _]) = team_of_five();
+    let task = world.put_fixed_task(user, Some(worker), TaskState::InProgress);
+    let elsewhere = world.put_fixed_task(user, Some(worker), TaskState::InProgress);
+    let run = world.put_running(task, worker);
+    let old = ReportId(
+        world.run(&by(worker), &report(run, Ending::Failed)).items[1]
+            .obj
+            .id,
+    );
+    let next = world.put_running(task, worker);
+    let right = correct(&world, old);
+    let about = vec![Obj::from(old)];
+    for (own, reason) in [
+        (
+            RunReport {
+                result: Ending::Succeeded,
+                ..right.clone()
+            },
+            Reason::ResultFixed,
+        ),
+        (
+            RunReport {
+                on: Reported::Run(next),
+                ..right.clone()
+            },
+            Reason::Unfit(Input::Corrects),
+        ),
+        (
+            RunReport {
+                on: Reported::Task(elsewhere),
+                ..right.clone()
+            },
+            Reason::Unfit(Input::Corrects),
+        ),
+        (
+            RunReport {
+                corrects: Some(ReportId(Ulid::from_bits(5))),
+                ..right.clone()
+            },
+            Reason::NotFound,
+        ),
+    ] {
+        let (got, refs) = why(world.decide(&by(worker), &Op::RunReport(own)));
+        assert_eq!(got, reason);
+        assert!(reason == Reason::NotFound || refs == about);
+    }
+    // Taskを指しても、動いているほかの実行には触れない
+    let on_task = RunReport {
+        on: Reported::Task(task),
+        ..right
+    };
+    world.run(&by(worker), &Op::RunReport(on_task));
+    assert_eq!(run_of(&world, next).now.state, RunState::Running);
+}
+
+/// WMH-26、32：訂正は、元の報告より緩くならない。元を後から厳しくしたときも伝わる。
+#[test]
+fn wmh_26_32_a_correction_is_as_closed_as_the_report() {
+    let (mut world, [user, _, _, worker, _]) = team_of_five();
+    let task = world.put_fixed_task(user, Some(worker), TaskState::InReview);
+    let old = self::task(&world, task).now.in_review.unwrap();
+    world.run(&by(user), &close_only(old.into(), "a"));
+    let mut request = by(worker);
+    request.given.reader_arg = Some(Reader::Ai(provider("claude")));
+    let op = Op::RunReport(correct(&world, old));
+    // 元を読めない相手には、訂正もできない
+    assert_eq!(
+        why(world.decide(&by(worker), &op)),
+        (Reason::Withheld, vec![old.into()])
+    );
+    let outcome = world.run(&request, &op);
+    let new = outcome.items[0].obj;
+    let ai = |world: &World| world.objects[&new].audience().unwrap().ai.clone();
+    assert_eq!(ai(&world), deny("a"));
+    let code = WarningCode::StricterApplied;
+    assert_eq!(
+        outcome.warnings,
+        [Warning {
+            code,
+            obj: Some((new, None))
+        }]
+    );
+
+    let mut human = by(user);
+    human.given.reader_arg = Some(Reader::Human);
+    let two = ["a", "b"].map(|name| (provider(name), Permission::Deny));
+    let two = Ai::new(Permission::Allow, two.into());
+    let close = Visibility {
+        targets: vec![(old.into(), None)],
+        ai: Some(two.clone()),
+        external: None,
+        linked: None,
+        reason: None,
+    };
+    world.run(&human, &Op::Visibility(close));
+    assert_eq!(ai(&world), two);
+}
+
+/// 3章「実行と報告」、WMH-25：人の実行は、エージェントだけが、発端を付けて、代わりに記録できる。
+#[test]
+fn wmh_25_an_agent_records_what_a_person_ran() {
+    let (mut world, [user, other, lead, worker, automation]) = team_of_five();
+    let task = world.put_fixed_task(lead, Some(user), TaskState::InProgress);
+    let sourced = |who| Request {
+        source: Ref::parse("acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=2"),
+        ..by(who)
+    };
+    let of = |on, executor| {
+        Op::RunReport(RunReport {
+            executor: Some(executor),
+            ..told(on, Ending::Succeeded)
+        })
+    };
+    let run = world.put_running(task, user);
+    let mut fresh = world.clone();
+    fresh.run(&by(user), &settle(run, Settled::Unknown));
+    for (mut world, on) in [
+        (world.clone(), Reported::Run(run)),
+        (world.clone(), Reported::Task(task)),
+        // 開始と報告を、一度に代わりに記録する
+        (fresh.clone(), Reported::Task(task)),
+    ] {
+        let outcome = world.run(&sourced(worker), &of(on, user));
+        let own = report_of(&world, outcome.items[1].obj);
+        assert_eq!((own.executor, own.made.by), (user, worker));
+        assert_eq!(run_of(&world, own.run).executor, user);
+        assert_eq!((outcome.act.by, outcome.act.decided_by), (worker, worker));
+        let mut changes = outcome.changes.iter();
+        assert!(!changes.any(|own| matches!(own, Change::Add(Fixed::Proxy(_)))));
+        // 記録した人は、自分として訂正もできる。ほかのエージェントなら、代わりの記録になる
+        let old = ReportId(own.id.0);
+        let mut op = correct(&world, old);
+        assert!(
+            world
+                .decide(&by(worker), &Op::RunReport(op.clone()))
+                .is_ok()
+        );
+        assert_eq!(
+            why(world.decide(&sourced(lead), &Op::RunReport(op.clone()))).0,
+            Reason::NotExecutor
+        );
+        op.executor = Some(user);
+        assert!(world.decide(&sourced(lead), &Op::RunReport(op)).is_ok());
+
+        // 示さなければ、記録する人の実行とみなす
+        let bare = Op::RunReport(told(on, Ending::Succeeded));
+        assert!(world.decide(&sourced(worker), &bare).is_err());
+    }
+    let theirs = world.put_fixed_task(user, Some(lead), TaskState::InProgress);
+    let agents = world.put_running(theirs, lead);
+    let missing = Reason::Missing(Input::Source);
+    for (request, on, executor, reason) in [
+        (by(worker), Reported::Run(run), user, missing),
+        (
+            sourced(other),
+            Reported::Run(run),
+            user,
+            Reason::ProxyNotAllowed,
+        ),
+        (
+            sourced(automation),
+            Reported::Run(run),
+            user,
+            Reason::ProxyNotAllowed,
+        ),
+        // エージェントの実行は、本人か担当だけが報告できる
+        (
+            sourced(worker),
+            Reported::Run(agents),
+            lead,
+            Reason::ProxyNotAllowed,
+        ),
+        // 示した人が、始めた人と違う
+        (
+            sourced(worker),
+            Reported::Run(run),
+            other,
+            Reason::Unfit(Input::Executor),
+        ),
+        (
+            by(user),
+            Reported::Run(run),
+            worker,
+            Reason::Unfit(Input::Executor),
+        ),
+    ] {
+        let got = world.decide(&request, &of(on, executor));
+        assert_eq!(why(got).0, reason, "{executor:?}");
+    }
+    // 担当でない人は、始められないので、始めたことにもできない
+    let got = fresh.decide(&sourced(worker), &of(Reported::Task(task), other));
+    assert_eq!(why(got).0, Reason::NotAssignee);
+    // 担当は、前の担当の実行を、示しても示さなくても報告できる
+    world.run(&by(lead), &assign(task, Some(worker)));
+    assert!(
+        world
+            .decide(&by(worker), &of(Reported::Run(run), user))
+            .is_ok()
+    );
+    // 活動を終えた人は報告できないので、代わりにも記録できない
+    let Some(Object::Actor(own)) = world.objects.get_mut(&user.into()) else {
+        panic!()
+    };
+    own.now.state = Life::Retired;
+    let got = world.decide(&sourced(lead), &of(Reported::Run(run), user));
+    assert_eq!(why(got), (Reason::Retired, vec![user.into()]));
 }

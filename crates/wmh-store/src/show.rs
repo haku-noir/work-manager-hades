@@ -3,10 +3,10 @@
 use rusqlite::Row;
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj};
-use wmh_rules::rows::{Act, ReturnKind, Reviewed};
+use wmh_rules::rows::{Act, Handed, ReturnKind, Reviewed};
 
 use crate::codec::{broken, named, ulid};
-use crate::view::act;
+use crate::view::{act, grant, permit};
 use crate::{DbView, StoreError};
 
 /// 成果物の版を取り込んだ記録
@@ -122,6 +122,23 @@ impl DbView<'_> {
                 })
             },
         )
+    }
+
+    /// 取り消していない権利と許可のすべて。IDの順に並べる
+    pub fn all_handed(&self) -> Result<Vec<Handed>, StoreError> {
+        let grants = self.all(
+            "SELECT * FROM grants LEFT JOIN acts USING (op_id) WHERE ended_op IS NULL",
+            [],
+            |row| Ok(Handed::Grant(grant(row)?)),
+        )?;
+        let permits = self.all(
+            "SELECT * FROM own_result_permits LEFT JOIN acts USING (op_id) WHERE ended_op IS NULL",
+            [],
+            |row| Ok(Handed::Permit(permit(row)?)),
+        )?;
+        let mut all = [grants, permits].concat();
+        all.sort_by_key(Handed::id);
+        Ok(all)
     }
 
     /// すべてのProject。IDの順に並べる

@@ -6,14 +6,14 @@ use std::io::Read;
 use serde_json::{Value, json};
 use wmh_rules::ids::{ActorId, OpId, Rev, Ulid};
 use wmh_rules::refs::{Kind, Ref};
-use wmh_rules::reject::Reason;
+use wmh_rules::reject::{Reason, Stop};
 use wmh_rules::rows::Channel;
-use wmh_rules::{Given, Provider, Reader, Request, View, decide};
-use wmh_store::{DataRoot, DbView, Done, Input, Settings, Store, data_root, settings};
+use wmh_rules::{Given, Op, Provider, Reader, Request, View, decide};
+use wmh_store::{DataRoot, DbView, Done, Input, Settings, Store, StoreError, data_root, settings};
 
 use crate::args::Args;
 use crate::input::Fields;
-use crate::ops::{self, Make, Run};
+use crate::ops::{self, Run, Target};
 use crate::place::{bad_variable, places, variable};
 use crate::refusal::{Refusal, warning};
 use crate::reply::{Reply, SPACE, reference};
@@ -37,10 +37,12 @@ impl Call {
             .and_then(|own| check_space(own.as_deref().unwrap_or(SPACE)))?;
         let op = match args.operation.run {
             Run::Version | Run::Read(_) => None,
-            Run::Init | Run::Change(_) => Some(match args.read("op", Ulid::parse)? {
-                Some(own) => OpId(own),
-                None => OpId(wmh_rules::Ids::next(&mut NewIds::new(now())?)),
-            }),
+            Run::Init | Run::Change(_) | Run::ChangeEach(_) => {
+                Some(match args.read("op", Ulid::parse)? {
+                    Some(own) => OpId(own),
+                    None => OpId(wmh_rules::Ids::next(&mut NewIds::new(now())?)),
+                })
+            }
         };
         Ok(Self { args, op })
     }
@@ -50,7 +52,11 @@ impl Call {
             Run::Version => Ok(ops::version()),
             Run::Init => ops::init(self),
             Run::Read(read) => read(self),
-            Run::Change(make) => self.change(make),
+            Run::Change(make) => self.change(|fields, targets| match targets {
+                [(own, expect), ..] => make(fields, own, *expect),
+                [] => make(fields, "", self.expect()?),
+            }),
+            Run::ChangeEach(make) => self.change(make),
         }
     }
 
@@ -139,43 +145,52 @@ impl Call {
         Ok((Store::new(&root, &settings), settings))
     }
 
+    /// 読んだときの更新番号
+    fn expect(&self) -> Result<Option<Rev>, Refusal> {
+        self.args.read("expect", |own| own.parse().ok().map(Rev))
+    }
+
     /// 変更の操作。`--dry-run` でも、同じ規則で判断する
-    fn change(&self, make: Make) -> Result<Reply, Refusal> {
+    fn change(
+        &self,
+        make: impl Fn(&mut Fields, &[Target]) -> Result<Op, Refusal>,
+    ) -> Result<Reply, Refusal> {
         let operation = self.args.operation;
-        let target = self.args.refs().first().copied();
-        let expect = self.args.read("expect", |own| own.parse().ok().map(Rev))?;
+        let (refs, expect) = (self.args.refs(), self.expect()?);
+        if refs.len() > 1 && expect.is_some() {
+            return Err(Refusal::invalid("--expect は、対象が一つのときだけ使える"));
+        }
         let fields = self.fields()?;
         let content = json!({
-            "target": target, "fields": fields.value(), "expect": expect.map(|rev| rev.0),
+            "targets": refs, "fields": fields.value(), "expect": expect.map(|rev| rev.0),
         });
-        let made = |expect| {
+        let made = |targets: &[Target]| {
             let mut fields = fields.clone();
-            let op = make(&mut fields, target.unwrap_or_default(), expect)?;
+            let op = make(&mut fields, targets)?;
             fields.finish()?;
             Ok::<_, Refusal>(op)
         };
-        let op = made(expect)?;
-        // 対象に付いた版が今の版と違えば、違う更新番号を渡されたものとして規則に渡す。規則は、送れるか、
-        // 権利があるかを先に確かめるので、版が違うことだけが先に知れることはない（WMH-11、17）
-        let outdated = made(Some(Rev(0)))?;
-        let named = match target.and_then(Ref::parse) {
-            Some(Ref::Wmh(obj, Some(version), _)) => Some((obj, version)),
-            _ => None,
-        };
+        let targets: Vec<Target> = refs.iter().map(|own| (*own, expect)).collect();
+        let op = made(&targets)?;
         let (request, store) = (self.request()?, self.store()?);
         let (input, mut ids) = (
             Input::new(operation.name, &content),
             NewIds::new(request.at)?,
         );
         let work = |view: &DbView| {
-            let now = named
-                .map(|(obj, _)| view.object(obj))
-                .transpose()?
-                .flatten();
-            let now = now.map(|own| versions(&own).now);
-            let current = now.is_none_or(|now| now == named.map(|(_, version)| version));
-            let op = if current { &op } else { &outdated };
-            decide(view, &mut ids, &request, op)
+            // 対象に付いた版が今の版と違えば、合わない更新番号を渡されたものとして規則に渡す。規則は、送れるか、
+            // 権利があるかを先に確かめるので、版が違うことだけが先に知れることはない（WMH-11、17）
+            let mut current = targets.clone();
+            for (own, expect) in &mut current {
+                if is_outdated(view, own)? {
+                    *expect = Some(Rev(0));
+                }
+            }
+            if current == targets {
+                return decide(view, &mut ids, &request, &op);
+            }
+            let op = made(&current).map_err(|_| Stop::Broken("同じ入力から、操作を作れない"))?;
+            decide(view, &mut ids, &request, &op)
         };
         let done = match self.args.has("dry-run") {
             true => store.preview(&request, &input, work)?,
@@ -183,6 +198,15 @@ impl Call {
         };
         Ok(changed(done))
     }
+}
+
+/// 参照に付いた版が、今の版と違うか。版がないか、対象がなければ偽
+fn is_outdated(view: &DbView, own: &str) -> Result<bool, StoreError> {
+    let Some(Ref::Wmh(obj, Some(version), _)) = Ref::parse(own) else {
+        return Ok(false);
+    };
+    let object = view.object(obj)?;
+    Ok(object.is_some_and(|own| versions(&own).now != Some(version)))
 }
 
 /// 変更の返事
