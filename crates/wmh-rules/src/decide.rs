@@ -1,7 +1,8 @@
 //! 操作の判断。今の状態と操作を受け取り、変更の一覧か、断る理由を返す。
 //!
 //! どの操作も、形、誰か、会話の値、あるか、送れるか、人だけか、権利、更新番号、状態の順に
-//! 確かめる。送れない対象の状態や、権利のない相手への細かい理由を、先に返さないため。
+//! 確かめる。送れない対象の状態や、権利のない相手への細かい理由を、先に返さないため。内容の元の形だけは、
+//! 元を読む所でまとめて確かめる。
 
 use alloc::{string::String, vec::Vec};
 
@@ -117,10 +118,7 @@ pub fn decide<V: View>(
     match op {
         Op::ActorAdd(add) => filled(Some(&add.name), Input::Name)?,
         Op::ActorEdit(edit) => filled(edit.name.as_ref(), Input::Name)?,
-        Op::ProjectAdd(add) => {
-            filled(Some(&add.title), Input::Title)?;
-            add.derived_from.iter().try_for_each(traceable)?;
-        }
+        Op::ProjectAdd(add) => filled(Some(&add.title), Input::Title)?,
         Op::ProjectEdit(edit) => filled(edit.title.as_ref(), Input::Title)?,
         Op::GrantGive(give) => give.check()?,
         Op::GrantRevoke(_) | Op::GrantTakeOver(_) => {}
@@ -185,20 +183,6 @@ fn filled<E>(text: Option<&String>, input: Input) -> Result<(), Stop<E>> {
     match text.is_some_and(|text| text.trim().is_empty()) {
         true => Err(Reason::Missing(input).stop()),
         false => Ok(()),
-    }
-}
-
-/// 公開範囲をたどれる元か（WMH-26、32）。形の分からない `wmh:` の参照を外のものとして通すと、
-/// 元の対象の値を確かめられない。
-fn traceable<E>(origin: &Origin) -> Result<(), Stop<E>> {
-    match &origin.to {
-        Ref::Wmh(obj, version, _) if matches!(obj.kind, Kind::Actor | Kind::Run) => {
-            Err(Reason::OriginNotAllowed.about([(*obj, *version)].into()))
-        }
-        Ref::Wmh(..) => Ok(()),
-        Ref::Unknown(text) if text.starts_with("wmh:") => Err(Reason::MalformedOrigin.stop()),
-        _ if origin.audience.is_none() => Err(Reason::Missing(Input::DerivedFrom).stop()),
-        _ => Ok(()),
     }
 }
 
@@ -430,6 +414,16 @@ impl<V: View> Desk<'_, V> {
         }
     }
 
+    /// 返事に示してよい対象か。この操作で作ったものか、操作の前に読めたもの（WMH-17）。前から
+    /// 読めなかった対象が変わったことは、示さない。
+    fn shown(&self, obj: Obj) -> Result<bool, Stop<V::Error>> {
+        let base = self.now.base();
+        match find(base, obj)? {
+            Some(old) => Ok(readable(base, &old, &self.reader)?),
+            None => Ok(true),
+        }
+    }
+
     /// 結果にする。代理なら、変わった相手ごとに、確かめを待つ記録を足す（WMH-25）。相手が変わらず、
     /// ほかに伝わっただけなら、最初の相手に足す。何も変わらなければ、変更を残さない。
     fn finish(mut self, targets: &[Obj], decision: Decision) -> Result<Outcome, Stop<V::Error>> {
@@ -438,14 +432,18 @@ impl<V: View> Desk<'_, V> {
         let others = self.touched.iter().filter(|obj| !targets.contains(obj));
         let mut items = Vec::new();
         for obj in targets.iter().chain(others) {
-            let old = find(self.now.base(), *obj)?;
-            // 前から読めなかった対象が変わったことは、返事に示さない（WMH-17）
-            let shown = match &old {
-                Some(old) => readable(self.now.base(), old, &self.reader)?,
+            let new = find(&self.now, *obj)?.ok_or(Stop::Broken("変えた対象がない"))?;
+            if self.shown(*obj)? {
+                items.push(new.item(find(self.now.base(), *obj)?.is_none()));
+            }
+        }
+        let mut warnings = Vec::new();
+        for warning in &self.warnings {
+            let shown = match warning.obj {
+                Some((obj, _)) => self.shown(obj)?,
                 None => true,
             };
-            let new = find(&self.now, *obj)?.ok_or(Stop::Broken("変えた対象がない"))?;
-            items.extend(shown.then(|| new.item(old.is_none())));
+            warnings.extend(shown.then_some(*warning));
         }
         if !changed {
             self.act.source = None;
@@ -476,7 +474,7 @@ impl<V: View> Desk<'_, V> {
             },
             items,
             grant: self.grant,
-            warnings: self.warnings,
+            warnings,
         })
     }
 }

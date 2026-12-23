@@ -78,6 +78,18 @@ pub(super) struct Basis<'a> {
 }
 
 /// `from` に結んだ `to` が、`from` の値を引き継ぐか。
+/// 値をたどれる元か（WMH-26、32）。形の分からない `wmh:` の参照を外のものとして通すと、元の対象の
+/// 値を確かめられない。
+fn traceable<E>(to: &Ref) -> Result<(), Stop<E>> {
+    match to {
+        Ref::Wmh(obj, version, _) if matches!(obj.kind, Kind::Actor | Kind::Run) => {
+            Err(Reason::OriginNotAllowed.about([(*obj, *version)].into()))
+        }
+        Ref::Unknown(text) if text.starts_with("wmh:") => Err(Reason::MalformedOrigin.stop()),
+        _ => Ok(()),
+    }
+}
+
 fn hands_down(from: Kind, to: Kind) -> bool {
     match from {
         Kind::Project => matches!(
@@ -97,13 +109,21 @@ fn hands_down(from: Kind, to: Kind) -> bool {
 impl<V: View> Desk<'_, V> {
     // ---- 作るとき、結ぶとき ----
 
-    /// `kind` を作るときに合わせる値を集める。元と結ぶ先が、あって、読む相手に送れることも確かめる。
+    /// `kind` を作るときに合わせる値を集める。元の値をたどれることと、元と結ぶ先が、あって、読む相手に
+    /// 送れることも確かめる。
     pub(super) fn sources(
         &self,
         kind: Kind,
         basis: Basis,
     ) -> Result<Vec<Audience>, Stop<V::Error>> {
         let mut values = Vec::new();
+        for origin in basis.derived_from {
+            traceable(&origin.to)?;
+            if origin.audience.is_none() && !matches!(origin.to, Ref::Wmh(..)) {
+                return Err(Reason::Missing(Input::DerivedFrom).stop());
+            }
+        }
+        basis.made_from.iter().try_for_each(traceable)?;
         for origin in basis.derived_from {
             values.extend(origin.audience.clone());
             values.extend(self.source(&origin.to)?);
@@ -166,7 +186,8 @@ impl<V: View> Desk<'_, V> {
             ..Basis::default()
         };
         let sources = self.sources(obj.kind, basis)?;
-        let Some(before) = self.value_of(obj)? else {
+        let object = self.seen(obj, || [(obj, None)].into())?;
+        let Some(before) = object.audience().cloned() else {
             return Ok(());
         };
         let after = sources
