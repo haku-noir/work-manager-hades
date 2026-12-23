@@ -283,20 +283,16 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// 受入の始まりと終わりは、報告の状態、履歴、代理の記録と、一つずつ合う。作業の状態とは
-    /// [`Writer::check_tasks`] で照らす（WMH-3）
+    /// 受入の始まりは報告に挙げた版と履歴に、終わりは報告の行き先と履歴に、どちらも代理の記録に合う。
+    /// 有効な受入が、作業と報告の状態に合うことは [`Writer::check_tasks`] で照らす（WMH-3）
     pub(super) fn check_acceptances(&self) -> Result<(), StoreError> {
         let (view, own) = (DbView(self.tx), &self.results);
-        let accepted = |object: Option<&Object>| {
-            object.and_then(state_of) == Some(State::Report(ReportState::Accepted))
-        };
-        let (mut began, mut left) = (BTreeSet::new(), BTreeMap::new());
+        let accepted = State::Report(ReportState::Accepted);
+        let mut left = BTreeMap::new();
         for (obj, before) in &self.before {
-            let now = view.object(*obj)?;
-            match (accepted(before.as_ref()), accepted(now.as_ref())) {
-                (false, true) => drop(began.insert(*obj)),
-                (true, false) => drop(left.insert(*obj, now.as_ref().and_then(state_of))),
-                _ => {}
+            let now = view.object(*obj)?.as_ref().and_then(state_of);
+            if before.as_ref().and_then(state_of) == Some(accepted) && now != Some(accepted) {
+                left.insert(*obj, now);
             }
         }
         for new in &own.accepted {
@@ -305,18 +301,16 @@ impl Writer<'_> {
                 Some(Object::Report(own)) => own.artifacts == new.artifacts,
                 _ => false,
             };
-            if !began.remove(&obj) || !listed || !self.accepting_reasons(obj).is_empty() {
+            if !listed || !self.accepting_reasons(obj).is_empty() {
                 return Err(internal("受入が、報告か履歴に合わない"));
             }
         }
         let mut rejected = own.rejected.clone();
         for (id, report, reason) in &own.ended {
             let obj = Obj::from(*report);
-            let fits = match left.remove(&obj).flatten() {
-                Some(State::Report(ReportState::Returned)) => {
-                    let returned = self.returned.get(&obj);
-                    returned.is_some_and(|own| Some(own.1) == *reason)
-                }
+            let fits = match left.get(&obj).copied().flatten() {
+                // 報告の側の理由も、同じ履歴と照らしてある
+                Some(State::Report(ReportState::Returned)) => true,
                 // 受入待ちに戻すのは、代理の受入を、判断した人が認めないときだけ
                 Some(State::Report(ReportState::Pending)) => {
                     let at = rejected.iter().position(|own| *own == (*id, *reason));
@@ -330,8 +324,8 @@ impl Writer<'_> {
                 ));
             }
         }
-        if !(began.is_empty() && left.is_empty() && rejected.is_empty()) {
-            return Err(internal("受入か、その取り消しの記録がない"));
+        if !rejected.is_empty() {
+            return Err(internal("認めないとした受入を、取り消していない"));
         }
         let proxies = own.accepted.iter().map(|own| {
             let (record, task) = (Some(own.id.0), Obj::from(own.task));

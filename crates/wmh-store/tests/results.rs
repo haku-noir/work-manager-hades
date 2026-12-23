@@ -289,9 +289,9 @@ fn wmh_12_artifacts_and_versions_are_kept_together() {
     let tables = ["artifact_versions", "artifact_made_from", "integrations"];
     desk.assert_kept(&tables, &[]);
     let conn = desk.both.raw();
-    let sql = "INSERT INTO artifact_made_from(artifact, version, no, ref) VALUES (?1, 1, 9, ?2)";
-    let own = [first.id.0.to_string(), old.0.to_string()];
-    assert!(conn.execute(sql, own).is_err(), "決まった版の並びに足した");
+    let sql = "INSERT INTO artifact_made_from(artifact, version, no, ref) VALUES (?1, 1, 9, '')";
+    let refused = conn.execute(sql, [first.id.0.to_string()]).unwrap_err();
+    assert!(refused.to_string().contains("残した行"), "{refused}");
 }
 
 /// 成果物の、今の状態の列
@@ -362,6 +362,10 @@ fn a_result_is_registered_with_its_report() {
     version_row(&mut changes).made_by = Some(second.run);
     desk.hand(&changes);
     desk.assert_kept(&["run_artifacts"], &[]);
+    let sql = "INSERT INTO run_artifacts(report, no, artifact, version) VALUES (?1, 9, ?2, 1)";
+    let own = [first.id.0.to_string(), old.id.0.to_string()];
+    let refused = desk.both.raw().execute(sql, own).unwrap_err();
+    assert!(refused.to_string().contains("残した行"), "{refused}");
 
     // 訂正の報告に、忘れていた成果物を足す。前からの成果物は、両方の報告を元に持つ
     let run = match object(&desk, second.run) {
@@ -475,6 +479,7 @@ fn wmh_1_3_a_done_task_has_one_acceptance() {
     refuse_each(&mut desk, &right.changes, swaps);
     assert_eq!(desk.read(|view| view.accepted(id)), None);
     desk.hand_every_part("受け入れる", &right.changes);
+    desk.assert_kept(&["acceptances"], &["ended_op", "end_reason"]);
     let read = desk.read(|view| view.accepted(id)).unwrap();
     let act = read.act;
     assert_eq!(
@@ -496,6 +501,17 @@ fn wmh_1_3_a_done_task_has_one_acceptance() {
     let back = desk.put_task(|now| now.state = TaskState::InProgress);
     let moved = desk.move_task(&back);
     desk.refuse_all("受入の残った、作業中の作業", &moved);
+
+    // 一度に始めて終えた実行の報告を、受入の記録なしに、受け入れたことにする
+    let mut run = run(&mut desk);
+    (run.now.state, run.now.ended_at) = (RunState::Succeeded, Some(Time(9)));
+    let (mut more, texts) = report(&mut desk, &run, RunState::Succeeded);
+    more.now.state = ReportState::Accepted;
+    let made = [Object::Run(run), Object::Report(more)].map(Change::Make);
+    desk.refuse_all(
+        "受入のない、受け入れた報告",
+        &[texts, made.to_vec()].concat(),
+    );
 
     // 受入の取り消し
     let (after, back, changes) = undoing(&mut desk, &right, false);
@@ -549,8 +565,7 @@ fn wmh_1_3_a_done_task_has_one_acceptance() {
     };
     *ended = right.row.id;
     desk.refuse_all("前に取り消した受入の取り消し", &old);
-    let moving = ["ended_op", "end_reason"];
-    desk.assert_kept(&["acceptances"], &moving);
+    desk.assert_kept(&["acceptances"], &[]);
 }
 
 /// WMH-1。古い版で行った報告は、「今の条件も満たす」と示したときだけ受け入れられる
@@ -627,6 +642,7 @@ fn wmh_3_25_a_proxied_acceptance_is_reviewed_by_its_decider() {
     ];
     refuse_each(&mut desk, &first.changes, swaps);
     desk.hand_every_part("代理で受け入れる", &first.changes);
+    desk.assert_kept(&["proxy_reviews"], &["ended_op", "result", "end_reason"]);
     desk.task = first.task.clone();
 
     // 認めずに、受入待ちへ戻す
@@ -651,6 +667,10 @@ fn wmh_3_25_a_proxied_acceptance_is_reviewed_by_its_decider() {
                     (*result, *reason) = (Reviewed::Confirmed, None);
                 });
             }),
+        ),
+        (
+            "履歴に理由のない取り消し",
+            Box::new(|own| because(&mut own[..2], None)),
         ),
         (
             "理由のない確かめ",
@@ -707,5 +727,5 @@ fn wmh_3_25_a_proxied_acceptance_is_reviewed_by_its_decider() {
         (read.id, read.act.by, read.act.decided_by),
         (third.row.id, agent, admin)
     );
-    desk.assert_kept(&["proxy_reviews"], &["ended_op", "result", "end_reason"]);
+    desk.assert_kept(&["proxy_reviews"], &[]);
 }
