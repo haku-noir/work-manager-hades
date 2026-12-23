@@ -466,6 +466,53 @@ impl View for DbView<'_> {
         Ok(DbView::reference(self, id)?.map(|(_, _, to)| to))
     }
 
+    fn dependencies(&self, task: TaskId) -> Result<Vec<(TaskId, Option<TextId>)>, StoreError> {
+        self.all(
+            "SELECT on_task, into_text FROM task_dependencies WHERE task = ?1 ORDER BY on_task",
+            [task.0.to_string()],
+            |row| Ok((TaskId(ulid(row, "on_task")?), text_id(row, "into_text")?)),
+        )
+    }
+
+    /// 問いは、まだ保存できない
+    fn waits(&self, task: TaskId) -> Result<Vec<Wait>, StoreError> {
+        self.all(
+            "SELECT * FROM task_waits LEFT JOIN acts USING (op_id)
+             WHERE task = ?1 AND ended_op IS NULL ORDER BY id",
+            [task.0.to_string()],
+            |row| {
+                Ok(Wait {
+                    id: WaitId(ulid(row, "id")?),
+                    task,
+                    on: None,
+                    text: text_id(row, "text")?,
+                    blocks: row.get("blocks")?,
+                    act: act(row)?,
+                })
+            },
+        )
+    }
+
+    fn same_words(&self, one: TextId, other: TextId) -> Result<bool, StoreError> {
+        let sql = "SELECT coalesce((SELECT body FROM texts WHERE id = ?1)
+                                 = (SELECT body FROM texts WHERE id = ?2), 0)";
+        let own = (one.0.to_string(), other.0.to_string());
+        Ok(self.0.query_row(sql, own, |row| row.get(0))?)
+    }
+
+    /// 受入と取り込みは、まだ保存できない
+    fn accepted(&self, _: TaskId) -> Result<Option<Acceptance>, StoreError> {
+        Ok(None)
+    }
+
+    fn integrated_into(&self, _: ArtifactId, _: Ver) -> Result<Vec<TextId>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    fn used_corrected(&self, _: TaskId, _: TaskId) -> Result<bool, StoreError> {
+        Ok(false)
+    }
+
     /// 実行は、まだ保存できない
     fn running(&self, _: TaskId) -> Result<Option<RunId>, StoreError> {
         Ok(None)

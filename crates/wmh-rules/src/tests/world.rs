@@ -9,6 +9,7 @@ use std::{
     collections::BTreeMap,
     convert::Infallible,
     string::{String, ToString},
+    sync::OnceLock,
     vec::Vec,
 };
 
@@ -53,6 +54,13 @@ pub struct World {
     pub question_links: Vec<(QuestionId, Node)>,
     pub artifact_versions: Vec<ArtifactVersion>,
     pub task_versions: BTreeMap<(TaskId, Ver), TaskDef>,
+    /// 待つ側、先のTask、登録した時の取り込み先。
+    pub dependencies: Vec<(TaskId, TaskId, Option<TextId>)>,
+    /// 待つ理由と、まだ外していないか。
+    pub waits: BTreeMap<WaitId, (Wait, bool)>,
+    /// 受入と、まだ取り消していないか。
+    pub acceptances: BTreeMap<AcceptanceId, (Acceptance, bool)>,
+    pub integrations: Vec<(ArtifactId, Ver, TextId)>,
     /// どの種類も合わせた、実際にある版。
     pub versions: Vec<(Obj, Ver)>,
     /// 作った順の、Actor、Project、権利を任せられる対象。
@@ -174,6 +182,58 @@ impl View for World {
         Ok(self.refs.get(&id).map(|(_, _, to)| to.clone()))
     }
 
+    fn dependencies(&self, task: TaskId) -> Result<Vec<(TaskId, Option<TextId>)>, Infallible> {
+        let own = self.dependencies.iter().filter(|own| own.0 == task);
+        Ok(own.map(|(_, on, into)| (*on, *into)).collect())
+    }
+
+    fn waits(&self, task: TaskId) -> Result<Vec<Wait>, Infallible> {
+        let own = self.waits.values();
+        let own = own.filter(|(own, live)| *live && own.task == task);
+        Ok(own.map(|(own, _)| own.clone()).collect())
+    }
+
+    fn accepted(&self, task: TaskId) -> Result<Option<Acceptance>, Infallible> {
+        let mut own = self.acceptances.values();
+        let own = own.find(|(own, live)| *live && own.task == task);
+        Ok(own.map(|(own, _)| own.clone()))
+    }
+
+    fn integrated_into(&self, of: ArtifactId, version: Ver) -> Result<Vec<TextId>, Infallible> {
+        let own = self.integrations.iter();
+        let own = own.filter(|own| (own.0, own.1) == (of, version));
+        Ok(own.map(|own| own.2).collect())
+    }
+
+    fn same_words(&self, one: TextId, other: TextId) -> Result<bool, Infallible> {
+        let [one, other] = [one, other].map(|id| self.texts.get(&id).map(|own| &own.body));
+        Ok(one.is_some() && one == other)
+    }
+
+    /// 当てた変更の順番で比べる。
+    fn used_corrected(&self, task: TaskId, on: TaskId) -> Result<bool, Infallible> {
+        let run = self.changes.iter().rposition(|own| match own {
+            Change::Make(Object::Run(own)) => own.task == task,
+            _ => false,
+        });
+        let ended = self.acceptances.iter();
+        let mut ended = ended.filter(|(_, (own, live))| own.task == on && !live);
+        let at = |is: &dyn Fn(&Change) -> bool| self.changes.iter().position(is).unwrap();
+        Ok(run.is_some_and(|run| {
+            ended.any(|(id, _)| {
+                let made = at(&|own| match own {
+                    Change::Add(Fixed::Acceptance(own)) => own.id == *id,
+                    _ => false,
+                });
+                let ended = at(&|own| match own {
+                    Change::End(End::Acceptance { id: own, .. }) => own == id,
+                    _ => false,
+                });
+                made < run && run < ended
+            })
+        }))
+    }
+
     fn running(&self, task: TaskId) -> Result<Option<RunId>, Infallible> {
         let mut runs = self.objects.values().filter_map(|object| match object {
             Object::Run(own) if own.task == task => Some(own),
@@ -258,6 +318,10 @@ impl World {
             artifact_versions: Vec::new(),
             task_versions: BTreeMap::new(),
             versions: Vec::new(),
+            dependencies: Vec::new(),
+            waits: BTreeMap::new(),
+            acceptances: BTreeMap::new(),
+            integrations: Vec::new(),
             ids: Counter(1000),
             actors: Vec::new(),
             projects: Vec::new(),
@@ -279,21 +343,25 @@ impl World {
     /// 管理者、管理者でない人、エージェント、自動処理と、二つのProject。後のProjectは、前のものを
     /// 内容の元にする。
     pub fn team() -> Self {
-        let mut world = Self::new();
-        let admin = by(world.actors[0]);
-        for kind in [ActorKind::Person, ActorKind::Agent, ActorKind::Automation] {
-            world.run(&admin, &add_actor(kind, false));
-        }
-        world.run(&admin, &Op::ProjectAdd(add_project()));
-        let derived_from = [from(world.projects[0])].into();
-        world.run(
-            &admin,
-            &Op::ProjectAdd(ProjectAdd {
-                derived_from,
-                ..add_project()
-            }),
-        );
-        world
+        static MADE: OnceLock<World> = OnceLock::new();
+        MADE.get_or_init(|| {
+            let mut world = Self::new();
+            let admin = by(world.actors[0]);
+            for kind in [ActorKind::Person, ActorKind::Agent, ActorKind::Automation] {
+                world.run(&admin, &add_actor(kind, false));
+            }
+            world.run(&admin, &Op::ProjectAdd(add_project()));
+            let derived_from = [from(world.projects[0])].into();
+            world.run(
+                &admin,
+                &Op::ProjectAdd(ProjectAdd {
+                    derived_from,
+                    ..add_project()
+                }),
+            );
+            world
+        })
+        .clone()
     }
 
     pub fn decide(&mut self, request: &Request, op: &Op) -> Decided {
@@ -360,6 +428,36 @@ impl World {
                     assert!(matches!(own, Handed::Permit(_)) && core::mem::replace(live, false));
                 }
                 Change::Link(Edge::TaskGoal { task, goal }) => self.task_goals.push((task, goal)),
+                Change::Link(Edge::Dependency { task, on, into }) => {
+                    self.dependencies.push((task, on, into));
+                }
+                Change::Unlink(Edge::Dependency { task, on, into }) => {
+                    let mut own = self.dependencies.iter();
+                    let at = own.position(|own| *own == (task, on, into)).unwrap();
+                    self.dependencies.remove(at);
+                }
+                Change::Add(Fixed::Wait(own)) => {
+                    assert!(self.waits.insert(own.id, (own, true)).is_none());
+                }
+                Change::End(End::Wait { id, .. }) => {
+                    assert!(std::mem::replace(
+                        &mut self.waits.get_mut(&id).unwrap().1,
+                        false
+                    ));
+                }
+                Change::Add(Fixed::Acceptance(own)) => {
+                    assert!(self.acceptances.insert(own.id, (own, true)).is_none());
+                }
+                Change::End(End::Acceptance { id, .. }) => {
+                    let own = self.acceptances.get_mut(&id).unwrap();
+                    assert!(std::mem::replace(&mut own.1, false));
+                }
+                Change::Add(Fixed::Integration {
+                    artifact,
+                    version,
+                    into,
+                    ..
+                }) => self.integrations.push((artifact, version, into)),
                 Change::Link(Edge::Project { project, obj }) => {
                     self.project_links.push((project, obj));
                 }
@@ -375,7 +473,7 @@ impl World {
                     assert_eq!(old, None);
                 }
                 Change::End(End::Ref { id, .. }) => assert!(self.refs.remove(&id).is_some()),
-                Change::Add(_) | Change::End(_) | Change::Link(_) | Change::Unlink(_) => {}
+                Change::Add(_) | Change::End(_) | Change::Unlink(_) => {}
                 Change::Event(_) => {}
             }
             self.changes.push(change.clone());
@@ -457,9 +555,29 @@ impl World {
     ) -> TaskId {
         let id = TaskId(self.ids.next());
         let obj = Obj::from(id);
-        let [title, purpose, condition] =
-            [Field::Title, Field::Purpose, Field::Condition].map(|field| self.put_text(obj, field));
+        let [title, purpose, condition, into] = [
+            Field::Title,
+            Field::Purpose,
+            Field::Condition,
+            Field::IntegrateInto,
+        ]
+        .map(|field| self.put_text(obj, field));
         let (condition, version) = ((ConditionId(self.ids.next()), condition), Ver::new(1));
+        let act = self.act(owner);
+        let executor = assignee.unwrap_or(owner);
+        let report = match state {
+            TaskState::InReview => Some(ReportState::Pending),
+            TaskState::Done => Some(ReportState::Accepted),
+            _ => None,
+        };
+        let report = report.map(|state| {
+            let run = self.make_run((id, executor), act, RunState::Succeeded);
+            self.make_report((id, executor), run, act, state, Vec::new())
+        });
+        if let Some(report) = report.filter(|_| state == TaskState::Done) {
+            let id = AcceptanceId(self.ids.next());
+            self.accept(id, (TaskId(obj.id), report), Vec::new(), act);
+        }
         let now = TaskNow {
             held: held(owner),
             title,
@@ -472,9 +590,8 @@ impl World {
             draft: None,
             assignee,
             parent: None,
-            in_review: None,
+            in_review: report.filter(|_| state == TaskState::InReview),
         };
-        let act = self.act(owner);
         let input = "git:9f1c2d3@1111aaaa:docs/list.md";
         let input = self.put_outside_ref(obj, Role::Input, input);
         let def = TaskDef {
@@ -483,7 +600,7 @@ impl World {
             out_of_scope: None,
             conditions: [condition].into(),
             inputs: [input].into(),
-            integrate_into: None,
+            integrate_into: Some(into),
         };
         let (on, made) = (Node::Task(id), act);
         self.apply_all(&[
@@ -504,10 +621,21 @@ impl World {
 
     /// 動いている実行を置く。
     pub fn put_running(&mut self, task: TaskId, executor: ActorId) -> RunId {
-        let (id, made) = (RunId(self.ids.next()), self.act(executor));
+        let act = self.act(executor);
+        self.make_run((task, executor), act, RunState::Running)
+    }
+
+    /// 第1版のための実行。
+    fn make_run(
+        &mut self,
+        (task, executor): (TaskId, ActorId),
+        made: Act,
+        state: RunState,
+    ) -> RunId {
+        let id = RunId(self.ids.next());
         let now = RunNow {
-            state: RunState::Running,
-            ended_at: None,
+            state,
+            ended_at: (state != RunState::Running).then_some(Time(1)),
             rev: Rev(1),
         };
         self.apply_all(&[Change::Make(Object::Run(Run {
@@ -519,6 +647,131 @@ impl World {
             now,
         }))]);
         id
+    }
+
+    /// 成功した実行の報告。
+    fn make_report(
+        &mut self,
+        (task, executor): (TaskId, ActorId),
+        run: RunId,
+        made: Act,
+        state: ReportState,
+        artifacts: Vec<(ArtifactId, Ver)>,
+    ) -> ReportId {
+        let id = ReportId(self.ids.next());
+        let report = Report {
+            id,
+            task,
+            task_version: Ver::new(1).unwrap(),
+            run,
+            executor,
+            result: RunState::Succeeded,
+            summary: self.put_text(id.into(), Field::Summary),
+            body: self.put_text(id.into(), Field::Body),
+            checked: None,
+            unchecked: None,
+            artifacts,
+            corrects: None,
+            made,
+            now: ReportNow {
+                state,
+                corrected_by: None,
+                rev: Rev(1),
+                audience: held(executor).audience,
+            },
+        };
+        self.apply_all(&[Change::Make(Object::Report(report))]);
+        id
+    }
+
+    fn accept(
+        &mut self,
+        id: AcceptanceId,
+        (task, report): (TaskId, ReportId),
+        artifacts: Vec<(ArtifactId, Ver)>,
+        act: Act,
+    ) {
+        self.apply_all(&[Change::Add(Fixed::Acceptance(Acceptance {
+            id,
+            task,
+            task_version: Ver::new(1).unwrap(),
+            report,
+            artifacts,
+            meets_current: false,
+            own_result: false,
+            by_entrusted: false,
+            note: None,
+            act,
+        }))]);
+    }
+
+    /// `task` の報告を、第1版で受け入れた記録を置く。状態は変えない。
+    pub fn put_accepted(
+        &mut self,
+        task: TaskId,
+        report: ReportId,
+        artifacts: &[ArtifactId],
+    ) -> AcceptanceId {
+        let (id, act) = (AcceptanceId(self.ids.next()), self.act(self.actors[0]));
+        let artifacts = artifacts.iter().map(|id| (*id, Ver::new(1).unwrap()));
+        self.accept(id, (task, report), artifacts.collect(), act);
+        id
+    }
+
+    pub fn put_unaccepted(&mut self, id: AcceptanceId) {
+        let (reason, act) = (None, self.act(self.actors[0]));
+        self.apply_all(&[Change::End(End::Acceptance { id, reason, act })]);
+    }
+
+    /// 成果物の第1版を、`into` に取り込んだ記録を置く。
+    pub fn put_integrated(&mut self, artifact: ArtifactId, into: &str) {
+        let act = self.act(self.actors[0]);
+        let commit =
+            self.put_outside_ref(artifact.into(), Role::IntegratedAs, "git:9f1c2d3@1111aaaa");
+        let text = self.put_words(artifact.into(), Field::IntegrateInto, into);
+        self.apply_all(&[Change::Add(Fixed::Integration {
+            artifact,
+            version: Ver::new(1).unwrap(),
+            into: text,
+            integrated: commit,
+            act,
+        })]);
+    }
+
+    /// `task` が `on` を待つ。`integrated` なら、`on` の今の取り込み先を写す。
+    pub fn put_dependency(&mut self, task: TaskId, on: TaskId, integrated: bool) {
+        let Object::Task(own) = &self.objects[&on.into()] else {
+            panic!()
+        };
+        let def = own.now.draft.clone();
+        let def =
+            def.unwrap_or_else(|| self.task_versions[&(on, own.now.version.now.unwrap())].clone());
+        let into = def.integrate_into.filter(|_| integrated);
+        self.apply_all(&[Change::Link(Edge::Dependency { task, on, into })]);
+    }
+
+    pub fn put_wait(&mut self, task: TaskId, on: Option<QuestionId>, blocks: bool) -> WaitId {
+        let (id, act) = (WaitId(self.ids.next()), self.act(self.actors[0]));
+        let text = Some(self.put_text(task.into(), Field::Wait));
+        self.apply_all(&[Change::Add(Fixed::Wait(Wait {
+            id,
+            task,
+            on,
+            text,
+            blocks,
+            act,
+        }))]);
+        id
+    }
+
+    /// 子の親を、確かめずに付け替える。
+    pub fn put_under(&mut self, child: TaskId, parent: TaskId) {
+        let Object::Task(mut own) = self.objects[&child.into()].clone() else {
+            panic!()
+        };
+        own.now.parent = Some(parent);
+        own.now.held.rev.0 += 1;
+        self.apply_all(&[Change::Put(Row::Task(child, own.now))]);
     }
 
     /// `children` を必要とする条件を一つ持つ、候補を置く。
@@ -686,50 +939,13 @@ impl World {
         worker: ActorId,
         listed: &[ArtifactId],
     ) -> (RunId, ReportId, ArtifactId) {
-        let (run, id) = (RunId(self.ids.next()), ReportId(self.ids.next()));
-        let (made, task_version) = (self.act(worker), Ver::new(1).unwrap());
-        let (rev, executor) = (Rev(1), worker);
-        let now = RunNow {
-            state: RunState::Succeeded,
-            ended_at: Some(Time(1)),
-            rev,
-        };
-        let object = Object::Run(Run {
-            id: run,
-            task,
-            task_version,
-            executor,
-            made,
-            now,
-        });
-        self.apply_all(&[Change::Make(object)]);
+        let made = self.act(worker);
+        let run = self.make_run((task, worker), made, RunState::Succeeded);
         let artifact = self.put_artifact(worker, &[], Some(run));
-        let artifacts = listed
-            .iter()
-            .chain([&artifact])
-            .map(|id| (*id, task_version));
-        let report = Report {
-            id,
-            task,
-            task_version,
-            run,
-            executor,
-            result: RunState::Succeeded,
-            summary: self.put_text(id.into(), Field::Summary),
-            body: self.put_text(id.into(), Field::Body),
-            checked: None,
-            unchecked: None,
-            artifacts: artifacts.collect(),
-            corrects: None,
-            made,
-            now: ReportNow {
-                state: ReportState::Recorded,
-                corrected_by: None,
-                rev,
-                audience: held(worker).audience,
-            },
-        };
-        self.apply_all(&[Change::Make(Object::Report(report))]);
+        let artifacts = listed.iter().chain([&artifact]);
+        let artifacts = artifacts.map(|id| (*id, Ver::new(1).unwrap())).collect();
+        let state = ReportState::Recorded;
+        let id = self.make_report((task, worker), run, made, state, artifacts);
         (run, id, artifact)
     }
 
@@ -773,8 +989,11 @@ impl World {
     }
 
     fn put_text(&mut self, of: Obj, field: Field) -> TextId {
-        let id = TextId(self.ids.next());
-        let body = String::from("題");
+        self.put_words(of, field, "題")
+    }
+
+    fn put_words(&mut self, of: Obj, field: Field, body: &str) -> TextId {
+        let (id, body) = (TextId(self.ids.next()), body.into());
         self.apply_all(&[Change::Text(NewText {
             id,
             of,
@@ -801,86 +1020,111 @@ impl World {
     /// 人のGoalの下に、エージェントのGoalとTask、その下に別のエージェントのTaskがある。文書は、
     /// 結び付きを持たない。
     pub fn with_nodes() -> Self {
-        let mut world = Self::team();
-        let admin = by(world.actors[0]);
-        for _ in 0..2 {
-            world.run(&admin, &add_actor(ActorKind::Agent, false));
-        }
-        let [person, lead, worker] = [0, 2, 4].map(|at| world.actors[at]);
-        let goal = world.put_goal(lead, &[]);
-        world.put_goal(person, &[goal]);
-        let task = world.put_task(lead, None, &[goal]);
-        world.put_task(worker, Some(task), &[]);
-        world.put_task(person, None, &[]);
-        world.put_doc(lead);
-        world
+        static MADE: OnceLock<World> = OnceLock::new();
+        MADE.get_or_init(|| {
+            let mut world = Self::team();
+            let admin = by(world.actors[0]);
+            for _ in 0..2 {
+                world.run(&admin, &add_actor(ActorKind::Agent, false));
+            }
+            let [person, lead, worker] = [0, 2, 4].map(|at| world.actors[at]);
+            let goal = world.put_goal(lead, &[]);
+            world.put_goal(person, &[goal]);
+            let task = world.put_task(lead, None, &[goal]);
+            world.put_task(worker, Some(task), &[]);
+            world.put_task(person, None, &[]);
+            world.put_doc(lead);
+            world
+        })
+        .clone()
     }
 
     /// `with_nodes` に、いろいろな状態のTaskを足す。
     pub fn with_tasks() -> Self {
-        let mut world = Self::with_nodes();
-        let [person, lead, automation, worker] = [0, 2, 3, 4].map(|at| world.actors[at]);
-        // 依頼者の決まっていない下書き。上と下に、違う決定権者がいる
-        let Node::Task(upper) = world.nodes[2] else {
-            panic!()
-        };
-        let task = world.put_unrequested(worker, Some(upper));
-        world.put_task(lead, Some(task), &[]);
-        // 依頼者の決まらないまま、管理者が引き取った下書き
-        let on = Node::Task(world.put_unrequested(lead, None));
-        let expect = None;
-        world.run(
-            &by(person),
-            &Op::GrantTakeOver(GrantTakeOver { on, expect }),
-        );
-        for (owner, assignee, state) in [
-            (lead, None, TaskState::Draft),
-            (person, None, TaskState::Ready),
-            (person, Some(automation), TaskState::Ready),
-            (lead, Some(worker), TaskState::InProgress),
-            (person, Some(worker), TaskState::InProgress),
-            (lead, Some(worker), TaskState::InReview),
-            (person, Some(worker), TaskState::Done),
-            (lead, None, TaskState::Cancelled),
-        ] {
-            let task = world.put_fixed_task(owner, assignee, state);
-            if (owner, state) == (person, TaskState::InProgress) {
-                world.put_running(task, worker);
+        static MADE: OnceLock<World> = OnceLock::new();
+        MADE.get_or_init(|| {
+            let mut world = Self::with_nodes();
+            let [person, lead, automation, worker] = [0, 2, 3, 4].map(|at| world.actors[at]);
+            // 依頼者の決まっていない下書き。上と下に、違う決定権者がいる
+            let Node::Task(upper) = world.nodes[2] else {
+                panic!()
+            };
+            let task = world.put_unrequested(worker, Some(upper));
+            world.put_task(lead, Some(task), &[]);
+            // 依頼者の決まらないまま、管理者が引き取った下書き
+            let on = Node::Task(world.put_unrequested(lead, None));
+            let expect = None;
+            world.run(
+                &by(person),
+                &Op::GrantTakeOver(GrantTakeOver { on, expect }),
+            );
+            for (owner, assignee, state) in [
+                (lead, None, TaskState::Draft),
+                (person, None, TaskState::Ready),
+                (person, Some(automation), TaskState::Ready),
+                (lead, Some(worker), TaskState::InProgress),
+                (person, Some(worker), TaskState::InProgress),
+                (lead, Some(worker), TaskState::InReview),
+                (person, Some(worker), TaskState::Done),
+                (lead, None, TaskState::Cancelled),
+            ] {
+                let task = world.put_fixed_task(owner, assignee, state);
+                if (owner, state) == (person, TaskState::InProgress) {
+                    world.put_running(task, worker);
+                }
             }
-        }
-        world
+            // 終わった親と子、依存、待つ理由
+            for state in [TaskState::Done, TaskState::Cancelled] {
+                let [parent, child] =
+                    [person, lead].map(|own| world.put_fixed_task(own, None, state));
+                world.put_under(child, parent);
+            }
+            let [first, second, third] =
+                [person, lead, lead].map(|own| world.put_fixed_task(own, None, TaskState::Ready));
+            world.put_dependency(second, first, true);
+            world.put_dependency(third, second, false);
+            let question = world.put_question(lead, person, &[]);
+            world.put_wait(second, Some(question), true);
+            world.put_wait(third, None, false);
+            world
+        })
+        .clone()
     }
 
     /// `with_nodes` に、問い、報告、成果物と、結び付き、元の関係を足す。
     ///
     /// 元の関係は、結び付きと交わり、輪も一つある。
     pub fn with_records() -> Self {
-        let mut world = Self::with_nodes();
-        let [person, lead, worker] = [0, 2, 4].map(|at| world.actors[at]);
-        let [goal, top, task, child, alone, doc] = [0, 1, 2, 3, 4, 5].map(|at| world.nodes[at]);
-        let Node::Task(child_task) = child else {
-            panic!()
-        };
-        let [first, second] = [world.projects[0], world.projects[1]];
-        for on in [top, alone, doc] {
-            world.put_in_project(first, on.into());
-        }
-        let about_goal = world.put_question(lead, person, &[goal]);
-        world.put_question(worker, person, &[child, task]);
-        world.put_in_project(second, about_goal.into());
-        let old = world.put_artifact(person, &[], None);
-        let (_, report, artifact) = world.put_report(child_task, worker, &[old]);
-        world.put_artifact(lead, &[artifact.into()], None);
-        let note = world.put_doc(worker);
-        for (user, source) in [
-            (note.into(), report.into()),
-            (alone.into(), Obj::from(note)),
-            (doc.into(), alone.into()),
-            (note.into(), doc.into()),
-        ] {
-            world.put_ref(user, Role::DerivedFrom, source);
-        }
-        world
+        static MADE: OnceLock<World> = OnceLock::new();
+        MADE.get_or_init(|| {
+            let mut world = Self::with_nodes();
+            let [person, lead, worker] = [0, 2, 4].map(|at| world.actors[at]);
+            let [goal, top, task, child, alone, doc] = [0, 1, 2, 3, 4, 5].map(|at| world.nodes[at]);
+            let Node::Task(child_task) = child else {
+                panic!()
+            };
+            let [first, second] = [world.projects[0], world.projects[1]];
+            for on in [top, alone, doc] {
+                world.put_in_project(first, on.into());
+            }
+            let about_goal = world.put_question(lead, person, &[goal]);
+            world.put_question(worker, person, &[child, task]);
+            world.put_in_project(second, about_goal.into());
+            let old = world.put_artifact(person, &[], None);
+            let (_, report, artifact) = world.put_report(child_task, worker, &[old]);
+            world.put_artifact(lead, &[artifact.into()], None);
+            let note = world.put_doc(worker);
+            for (user, source) in [
+                (note.into(), report.into()),
+                (alone.into(), Obj::from(note)),
+                (doc.into(), alone.into()),
+                (note.into(), doc.into()),
+            ] {
+                world.put_ref(user, Role::DerivedFrom, source);
+            }
+            world
+        })
+        .clone()
     }
 
     pub fn actor(&self, id: ActorId) -> Actor {
@@ -1421,6 +1665,100 @@ fn read_task(roll: Roll, world: &World, request: &mut Request) -> Op {
     };
     let expect = (roll(8) == 1).then(|| Rev(roll(3) as u32 + 1));
     let owned = |own: &Task| Some(own.now.held.owner) == judge;
+    let live = |own: &Task| !matches!(own.now.state, TaskState::Done | TaskState::Cancelled);
+    let mine = |own: &Task| {
+        let made = own.now.state == TaskState::Draft && Some(own.made.by) == judge;
+        owned(own) || made || own.now.assignee == judge
+    };
+    match roll(12) {
+        8 => {
+            let known: Vec<_> = world.dependencies.iter().collect();
+            let remove = roll(3) == 0;
+            let kinds = [DependKind::Done, DependKind::Integrated];
+            let (task, on, kind) = match known.get(roll(known.len() + 1)) {
+                Some((task, on, into)) if remove => {
+                    let kind = usize::from(into.is_some());
+                    (
+                        *task,
+                        *on,
+                        kinds[if roll(8) == 0 { 1 - kind } else { kind }],
+                    )
+                }
+                _ => {
+                    let task = pick(roll, &|own| owned(own) && live(own));
+                    (task, pick(roll, &|own| own.id != task), kinds[roll(2)])
+                }
+            };
+            return Op::TaskDepend(TaskDepend {
+                task,
+                expect,
+                on,
+                kind,
+                remove,
+                reason: (roll(3) == 0).then(|| "理由".into()),
+            });
+        }
+        9 => {
+            let known: Vec<_> = world
+                .waits
+                .values()
+                .map(|(own, _)| (own.task, own.id))
+                .collect();
+            let clears = match known.get(roll(known.len() + 1)) {
+                Some(own) if roll(2) == 0 => Some(*own),
+                _ => None,
+            };
+            if let Some((task, wait)) = clears {
+                let step = WaitStep::Clear(wait);
+                return Op::TaskWait(TaskWait { task, expect, step });
+            }
+            let questions = world
+                .records
+                .iter()
+                .filter(|own| own.kind == Kind::Question);
+            let questions: Vec<_> = questions.map(|own| QuestionId(own.id)).collect();
+            let on = match questions.get(roll(questions.len() + 1)) {
+                Some(own) => *own,
+                None => QuestionId(nobody),
+            };
+            let kind = [WaitKind::External, WaitKind::Question][roll(2)];
+            let fits = (kind == WaitKind::Question) != (roll(8) == 0);
+            return Op::TaskWait(TaskWait {
+                task: pick(roll, &|own| mine(own) && live(own)),
+                expect,
+                step: WaitStep::Add {
+                    kind,
+                    on: fits.then_some(on),
+                    text: text(roll),
+                    blocks: roll(2) > 0,
+                },
+            });
+        }
+        10 | 11 => {
+            let task = pick(roll, &|own| {
+                owned(own) && own.now.state != TaskState::Cancelled
+            });
+            let under = |own: &Task| own.id == task && own.now.parent.is_some();
+            let leaves = tasks.iter().any(under) && roll(2) == 0;
+            let parent = match leaves {
+                true => None,
+                false => Some(pick(roll, &|own| owned(own) && live(own) && own.id != task)),
+            };
+            return Op::TaskEdit(TaskEdit {
+                task,
+                expect,
+                title: None,
+                summary: None,
+                fields: TaskFields::default(),
+                requester: None,
+                assignee: (roll(8) == 0).then(|| Some(person(roll))),
+                parent: Some(parent),
+                derived_from: Vec::new(),
+                reason: (roll(6) > 0).then(|| "理由".into()),
+            });
+        }
+        _ => {}
+    }
     match roll(8) {
         0..2 => {
             let whole = roll(2) > 0;
@@ -1462,10 +1800,6 @@ fn read_task(roll: Roll, world: &World, request: &mut Request) -> Op {
             })
         }
         2..5 => {
-            let mine = |own: &Task| {
-                let made = own.now.state == TaskState::Draft && Some(own.made.by) == judge;
-                owned(own) || made || own.now.assignee == judge
-            };
             // たまに、依頼者の決まっていないものを、起票者が自分の判断で直す
             let unnamed = roll(4) == 0;
             let task = match unnamed {
@@ -1499,6 +1833,7 @@ fn read_task(roll: Roll, world: &World, request: &mut Request) -> Op {
                     (2, _) => Some(Some(person(roll))),
                     _ => None,
                 },
+                parent: None,
                 derived_from: origins(roll),
                 reason: (roll(3) == 0).then(|| "理由".into()),
             })

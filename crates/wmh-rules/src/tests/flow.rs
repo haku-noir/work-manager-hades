@@ -512,7 +512,12 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
         let decided = world.decide(&request, &op);
         let is_task = matches!(
             op,
-            Op::TaskAdd(_) | Op::TaskEdit(_) | Op::TaskReady(_) | Op::TaskTake(_)
+            Op::TaskAdd(_)
+                | Op::TaskEdit(_)
+                | Op::TaskReady(_)
+                | Op::TaskTake(_)
+                | Op::TaskDepend(_)
+                | Op::TaskWait(_)
         );
         if is_task {
             let allowed = tasks::allowed(&old, &request, &op);
@@ -528,6 +533,7 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                     _ if is_task => tasks::check(&world, &old, &request, &op, &outcome, seen),
                     _ => check(&world, &old, &before, &request, &op, &outcome),
                 }
+                tasks::check_tree(&world);
                 visibility::check_sources(&world, &old, &op, &mut loosened);
                 let name = format!("{op:?}");
                 seen.insert(name.split('(').next().unwrap().into());
@@ -600,6 +606,19 @@ fn every_outcome_happens() {
         "TaskEdit",
         "TaskReady",
         "TaskTake",
+        "TaskDepend",
+        "TaskWait",
+        "Unmeetable",
+        "AlreadyTied",
+        "NotTied",
+        "Missing(Reason)",
+        "Missing(On)",
+        "Unfit(On)",
+        "親に結ぶ",
+        "親を替える",
+        "親から外す",
+        "依存を外す",
+        "待つ理由を外す",
         "Missing(Conditions)",
         "Missing(DerivedFrom)",
         "Unfit(Inputs)",

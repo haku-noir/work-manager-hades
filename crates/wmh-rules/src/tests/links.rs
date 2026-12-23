@@ -1,0 +1,480 @@
+//! Taskの親子、依存、待つ理由の場面と、「始められるか」の部品。
+
+use std::vec;
+
+use super::{examples::refused, tasks::*, *};
+use crate::decide::links::{Review, Waiting, standing};
+
+fn move_to(task: TaskId, parent: Option<TaskId>) -> Op {
+    Op::TaskEdit(TaskEdit {
+        parent: Some(parent),
+        reason: Some("理由".into()),
+        ..edit(task)
+    })
+}
+
+fn depend(task: TaskId, on: TaskId, kind: DependKind, remove: bool) -> Op {
+    Op::TaskDepend(TaskDepend {
+        task,
+        expect: None,
+        on,
+        kind,
+        remove,
+        reason: None,
+    })
+}
+
+fn wait_for(task: TaskId, kind: WaitKind, on: Option<QuestionId>) -> Op {
+    let (text, blocks) = (Some("届くのを待つ".into()), true);
+    let step = WaitStep::Add {
+        kind,
+        on,
+        text,
+        blocks,
+    };
+    let expect = None;
+    Op::TaskWait(TaskWait { task, expect, step })
+}
+
+fn clear(task: TaskId, wait: WaitId) -> Op {
+    let (expect, step) = (None, WaitStep::Clear(wait));
+    Op::TaskWait(TaskWait { task, expect, step })
+}
+
+fn give(on: TaskId, right: Right, to: ActorId) -> Op {
+    Op::GrantGive(GrantGive {
+        on: Node::Task(on),
+        expect: None,
+        power: Power::Right(right),
+        to,
+        may_delegate: false,
+        on_behalf_of: None,
+    })
+}
+
+fn deny_ai(world: &mut World, obj: Obj, name: &str) {
+    let own = world.objects.get_mut(&obj).unwrap();
+    own.audience_mut().unwrap().ai = deny(name);
+}
+
+fn set_state(world: &mut World, task: TaskId, state: TaskState) {
+    let Some(Object::Task(own)) = world.objects.get_mut(&task.into()) else {
+        panic!()
+    };
+    own.now.state = state;
+}
+
+/// 3章：結ぶには親の `plan` とTaskの `manage`、外すには親の `plan` と理由が要る。
+#[test]
+fn a_child_moves_with_the_rights_of_both_sides() {
+    let (mut world, [user, other, lead, worker, _]) = team_of_five();
+    let [first, second] = [user, lead].map(|own| world.put_task(own, None, &[]));
+    let child = world.put_task(worker, None, &[]);
+    world.run(&by(user), &give(first, Right::Plan, worker));
+    let no = |obj: TaskId| (Reason::NotEntrusted, vec![obj.into()]);
+    assert_eq!(
+        why(world.decide(&by(worker), &move_to(child, Some(second)))),
+        no(second)
+    );
+    // 親の `plan` だけでは、ほかの人のTaskを結べない
+    let got = world.decide(&by(user), &move_to(child, Some(first)));
+    assert_eq!(why(got), (Reason::NotEntrusted, vec![]));
+    let outcome = world.run(&by(worker), &move_to(child, Some(first)));
+    let revs: Vec<_> = outcome
+        .items
+        .iter()
+        .map(|own| (own.obj, own.rev.0))
+        .collect();
+    assert_eq!(revs, [(child.into(), 2), (first.into(), 3)]);
+
+    // 外すのは、親の側だけでできる。理由が要る
+    let quiet = Op::TaskEdit(TaskEdit {
+        parent: Some(None),
+        ..edit(child)
+    });
+    let reject = refused(world.decide(&by(user), &quiet));
+    assert_eq!(
+        (reject.code(), reject.missing()),
+        (Code::InvalidInput, vec![Input::Reason])
+    );
+    assert_eq!(
+        why(world.decide(&by(other), &move_to(child, None))),
+        no(first)
+    );
+    let mut free = world.clone();
+    let outcome = free.run(&by(user), &move_to(child, None));
+    assert_eq!(outcome.items.len(), 2);
+    let link = outcome.changes.iter().find_map(|change| match change {
+        Change::Event(own) => Some((own.kind, own.obj, own.from.clone(), own.to.clone())),
+        _ => None,
+    });
+    let from = Some(Value::Obj(first.into()));
+    assert_eq!(link, Some((EventKind::Link, child.into(), from, None)));
+
+    // 替えるには、前の親の `plan` も要る
+    world.run(&by(lead), &give(second, Right::Plan, worker));
+    world.run(&by(worker), &move_to(child, Some(second)));
+    let revoke = world
+        .handed
+        .iter()
+        .find(|(_, (own, _))| own.on() == Node::Task(second));
+    let grant = *revoke.unwrap().0;
+    let (expect, reason) = (None, None);
+    let revoke = GrantRevoke {
+        grant,
+        expect,
+        reason,
+    };
+    world.run(&by(lead), &Op::GrantRevoke(revoke));
+    assert_eq!(
+        why(world.decide(&by(worker), &move_to(child, Some(first)))),
+        no(second)
+    );
+}
+
+/// WMH-4、20：終わった親には結べず、完了した親からは外せない。中止したTaskは、子にできない。
+#[test]
+fn wmh_4_20_ended_tasks_keep_their_place() {
+    use TaskState::*;
+    let (mut world, [user, ..]) = team_of_five();
+    let free = world.put_task(user, None, &[]);
+    for (parent, child, leaves, joins) in [
+        (Draft, Draft, true, true),
+        (InReview, Done, true, true),
+        (Done, Done, false, false),
+        (Cancelled, Cancelled, true, false),
+        (Cancelled, Done, true, false),
+        (Draft, Cancelled, true, false),
+    ] {
+        let mut world = world.clone();
+        let [parent, alone, child] =
+            [parent, parent, child].map(|state| world.put_fixed_task(user, None, state));
+        world.put_under(child, parent);
+        let wrong = |decided: Decided, allowed: bool, about: TaskId| match allowed {
+            true => assert!(decided.is_ok(), "{decided:?}"),
+            false => {
+                let (reason, refs) = why(decided);
+                assert_eq!(reason, Reason::WrongState);
+                assert!(refs.is_empty() || refs == [about.into()], "{refs:?}");
+            }
+        };
+        wrong(
+            world.decide(&by(user), &move_to(child, None)),
+            leaves,
+            parent,
+        );
+        let got = world.decide(&by(user), &move_to(child, Some(free)));
+        let cancelled = task(&world, child).now.state == Cancelled;
+        wrong(got, leaves && !cancelled, parent);
+        let mut apart = world.clone();
+        let Some(Object::Task(own)) = apart.objects.get_mut(&child.into()) else {
+            panic!()
+        };
+        own.now.parent = None;
+        let got = apart.decide(&by(user), &move_to(child, Some(alone)));
+        wrong(got, joins, alone);
+    }
+}
+
+/// WMH-5：親子と依存を合わせて、循環になる結び方を断る。示すのは、渡された相手だけ。
+#[test]
+fn wmh_5_parents_and_dependencies_never_circle() {
+    let (mut world, [user, ..]) = team_of_five();
+    let [a, b, c, d] = [user; 4].map(|own| world.put_fixed_task(own, None, TaskState::Ready));
+    // aの子がb、bはcを待ち、cの子がd
+    world.run(&by(user), &move_to(b, Some(a)));
+    world.run(&by(user), &depend(b, c, DependKind::Done, false));
+    world.run(&by(user), &move_to(d, Some(c)));
+    // 途中の記録を読めない相手には、途中を示さない
+    deny_ai(&mut world, c.into(), "codex");
+    let mut request = by(user);
+    request.given.reader_arg = Some(Reader::Ai(provider("codex")));
+    for (op, given) in [
+        (move_to(a, Some(d)), d),
+        (move_to(a, Some(b)), b),
+        (move_to(a, Some(a)), a),
+        (depend(d, a, DependKind::Done, false), a),
+        (depend(d, b, DependKind::Integrated, false), b),
+        (depend(b, a, DependKind::Done, false), a),
+        (depend(d, d, DependKind::Done, false), d),
+    ] {
+        let reject = refused(world.decide(&request, &op));
+        assert_eq!(
+            (reject.reason, reject.rule()),
+            (Reason::Cycle, Some(5)),
+            "{op:?}"
+        );
+        assert_eq!(reject.refs, [(given.into(), None)]);
+    }
+    // 向きが同じなら、輪にならない
+    assert!(
+        world
+            .decide(&request, &depend(a, d, DependKind::Done, false))
+            .is_ok()
+    );
+    // 依存を外した後なら、結べる
+    let mut later = world.clone();
+    later.run(&by_human(user), &depend(b, c, DependKind::Done, true));
+    assert!(
+        later
+            .decide(&request, &depend(d, a, DependKind::Done, false))
+            .is_ok()
+    );
+}
+
+fn by_human(person: ActorId) -> Request {
+    let mut request = by(person);
+    request.given.reader_arg = Some(Reader::Human);
+    request
+}
+
+/// WMH-16：満たしようのない依存は登録できない。取り込み先は、登録した時のものを写す。
+#[test]
+fn wmh_16_a_dependency_can_be_met() {
+    let (mut world, [user, other, ..]) = team_of_five();
+    let task = world.put_fixed_task(user, None, TaskState::Ready);
+    let [planned, bare] = [
+        world.put_fixed_task(user, None, TaskState::Ready),
+        world.put_task(user, None, &[]),
+    ];
+    let gone = world.put_fixed_task(user, None, TaskState::Cancelled);
+    for (on, kind) in [
+        (gone, DependKind::Done),
+        (gone, DependKind::Integrated),
+        (bare, DependKind::Integrated),
+    ] {
+        let reject = refused(world.decide(&by(user), &depend(task, on, kind, false)));
+        assert_eq!(
+            (reject.reason, reject.rule()),
+            (Reason::Unmeetable, Some(16))
+        );
+        assert_eq!(reject.refs, [(on.into(), None)]);
+    }
+    let got = world.decide(&by(other), &depend(task, planned, DependKind::Done, false));
+    assert_eq!(why(got), (Reason::NotEntrusted, vec![]));
+    let op = depend(task, planned, DependKind::Integrated, false);
+    let outcome = world.run(&by(user), &op);
+    assert_eq!((outcome.items.len(), outcome.items[0].rev), (1, Rev(2)));
+    let version = Ver::new(1).unwrap();
+    let into = world.task_versions[&(planned, version)].integrate_into;
+    assert_eq!(world.dependencies, [(task, planned, into)]);
+
+    // 二重には結べず、種類の違うものは外せない
+    for kind in [DependKind::Done, DependKind::Integrated] {
+        let got = world.decide(&by(user), &depend(task, planned, kind, false));
+        assert_eq!(why(got), (Reason::AlreadyTied, vec![planned.into()]));
+    }
+    let got = world.decide(&by(user), &depend(task, planned, DependKind::Done, true));
+    assert_eq!(why(got), (Reason::NotTied, vec![planned.into()]));
+    // 取り込み先の予定が後で変わっても、写したものは変わらない
+    let fields = TaskFields {
+        integrate_into: Some("別の場所".into()),
+        ..TaskFields::default()
+    };
+    world.run(&by(user), &redefine(planned, fields));
+    assert_eq!(world.dependencies, [(task, planned, into)]);
+    let own = standing(&world, task).unwrap();
+    assert_eq!(own.review, [Review::IntegrationPlanChanged(planned)]);
+    world.run(
+        &by(user),
+        &depend(task, planned, DependKind::Integrated, true),
+    );
+    assert_eq!(world.dependencies, []);
+    // 終わったTaskの依存は、変えられない
+    let done = world.put_fixed_task(user, None, TaskState::Done);
+    let got = world.decide(&by(user), &depend(done, planned, DependKind::Done, false));
+    assert_eq!(why(got), (Reason::WrongState, vec![]));
+}
+
+/// 5章：待つ理由は、担当と `plan` を持つ人が足し、外す。
+#[test]
+fn reasons_to_wait_come_and_go() {
+    let (mut world, [user, other, _, worker, automation]) = team_of_five();
+    let task = world.put_fixed_task(user, Some(worker), TaskState::InProgress);
+    let question = world.put_question(user, other, &[]);
+    for (kind, on, reason) in [
+        (WaitKind::Question, None, Reason::Missing(Input::On)),
+        (WaitKind::External, Some(question), Reason::Unfit(Input::On)),
+    ] {
+        let got = world.decide(&by(worker), &wait_for(task, kind, on));
+        assert_eq!(why(got), (reason, vec![]));
+    }
+    let outside = wait_for(task, WaitKind::External, None);
+    let got = world.decide(&by(other), &outside);
+    assert_eq!(why(got).0, Reason::NotEntrusted);
+    let got = world.decide(&by(automation), &outside);
+    assert_eq!(why(got).0, Reason::AutomationCannotDecide);
+
+    let mut request = by(worker);
+    request.conversation = Conversation::Value(deny("codex"));
+    world.run(&request, &outside);
+    let wait = world.waits(task).unwrap()[0].clone();
+    // 添えた文章だけに、会話の値を合わせる（WMH-33）
+    let text = &world.texts[&wait.text.unwrap()];
+    assert_eq!(text.audience.as_ref().unwrap().ai, deny("codex"));
+    assert_eq!(
+        self::task(&world, task).now.held.audience.ai,
+        visibility::open()
+    );
+    let asked = wait_for(task, WaitKind::Question, Some(question));
+    world.run(&by(user), &asked);
+    assert_eq!(world.waits(task).unwrap().len(), 2);
+
+    let elsewhere = world.put_fixed_task(user, Some(worker), TaskState::Ready);
+    let got = world.decide(&by(worker), &clear(elsewhere, wait.id));
+    assert_eq!(why(got).0, Reason::NotTied);
+    world.run(&by(worker), &clear(task, wait.id));
+    assert_eq!(world.waits(task).unwrap().len(), 1);
+    let got = world.decide(&by(worker), &clear(task, wait.id));
+    assert_eq!(why(got).0, Reason::NotTied);
+}
+
+/// WMH-17：送れない親や先のTask、問いは、参照だけを示して断る。前の親も同じ。
+#[test]
+fn wmh_17_ties_are_read_first() {
+    let (mut world, [user, ..]) = team_of_five();
+    let [task, parent, secret] =
+        [user; 3].map(|own| world.put_fixed_task(own, None, TaskState::Ready));
+    let question = world.put_question(user, user, &[]);
+    world.put_under(task, parent);
+    for obj in [Obj::from(parent), secret.into(), question.into()] {
+        deny_ai(&mut world, obj, "codex");
+    }
+    let mut request = by(user);
+    request.given.reader_arg = Some(Reader::Ai(provider("codex")));
+    let free = world.put_task(user, None, &[]);
+    for (op, hidden) in [
+        (move_to(task, None), Obj::from(parent)),
+        (move_to(task, Some(free)), parent.into()),
+        // 今の親かどうかも、答えに表さない
+        (move_to(task, Some(parent)), parent.into()),
+        (move_to(task, Some(secret)), secret.into()),
+        (depend(task, secret, DependKind::Done, false), secret.into()),
+        (depend(task, secret, DependKind::Done, true), secret.into()),
+        (
+            wait_for(task, WaitKind::Question, Some(question)),
+            question.into(),
+        ),
+    ] {
+        let got = world.decide(&request, &op);
+        assert_eq!(why(got), (Reason::Withheld, vec![hidden]), "{op:?}");
+    }
+}
+
+/// WMH-22、26：後から親に結ぶと、上の決定権者が任せた相手になり、親の値に合わせて厳しくなる。
+#[test]
+fn a_late_parent_entrusts_and_closes() {
+    let (mut world, [user, _, lead, worker, _]) = team_of_five();
+    let parent = world.put_task(lead, None, &[]);
+    let task = world.put_task(worker, None, &[]);
+    let copy = world.put_task(worker, None, &[]);
+    world.put_ref(copy.into(), Role::DerivedFrom, task.into());
+    world.run(&by(lead), &give(parent, Right::Plan, user));
+    world.run(&by(worker), &give(task, Right::Manage, user));
+    deny_ai(&mut world, parent.into(), "codex");
+    world.run(&by_human(user), &move_to(task, Some(parent)));
+    assert_eq!(world.entrusted, [(lead, worker)]);
+    for own in [task, copy] {
+        assert_eq!(self::task(&world, own).now.held.audience.ai, deny("codex"));
+    }
+    // 外しても、緩めない
+    world.run(&by_human(user), &move_to(task, None));
+    assert_eq!(self::task(&world, task).now.held.audience.ai, deny("codex"));
+}
+
+/// WMH-15：依存が解けるとき。3章の「依存と待つ理由」の表。
+#[test]
+fn wmh_15_what_a_task_waits_for() {
+    let (mut world, [user, ..]) = team_of_five();
+    let version = Ver::new(1).unwrap();
+    let task = world.put_fixed_task(user, Some(user), TaskState::InProgress);
+    let on = world.put_fixed_task(user, Some(user), TaskState::InReview);
+    let waits = |world: &World| standing(world, task).unwrap();
+    let held = vec![(Waiting::Dependency(on), true)];
+    assert_eq!(waits(&world).waiting, []);
+
+    let mut done = world.clone();
+    done.put_dependency(task, on, false);
+    assert_eq!(waits(&done).waiting, held);
+    set_state(&mut done, on, TaskState::Done);
+    assert_eq!(waits(&done).waiting, []);
+    set_state(&mut done, on, TaskState::Cancelled);
+    assert_eq!(waits(&done).waiting, held);
+    assert_eq!(waits(&done).review, [Review::DependencyCancelled(on)]);
+
+    world.put_dependency(task, on, true);
+    let (_, report, artifact) = world.put_report(on, user, &[]);
+    let more = world.put_artifact(user, &[], None);
+    assert_eq!(waits(&world).waiting, held);
+    set_state(&mut world, on, TaskState::Done);
+    let mut empty = world.clone();
+    empty.put_accepted(on, report, &[]);
+    assert_eq!(
+        waits(&empty).waiting,
+        [(Waiting::NothingToIntegrate(on), true)]
+    );
+    // 成果物が一つなら、それだけで解ける。二つなら、どちらが欠けても解けない
+    for (accepted, integrated, met) in [
+        (&[artifact][..], artifact, true),
+        (&[artifact, more], artifact, false),
+        (&[artifact, more], more, false),
+    ] {
+        let mut world = world.clone();
+        world.put_accepted(on, report, accepted);
+        world.put_integrated(integrated, "題");
+        assert_eq!(waits(&world).waiting.is_empty(), met, "{accepted:?}");
+    }
+    let accepted = world.put_accepted(on, report, &[artifact, more]);
+    assert_eq!(waits(&world).waiting, held);
+    // すべての成果物が、登録した時の取り込み先に入るまで解けない
+    world.put_integrated(artifact, "題");
+    world.put_integrated(more, "ほかの場所");
+    assert_eq!(waits(&world).waiting, held);
+    world.put_integrated(more, "題");
+    assert_eq!(waits(&world), Default::default());
+
+    // 使い始めた後に受入が取り消されたら、見直しを示す。始める前なら示さない
+    let mut before = world.clone();
+    before.put_unaccepted(accepted);
+    before.put_running(task, user);
+    assert_eq!(waits(&before).review, []);
+    world.put_running(task, user);
+    assert_eq!(waits(&world).review, []);
+    world.put_unaccepted(accepted);
+    assert_eq!(waits(&world).review, [Review::DependencyCorrected(on)]);
+    assert_eq!(waits(&world).waiting, held);
+    assert!(world.task_versions.contains_key(&(on, version)));
+}
+
+/// WMH-15：問いは終結まで、外部の都合は外すまで待つ。止めないと決めたものは、止めない。
+#[test]
+fn wmh_15_questions_and_outside_reasons() {
+    let (mut world, [user, ..]) = team_of_five();
+    let task = world.put_fixed_task(user, Some(user), TaskState::InProgress);
+    let question = world.put_question(user, user, &[]);
+    world.put_wait(task, Some(question), true);
+    let outside = world.put_wait(task, None, false);
+    let mut own = |state: QuestionState| {
+        let Some(Object::Question(asked)) = world.objects.get_mut(&question.into()) else {
+            panic!()
+        };
+        asked.now.state = state;
+        standing(&world, task).unwrap()
+    };
+    let asked = (Waiting::Question(question), true);
+    let other = (Waiting::External(outside), false);
+    for state in [QuestionState::Open, QuestionState::Deferred] {
+        assert_eq!(
+            (own(state).waiting, own(state).review),
+            (vec![asked, other], vec![])
+        );
+    }
+    assert_eq!(own(QuestionState::Resolved).waiting, [other]);
+    let gone = own(QuestionState::Withdrawn);
+    let review = vec![Review::QuestionWithdrawn(question)];
+    assert_eq!((gone.waiting, gone.review), (vec![asked, other], review));
+    let on = world.put_task(user, None, &[]);
+    world.put_dependency(task, on, false);
+    let notes = check_task(&world, &Reader::AnyAi, task).unwrap().notes;
+    assert_eq!(notes, [TaskNote::DependencyOpen, TaskNote::QuestionOpen]);
+}

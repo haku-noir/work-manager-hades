@@ -20,6 +20,7 @@ use crate::{
 mod actors;
 mod grants;
 mod init;
+pub(crate) mod links;
 mod projects;
 mod special;
 mod tasks;
@@ -27,6 +28,7 @@ mod visibility;
 
 pub use grants::{GrantGive, GrantRevoke, GrantTakeOver, Power};
 pub use init::{Init, init};
+pub use links::{DependKind, TaskDepend, TaskWait, WaitKind, WaitStep};
 pub use special::{Special, authorize};
 pub use tasks::{TaskAdd, TaskCheck, TaskEdit, TaskFields, TaskNote, TaskStep, check_task};
 pub use visibility::Visibility;
@@ -65,6 +67,8 @@ pub enum Op {
     TaskEdit(TaskEdit),
     TaskReady(TaskStep),
     TaskTake(TaskStep),
+    TaskDepend(TaskDepend),
+    TaskWait(TaskWait),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,9 +139,10 @@ pub fn decide<V: View>(
         }
         Op::TaskEdit(edit) => {
             filled(edit.title.as_ref(), Input::Title)?;
-            edit.fields.check()?;
+            edit.check()?;
         }
-        Op::TaskReady(_) | Op::TaskTake(_) => {}
+        Op::TaskReady(_) | Op::TaskTake(_) | Op::TaskDepend(_) => {}
+        Op::TaskWait(wait) => wait.check()?,
     }
     at_desk(view, ids, request, |desk| match op {
         Op::ActorAdd(add) => desk.add_actor(add),
@@ -152,6 +157,8 @@ pub fn decide<V: View>(
         Op::TaskEdit(edit) => desk.edit_task(edit),
         Op::TaskReady(step) => desk.ready_task(step),
         Op::TaskTake(step) => desk.take_task(step),
+        Op::TaskDepend(depend) => desk.depend_task(depend),
+        Op::TaskWait(wait) => desk.wait_task(wait),
     })
 }
 

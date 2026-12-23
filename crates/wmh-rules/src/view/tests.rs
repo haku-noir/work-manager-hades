@@ -246,6 +246,24 @@ fn a_failed_read_is_passed_on() {
         fn reference(&self, _: RefId) -> Result<Option<Ref<TextId>>, Self::Error> {
             Err("reference")
         }
+        fn dependencies(&self, _: TaskId) -> Result<Vec<(TaskId, Option<TextId>)>, Self::Error> {
+            Err("dependencies")
+        }
+        fn waits(&self, _: TaskId) -> Result<Vec<Wait>, Self::Error> {
+            Err("waits")
+        }
+        fn accepted(&self, _: TaskId) -> Result<Option<Acceptance>, Self::Error> {
+            Err("accepted")
+        }
+        fn integrated_into(&self, _: ArtifactId, _: Ver) -> Result<Vec<TextId>, Self::Error> {
+            Err("integrated_into")
+        }
+        fn same_words(&self, _: TextId, _: TextId) -> Result<bool, Self::Error> {
+            Err("same_words")
+        }
+        fn used_corrected(&self, _: TaskId, _: TaskId) -> Result<bool, Self::Error> {
+            Err("used_corrected")
+        }
         fn running(&self, _: TaskId) -> Result<Option<RunId>, Self::Error> {
             Err("running")
         }
@@ -284,6 +302,17 @@ fn a_failed_read_is_passed_on() {
     let of = Obj::from(TaskId(id(1)));
     assert_eq!(over.has_version(of, version), Err("has_version"));
     assert_eq!(over.reference(RefId(id(1))), Err("reference"));
-    assert_eq!(over.running(TaskId(id(1))), Err("running"));
+    let (own, text) = (TaskId(id(1)), TextId(id(1)));
+    assert_eq!(over.running(own), Err("running"));
+    assert_eq!(over.dependencies(own), Err("dependencies"));
+    assert_eq!(over.waits(own), Err("waits"));
+    assert_eq!(over.accepted(own), Err("accepted"));
+    let artifact = ArtifactId(id(1));
+    assert_eq!(
+        over.integrated_into(artifact, version),
+        Err("integrated_into")
+    );
+    assert_eq!(over.same_words(text, text), Err("same_words"));
+    assert_eq!(over.used_corrected(own, own), Err("used_corrected"));
     assert_eq!(over.into_changes(), []);
 }
