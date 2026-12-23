@@ -1,0 +1,150 @@
+//! 操作IDの照合と、返事。
+
+use rusqlite::{Connection, OptionalExtension};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use wmh_rules::Reader;
+use wmh_rules::change::{Item, Warning};
+use wmh_rules::ids::{ActorId, OpId, Ulid};
+use wmh_rules::reject::{Reject, Stop};
+
+use crate::StoreError;
+use crate::codec::{broken, read_reply};
+
+/// 操作の名前と、入力の内容の照合値。送り直すときも同じでなければならない
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Input {
+    operation: &'static str,
+    digest: [u8; 32],
+}
+
+impl Input {
+    /// `operation` は `project add` など。`content` には、対象、項目、読んだときの更新番号を入れる。
+    /// 発端、経路、会話の値、秘密ではないと確かめた印は、送り直すときに変わり得るので入れない。
+    /// 項目の並び順は問わない
+    pub fn new(operation: &'static str, content: &Value) -> Self {
+        Self {
+            operation,
+            digest: digest(content),
+        }
+    }
+}
+
+/// 操作IDと、二つの照合値。
+///
+/// `who` は、誰が、誰に見せるために、何をするか。文章は入らないので、文章を消去した後も残す
+pub(crate) struct Key {
+    pub op: OpId,
+    pub who: [u8; 32],
+    pub input: [u8; 32],
+}
+
+impl Key {
+    /// `actor` と `reader` は、渡し方を規則で確かめた後のもの。最初の管理者を作るときは、
+    /// 操作する人がまだいない
+    pub fn new(
+        op: OpId,
+        actor: Option<ActorId>,
+        decided_by: Option<ActorId>,
+        reader: &Reader,
+        input: &Input,
+    ) -> Self {
+        let id = |id: Option<ActorId>| id.map(|id| id.0.to_string());
+        let reader = match reader {
+            Reader::Human => "human".into(),
+            Reader::Index => "index".into(),
+            Reader::AnyAi => "ai".into(),
+            Reader::Ai(provider) => format!("ai:{}", provider.as_str()),
+        };
+        // 判断した人を省いたのと、操作する人を挙げたのは、同じ
+        let judge = id(decided_by.or(actor));
+        Self {
+            op,
+            who: digest(&json!([input.operation, id(actor), judge, reader])),
+            input: input.digest,
+        }
+    }
+}
+
+fn digest(content: &Value) -> [u8; 32] {
+    let mut content = content.clone();
+    content.sort_all_objects();
+    Sha256::digest(content.to_string()).into()
+}
+
+/// 操作の返事。再送には、残しておいた最初のものを返す
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    pub items: Vec<Item>,
+    pub grant: Option<Ulid>,
+    pub warnings: Vec<Warning>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Done {
+    /// 今回、保存した
+    Applied(Reply),
+    /// 前に保存してあった。何も変えていない（WMH-10）
+    Replayed(Reply),
+}
+
+/// 変更できなかった理由。どれも、何も変えていない。
+///
+/// ただし、`Store` の `Unavailable` では、確定できたかが分からないことがある。同じ操作IDで
+/// 送り直せば、確定していれば最初の返事が、していなければ今回の結果が返る
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeError {
+    /// 規則が断った
+    Refused(Reject),
+    /// 同じ操作IDが、違う内容で使われている（WMH-10）
+    OpMismatch,
+    Store(StoreError),
+}
+
+impl From<StoreError> for ChangeError {
+    fn from(error: StoreError) -> Self {
+        Self::Store(error)
+    }
+}
+
+impl From<Stop<StoreError>> for ChangeError {
+    fn from(stop: Stop<StoreError>) -> Self {
+        match stop {
+            Stop::Reject(reject) => Self::Refused(reject),
+            Stop::Read(error) => Self::Store(error),
+            Stop::Broken(why) => Self::Store(StoreError::Internal(why.into())),
+        }
+    }
+}
+
+/// 前に保存した操作の記録
+pub(crate) struct Record {
+    who: [u8; 32],
+    /// 消去で消した後は `None`
+    input: Option<[u8; 32]>,
+    reply: String,
+}
+
+impl Record {
+    pub fn find(conn: &Connection, op: OpId) -> Result<Option<Self>, StoreError> {
+        let sql = "SELECT who, input, reply FROM requests WHERE op_id = ?1";
+        let found = conn.query_row(sql, [op.0.to_string()], |row| {
+            Ok(Self {
+                who: row.get(0)?,
+                input: row.get(1)?,
+                reply: row.get(2)?,
+            })
+        });
+        Ok(found.optional()?)
+    }
+
+    /// 同じ操作の再送なら、最初の返事
+    pub fn replay(&self, key: &Key) -> Result<Done, ChangeError> {
+        // 入力の照合値を消した操作は、同じ内容かを確かめられない。何も書かないので、最初の返事を返す
+        if self.who != key.who || self.input.is_some_and(|own| own != key.input) {
+            return Err(ChangeError::OpMismatch);
+        }
+        let reply = read_reply(&self.reply).ok_or_else(broken)?;
+        Ok(Done::Replayed(reply))
+    }
+}

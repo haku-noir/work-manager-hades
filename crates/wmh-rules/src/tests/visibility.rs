@@ -980,7 +980,11 @@ fn wmh_26_another_closed_source_stops_the_opening() {
     later.run(&sees_all(user), &Op::Visibility(change(secret, open())));
     assert!(later.decide(&sees_all(user), &open_all(&[root])).is_ok());
     // ほかの製品の元は、今の値を確かめられない
-    later.put_outside_ref(both.into(), "kbp:source/01QAP30VM0P3WHJWZ8S2GTZJ0Y@1");
+    later.put_outside_ref(
+        both.into(),
+        Role::DerivedFrom,
+        "kbp:source/01QAP30VM0P3WHJWZ8S2GTZJ0Y@1",
+    );
     let reject = refused(later.decide(&sees_all(user), &open_all(&[root])));
     assert_eq!(reject.refs, [(both.into(), None)]);
 }
@@ -1075,7 +1079,11 @@ fn wmh_26_naming_a_record_does_not_skip_its_sources() {
             set(world, *obj, deny("codex"));
         }
     }
-    outside.put_outside_ref(both.into(), "kbp:source/01QAP30VM0P3WHJWZ8S2GTZJ0Y@1");
+    outside.put_outside_ref(
+        both.into(),
+        Role::DerivedFrom,
+        "kbp:source/01QAP30VM0P3WHJWZ8S2GTZJ0Y@1",
+    );
     for world in [&mut world, &mut outside] {
         for targets in [&[root][..], &[root, both], &[both, root], &[both]] {
             let op = Op::Visibility(open_linked(targets));

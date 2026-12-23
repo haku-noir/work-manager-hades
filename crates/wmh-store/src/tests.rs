@@ -11,17 +11,25 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::common::TempDir;
 use crate::lock::wait_until;
-use crate::stop::{REACHED, STOP_AT, interrupt};
+use crate::stop::{self, REACHED, STOP_AT, interrupt};
 use crate::store::{APPLICATION_ID, configure, connect};
-use crate::{CosmosFile, DataRoot, Places, SCHEMA_VERSION, Settings, Store, StoreError};
+use crate::{
+    ChangeError, CosmosFile, DataRoot, Places, SCHEMA_VERSION, Settings, Store, StoreError,
+};
 use crate::{claim_data_root, data_root};
+
+mod change;
+mod changes;
+use change::Fresh;
+use wmh_rules::Ids;
+use wmh_rules::ids::OpId;
 
 const GENERATION: &str = "01QAP30VM0WSGZ9J9NX2JTGCT9";
 const OTHER_GENERATION: &str = "01QAP30VM0EQENM13ZDN1N3G4V";
 /// 子のプロセスに、データの根元を渡す環境変数
 const ROOT: &str = "WMH_STORE_TEST_ROOT";
-/// 子のプロセスに、`init` の代わりに設定ファイルを作らせる環境変数
-const CLAIM: &str = "WMH_STORE_TEST_CLAIM";
+/// 子のプロセスにさせることを渡す環境変数
+const TASK: &str = "WMH_STORE_TEST_TASK";
 
 fn store(root: &Path, lock_wait: Duration) -> Store {
     let settings = Settings {
@@ -34,6 +42,15 @@ fn store(root: &Path, lock_wait: Duration) -> Store {
 /// 待たされるはずのない所で使う。上限が長いので、待てば時間で分かる
 fn patient(root: &Path) -> Store {
     store(root, Duration::from_secs(60))
+}
+
+/// 最初の管理者だけがいるDBを作る。呼ぶたびに、違う操作になる
+fn init(store: &Store, generation: &str) -> Result<(), StoreError> {
+    match change::init(store, generation, OpId(Fresh.next())) {
+        Ok(_) => Ok(()),
+        Err(ChangeError::Store(error)) => Err(error),
+        Err(other) => panic!("{other:?}"),
+    }
 }
 
 fn folder(root: &Path) -> PathBuf {
@@ -58,24 +75,32 @@ struct Process(Child);
 impl Process {
     /// `init` を行う子のプロセスを起こす。`stop_at` があれば、そこで止まる
     fn init(root: &Path, stop_at: Option<&str>) -> Self {
-        Self::start(root, stop_at, false)
+        Self::start(root, stop_at, "init")
     }
 
-    fn start(root: &Path, stop_at: Option<&str>, claim: bool) -> Self {
+    fn start(root: &Path, stop_at: Option<&str>, task: &str) -> Self {
         let mut command = Command::new(std::env::current_exe().unwrap());
         command
             .args(["--exact", "tests::child_process", "--ignored"])
             .arg("--nocapture")
             .env(ROOT, root)
+            .env(TASK, task)
             .env_remove(STOP_AT)
             .stdout(Stdio::piped());
-        if claim {
-            command.env(CLAIM, "1");
-        }
         if let Some(point) = stop_at {
             command.env(STOP_AT, point);
         }
         Self(command.spawn().unwrap())
+    }
+
+    /// 終わるまで待ち、`result=` の後を順に返す
+    fn results(mut self) -> Vec<String> {
+        let output = BufReader::new(self.0.stdout.as_mut().unwrap());
+        let results = output.lines().map(Result::unwrap);
+        let results = results.filter_map(|line| Some(line.split_once("result=")?.1.to_owned()));
+        let results = results.collect();
+        assert!(self.0.wait().unwrap().success());
+        results
     }
 
     /// 出力に `mark` が出るまで待つ。出ないまま終われば失敗
@@ -108,10 +133,10 @@ fn child_process() {
         return;
     };
     let root = Path::new(&root);
-    if std::env::var_os(CLAIM).is_some() {
-        println!("result={:?}", claim_data_root(&places(root)));
-    } else {
-        println!("result={:?}", patient(root).init(GENERATION));
+    match std::env::var(TASK).unwrap().as_str() {
+        "init" => println!("result={:?}", init(&patient(root), GENERATION)),
+        "claim" => println!("result={:?}", claim_data_root(&places(root))),
+        task => change::child(&patient(root), task),
     }
 }
 
@@ -126,13 +151,11 @@ fn places(root: &Path) -> Places {
 /// 設定ファイルを作る途中で止まっても、書きかけは見えず、やり直せる
 #[test]
 fn claiming_stopped_midway_can_be_done_again() {
-    for (point, expected) in [
-        ("claim:written", CosmosFile::Created),
-        ("claim:placed", CosmosFile::Same),
-    ] {
+    let results = [CosmosFile::Created, CosmosFile::Same];
+    for (point, expected) in stop::CLAIM.into_iter().zip(results) {
         let dir = TempDir::new("claim-stop");
         let root = dir.join("root");
-        let mut child = Process::start(&root, Some(point), true);
+        let mut child = Process::start(&root, Some(point), "claim");
         child.wait_for(REACHED);
         child.kill();
         let places = places(&root);
@@ -149,31 +172,13 @@ fn init_creates_the_database_once() {
     let dir = TempDir::new("init");
     let root = dir.join("root");
     let store = patient(&root);
-    assert_eq!(store.init(GENERATION), Ok(()));
+    assert_eq!(init(&store, GENERATION), Ok(()));
     assert_eq!(store.generation().as_deref(), Ok(GENERATION));
-    assert_eq!(store.init(OTHER_GENERATION), Err(StoreError::AlreadyExists));
+    assert_eq!(
+        init(&store, OTHER_GENERATION),
+        Err(StoreError::AlreadyExists)
+    );
     assert_eq!(store.generation().as_deref(), Ok(GENERATION));
-}
-
-/// 断られた `init` は、やり直しを妨げない
-#[test]
-fn init_refuses_a_generation_that_is_not_an_ulid() {
-    let dir = TempDir::new("generation");
-    let store = patient(&dir.join("root"));
-    for wrong in [
-        "",
-        "01qap30vm0wsgz9j9nx2jtgct9",
-        "01QAP30VM0WSGZ9J9NX2JTGCTU",
-        // 128ビットに収まらない
-        "8ZZZZZZZZZZZZZZZZZZZZZZZZZ",
-        // SQLiteの長さの検査は、NULの後ろを数えない
-        "01QAP30VM0WSGZ9J9NX2JTGCT9\0extra",
-    ] {
-        let refused = store.init(wrong);
-        assert!(matches!(refused, Err(StoreError::Internal(_))), "{wrong:?}");
-        assert_eq!(store.generation(), Err(StoreError::Missing));
-    }
-    assert_eq!(store.init(GENERATION), Ok(()));
 }
 
 #[test]
@@ -194,7 +199,7 @@ fn connections_use_the_required_settings() {
     let dir = TempDir::new("pragmas");
     let root = dir.join("root");
     let store = patient(&root);
-    store.init(GENERATION).unwrap();
+    init(&store, GENERATION).unwrap();
     let conn = connect(
         &db(&root),
         OpenFlags::SQLITE_OPEN_READ_WRITE,
@@ -205,6 +210,7 @@ fn connections_use_the_required_settings() {
     for (name, expected) in [
         ("secure_delete", 1),
         ("foreign_keys", 1),
+        ("recursive_triggers", 1),
         ("synchronous", 2),
         ("fullfsync", 1),
         ("checkpoint_fullfsync", 1),
@@ -218,17 +224,25 @@ fn connections_use_the_required_settings() {
     assert_eq!(mode, "wal");
 }
 
+/// ファイルを見ている間に、ほかのプロセスがDBを作っても、壊れたものと見誤らない
+#[test]
+fn a_database_made_while_looking_is_not_taken_for_broken() {
+    let dir = TempDir::new("looking");
+    let root = dir.join("root");
+    fs::create_dir_all(folder(&root)).unwrap();
+    let other = root.clone();
+    interrupt("read:files", move || {
+        assert_eq!(init(&patient(&other), GENERATION), Ok(()));
+        assert!(wal(&other).exists());
+    });
+    assert_eq!(patient(&root).generation().as_deref(), Ok(GENERATION));
+}
+
 /// WMH-12。`init` の途中で止まると、確定の前なら何もなく、やり直せる。後ならすべてある
 #[test]
 fn wmh_12_init_stopped_midway_leaves_all_or_nothing() {
-    for (point, done) in [
-        ("init:locked", false),
-        ("init:created", false),
-        ("init:written", false),
-        ("init:committed", false),
-        ("init:ready", false),
-        ("init:placed", true),
-    ] {
+    for point in stop::INIT {
+        let done = point == "init:placed";
         let dir = TempDir::new("init-stop");
         let root = dir.join("root");
         let mut child = Process::init(&root, Some(point));
@@ -239,11 +253,11 @@ fn wmh_12_init_stopped_midway_leaves_all_or_nothing() {
         let started = Instant::now();
         if done {
             assert_eq!(store.generation().as_deref(), Ok(GENERATION), "{point}");
-            let again = store.init(OTHER_GENERATION);
+            let again = init(&store, OTHER_GENERATION);
             assert_eq!(again, Err(StoreError::AlreadyExists), "{point}");
         } else {
             assert_eq!(store.generation(), Err(StoreError::Missing), "{point}");
-            assert_eq!(store.init(OTHER_GENERATION), Ok(()), "{point}");
+            assert_eq!(init(&store, OTHER_GENERATION), Ok(()), "{point}");
             let generation = store.generation();
             assert_eq!(generation.as_deref(), Ok(OTHER_GENERATION), "{point}");
         }
@@ -268,12 +282,15 @@ fn the_lock_is_waited_for_and_freed_when_its_holder_dies() {
 
     let limit = Duration::from_millis(300);
     let started = Instant::now();
-    assert_eq!(store(&root, limit).init(GENERATION), Err(StoreError::Busy));
+    assert_eq!(
+        init(&store(&root, limit), GENERATION),
+        Err(StoreError::Busy)
+    );
     assert!(started.elapsed() >= limit);
     assert!(!db(&root).exists());
 
     std::thread::scope(|scope| {
-        let waiting = scope.spawn(|| patient(&root).init(OTHER_GENERATION));
+        let waiting = scope.spawn(|| init(&patient(&root), OTHER_GENERATION));
         std::thread::sleep(Duration::from_millis(100));
         assert!(!waiting.is_finished());
         let killed = Instant::now();
@@ -310,7 +327,7 @@ fn nothing_is_tried_after_the_deadline() {
 fn reading_does_not_take_the_lock() {
     let dir = TempDir::new("read");
     let root = dir.join("root");
-    patient(&root).init(GENERATION).unwrap();
+    init(&patient(&root), GENERATION).unwrap();
     let mut child = Process::init(&root, Some("init:locked"));
     child.wait_for(REACHED);
     let reader = store(&root, Duration::ZERO);
@@ -322,16 +339,7 @@ fn concurrent_init_creates_the_database_once() {
     let dir = TempDir::new("init-race");
     let root = dir.join("root");
     let children: Vec<_> = (0..6).map(|_| Process::init(&root, None)).collect();
-    let mut results: Vec<String> = children
-        .into_iter()
-        .map(|mut child| {
-            let output = BufReader::new(child.0.stdout.as_mut().unwrap());
-            let line = output.lines().map(Result::unwrap);
-            line.filter_map(|l| Some(l.split_once("result=")?.1.to_owned()))
-                .next()
-                .unwrap()
-        })
-        .collect();
+    let mut results: Vec<_> = children.into_iter().flat_map(Process::results).collect();
     results.sort();
     assert_eq!(results[..5], ["Err(AlreadyExists)"; 5]);
     assert_eq!(results[5], "Ok(())");
@@ -355,21 +363,24 @@ fn contents(root: &Path) -> Vec<(String, Vec<u8>)> {
     all
 }
 
-/// 読んでも `init` でも、`expected` で断り、何も変えない
+/// 読んでも `init` でも変更でも、`expected` で断り、何も変えない
 fn assert_left_alone(root: &Path, name: &str, expected: impl Fn(&StoreError) -> bool) {
     // `init` が作る鍵のファイルは、先に置いておく
     fs::write(folder(root).join("lock"), "").unwrap();
     let before = contents(root);
     let store = patient(root);
-    for init in [false, true] {
-        let result = if init {
-            store.init(OTHER_GENERATION)
-        } else {
-            store.generation().map(drop)
+    for operation in ["read", "init", "change"] {
+        let result = match operation {
+            "read" => store.generation().map(drop),
+            "init" => init(&store, OTHER_GENERATION),
+            _ => change::attempt(&store),
         };
         let refused = result.as_ref().is_err_and(&expected);
-        assert!(refused, "{name}: {result:?}");
-        assert!(contents(root) == before, "{name}: 中身が変わった");
+        assert!(refused, "{name} {operation}: {result:?}");
+        assert!(
+            contents(root) == before,
+            "{name} {operation}: 中身が変わった"
+        );
     }
 }
 
@@ -404,7 +415,7 @@ fn mark(conn: &Connection, version: u32) {
 /// `init` で作ったDB
 fn made(dir: &TempDir, name: &str) -> PathBuf {
     let root = dir.join(name);
-    patient(&root).init(GENERATION).unwrap();
+    init(&patient(&root), GENERATION).unwrap();
     root
 }
 
@@ -431,9 +442,10 @@ fn wmh_38_a_newer_database_is_left_untouched() {
     assert_eq!(fs::read_dir(folder(&root)).unwrap().count(), 2);
 }
 
-/// WMH-38。書き込みの途中で落ちて、復旧用のジャーナルが残ったDBを、読むだけで復旧しない
+/// WMH-38。WALを使わない設定にしたDBと、書き込みの途中で落ちてジャーナルが残ったDBは、WMHの外の
+/// 道具で触ったもの。変更の操作でも、復旧も設定の直しもせず、何も変えない
 #[test]
-fn wmh_38_a_left_journal_is_not_rolled_back() {
+fn wmh_38_a_database_touched_by_other_tools_is_left_untouched() {
     let dir = TempDir::new("journal");
     for (name, is_newer) in [("same", false), ("newer", true)] {
         let source = made(&dir, &format!("{name}-source"));
@@ -446,8 +458,14 @@ fn wmh_38_a_left_journal_is_not_rolled_back() {
         assert_eq!(mode.unwrap(), "delete");
         conn.execute_batch(
             "CREATE TABLE filler(x);
-             INSERT INTO filler VALUES (zeroblob(400000));
-             PRAGMA cache_size = 5;
+             INSERT INTO filler VALUES (zeroblob(400000));",
+        )
+        .unwrap();
+        let expected = if is_newer { newer } else { unavailable };
+        assert_left_alone(&source, "WALでない", expected);
+
+        conn.execute_batch(
+            "PRAGMA cache_size = 5;
              BEGIN IMMEDIATE;
              UPDATE filler SET x = randomblob(400000);",
         )
@@ -459,6 +477,12 @@ fn wmh_38_a_left_journal_is_not_rolled_back() {
         assert!(fs::metadata(journal(&root)).unwrap().len() > 100_000);
         assert_left_alone(&root, name, unavailable);
     }
+
+    // WALにだけ新しい版があり、ジャーナルもある
+    let root = made(&dir, "both");
+    set_newer(&raw(&root));
+    fs::copy(journal(&dir.join("same")), journal(&root)).unwrap();
+    assert_left_alone(&root, "both", unavailable);
 }
 
 /// 確定した内容がWALにだけあり、そのWALが壊れていても、未作成とみなして作り直さない
@@ -501,7 +525,7 @@ fn files_placed_during_init_are_not_overwritten() {
         interrupt("init:ready", move || {
             fs::copy(from, to).unwrap();
         });
-        let refused = patient(&root).init(GENERATION);
+        let refused = init(&patient(&root), GENERATION);
         assert!(
             refused.as_ref().is_err_and(unavailable),
             "{name}: {refused:?}"
@@ -524,7 +548,7 @@ fn init_reads_back_what_it_made() {
     interrupt("init:checked", move || {
         fs::copy(from, to).unwrap();
     });
-    let refused = patient(&root).init(GENERATION);
+    let refused = init(&patient(&root), GENERATION);
     assert!(refused.as_ref().is_err_and(unavailable), "{refused:?}");
 }
 
@@ -576,7 +600,7 @@ fn an_unknown_or_broken_database_is_not_replaced() {
     fs::create_dir_all(folder(&root)).unwrap();
     fs::write(db(&root), "").unwrap();
     assert_eq!(patient(&root).generation(), Err(StoreError::Missing));
-    assert_eq!(patient(&root).init(GENERATION), Ok(()));
+    assert_eq!(init(&patient(&root), GENERATION), Ok(()));
 }
 
 /// 印と版が合っていても、`meta` の中身が決まった形でなければ読まない

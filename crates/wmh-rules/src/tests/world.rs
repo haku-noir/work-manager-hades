@@ -359,7 +359,7 @@ impl World {
     /// 決定権者が `owner` の下書きを置く。
     pub fn put_task(&mut self, owner: ActorId, parent: Option<TaskId>, goals: &[GoalId]) -> TaskId {
         let id = TaskId(self.ids.next());
-        let title = self.put_title(id.into());
+        let title = self.put_text(id.into(), Field::Title);
         let now = TaskNow {
             held: held(owner),
             title,
@@ -392,8 +392,9 @@ impl World {
     /// `children` を必要とする条件を一つ持つ、候補を置く。
     pub fn put_goal(&mut self, owner: ActorId, children: &[GoalId]) -> GoalId {
         let id = GoalId(self.ids.next());
-        let title = self.put_title(id.into());
-        let (criterion, text) = (CriterionId(self.ids.next()), self.put_title(id.into()));
+        let title = self.put_text(id.into(), Field::Title);
+        let criterion = CriterionId(self.ids.next());
+        let text = self.put_text(id.into(), Field::Criterion);
         let now = GoalNow {
             held: held(owner),
             title,
@@ -424,7 +425,7 @@ impl World {
 
     pub fn put_doc(&mut self, owner: ActorId) -> DocId {
         let id = DocId(self.ids.next());
-        let title = self.put_title(id.into());
+        let title = self.put_text(id.into(), Field::Title);
         let now = DocNow {
             held: held(owner),
             title,
@@ -436,7 +437,7 @@ impl World {
             },
             replaced_by: None,
         };
-        let (made, body) = (self.act(owner), self.put_title(id.into()));
+        let (made, body) = (self.act(owner), self.put_text(id.into(), Field::Body));
         let first = Fixed::DocVersion {
             doc: id,
             version: Ver::new(1).unwrap(),
@@ -454,7 +455,7 @@ impl World {
     /// `asker` から `to` への、決める問いを置く。
     pub fn put_question(&mut self, asker: ActorId, to: ActorId, on: &[Node]) -> QuestionId {
         let id = QuestionId(self.ids.next());
-        let title = self.put_title(id.into());
+        let title = self.put_text(id.into(), Field::Title);
         let (made, version) = (self.act(asker), Ver::new(1));
         let now = QuestionNow {
             held: held(asker),
@@ -469,7 +470,7 @@ impl World {
             deferred_until: None,
         };
         let def = QuestionDef {
-            text: self.put_title(id.into()),
+            text: self.put_text(id.into(), Field::QuestionText),
             options: Vec::new(),
             recommended: None,
             recommended_reason: None,
@@ -507,7 +508,8 @@ impl World {
         run: Option<RunId>,
     ) -> ArtifactId {
         let id = ArtifactId(self.ids.next());
-        let (title, kind) = (self.put_title(id.into()), self.put_title(id.into()));
+        let [title, kind] =
+            [Field::Title, Field::ArtifactKind].map(|field| self.put_text(id.into(), field));
         let (made, version) = (self.act(owner), Ver::new(1));
         let now = ArtifactNow {
             held: held(owner),
@@ -581,8 +583,8 @@ impl World {
             run,
             executor,
             result: RunState::Succeeded,
-            summary: self.put_title(id.into()),
-            body: self.put_title(id.into()),
+            summary: self.put_text(id.into(), Field::Summary),
+            body: self.put_text(id.into(), Field::Body),
             checked: None,
             unchecked: None,
             artifacts: artifacts.collect(),
@@ -606,9 +608,9 @@ impl World {
         id
     }
 
-    /// `from` が、ほかの製品の `to` を、内容の元にする。
-    pub fn put_outside_ref(&mut self, from: Obj, to: &str) {
-        let (id, role) = (RefId(self.ids.next()), Role::DerivedFrom);
+    /// `from` が、ほかの製品の `to` を指す。
+    pub fn put_outside_ref(&mut self, from: Obj, role: Role, to: &str) {
+        let id = RefId(self.ids.next());
         let to = Ref::parse(to).unwrap().map(|_| TextId(self.ids.next()));
         self.apply_all(&[Change::Add(Fixed::Ref { id, from, role, to })]);
     }
@@ -625,9 +627,9 @@ impl World {
         }
     }
 
-    fn put_title(&mut self, of: Obj) -> TextId {
+    fn put_text(&mut self, of: Obj, field: Field) -> TextId {
         let id = TextId(self.ids.next());
-        let (field, body) = (Field::Title, String::from("題"));
+        let body = String::from("題");
         self.apply_all(&[Change::Text(NewText {
             id,
             of,
@@ -997,6 +999,14 @@ fn read_visibility(roll: Roll, world: &World) -> Op {
         linked: [None, None, Some(true), Some(false)][roll(4)],
         reason: (roll(3) == 1).then(|| "理由".into()),
     })
+}
+
+/// 今の世界に合わせて、公開範囲の操作だけを組み立てる。
+pub fn read_only_visibility(dice: &[u8], world: &World) -> (Request, Op) {
+    let (request, _) = read(dice, world);
+    let mut dice = dice.iter().rev().map(|die| usize::from(*die));
+    let mut roll = |sides: usize| dice.next().unwrap_or(0) % sides;
+    (request, read_visibility(&mut roll, world))
 }
 
 /// 今の世界に合わせて、操作を組み立てる。権利を任せられる対象や、結び付いた記録があれば、半分は

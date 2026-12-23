@@ -1,0 +1,283 @@
+//! メモリの世界と実際のDBの両方に、同じ操作を流して比べる。公開している入口で読めない、終わりの欄
+//! だけは、表を直に読む。
+
+#![allow(dead_code, reason = "読み込む側ごとに、使うものが違う")]
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use rusqlite::Connection;
+use serde_json::json;
+use wmh_rules::change::{Change, Event, Outcome};
+use wmh_rules::ids::{OpId, TextId, Time, Ulid};
+use wmh_rules::refs::Obj;
+use wmh_rules::reject::Stop;
+use wmh_rules::rows::{Act, ActorKind, Channel, End, Node, Object};
+use wmh_rules::{Ids, Op, ProjectAdd, Reader, Request, View, decide, init};
+use wmh_store::{ChangeError, DataRoot, Done, Input, Position, Settings, Store, StoreError};
+
+#[path = "../common/mod.rs"]
+mod common;
+#[path = "../../../wmh-rules/src/tests/world.rs"]
+pub mod world;
+
+use common::TempDir;
+use world::*;
+
+pub struct Both {
+    pub world: World,
+    pub store: Store,
+    ops: Counter,
+    /// 当てた履歴と、その操作の記録
+    events: Vec<(Event, Act)>,
+    /// 取り消した権利と許可と、取り消した操作、理由
+    ended: BTreeMap<Ulid, (OpId, Option<TextId>)>,
+    dir: TempDir,
+}
+
+impl Both {
+    /// `World::team` と同じ始まり
+    pub fn team(name: &str) -> Self {
+        let dir = TempDir::new(name);
+        let root = DataRoot::new(dir.join("root")).unwrap();
+        let mut own = Self {
+            world: World::empty(),
+            store: Store::new(&root, &Settings::default()),
+            ops: Counter(1 << 64),
+            events: Vec::new(),
+            ended: BTreeMap::new(),
+            dir,
+        };
+        own.init();
+        let admin = by(own.world.actors[0]);
+        for kind in [ActorKind::Person, ActorKind::Agent, ActorKind::Automation] {
+            own.step(&admin, &add_actor(kind, false)).unwrap();
+        }
+        own.step(&admin, &Op::ProjectAdd(add_project())).unwrap();
+        let derived_from = [from(own.world.projects[0])].into();
+        let second = ProjectAdd {
+            derived_from,
+            ..add_project()
+        };
+        own.step(&admin, &Op::ProjectAdd(second)).unwrap();
+        own
+    }
+
+    /// `World::with_nodes` と同じ始まり
+    pub fn with_nodes(name: &str) -> Self {
+        let mut own = Self::team(name);
+        let admin = by(own.world.actors[0]);
+        for _ in 0..2 {
+            own.step(&admin, &add_actor(ActorKind::Agent, false))
+                .unwrap();
+        }
+        let [person, lead, worker] = [0, 2, 4].map(|at| own.world.actors[at]);
+        let goal = own.place(|world| world.put_goal(lead, &[]));
+        own.place(|world| world.put_goal(person, &[goal]));
+        let task = own.place(|world| world.put_task(lead, None, &[goal]));
+        own.place(|world| world.put_task(worker, Some(task), &[]));
+        own.place(|world| world.put_task(person, None, &[]));
+        own.place(|world| world.put_doc(lead));
+        own.compare();
+        own
+    }
+
+    /// 作る操作のない対象を世界に直接置き、同じ変更を、同じ順でDBにも当てる
+    fn place<T>(&mut self, put: impl FnOnce(&mut World) -> T) -> T {
+        let before = self.world.changes.len();
+        let placed = put(&mut self.world);
+        let changes = self.world.changes[before..].to_vec();
+        let act = changes.iter().find_map(|change| match change {
+            Change::Make(Object::Goal(own)) => Some(own.made),
+            Change::Make(Object::Task(own)) => Some(own.made),
+            Change::Make(Object::Doc(own)) => Some(own.made),
+            _ => None,
+        });
+        let act = act.unwrap();
+        let request = Request {
+            op: act.op,
+            ..by(act.by)
+        };
+        let input = Input::new("test", &json!("place"));
+        let done = self.store.change(&request, &input, |_| {
+            Ok(Outcome {
+                act,
+                changes,
+                items: Vec::new(),
+                grant: None,
+                warnings: Vec::new(),
+            })
+        });
+        assert!(matches!(done, Ok(Done::Applied(_))), "{done:?}");
+        placed
+    }
+
+    /// DBを直に開く
+    pub fn raw(&self) -> Connection {
+        let folder = self.dir.join("root").join("main").join("underworld");
+        Connection::open(folder.join("wmh.sqlite3")).unwrap()
+    }
+
+    fn init(&mut self) {
+        let first = first("名前");
+        let mut ids = Counter(self.world.ids.0);
+        let expected = init(&self.world, &mut ids, &first).unwrap();
+        let input = Input::new("init", &json!({}));
+        let mut own = Counter(self.world.ids.0);
+        let (generation, reader) = (self.ops.next(), &Reader::Human);
+        let done = self
+            .store
+            .init(generation, first.op, reader, &input, |view| {
+                init(view, &mut own, &first)
+            });
+        assert!(matches!(done, Ok(Done::Applied(_))), "{done:?}");
+        self.world.ids = ids;
+        self.apply(&expected);
+    }
+
+    fn apply(&mut self, outcome: &Outcome) {
+        self.world.apply(outcome);
+        let events = outcome.changes.iter().filter_map(|change| match change {
+            Change::Event(event) => Some((event.clone(), outcome.act)),
+            _ => None,
+        });
+        self.events.extend(events);
+        for change in &outcome.changes {
+            let (id, reason, act) = match change {
+                Change::End(End::Grant { id, reason, act }) => (id.0, reason, act),
+                Change::End(End::Permit { id, reason, act }) => (id.0, reason, act),
+                _ => continue,
+            };
+            assert_eq!(self.ended.insert(id, (act.op, *reason)), None);
+        }
+    }
+
+    /// 両方に流して比べる。断られたら、その理由を返す
+    pub fn step(&mut self, request: &Request, op: &Op) -> Result<(), String> {
+        // 時刻と経路も、操作ごとに変える
+        let op_id = self.ops.next();
+        let number = op_id.bits() as u64;
+        let request = Request {
+            op: OpId(op_id),
+            at: Time(number),
+            channel: Channel::ALL[number as usize % Channel::ALL.len()],
+            ..request.clone()
+        };
+        let input = Input::new("test", &json!(format!("{op:?}")));
+        let mut ids = Counter(self.world.ids.0);
+        let mut decided = None;
+        let done = self.store.change(&request, &input, |view| {
+            let outcome = decide(view, &mut ids, &request, op)?;
+            decided = Some(outcome.clone());
+            Ok(outcome)
+        });
+        match (self.world.decide(&request, op), done) {
+            (Ok(expected), Ok(Done::Applied(reply))) => {
+                assert_eq!(decided.as_ref(), Some(&expected));
+                assert_eq!(reply.items, expected.items);
+                assert_eq!(reply.grant, expected.grant);
+                assert_eq!(reply.warnings, expected.warnings);
+                self.apply(&expected);
+                let again = self
+                    .store
+                    .change(&request, &input, |_| panic!("もう一度判断した"));
+                assert_eq!(again, Ok(Done::Replayed(reply)));
+                Ok(())
+            }
+            (Err(Stop::Reject(expected)), Err(ChangeError::Refused(reject))) => {
+                assert_eq!(reject, expected);
+                let reason = format!("{:?}", reject.reason);
+                Err(reason.split(' ').next().unwrap().into())
+            }
+            other => panic!("{other:?} {op:?}"),
+        }
+    }
+
+    /// 対象、文章、参照、履歴のすべてが、同じか
+    pub fn compare(&self) {
+        let world = &self.world;
+        let compared = self.store.read(|view| {
+            assert!(!view.is_empty()?);
+            for (obj, object) in &world.objects {
+                assert_eq!(view.object(*obj)?.as_ref(), Some(object));
+                let users = |all: Vec<Obj>| all.into_iter().collect::<BTreeSet<_>>();
+                let expected = world.derived(*obj).unwrap();
+                assert_eq!(users(view.derived(*obj)?), users(expected));
+            }
+            assert_eq!(view.admins()?, world.admins().unwrap());
+            for (id, own) in &world.handed {
+                assert_eq!(view.handed(*id)?.as_ref(), Some(own));
+            }
+            for id in &world.actors {
+                assert_eq!(view.entrusted(*id)?, world.entrusted(*id).unwrap());
+                // 権利ではないIDでは、何も返さない
+                assert_eq!(view.handed(id.0)?, None);
+            }
+            for on in &world.nodes {
+                assert_eq!(view.grants(*on)?, world.grants(*on).unwrap());
+                if let Node::Task(task) = on {
+                    assert_eq!(view.permits(*task)?, world.permits(*task).unwrap());
+                }
+                let nodes = |all: Vec<Node>| all.into_iter().collect::<BTreeSet<_>>();
+                assert_eq!(nodes(view.above(*on)?), nodes(world.above(*on).unwrap()));
+                assert_eq!(nodes(view.below(*on)?), nodes(world.below(*on).unwrap()));
+            }
+            for (id, text) in &world.texts {
+                assert_eq!(view.text(*id)?.as_ref(), Some(text));
+                assert_eq!(view.text_audience(*id)?, text.into());
+                assert!(view.same_text(*id, &text.body)?);
+            }
+            for (id, own) in &world.refs {
+                assert_eq!(view.reference(*id)?.as_ref(), Some(own));
+            }
+
+            // 少しずつ読んでも、履歴のすべてが、当てた順に一度ずつ返る
+            let now = view.position()?;
+            let mut position = Position { seq: 0, ..now };
+            let mut events = Vec::new();
+            loop {
+                let next = view.changes(position, None, 7)?;
+                assert!(next.items.iter().all(|own| own.seq > position.seq));
+                for own in next.items {
+                    let made = match &world.objects[&own.event.obj] {
+                        Object::Actor(own) => own.made,
+                        Object::Project(own) => own.made,
+                        Object::Goal(own) => own.made,
+                        Object::Task(own) => own.made,
+                        Object::Doc(own) => own.made,
+                        other => panic!("{other:?}"),
+                    };
+                    let origin = made.source.map(|id| world.refs[&id].2.clone());
+                    assert_eq!(own.origin, origin);
+                    events.push((own.event, own.act));
+                }
+                position = next.position;
+                if next.remaining == 0 {
+                    break;
+                }
+            }
+            assert_eq!(position, now);
+            assert_eq!(events, self.events);
+            Ok::<_, StoreError>(())
+        });
+        compared.unwrap();
+
+        let conn = self.raw();
+        let mut ended = conn
+            .prepare(
+                "SELECT id, ended_op, end_reason FROM grants WHERE ended_op IS NOT NULL
+                 UNION ALL
+                 SELECT id, ended_op, end_reason FROM own_result_permits
+                 WHERE ended_op IS NOT NULL
+                 ORDER BY id",
+            )
+            .unwrap();
+        type Ended = (String, String, Option<String>);
+        let ended = ended.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)));
+        let ended: Vec<Ended> = ended.unwrap().map(Result::unwrap).collect();
+        let expected = self.ended.iter().map(|(id, (op, reason))| {
+            let reason = reason.map(|id| id.0.to_string());
+            (id.to_string(), op.0.to_string(), reason)
+        });
+        assert_eq!(ended, expected.collect::<Vec<_>>());
+    }
+}

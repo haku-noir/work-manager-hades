@@ -545,8 +545,12 @@ dependencies = [
 name = "wmh-store"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "rusqlite",
+ "serde_json",
+ "sha2",
  "toml",
+ "wmh-rules",
 ]
 
 [[package]]

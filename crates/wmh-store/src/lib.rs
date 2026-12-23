@@ -4,10 +4,16 @@
 
 #![forbid(unsafe_code)]
 
+mod apply;
+mod changes;
+mod codec;
 mod config;
 mod error;
 mod lock;
+mod request;
+mod schema;
 mod store;
+mod view;
 
 #[cfg(test)]
 #[path = "../tests/common/mod.rs"]
@@ -17,11 +23,14 @@ mod stop;
 #[cfg(test)]
 mod tests;
 
+pub use changes::{Changes, Position, Recorded};
 pub use config::{
     ConfigError, CosmosFile, DataRoot, Places, Settings, claim_data_root, data_root, settings,
 };
 pub use error::StoreError;
+pub use request::{ChangeError, Done, Input, Reply};
 pub use store::Store;
+pub use view::DbView;
 
 /// DBの形の版
 pub const SCHEMA_VERSION: u32 = 1;

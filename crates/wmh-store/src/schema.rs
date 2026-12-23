@@ -1,0 +1,342 @@
+//! 表の定義。
+//!
+//! 対象、文章、参照は互いに指し合うので、外部キーは確定のときに確かめる。種類で指す先の表が
+//! 変わる列（`of_*`、`from_*`、`obj_*`）は、`apply` が確かめる。
+
+/// 足すだけの表。行を消すのも、書き換えるのも断る。`texts` と `requests` は、消去のときだけ、
+/// 決まった列を書き換えられる
+const APPENDED: [&str; 9] = [
+    "acts",
+    "refs",
+    "events",
+    "proxy_reviews",
+    "entrustments",
+    "criteria",
+    "goal_requirements",
+    "task_goals",
+    "document_versions",
+];
+/// 対象の表。行は消せず、IDと、作った操作は書き換えられない
+const OBJECTS: [&str; 5] = ["actors", "projects", "goals", "tasks", "documents"];
+/// 終わりの欄（`ended_op` と `end_reason`）だけを、空いているときに一度だけ埋められる表
+const HANDED: [&str; 2] = ["grants", "own_result_permits"];
+/// 定義の表。版のない1行（版を0と書く）だけを、置き換えられる
+const DEFINITIONS: [&str; 3] = ["goal_versions", "goal_version_criteria", "task_versions"];
+
+/// 依頼者と決定権者を持つ対象に共通の列
+const HELD: &str = "
+  title      TEXT NOT NULL REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  summary    TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  version    INTEGER CHECK (version >= 1),
+  used       INTEGER NOT NULL CHECK (used >= coalesce(version, 0)),
+  requester  TEXT REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
+  owner      TEXT NOT NULL REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
+  rev        INTEGER NOT NULL CHECK (rev >= 1),
+  ai         TEXT NOT NULL CHECK (ai NOT GLOB '*[^a-z0-9_:,\"{}-]*'),
+  external   TEXT NOT NULL CHECK (external IN ('none', 'limited', 'public')),
+  made_op    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  updated_op TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,";
+
+const TABLES: &str = "
+CREATE TABLE meta(
+  one            INTEGER PRIMARY KEY CHECK (one = 1),
+  schema_version INTEGER NOT NULL CHECK (schema_version >= 1),
+  generation     TEXT NOT NULL CHECK (length(generation) = 26)
+) STRICT;
+
+CREATE TABLE requests(
+  op_id  TEXT PRIMARY KEY CHECK (length(op_id) = 26),
+  who    BLOB NOT NULL CHECK (length(who) = 32),
+  input  BLOB CHECK (length(input) = 32),
+  reply  TEXT NOT NULL CHECK (json_valid(reply))
+) STRICT;
+
+CREATE TABLE acts(
+  op_id      TEXT PRIMARY KEY REFERENCES requests DEFERRABLE INITIALLY DEFERRED,
+  by_actor   TEXT NOT NULL REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
+  decided_by TEXT NOT NULL REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
+  channel    TEXT NOT NULL CHECK (channel IN ('cli', 'screen')),
+  source     TEXT REFERENCES refs DEFERRABLE INITIALLY DEFERRED,
+  at         INTEGER NOT NULL CHECK (at >= 0)
+) STRICT;
+
+CREATE TABLE texts(
+  id       TEXT PRIMARY KEY CHECK (length(id) = 26),
+  of_kind  TEXT NOT NULL,
+  of_id    TEXT NOT NULL,
+  field    TEXT NOT NULL,
+  body     TEXT NOT NULL,
+  ai       TEXT CHECK (ai NOT GLOB '*[^a-z0-9_:,\"{}-]*'),
+  external TEXT CHECK (external IN ('none', 'limited', 'public')),
+  erasures INTEGER NOT NULL DEFAULT 0 CHECK (erasures >= 0),
+  op_id    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  CHECK ((ai IS NULL) = (external IS NULL))
+) STRICT;
+CREATE INDEX texts_by_of ON texts(of_kind, of_id);
+
+CREATE TABLE refs(
+  id         TEXT PRIMARY KEY CHECK (length(id) = 26),
+  from_kind  TEXT NOT NULL,
+  from_id    TEXT NOT NULL,
+  role       TEXT NOT NULL,
+  target     TEXT CHECK (target NOT GLOB '*[^a-zA-Z0-9:/@]*'),
+  version    INTEGER CHECK (version >= 1),
+  unit       TEXT CHECK (unit IN ('turn', 'line', 'page', 't')),
+  range_from INTEGER,
+  range_to   INTEGER,
+  path_text  TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  spot_text  TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  whole_text TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  op_id      TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  CHECK ((target IS NULL) = (whole_text IS NOT NULL)),
+  CHECK ((unit IS NULL) = (range_from IS NULL) AND (unit IS NULL) = (range_to IS NULL)),
+  CHECK (range_from <= range_to)
+) STRICT;
+CREATE INDEX refs_by_target ON refs(target);
+CREATE INDEX refs_by_from ON refs(from_kind, from_id);
+
+CREATE TABLE events(
+  seq        INTEGER PRIMARY KEY,
+  kind       TEXT NOT NULL,
+  obj_kind   TEXT NOT NULL,
+  obj_id     TEXT NOT NULL,
+  version    INTEGER CHECK (version >= 1),
+  field      TEXT,
+  from_value TEXT CHECK (from_value NOT GLOB '*[^!-~]*'),
+  to_value   TEXT CHECK (to_value NOT GLOB '*[^!-~]*'),
+  from_text  TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  to_text    TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  reason     TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  op_id      TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  CHECK (from_value IS NULL OR from_text IS NULL),
+  CHECK (to_value IS NULL OR to_text IS NULL)
+) STRICT;
+CREATE INDEX events_by_obj ON events(obj_kind, obj_id);
+
+CREATE TABLE actors(
+  id         TEXT PRIMARY KEY CHECK (length(id) = 26),
+  kind       TEXT NOT NULL CHECK (kind IN ('person', 'agent', 'automation')),
+  name       TEXT NOT NULL REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  admin      INTEGER NOT NULL CHECK (admin = 0 OR (admin = 1 AND kind = 'person')),
+  state      TEXT NOT NULL CHECK (state IN ('active', 'retired')),
+  rev        INTEGER NOT NULL CHECK (rev >= 1),
+  made_op    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  updated_op TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
+CREATE TABLE projects(
+  id         TEXT PRIMARY KEY CHECK (length(id) = 26),
+  title      TEXT NOT NULL REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  summary    TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  parent     TEXT CHECK (parent <> id) REFERENCES projects DEFERRABLE INITIALLY DEFERRED,
+  state      TEXT NOT NULL CHECK (state IN ('active', 'retired')),
+  rev        INTEGER NOT NULL CHECK (rev >= 1),
+  ai         TEXT NOT NULL CHECK (ai NOT GLOB '*[^a-z0-9_:,\"{}-]*'),
+  external   TEXT NOT NULL CHECK (external IN ('none', 'limited', 'public')),
+  made_op    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  updated_op TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
+CREATE TABLE proxy_reviews(
+  id         TEXT PRIMARY KEY CHECK (length(id) = 26),
+  decision   TEXT NOT NULL,
+  obj_kind   TEXT NOT NULL,
+  obj_id     TEXT NOT NULL,
+  version    INTEGER CHECK (version >= 1),
+  record     TEXT CHECK (length(record) = 26),
+  own_result INTEGER NOT NULL CHECK (own_result IN (0, 1)),
+  op_id      TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
+CREATE TABLE goals(
+  id       TEXT PRIMARY KEY CHECK (length(id) = 26),
+  state    TEXT NOT NULL CHECK (state IN ('candidate', 'active', 'achieved', 'abandoned')),
+  assignee TEXT REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
+  <held>
+  FOREIGN KEY (id, version) REFERENCES goal_versions DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
+CREATE TABLE goal_versions(
+  goal         TEXT NOT NULL REFERENCES goals DEFERRABLE INITIALLY DEFERRED,
+  version      INTEGER NOT NULL CHECK (version >= 0),
+  outcome      TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  scope        TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  out_of_scope TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  op_id        TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  PRIMARY KEY (goal, version)
+) STRICT;
+
+CREATE TABLE goal_version_criteria(
+  goal      TEXT NOT NULL,
+  version   INTEGER NOT NULL,
+  no        INTEGER NOT NULL,
+  criterion TEXT NOT NULL,
+  revision  INTEGER NOT NULL,
+  PRIMARY KEY (goal, version, no),
+  UNIQUE (goal, version, criterion),
+  FOREIGN KEY (goal, version) REFERENCES goal_versions DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (goal, criterion, revision) REFERENCES criteria(goal, id, revision)
+    DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
+CREATE TABLE criteria(
+  id       TEXT NOT NULL CHECK (length(id) = 26),
+  revision INTEGER NOT NULL CHECK (revision >= 1),
+  goal     TEXT NOT NULL REFERENCES goals DEFERRABLE INITIALLY DEFERRED,
+  text     TEXT NOT NULL REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  op_id    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  PRIMARY KEY (id, revision),
+  UNIQUE (goal, id, revision)
+) STRICT;
+
+CREATE TABLE goal_requirements(
+  criterion TEXT NOT NULL,
+  revision  INTEGER NOT NULL,
+  no        INTEGER NOT NULL,
+  child     TEXT NOT NULL REFERENCES goals DEFERRABLE INITIALLY DEFERRED,
+  PRIMARY KEY (criterion, revision, no),
+  UNIQUE (criterion, revision, child),
+  FOREIGN KEY (criterion, revision) REFERENCES criteria DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+CREATE INDEX goal_requirements_by_child ON goal_requirements(child);
+
+CREATE TABLE tasks(
+  id       TEXT PRIMARY KEY CHECK (length(id) = 26),
+  state    TEXT NOT NULL CHECK (state IN ('draft', 'ready', 'in_progress', 'in_review', 'done',
+                                          'cancelled')),
+  assignee TEXT REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
+  parent   TEXT CHECK (parent <> id) REFERENCES tasks DEFERRABLE INITIALLY DEFERRED,
+  <held>
+  FOREIGN KEY (id, version) REFERENCES task_versions DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+CREATE INDEX tasks_by_parent ON tasks(parent);
+
+CREATE TABLE task_versions(
+  task           TEXT NOT NULL REFERENCES tasks DEFERRABLE INITIALLY DEFERRED,
+  version        INTEGER NOT NULL CHECK (version >= 0),
+  purpose        TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  scope          TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  out_of_scope   TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  integrate_into TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  op_id          TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  PRIMARY KEY (task, version)
+) STRICT;
+
+CREATE TABLE task_goals(
+  task  TEXT NOT NULL REFERENCES tasks DEFERRABLE INITIALLY DEFERRED,
+  goal  TEXT NOT NULL REFERENCES goals DEFERRABLE INITIALLY DEFERRED,
+  op_id TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  PRIMARY KEY (task, goal)
+) STRICT;
+CREATE INDEX task_goals_by_goal ON task_goals(goal);
+
+CREATE TABLE documents(
+  id          TEXT PRIMARY KEY CHECK (length(id) = 26),
+  state       TEXT NOT NULL CHECK (state IN ('draft', 'current', 'replaced', 'rejected')),
+  replaced_by TEXT CHECK (replaced_by <> id) REFERENCES documents DEFERRABLE INITIALLY DEFERRED,
+  <held>
+  FOREIGN KEY (id, version) REFERENCES document_versions DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
+CREATE TABLE document_versions(
+  doc     TEXT NOT NULL REFERENCES documents DEFERRABLE INITIALLY DEFERRED,
+  version INTEGER NOT NULL CHECK (version >= 1),
+  body    TEXT NOT NULL REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  note    TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  op_id   TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  PRIMARY KEY (doc, version)
+) STRICT;
+
+CREATE TABLE grants(
+  id           TEXT PRIMARY KEY CHECK (length(id) = 26),
+  on_kind      TEXT NOT NULL CHECK (on_kind IN ('goal', 'task', 'doc')),
+  on_id        TEXT NOT NULL,
+  power        TEXT NOT NULL CHECK (power IN ('manage', 'plan', 'accept', 'achieve', 'answer')),
+  to_actor     TEXT NOT NULL REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
+  may_delegate INTEGER NOT NULL CHECK (may_delegate IN (0, 1)),
+  on_behalf_of TEXT REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
+  op_id        TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  ended_op     TEXT REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  end_reason   TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  CHECK ((power = 'answer') = (on_behalf_of IS NOT NULL)),
+  CHECK (ended_op IS NOT NULL OR end_reason IS NULL)
+) STRICT;
+CREATE INDEX grants_by_on ON grants(on_kind, on_id);
+
+CREATE TABLE own_result_permits(
+  id         TEXT PRIMARY KEY CHECK (length(id) = 26),
+  task       TEXT NOT NULL REFERENCES tasks DEFERRABLE INITIALLY DEFERRED,
+  to_actor   TEXT NOT NULL REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
+  op_id      TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  ended_op   TEXT REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  end_reason TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  CHECK (ended_op IS NOT NULL OR end_reason IS NULL)
+) STRICT;
+CREATE INDEX own_result_permits_by_task ON own_result_permits(task);
+
+CREATE TABLE entrustments(
+  from_actor TEXT NOT NULL REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
+  to_actor   TEXT NOT NULL REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
+  reason     TEXT NOT NULL CHECK (reason IN ('grant', 'assignment', 'below')),
+  op_id      TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  PRIMARY KEY (from_actor, to_actor),
+  CHECK (from_actor <> to_actor)
+) STRICT;
+
+CREATE TRIGGER texts_fixed BEFORE UPDATE OF id, of_kind, of_id, field, ai, external, op_id ON texts
+BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
+CREATE TRIGGER texts_erased BEFORE UPDATE OF body, erasures ON texts
+WHEN NEW.body = OLD.body OR NEW.erasures <> OLD.erasures + 1
+BEGIN SELECT RAISE(ABORT, '本文と消去の回数は、一緒に変える'); END;
+CREATE TRIGGER requests_fixed BEFORE UPDATE OF op_id, who, reply ON requests
+BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
+CREATE TRIGGER requests_input BEFORE UPDATE OF input ON requests WHEN NEW.input IS NOT NULL
+BEGIN SELECT RAISE(ABORT, '消去のほかは書き換えられない'); END;
+CREATE TRIGGER actors_kind BEFORE UPDATE OF kind ON actors
+BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
+CREATE TRIGGER grants_fixed
+BEFORE UPDATE OF id, on_kind, on_id, power, to_actor, may_delegate, on_behalf_of, op_id ON grants
+BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
+CREATE TRIGGER own_result_permits_fixed
+BEFORE UPDATE OF id, task, to_actor, op_id ON own_result_permits
+BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
+CREATE TRIGGER grants_id BEFORE INSERT ON grants
+WHEN EXISTS (SELECT 1 FROM own_result_permits WHERE id = NEW.id)
+BEGIN SELECT RAISE(ABORT, '許可と同じID'); END;
+CREATE TRIGGER own_result_permits_id BEFORE INSERT ON own_result_permits
+WHEN EXISTS (SELECT 1 FROM grants WHERE id = NEW.id)
+BEGIN SELECT RAISE(ABORT, '権利と同じID'); END;
+";
+
+/// 全部の表を作るSQL
+pub(crate) fn schema() -> String {
+    let mut sql = TABLES.replace("<held>", HELD.trim());
+    let mut refuse = |name: &str, when: &str, table: &str| {
+        sql += &format!(
+            "CREATE TRIGGER {table}_{name} BEFORE {when}
+             BEGIN SELECT RAISE(ABORT, '残した行は変えられない'); END;\n"
+        );
+    };
+    let kept = ["texts", "requests"];
+    for table in APPENDED.iter().chain(&OBJECTS).chain(&HANDED).chain(&kept) {
+        refuse("no_delete", &format!("DELETE ON {table}"), table);
+    }
+    for table in APPENDED {
+        refuse("no_update", &format!("UPDATE ON {table}"), table);
+    }
+    for table in OBJECTS {
+        let when = format!("UPDATE OF id, made_op ON {table}");
+        refuse("fixed_id", &when, table);
+    }
+    for table in HANDED {
+        let when = format!("UPDATE ON {table} WHEN OLD.ended_op IS NOT NULL");
+        refuse("ended", &when, table);
+    }
+    for table in DEFINITIONS {
+        for verb in ["DELETE", "UPDATE"] {
+            let when = format!("{verb} ON {table} WHEN OLD.version > 0");
+            refuse(&format!("no_{verb}"), &when, table);
+        }
+    }
+    sql
+}
