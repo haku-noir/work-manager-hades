@@ -38,6 +38,25 @@ pub trait View {
     /// - `of` がTaskなら、その報告
     /// - `of` が報告なら、一緒に登録した成果物（その実行が作った版のあるもの）
     fn derived(&self, of: Obj) -> Result<Vec<Obj>, Self::Error>;
+
+    /// `on` について任せた権利。取り消したものは除く。
+    fn grants(&self, on: Node) -> Result<Vec<Grant>, Self::Error>;
+
+    /// `task` について「自分の結果を受け入れてよい」とした許可。取り消したものは除く。
+    fn permits(&self, task: TaskId) -> Result<Vec<Permit>, Self::Error>;
+
+    /// IDの権利か許可と、まだ取り消していないか。
+    fn handed(&self, id: Ulid) -> Result<Option<(Handed, bool)>, Self::Error>;
+
+    /// `by` が一度でも直接任せた相手（`entrustments`）。
+    fn entrusted(&self, by: ActorId) -> Result<Vec<ActorId>, Self::Error>;
+
+    /// すぐ上にある対象。Taskなら、親と、結んだGoal。Goalなら、今の定義の条件に必要な子として
+    /// 挙げているGoal。文書にはない。
+    fn above(&self, of: Node) -> Result<Vec<Node>, Self::Error>;
+
+    /// すぐ下にある対象。[`View::above`] の逆。
+    fn below(&self, of: Node) -> Result<Vec<Node>, Self::Error>;
 }
 
 /// `texts` の行が持つ、文章だけの値。
@@ -101,8 +120,9 @@ pub fn readable<V: View>(
 ///
 /// 一つの操作の中で、前の段の変更を次の段が読むために使う。
 ///
-/// [`Change::End`]、[`Change::Unlink`] は、残すだけで読み出しに反映しない。参照を外す変更を
-/// 重ねても、[`View::derived`] は外す前の答えを返し、同じ行を二度終わらせても断らない。
+/// 権利と許可の終わりのほかの [`Change::End`] と、[`Change::Link`]、[`Change::Unlink`] は、残すだけで
+/// 読み出しに反映しない。参照を外す変更を重ねても、[`View::derived`] は外す前の答えを返す。
+/// [`View::above`] と [`View::below`] は、重ねる前の答えを返す。
 pub(crate) struct Overlay<'a, V> {
     base: &'a V,
     objects: BTreeMap<Obj, Object>,
@@ -145,10 +165,37 @@ impl<'a, V: View> Overlay<'a, V> {
                 self.objects
                     .extend(object.map(|object| (row.obj(), object)));
             }
+            Change::End(
+                End::Grant {
+                    id: GrantId(id), ..
+                }
+                | End::Permit {
+                    id: PermitId(id), ..
+                },
+            ) if !self.handed(*id)?.is_some_and(|(_, live)| live) => {
+                return Err(Stop::Broken("終わらせる権利がない"));
+            }
             _ => {}
         }
         self.changes.push(change);
         Ok(())
+    }
+
+    /// 重ねた、足すだけの行から選ぶ。
+    fn added<T>(&self, pick: impl Fn(&Fixed) -> Option<T>) -> impl Iterator<Item = T> {
+        self.changes.iter().filter_map(move |change| match change {
+            Change::Add(own) => pick(own),
+            _ => None,
+        })
+    }
+
+    /// 権利か許可を、重ねた変更で終わらせたか。
+    fn ended(&self, handed: Ulid) -> bool {
+        self.changes.iter().any(|change| match change {
+            Change::End(End::Grant { id, .. }) => id.0 == handed,
+            Change::End(End::Permit { id, .. }) => id.0 == handed,
+            _ => false,
+        })
     }
 
     /// 重ねる前の状態。
@@ -213,6 +260,53 @@ impl<V: View> View for Overlay<'_, V> {
         let mut derived = self.base.derived(of)?;
         derived.extend(added);
         Ok(derived)
+    }
+
+    fn grants(&self, on: Node) -> Result<Vec<Grant>, V::Error> {
+        let added = self.added(|own| match own {
+            Fixed::Grant(own) if own.on == on => Some(own.clone()),
+            _ => None,
+        });
+        let grants = self.base.grants(on)?.into_iter().chain(added);
+        Ok(grants.filter(|own| !self.ended(own.id.0)).collect())
+    }
+
+    fn permits(&self, task: TaskId) -> Result<Vec<Permit>, V::Error> {
+        let added = self.added(|own| match own {
+            Fixed::Permit(own) if own.task == task => Some(own.clone()),
+            _ => None,
+        });
+        let permits = self.base.permits(task)?.into_iter().chain(added);
+        Ok(permits.filter(|own| !self.ended(own.id.0)).collect())
+    }
+
+    fn handed(&self, id: Ulid) -> Result<Option<(Handed, bool)>, V::Error> {
+        let mut added = self.added(|own| match own {
+            Fixed::Grant(own) if own.id.0 == id => Some((Handed::Grant(own.clone()), true)),
+            Fixed::Permit(own) if own.id.0 == id => Some((Handed::Permit(own.clone()), true)),
+            _ => None,
+        });
+        let found = match added.next() {
+            Some(own) => Some(own),
+            None => self.base.handed(id)?,
+        };
+        Ok(found.map(|(own, live)| (own, live && !self.ended(id))))
+    }
+
+    fn entrusted(&self, by: ActorId) -> Result<Vec<ActorId>, V::Error> {
+        let added = self.added(|own| match own {
+            Fixed::Entrustment { from, to, .. } if *from == by => Some(*to),
+            _ => None,
+        });
+        Ok(self.base.entrusted(by)?.into_iter().chain(added).collect())
+    }
+
+    fn above(&self, of: Node) -> Result<Vec<Node>, V::Error> {
+        self.base.above(of)
+    }
+
+    fn below(&self, of: Node) -> Result<Vec<Node>, V::Error> {
+        self.base.below(of)
     }
 }
 

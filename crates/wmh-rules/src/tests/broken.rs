@@ -59,6 +59,30 @@ impl View for Broken {
         let users = self.derived.iter().filter(|(source, _)| *source == of);
         self.read(users.map(|(_, user)| *user).collect())
     }
+
+    fn grants(&self, _: Node) -> Result<Vec<Grant>, Self::Error> {
+        self.read(Vec::new())
+    }
+
+    fn permits(&self, _: TaskId) -> Result<Vec<Permit>, Self::Error> {
+        self.read(Vec::new())
+    }
+
+    fn handed(&self, _: Ulid) -> Result<Option<(Handed, bool)>, Self::Error> {
+        self.read(None)
+    }
+
+    fn entrusted(&self, _: ActorId) -> Result<Vec<ActorId>, Self::Error> {
+        self.read(Vec::new())
+    }
+
+    fn above(&self, _: Node) -> Result<Vec<Node>, Self::Error> {
+        self.read(Vec::new())
+    }
+
+    fn below(&self, _: Node) -> Result<Vec<Node>, Self::Error> {
+        self.read(Vec::new())
+    }
 }
 
 /// 同じIDを何度も返す。

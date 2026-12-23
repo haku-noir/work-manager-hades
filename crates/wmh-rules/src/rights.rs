@@ -1,0 +1,185 @@
+//! 誰が決められるか（WMH-8、9、21、22）。
+//!
+//! 任せた権利は、元の持ち主から前へ順にたどって着く間だけ効く。「任せた人が今持っているか」を
+//! 後ろへたどると、互いに任せ合っただけの権利が残る。
+
+use alloc::{collections::BTreeSet, vec::Vec};
+
+use crate::{ids::*, refs::Obj, reject::Stop, rows::*, view::*};
+
+/// 一つの対象の、一つの権利の広がり。
+struct Spread {
+    grants: Vec<Grant>,
+    /// 元の持ち主と、そこから「さらに任せてよい」だけをたどって着く人。
+    passers: BTreeSet<ActorId>,
+}
+
+impl Spread {
+    fn new(root: ActorId, grants: Vec<Grant>) -> Self {
+        let mut passers = BTreeSet::from([root]);
+        while let Some(next) = grants.iter().find(|own| {
+            own.may_delegate && passers.contains(&own.from()) && !passers.contains(&own.to)
+        }) {
+            passers.insert(next.to);
+        }
+        Self { grants, passers }
+    }
+
+    /// さらに任せてよいか。
+    fn passes(&self, who: ActorId) -> bool {
+        self.passers.contains(&who)
+    }
+
+    fn holds(&self, who: ActorId) -> bool {
+        let given = |own: &Grant| own.to == who && self.passes(own.from());
+        self.passes(who) || self.grants.iter().any(given)
+    }
+}
+
+/// `answer` では宛先（`asked`）から、ほかの権利では決定権者からたどる。
+fn spread_of<V: View>(
+    view: &V,
+    on: Node,
+    right: Right,
+    asked: Option<ActorId>,
+) -> Result<Option<Spread>, Stop<V::Error>> {
+    let root = match right {
+        Right::Answer => asked,
+        _ => owner(view, on)?,
+    };
+    let Some(root) = root else { return Ok(None) };
+    let mut grants = view.grants(on)?;
+    grants.retain(|own| own.right == right && own.on_behalf_of == asked);
+    Ok(Some(Spread::new(root, grants)))
+}
+
+pub(crate) fn owner<V: View>(view: &V, on: Node) -> Result<Option<ActorId>, Stop<V::Error>> {
+    let object = view.object(on.into())?;
+    Ok(object
+        .as_ref()
+        .and_then(Object::held)
+        .map(|held| held.owner))
+}
+
+/// `who` が、`on` の権利を持つか（WMH-8、9）。`answer` は宛先ごとに違うので、いつも `false`。
+/// [`may_answer`] を使う。
+pub fn may<V: View>(
+    view: &V,
+    who: ActorId,
+    right: Right,
+    on: Node,
+) -> Result<bool, Stop<V::Error>> {
+    Ok(spread_of(view, on, right, None)?.is_some_and(|own| own.holds(who)))
+}
+
+/// `who` が、`on` の権利をさらに任せてよいか。`asked` は、`answer` の宛先。
+pub(crate) fn may_pass<V: View>(
+    view: &V,
+    who: ActorId,
+    right: Right,
+    on: Node,
+    asked: Option<ActorId>,
+) -> Result<bool, Stop<V::Error>> {
+    Ok(spread_of(view, on, right, asked)?.is_some_and(|own| own.passes(who)))
+}
+
+/// `who` が、`asked` 宛ての決める問いを確定できるか（WMH-21）。
+///
+/// `linked` は問いを結んだ対象、`askers` は起票者と依頼者。上の対象で任された分も効く。宛先で
+/// なければ、質問した側と、質問した側を通って任された相手は、確定できない。
+pub fn may_answer<V: View>(
+    view: &V,
+    who: ActorId,
+    asked: ActorId,
+    linked: &[Node],
+    askers: &[ActorId],
+) -> Result<bool, Stop<V::Error>> {
+    if who == asked {
+        return Ok(true);
+    }
+    if askers.contains(&who) {
+        return Ok(false);
+    }
+    for on in reach(linked, |on| view.above(on))? {
+        let mut grants = view.grants(on)?;
+        grants.retain(|own| {
+            let answer = own.right == Right::Answer && own.on_behalf_of == Some(asked);
+            answer && !askers.contains(&own.from())
+        });
+        if Spread::new(asked, grants).holds(who) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// `from` と、そこから `next` でたどれるもの。
+fn reach<T: Copy + Ord, E>(
+    from: &[T],
+    mut next: impl FnMut(T) -> Result<Vec<T>, E>,
+) -> Result<BTreeSet<T>, E> {
+    let (mut seen, mut todo) = (BTreeSet::new(), Vec::from(from));
+    while let Some(at) = todo.pop() {
+        if seen.insert(at) {
+            todo.extend(next(at)?);
+        }
+    }
+    Ok(seen)
+}
+
+fn owners<V: View>(view: &V, nodes: BTreeSet<Node>) -> Result<BTreeSet<ActorId>, Stop<V::Error>> {
+    let owners = nodes.into_iter().map(|on| owner(view, on));
+    owners.filter_map(Result::transpose).collect()
+}
+
+/// `who` が一度でも任せた相手。その先も含む。記録がエージェントどうしだけなので、人は通らない。
+pub(crate) fn entrusted<V: View>(
+    view: &V,
+    who: ActorId,
+) -> Result<BTreeSet<ActorId>, Stop<V::Error>> {
+    let first = view.entrusted(who)?;
+    Ok(reach(&first, |at| view.entrusted(at))?)
+}
+
+/// `giver` が、`worker` に「自分の結果を受け入れてよい」と許せるか（WMH-22）。許すときと、
+/// 受け入れるときの両方で確かめる。
+pub(crate) fn may_permit<V: View>(
+    view: &V,
+    giver: &Actor,
+    worker: ActorId,
+    task: TaskId,
+) -> Result<bool, Stop<V::Error>> {
+    if giver.id == worker {
+        return Ok(false);
+    }
+    if giver.is_admin() {
+        return Ok(true);
+    }
+    let on = Node::Task(task);
+    let above = owners(view, reach(&[on], |on| view.above(on))?)?.contains(&giver.id);
+    if !above && !may_pass(view, giver.id, Right::Accept, on, None)? {
+        return Ok(false);
+    }
+    Ok(giver.kind != ActorKind::Agent || !entrusted(view, worker)?.contains(&giver.id))
+}
+
+/// 渡した権利か許可が、今も効くか。取り消していないものを渡す。
+pub fn in_force<V: View>(view: &V, handed: &Handed) -> Result<bool, Stop<V::Error>> {
+    match handed {
+        Handed::Grant(own) => may_pass(view, own.from(), own.right, own.on, own.on_behalf_of),
+        Handed::Permit(own) => match actor(view, own.act.decided_by)? {
+            Some(giver) => may_permit(view, &giver, own.to, own.task),
+            None => Err(Stop::Broken("許した人がいない")),
+        },
+    }
+}
+
+impl From<Node> for Obj {
+    fn from(on: Node) -> Self {
+        match on {
+            Node::Goal(id) => id.into(),
+            Node::Task(id) => id.into(),
+            Node::Doc(id) => id.into(),
+        }
+    }
+}

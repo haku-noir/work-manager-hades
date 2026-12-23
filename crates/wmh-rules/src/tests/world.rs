@@ -16,6 +16,7 @@ use proptest::{
 use wmh_rules::{change::*, ids::*, refs::*, reject::*, rows::*, *};
 
 /// 1から順に数えるID。
+#[derive(Clone)]
 pub struct Counter(pub u128);
 
 impl Ids for Counter {
@@ -26,6 +27,7 @@ impl Ids for Counter {
 }
 
 /// メモリの上の世界。変更を当てるだけで、判断しない。
+#[derive(Clone)]
 pub struct World {
     pub objects: BTreeMap<Obj, Object>,
     pub texts: BTreeMap<TextId, NewText>,
@@ -34,9 +36,18 @@ pub struct World {
     /// 当てた変更のすべて。
     pub changes: Vec<Change>,
     pub ids: Counter,
-    /// 作った順の、ActorとProject。
+    /// 渡した権利と許可と、まだ取り消していないか。
+    pub handed: BTreeMap<Ulid, (Handed, bool)>,
+    /// 一度でも任せた組。
+    pub entrusted: Vec<(ActorId, ActorId)>,
+    /// 達成条件の改訂ごとの、必要な子。
+    pub criteria: BTreeMap<(CriterionId, u32), Vec<GoalId>>,
+    /// TaskとGoalの結び付き。
+    pub task_goals: Vec<(TaskId, GoalId)>,
+    /// 作った順の、Actor、Project、権利を任せられる対象。
     pub actors: Vec<ActorId>,
     pub projects: Vec<ProjectId>,
+    pub nodes: Vec<Node>,
 }
 
 impl View for World {
@@ -75,6 +86,61 @@ impl View for World {
         });
         Ok(users.map(|(from, ..)| *from).collect())
     }
+
+    fn grants(&self, on: Node) -> Result<Vec<Grant>, Infallible> {
+        let grants = self.live().filter_map(|own| match own {
+            Handed::Grant(own) if own.on == on => Some(own.clone()),
+            _ => None,
+        });
+        Ok(grants.collect())
+    }
+
+    fn permits(&self, task: TaskId) -> Result<Vec<Permit>, Infallible> {
+        let permits = self.live().filter_map(|own| match own {
+            Handed::Permit(own) if own.task == task => Some(own.clone()),
+            _ => None,
+        });
+        Ok(permits.collect())
+    }
+
+    fn handed(&self, id: Ulid) -> Result<Option<(Handed, bool)>, Infallible> {
+        Ok(self.handed.get(&id).cloned())
+    }
+
+    fn entrusted(&self, by: ActorId) -> Result<Vec<ActorId>, Infallible> {
+        let pairs = self.entrusted.iter().filter(|(from, _)| *from == by);
+        Ok(pairs.map(|(_, to)| *to).collect())
+    }
+
+    /// Goalの定義は、まだ版にならない分だけを見る。
+    fn above(&self, of: Node) -> Result<Vec<Node>, Infallible> {
+        Ok(match of {
+            Node::Doc(_) => Vec::new(),
+            Node::Task(id) => {
+                let Object::Task(own) = &self.objects[&id.into()] else {
+                    panic!("{of:?}")
+                };
+                let goals = self.task_goals.iter().filter(|(task, _)| *task == id);
+                let goals = goals.map(|(_, goal)| Node::Goal(*goal));
+                goals.chain(own.now.parent.map(Node::Task)).collect()
+            }
+            Node::Goal(id) => {
+                let needs = |own: &&Node| match self.objects.get(&(**own).into()) {
+                    Some(Object::Goal(own)) => own.now.draft.as_ref().is_some_and(|def| {
+                        let mut criteria = def.criteria.iter();
+                        criteria.any(|criterion| self.criteria[criterion].contains(&id))
+                    }),
+                    _ => false,
+                };
+                self.nodes.iter().filter(needs).copied().collect()
+            }
+        })
+    }
+
+    fn below(&self, of: Node) -> Result<Vec<Node>, Infallible> {
+        let under = |own: &&Node| self.above(**own).unwrap().contains(&of);
+        Ok(self.nodes.iter().filter(under).copied().collect())
+    }
 }
 
 pub type Decided = Result<Outcome, Stop<Infallible>>;
@@ -87,9 +153,14 @@ impl World {
             texts: BTreeMap::new(),
             refs: BTreeMap::new(),
             changes: Vec::new(),
+            handed: BTreeMap::new(),
+            entrusted: Vec::new(),
+            criteria: BTreeMap::new(),
+            task_goals: Vec::new(),
             ids: Counter(1000),
             actors: Vec::new(),
             projects: Vec::new(),
+            nodes: Vec::new(),
         }
     }
 
@@ -132,13 +203,20 @@ impl World {
 
     /// 変更を順に当てる。当てられないものがあれば、試験を落とす。
     pub fn apply(&mut self, outcome: &Outcome) {
-        for change in &outcome.changes {
+        self.apply_all(&outcome.changes);
+    }
+
+    fn apply_all(&mut self, changes: &[Change]) {
+        for change in changes {
             match change.clone() {
                 Change::Text(text) => assert!(self.texts.insert(text.id, text).is_none()),
                 Change::Make(object) => {
                     match &object {
                         Object::Actor(own) => self.actors.push(own.id),
                         Object::Project(own) => self.projects.push(own.id),
+                        Object::Goal(own) => self.nodes.push(Node::Goal(own.id)),
+                        Object::Task(own) => self.nodes.push(Node::Task(own.id)),
+                        Object::Doc(own) => self.nodes.push(Node::Doc(own.id)),
                         _ => {}
                     }
                     assert!(self.objects.insert(object.obj(), object).is_none());
@@ -147,6 +225,39 @@ impl World {
                 Change::Add(Fixed::Ref { id, from, role, to }) => {
                     assert!(self.refs.insert(id, (from, role, to)).is_none());
                 }
+                Change::Add(Fixed::Grant(own)) => {
+                    let id = own.id.0;
+                    assert!(self.handed.insert(id, (Handed::Grant(own), true)).is_none());
+                }
+                Change::Add(Fixed::Permit(own)) => {
+                    let id = own.id.0;
+                    assert!(
+                        self.handed
+                            .insert(id, (Handed::Permit(own), true))
+                            .is_none()
+                    );
+                }
+                Change::Add(Fixed::Entrustment { from, to, .. }) => self.entrusted.push((from, to)),
+                Change::Add(Fixed::Criterion {
+                    id,
+                    revision,
+                    requires,
+                    ..
+                }) => {
+                    assert!(self.criteria.insert((id, revision), requires).is_none());
+                }
+                Change::End(
+                    End::Grant {
+                        id: GrantId(id), ..
+                    }
+                    | End::Permit {
+                        id: PermitId(id), ..
+                    },
+                ) => {
+                    let live = &mut self.handed.get_mut(&id).unwrap().1;
+                    assert!(core::mem::replace(live, false));
+                }
+                Change::Link(Edge::TaskGoal { task, goal }) => self.task_goals.push((task, goal)),
                 Change::End(End::Ref { id, .. }) => assert!(self.refs.remove(&id).is_some()),
                 Change::Add(_) | Change::End(_) | Change::Link(_) | Change::Unlink(_) => {}
                 Change::Event(_) => {}
@@ -162,6 +273,161 @@ impl World {
         outcome
     }
 
+    /// 取り消していない権利と許可。
+    pub fn live(&self) -> impl Iterator<Item = &Handed> {
+        let live = self.handed.values().filter(|(_, live)| *live);
+        live.map(|(own, _)| own)
+    }
+
+    // ---- 作る操作のない対象を、直接置く。変更として `changes` にも残す
+
+    /// 決定権者が `owner` の下書きを置く。
+    pub fn put_task(&mut self, owner: ActorId, parent: Option<TaskId>, goals: &[GoalId]) -> TaskId {
+        let id = TaskId(self.ids.next());
+        let title = self.put_title(id.into());
+        let now = TaskNow {
+            held: held(owner),
+            title,
+            summary: None,
+            state: TaskState::Draft,
+            version: Version::default(),
+            draft: Some(TaskDef {
+                purpose: None,
+                scope: None,
+                out_of_scope: None,
+                conditions: Vec::new(),
+                inputs: Vec::new(),
+                integrate_into: None,
+            }),
+            assignee: None,
+            parent,
+            in_review: None,
+        };
+        let made = self.act(owner);
+        self.apply_all(&[Change::Make(Object::Task(Task { id, made, now }))]);
+        for goal in goals {
+            self.apply_all(&[Change::Link(Edge::TaskGoal {
+                task: id,
+                goal: *goal,
+            })]);
+        }
+        id
+    }
+
+    /// `children` を必要とする条件を一つ持つ、候補を置く。
+    pub fn put_goal(&mut self, owner: ActorId, children: &[GoalId]) -> GoalId {
+        let id = GoalId(self.ids.next());
+        let title = self.put_title(id.into());
+        let (criterion, text) = (CriterionId(self.ids.next()), self.put_title(id.into()));
+        let now = GoalNow {
+            held: held(owner),
+            title,
+            summary: None,
+            state: GoalState::Candidate,
+            version: Version::default(),
+            draft: Some(GoalDef {
+                outcome: None,
+                scope: None,
+                out_of_scope: None,
+                criteria: [(criterion, 1)].into(),
+            }),
+            assignee: None,
+        };
+        let made = self.act(owner);
+        self.apply_all(&[
+            Change::Add(Fixed::Criterion {
+                id: criterion,
+                revision: 1,
+                goal: id,
+                text,
+                requires: children.into(),
+            }),
+            Change::Make(Object::Goal(Goal { id, made, now })),
+        ]);
+        id
+    }
+
+    pub fn put_doc(&mut self, owner: ActorId) -> DocId {
+        let id = DocId(self.ids.next());
+        let title = self.put_title(id.into());
+        let now = DocNow {
+            held: held(owner),
+            title,
+            summary: None,
+            state: DocState::Draft,
+            version: Version {
+                now: Ver::new(1),
+                used: 1,
+            },
+            replaced_by: None,
+        };
+        let (made, body) = (self.act(owner), self.put_title(id.into()));
+        let first = Fixed::DocVersion {
+            doc: id,
+            version: Ver::new(1).unwrap(),
+            body,
+            note: None,
+            act: made,
+        };
+        self.apply_all(&[
+            Change::Add(first),
+            Change::Make(Object::Doc(Doc { id, made, now })),
+        ]);
+        id
+    }
+
+    /// 任せた記録を、直接残す。
+    pub fn put_entrusted(&mut self, pairs: &[(ActorId, ActorId)], by: EntrustedBy) {
+        for (from, to) in pairs.iter().copied() {
+            let act = self.act(from);
+            self.apply_all(&[Change::Add(Fixed::Entrustment { from, to, by, act })]);
+        }
+    }
+
+    fn put_title(&mut self, of: Obj) -> TextId {
+        let id = TextId(self.ids.next());
+        let (field, body) = (Field::Title, String::from("題"));
+        self.apply_all(&[Change::Text(NewText {
+            id,
+            of,
+            field,
+            body,
+            audience: None,
+        })]);
+        id
+    }
+
+    fn act(&mut self, by: ActorId) -> Act {
+        Act {
+            by,
+            decided_by: by,
+            channel: Channel::Cli,
+            source: None,
+            at: Time(1),
+            op: OpId(self.ids.next()),
+        }
+    }
+
+    /// `team` に、エージェント二人と、権利を任せられる対象を足す。
+    ///
+    /// 人のGoalの下に、エージェントのGoalとTask、その下に別のエージェントのTaskがある。文書は、
+    /// 結び付きを持たない。
+    pub fn with_nodes() -> Self {
+        let mut world = Self::team();
+        let admin = by(world.actors[0]);
+        for _ in 0..2 {
+            world.run(&admin, &add_actor(ActorKind::Agent, false));
+        }
+        let [person, lead, worker] = [0, 2, 4].map(|at| world.actors[at]);
+        let goal = world.put_goal(lead, &[]);
+        world.put_goal(person, &[goal]);
+        let task = world.put_task(lead, None, &[goal]);
+        world.put_task(worker, Some(task), &[]);
+        world.put_task(person, None, &[]);
+        world.put_doc(lead);
+        world
+    }
+
     pub fn actor(&self, id: ActorId) -> Actor {
         match &self.objects[&id.into()] {
             Object::Actor(own) => own.clone(),
@@ -174,6 +440,16 @@ impl World {
             Object::Project(own) => own.clone(),
             other => panic!("{other:?}"),
         }
+    }
+}
+
+fn held(owner: ActorId) -> Held {
+    let (ai, external) = (Ai::new(Permission::Allow, BTreeMap::new()), External::None);
+    Held {
+        requester: Some(owner),
+        owner,
+        rev: Rev(1),
+        audience: Audience { ai, external },
     }
 }
 

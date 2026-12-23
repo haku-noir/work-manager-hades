@@ -23,6 +23,7 @@ pub mod ids;
 mod names;
 pub mod refs;
 pub mod reject;
+mod rights;
 pub mod rows;
 mod view;
 
@@ -31,6 +32,7 @@ pub use caller::{Caller, Given, caller};
 pub use decide::{
     ActorAdd, ActorEdit, Ids, Init, Op, Origin, ProjectAdd, ProjectEdit, Request, decide, init,
 };
+pub use rights::{in_force, may, may_answer};
 pub use view::{TextAudience, View, readable};
 
 #[cfg(test)]

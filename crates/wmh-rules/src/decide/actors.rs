@@ -45,7 +45,7 @@ impl<V: View> Desk<'_, V> {
         new.now.admin = edit.admin.unwrap_or(old.now.admin);
         new.now.state = edit.state.unwrap_or(old.now.state);
         // 活動の再開で管理の権利が戻るときも、管理者の指名と同じに扱う
-        if new.now.admin != old.now.admin || (is_admin(&new) && !is_admin(&old)) {
+        if new.now.admin != old.now.admin || (new.is_admin() && !old.is_admin()) {
             self.needs_person()?;
         }
         self.needs_admin()?;
@@ -53,7 +53,7 @@ impl<V: View> Desk<'_, V> {
         if new.now.admin && !old.now.admin && old.kind != ActorKind::Person {
             return Err(Reason::AdminNotPerson.about([(id.into(), None)].into()));
         }
-        if is_admin(&old) && !is_admin(&new) && !self.has_other_admin(id)? {
+        if old.is_admin() && !new.is_admin() && !self.has_other_admin(id)? {
             return Err(Reason::LastAdmin.about([(id.into(), None)].into()));
         }
 
@@ -98,15 +98,10 @@ impl<V: View> Desk<'_, V> {
 
     fn has_other_admin(&self, id: ActorId) -> Result<bool, Stop<V::Error>> {
         for other in self.now.admins()? {
-            if other != id && actor(&self.now, other)?.is_some_and(|other| is_admin(&other)) {
+            if other != id && actor(&self.now, other)?.is_some_and(|other| other.is_admin()) {
                 return Ok(true);
             }
         }
         Ok(false)
     }
-}
-
-/// 管理者として数えるか。活動を終えた人は数えない。
-fn is_admin(actor: &Actor) -> bool {
-    actor.kind == ActorKind::Person && actor.now.admin && actor.now.state == Life::Active
 }

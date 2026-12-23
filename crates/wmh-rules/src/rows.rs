@@ -105,6 +105,8 @@ names! {
         Withdraw = "withdraw",
         Grant = "grant",
         Permit = "permit",
+        /// 権利か許可を取り消した、返した。
+        Revoke = "revoke",
         Assign = "assign",
         Register = "register",
     }
@@ -464,7 +466,32 @@ macro_rules! audience_of {
     };
 }
 
+/// 依頼者と決定権者を指す。
+macro_rules! held_of {
+    ($object:expr, $($borrow:tt)+) => {
+        match $object {
+            Object::Goal(own) => Some($($borrow)+ own.now.held),
+            Object::Question(own) => Some($($borrow)+ own.now.held),
+            Object::Task(own) => Some($($borrow)+ own.now.held),
+            Object::Artifact(own) => Some($($borrow)+ own.now.held),
+            Object::Doc(own) => Some($($borrow)+ own.now.held),
+            Object::Project(_) | Object::Actor(_) | Object::Run(_) | Object::Report(_) => None,
+        }
+    };
+}
+
+impl Actor {
+    /// 管理者として数えるか。活動を終えた人は数えない（WMH-24）。
+    pub(crate) fn is_admin(&self) -> bool {
+        self.kind == ActorKind::Person && self.now.admin && self.now.state == Life::Active
+    }
+}
+
 impl Object {
+    pub(crate) fn held(&self) -> Option<&Held> {
+        held_of!(self, &)
+    }
+
     pub(crate) fn rev(&self) -> Rev {
         *rev_of!(self, &)
     }
@@ -607,6 +634,43 @@ pub struct Permit {
     pub task: TaskId,
     pub to: ActorId,
     pub act: Act,
+}
+
+impl Grant {
+    /// 任せた人。
+    pub fn from(&self) -> ActorId {
+        self.act.decided_by
+    }
+}
+
+/// `grants` か `own_result_permits` の行。IDは、二つの表で重ならない。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Handed {
+    Grant(Grant),
+    Permit(Permit),
+}
+
+impl Handed {
+    pub fn on(&self) -> Node {
+        match self {
+            Self::Grant(own) => own.on,
+            Self::Permit(own) => Node::Task(own.task),
+        }
+    }
+
+    pub fn from(&self) -> ActorId {
+        match self {
+            Self::Grant(own) => own.from(),
+            Self::Permit(own) => own.act.decided_by,
+        }
+    }
+
+    pub fn to(&self) -> ActorId {
+        match self {
+            Self::Grant(own) => own.to,
+            Self::Permit(own) => own.to,
+        }
+    }
 }
 
 /// 代理の記録。確かめた結果は [`End::Proxy`]。

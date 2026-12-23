@@ -280,7 +280,7 @@ fn readers_belong_to_their_kinds() {
 #[test]
 fn wmh_24_the_first_admin_needs_an_empty_space() {
     let mut ids = Counter(0);
-    let outcome = init(&Empty, &mut ids, &first("名前")).unwrap();
+    let outcome = init(&World::empty(), &mut ids, &first("名前")).unwrap();
     let [item] = outcome.items.as_slice() else {
         panic!()
     };
@@ -294,7 +294,7 @@ fn wmh_24_the_first_admin_needs_an_empty_space() {
         (Reason::NotEmpty, Code::Blocked)
     );
 
-    let refuse = |init_: Init| refused(init(&Empty, &mut Counter(0), &init_)).reason;
+    let refuse = |init_: Init| refused(init(&World::empty(), &mut Counter(0), &init_)).reason;
     assert_eq!(refuse(first(" ")), Reason::Missing(Input::AdminName));
     let conversation = Conversation::Unreadable;
     let unread = Init {
@@ -307,7 +307,7 @@ fn wmh_24_the_first_admin_needs_an_empty_space() {
         conversation,
         ..first("名前")
     };
-    let outcome = init(&Empty, &mut ids, &told).unwrap();
+    let outcome = init(&World::empty(), &mut ids, &told).unwrap();
     let Change::Text(name) = &outcome.changes[0] else {
         panic!()
     };
