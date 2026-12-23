@@ -5,11 +5,11 @@ use std::io::Read;
 
 use serde_json::{Value, json};
 use wmh_rules::ids::{ActorId, OpId, Rev, Ulid};
-use wmh_rules::refs::{Kind, Obj, Ref};
+use wmh_rules::refs::{Kind, Ref};
 use wmh_rules::reject::Reason;
 use wmh_rules::rows::Channel;
-use wmh_rules::{Given, Provider, Reader, Request, decide};
-use wmh_store::{DataRoot, Done, Input, Store, data_root, settings};
+use wmh_rules::{Given, Provider, Reader, Request, View, decide};
+use wmh_store::{DataRoot, DbView, Done, Input, Store, data_root, settings};
 
 use crate::args::Args;
 use crate::input::Fields;
@@ -17,6 +17,7 @@ use crate::ops::{self, Make, Run};
 use crate::place::{bad_variable, places, variable};
 use crate::refusal::{Refusal, warning};
 use crate::reply::{Reply, SPACE, reference};
+use crate::show::versions;
 use crate::stamp::{NewIds, now};
 use crate::value_file::ValueFile;
 
@@ -138,18 +139,39 @@ impl Call {
         let operation = self.args.operation;
         let target = self.args.refs().first().copied();
         let expect = self.args.read("expect", |own| own.parse().ok().map(Rev))?;
-        let mut fields = self.fields()?;
+        let fields = self.fields()?;
         let content = json!({
             "target": target, "fields": fields.value(), "expect": expect.map(|rev| rev.0),
         });
-        let op = make(&mut fields, target.unwrap_or_default(), expect)?;
-        fields.finish()?;
+        let made = |expect| {
+            let mut fields = fields.clone();
+            let op = make(&mut fields, target.unwrap_or_default(), expect)?;
+            fields.finish()?;
+            Ok::<_, Refusal>(op)
+        };
+        let op = made(expect)?;
+        // 対象に付いた版が今の版と違えば、違う更新番号を渡されたものとして規則に渡す。規則は、送れるか、
+        // 権利があるかを先に確かめるので、版が違うことだけが先に知れることはない（WMH-11、17）
+        let outdated = made(Some(Rev(0)))?;
+        let named = match target.and_then(Ref::parse) {
+            Some(Ref::Wmh(obj, Some(version), _)) => Some((obj, version)),
+            _ => None,
+        };
         let (request, store) = (self.request()?, self.store()?);
         let (input, mut ids) = (
             Input::new(operation.name, &content),
             NewIds::new(request.at)?,
         );
-        let work = |view: &wmh_store::DbView| decide(view, &mut ids, &request, &op);
+        let work = |view: &DbView| {
+            let now = named
+                .map(|(obj, _)| view.object(obj))
+                .transpose()?
+                .flatten();
+            let now = now.map(|own| versions(&own).now);
+            let current = now.is_none_or(|now| now == named.map(|(_, version)| version));
+            let op = if current { &op } else { &outdated };
+            decide(view, &mut ids, &request, op)
+        };
         let done = match self.args.has("dry-run") {
             true => store.preview(&request, &input, work)?,
             false => store.change(&request, &input, work)?,
@@ -219,13 +241,8 @@ fn reader(text: &str) -> Option<Reader> {
 }
 
 fn actor(text: &str) -> Option<ActorId> {
-    target(text, Kind::Actor).map(|own| ActorId(own.id))
-}
-
-/// 版も箇所も付かない、WMHの対象
-pub fn target(text: &str, kind: Kind) -> Option<Obj> {
     match Ref::parse(text)? {
-        Ref::Wmh(obj, None, None) if obj.kind == kind => Some(obj),
+        Ref::Wmh(obj, None, None) if obj.kind == Kind::Actor => Some(ActorId(obj.id)),
         _ => None,
     }
 }

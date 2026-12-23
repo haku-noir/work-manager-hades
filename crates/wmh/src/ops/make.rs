@@ -1,27 +1,32 @@
 //! 入力から、規則に渡す操作を作る。形だけを確かめ、できるかは規則に任せる。
 
+use serde_json::Value;
 use wmh_rules::ids::*;
-use wmh_rules::refs::{Kind, Obj};
+use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::rows::{ActorKind, Life};
 use wmh_rules::*;
 
-use crate::call::target;
 use crate::input::{Fields, SUMMARY, TITLE};
 use crate::refusal::Refusal;
 use crate::unsupported::Part;
 
 type Made = Result<Op, Refusal>;
 
-/// 操作の対象。版を付けた参照は断る。操作は今の状態に行い、見ていた状態は `--expect` で示すため
+/// 操作の対象。版は、呼ぶ側が今の版と比べるので、ここでは見ない
 fn on(text: &str, kind: Kind) -> Result<Ulid, Refusal> {
-    let own = target(text, kind);
-    let bad = || {
-        Refusal::invalid(format!(
-            "対象は、版を付けずに wmh:{}/<ID> で渡す",
-            kind.name()
-        ))
-    };
-    Ok(own.ok_or_else(bad)?.id)
+    match Ref::parse(text) {
+        Some(Ref::Wmh(obj, version, None)) if obj.kind == kind => {
+            let versioned = !matches!(kind, Kind::Actor | Kind::Project | Kind::Run);
+            if versioned || version.is_none() {
+                return Ok(obj.id);
+            }
+        }
+        _ => {}
+    }
+    let kind = kind.name();
+    Err(Refusal::invalid(format!(
+        "対象は、wmh:{kind}/<ID> の形で渡す"
+    )))
 }
 
 fn task(text: &str) -> Result<TaskId, Refusal> {
@@ -93,9 +98,6 @@ fn definition(fields: &mut Fields) -> Result<TaskFields, Refusal> {
 }
 
 pub fn task_add(fields: &mut Fields, _: &str, _: Option<Rev>) -> Made {
-    if fields.flag("start")? == Some(true) {
-        return Err(Part::TaskStart.into());
-    }
     let requester = fields.object("requester", Kind::Actor)?;
     let assignee = fields.unset_or_object("assignee", Kind::Actor)?.flatten();
     let parent = fields.unset_or_object("parent", Kind::Task)?.flatten();
@@ -111,7 +113,7 @@ pub fn task_add(fields: &mut Fields, _: &str, _: Option<Rev>) -> Made {
         goals: ids(goals.unwrap_or_default(), GoalId),
         projects: ids(projects.unwrap_or_default(), ProjectId),
         ready: fields.flag("ready")?.unwrap_or(false),
-        start: false,
+        start: fields.flag("start")?.unwrap_or(false),
         ai: fields.ai()?,
         external: fields.external()?,
         derived_from: fields.derived_from()?,
@@ -207,5 +209,80 @@ pub fn task_reopen(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made 
         expect,
         reason: fields.text("reason")?.unwrap_or_default(),
         detach: fields.flag("detach")?.unwrap_or(false),
+    }))
+}
+
+pub fn run_start(_: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    let task = task(own)?;
+    Ok(Op::RunStart(TaskStep { task, expect }))
+}
+
+/// 報告に挙げる成果物
+enum Listed {
+    Known(ArtifactId, Ver),
+    /// 報告と一緒に登録するもの
+    New,
+}
+
+fn listed(value: &Value) -> Option<Listed> {
+    let own = value.as_object()?;
+    let Some(to) = own.get("ref") else {
+        let new = own.contains_key("artifact") || own.contains_key("title");
+        return new.then_some(Listed::New);
+    };
+    match Ref::parse(to.as_str()?)? {
+        Ref::Wmh(obj, Some(version), _) if obj.kind == Kind::Artifact && own.len() == 1 => {
+            Some(Listed::Known(ArtifactId(obj.id), version))
+        }
+        _ => None,
+    }
+}
+
+pub fn run_report(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    let on =
+        match on(own, Kind::Run) {
+            Ok(id) => Reported::Run(RunId(id)),
+            Err(_) => Reported::Task(task(own).map_err(|_| {
+                Refusal::invalid("対象は、wmh:run/<ID> か wmh:task/<ID> の形で渡す")
+            })?),
+        };
+    let result = fields.named("result", Ending::from_name)?;
+    let hint = "succeeded、failed、interrupted のどれかが要る";
+    let mut artifacts = Vec::new();
+    for own in fields.all("artifacts", listed)?.unwrap_or_default() {
+        match own {
+            Listed::Known(id, version) => artifacts.push((id, version)),
+            Listed::New => return Err(Part::NewArtifact.into()),
+        }
+    }
+    if fields.object("corrects", Kind::Report)?.is_some() {
+        return Err(Part::Correction.into());
+    }
+    if fields.object("executor", Kind::Actor)?.is_some() {
+        return Err(Part::OtherExecutor.into());
+    }
+    Ok(Op::RunReport(RunReport {
+        on,
+        expect,
+        result: needed(result, "result", "結果", hint)?,
+        summary: fields.line("summary", SUMMARY)?.unwrap_or_default(),
+        body: fields.text("body")?.unwrap_or_default(),
+        checked: fields.text("checked")?,
+        unchecked: fields.text("unchecked")?,
+        artifacts,
+        ai: fields.ai()?,
+        external: fields.external()?,
+        derived_from: fields.derived_from()?,
+    }))
+}
+
+pub fn run_settle(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    let to = fields.named("to", Settled::from_name)?;
+    let hint = "unknown、failed、interrupted のどれかが要る";
+    Ok(Op::RunSettle(RunSettle {
+        run: RunId(on(own, Kind::Run)?),
+        expect,
+        to: needed(to, "to", "決める状態", hint)?,
+        reason: fields.text("reason")?.unwrap_or_default(),
     }))
 }
