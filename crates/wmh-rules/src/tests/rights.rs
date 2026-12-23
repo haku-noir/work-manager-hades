@@ -698,3 +698,61 @@ fn wmh_17_withheld_targets_and_people_come_first() {
         );
     }
 }
+
+/// WMH-41：全部の書き出し、控えをほかの場所へ書くこと、控えから戻すこと、本文の消去は、人が
+/// 本人として行う。
+#[test]
+fn wmh_41_some_operations_need_the_person() {
+    let (world, [admin, person, agent, automation]) = team();
+    use Special::*;
+    let needs_all = (Code::NeedsPerson, Some(41));
+    let not_admin = (Code::NotPermitted, Some(8));
+    let (own, others) = ([person], [person, agent]);
+    let [own, others] = [&own[..], &others].map(|authors| Redact { authors });
+    for (special, by_admin, by_person, by_others) in [
+        (Backup, None, None, None),
+        (BackupElsewhere, None, None, Some(needs_all)),
+        (Export, None, None, Some(needs_all)),
+        (Restore, None, Some(not_admin), Some(needs_all)),
+        (own, None, None, Some((Code::NeedsPerson, Some(25)))),
+        (
+            others,
+            None,
+            Some(not_admin),
+            Some((Code::NeedsPerson, Some(25))),
+        ),
+    ] {
+        let ask = |request: &Request| match authorize(
+            &world,
+            &request.given,
+            request.decided_by,
+            special,
+        ) {
+            Ok(own) => {
+                assert_eq!(Some(own.id), request.given.actor_arg);
+                Ok(())
+            }
+            Err(Stop::Reject(own)) => Err((own.code(), own.rule())),
+            Err(other) => panic!("{other:?}"),
+        };
+        for (who, expected) in [
+            (admin, by_admin),
+            (person, by_person),
+            (agent, by_others),
+            (automation, by_others),
+        ] {
+            assert_eq!(
+                ask(&by(who)),
+                expected.map_or(Ok(()), Err),
+                "{special:?} {who:?}"
+            );
+        }
+        assert!(ask(&proxy(agent, admin)).is_err());
+        assert!(ask(&proxy(admin, person)).is_err());
+        let nobody = Request {
+            given: Given::default(),
+            ..by(admin)
+        };
+        assert_eq!(ask(&nobody), Err((Code::InvalidInput, None)));
+    }
+}

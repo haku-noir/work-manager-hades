@@ -29,7 +29,7 @@ names! {
         OnBehalfOf = "on_behalf_of",
     }
     /// 次にできること。
-    Next { AsOption = "--as", Show = "show", }
+    Next { AsOption = "--as", Show = "show", BackupCreate = "backup create", }
 }
 
 /// 断る理由。記号、決まりの番号、足りない項目、次にできることは、これで決まる。
@@ -62,6 +62,10 @@ pub enum Reason {
     OriginNotAllowed,
     /// 人が本人として行う操作。
     NeedsPerson,
+    /// 控えをほかの場所へ書くのは、人が本人として行う。
+    NeedsPersonToCopy,
+    /// すべての本文の書き出しと、控えから戻すことは、人が本人として行う。
+    NeedsPersonForAll,
     /// 自分の結果への許可を、許される本人か、本人が任せた相手が代理で記録しようとした。
     PermitRecorder,
     /// 自動処理は判断できない。
@@ -113,6 +117,8 @@ impl Reason {
             Self::NotFound => (NotFound, None, None),
             Self::Withheld => (Withheld, Some(17), None),
             Self::NeedsPerson => (NeedsPerson, Some(25), None),
+            Self::NeedsPersonToCopy => (NeedsPerson, Some(41), Some(Next::BackupCreate)),
+            Self::NeedsPersonForAll => (NeedsPerson, Some(41), None),
             Self::PermitRecorder => (NeedsPerson, Some(22), None),
             Self::PermitNotAllowed => (NotPermitted, Some(22), None),
             Self::PermitNotNeeded => (Blocked, Some(22), None),

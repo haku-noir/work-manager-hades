@@ -20,9 +20,11 @@ mod actors;
 mod grants;
 mod init;
 mod projects;
+mod special;
 
 pub use grants::{GrantGive, GrantRevoke, GrantTakeOver, Power};
 pub use init::{Init, init};
+pub use special::{Special, authorize};
 
 /// 新しいID。使ったことのないものを返す。
 pub trait Ids {
