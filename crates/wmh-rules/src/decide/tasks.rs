@@ -3,7 +3,12 @@
 use alloc::collections::BTreeSet;
 
 use super::{visibility::Basis, *};
-use crate::{names::names, reject::Lack, rights::*, view::task};
+use crate::{
+    names::names,
+    reject::Lack,
+    rights::*,
+    view::{TextAudience, task},
+};
 
 /// 定義。省いた項目は、変えない。文章が空なら消す。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -81,10 +86,7 @@ impl TaskFields {
         if conditions.into_iter().any(|text| text.trim().is_empty()) {
             return Err(Reason::Missing(Input::Conditions).stop());
         }
-        match self.inputs.iter().flatten().all(Ref::is_pinned) {
-            true => Ok(()),
-            false => Err(Reason::Unfit(Input::Inputs).stop()),
-        }
+        citable(self.inputs.as_deref().unwrap_or_default(), Input::Inputs)
     }
 }
 
@@ -176,7 +178,7 @@ impl<V: View> Desk<'_, V> {
                 ..Basis::default()
             },
         )?;
-        self.inputs(&add.fields)?;
+        self.cited(add.fields.inputs.as_deref().unwrap_or_default())?;
         self.needs_judgement()?;
         for on in &uppers {
             if !may(&self.now, self.judge.id, Right::Plan, *on)? {
@@ -328,7 +330,10 @@ impl<V: View> Desk<'_, V> {
                 ..Basis::default()
             },
         )?;
-        self.inputs(&edit.fields)?;
+        if let Some(inputs) = &edit.fields.inputs {
+            self.cited(inputs)?;
+            self.reads_inputs(&old)?;
+        }
         self.needs_judgement()?;
         let writes = self.may_edit(&old, edit)?;
         self.expect_task(edit.expect, &old)?;
@@ -434,7 +439,8 @@ impl<V: View> Desk<'_, V> {
 
     /// 直してよいか。担当のほかも直すなら `true`。
     ///
-    /// 下書きの間は、起票者も、内容と担当を直せる。担当は、自分から外れられる。
+    /// 下書きの間は、起票者も、内容と担当を直せる。担当は、自分から外れられる。依頼者を初めて決めるのは、
+    /// 今の決定権者だけ。
     fn may_edit(&self, old: &Task, edit: &TaskEdit) -> Result<bool, Stop<V::Error>> {
         let (who, on) = (self.judge.id, Node::Task(old.id));
         let makes = old.now.state == TaskState::Draft && old.made.by == who;
@@ -444,6 +450,9 @@ impl<V: View> Desk<'_, V> {
         if (writes || edit.assignee.is_none()) && !makes && !may(&self.now, who, Right::Manage, on)?
         {
             return Err(Reason::NotEntrusted.stop());
+        }
+        if edit.requester.is_some() {
+            self.names_requester(&old.now.held)?;
         }
         if let Some(to) = edit.assignee {
             let leaves = to.is_none() && old.now.assignee == Some(who);
@@ -468,14 +477,29 @@ impl<V: View> Desk<'_, V> {
         self.expect(expect, Object::Task(own.clone()).item(false))
     }
 
-    /// 参照する資料が、あって、読む相手に送れるか。
-    fn inputs(&self, fields: &TaskFields) -> Result<(), Stop<V::Error>> {
-        for input in fields.inputs.iter().flatten() {
-            if let Ref::Wmh(obj, version, _) = *input {
-                self.seen(obj, || [(obj, version)].into())?;
+    /// 今の資料の文章を、読む相手に送れるか。送れなければ、置き換える編集を断る。同じ内容かどうかが、
+    /// 版と更新番号の違いに表れるため（WMH-17）。
+    fn reads_inputs(&self, own: &Task) -> Result<(), Stop<V::Error>> {
+        for input in definition(&self.now, own)?.inputs {
+            let (to, mut texts) = (self.reference(input)?, Vec::new());
+            let _ = to.map(|id| texts.push(id));
+            for id in texts {
+                let withheld = match self.now.text_audience(id)? {
+                    TextAudience::Missing => return Err(Stop::Broken("参照の文章がない")),
+                    TextAudience::Follows => false,
+                    TextAudience::Own(value) => !value.readable(&self.reader),
+                };
+                if withheld {
+                    return Err(Reason::Withheld.about([(own.id.into(), None)].into()));
+                }
             }
         }
         Ok(())
+    }
+
+    fn reference(&self, id: RefId) -> Result<Ref<TextId>, Stop<V::Error>> {
+        let to = self.now.reference(id)?;
+        to.ok_or(Stop::Broken("参照がない"))
     }
 
     /// 文章を書く。前と同じなら前のまま、空なら `None`。
@@ -552,7 +576,10 @@ impl<V: View> Desk<'_, V> {
                 }
                 def.inputs.push(match same {
                     Some(at) => left.remove(at),
-                    None => self.refer(obj, Role::Input, to)?,
+                    None => {
+                        self.wrote = true;
+                        self.refer(obj, Role::Input, to)?
+                    }
                 });
             }
         }
@@ -560,7 +587,7 @@ impl<V: View> Desk<'_, V> {
     }
 
     fn is_same_ref(&self, old: RefId, new: &Ref) -> Result<bool, Stop<V::Error>> {
-        let old = self.now.reference(old)?.ok_or(Stop::Broken("参照がない"))?;
+        let old = self.reference(old)?;
         let (mut ids, mut texts) = (Vec::new(), Vec::new());
         let shape = old.map(|id| ids.push(id));
         if shape != new.clone().map(|text| texts.push(text)) {

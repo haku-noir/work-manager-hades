@@ -53,6 +53,8 @@ pub struct World {
     pub question_links: Vec<(QuestionId, Node)>,
     pub artifact_versions: Vec<ArtifactVersion>,
     pub task_versions: BTreeMap<(TaskId, Ver), TaskDef>,
+    /// どの種類も合わせた、実際にある版。
+    pub versions: Vec<(Obj, Ver)>,
     /// 作った順の、Actor、Project、権利を任せられる対象。
     pub actors: Vec<ActorId>,
     pub projects: Vec<ProjectId>,
@@ -164,6 +166,10 @@ impl View for World {
         Ok(self.task_versions.get(&(task, version)).cloned())
     }
 
+    fn has_version(&self, of: Obj, version: Ver) -> Result<bool, Infallible> {
+        Ok(self.versions.contains(&(of, version)))
+    }
+
     fn reference(&self, id: RefId) -> Result<Option<Ref<TextId>>, Infallible> {
         Ok(self.refs.get(&id).map(|(_, _, to)| to.clone()))
     }
@@ -251,6 +257,7 @@ impl World {
             question_links: Vec::new(),
             artifact_versions: Vec::new(),
             task_versions: BTreeMap::new(),
+            versions: Vec::new(),
             ids: Counter(1000),
             actors: Vec::new(),
             projects: Vec::new(),
@@ -303,6 +310,9 @@ impl World {
 
     fn apply_all(&mut self, changes: &[Change]) {
         for change in changes {
+            if let Change::Add(own) = change {
+                self.versions.extend(own.version());
+            }
             match change.clone() {
                 Change::Text(text) => assert!(self.texts.insert(text.id, text).is_none()),
                 Change::Make(object) => {
@@ -387,12 +397,30 @@ impl World {
 
     // ---- 作る操作のない対象を、直接置く。変更として `changes` にも残す
 
-    /// 決定権者が `owner` の下書きを置く。
+    /// 依頼者も決定権者も `owner` の下書きを置く。
     pub fn put_task(&mut self, owner: ActorId, parent: Option<TaskId>, goals: &[GoalId]) -> TaskId {
+        self.put_draft(owner, Some(owner), parent, goals)
+    }
+
+    /// 依頼者の決まっていない、`maker` が起票した下書きを置く。
+    pub fn put_unrequested(&mut self, maker: ActorId, parent: Option<TaskId>) -> TaskId {
+        self.put_draft(maker, None, parent, &[])
+    }
+
+    fn put_draft(
+        &mut self,
+        owner: ActorId,
+        requester: Option<ActorId>,
+        parent: Option<TaskId>,
+        goals: &[GoalId],
+    ) -> TaskId {
         let id = TaskId(self.ids.next());
         let title = self.put_text(id.into(), Field::Title);
         let now = TaskNow {
-            held: held(owner),
+            held: Held {
+                requester,
+                ..held(owner)
+            },
             title,
             summary: None,
             state: TaskState::Draft,
@@ -447,7 +475,7 @@ impl World {
             in_review: None,
         };
         let act = self.act(owner);
-        let input = "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=2";
+        let input = "git:9f1c2d3@1111aaaa:docs/list.md";
         let input = self.put_outside_ref(obj, Role::Input, input);
         let def = TaskDef {
             purpose: Some(purpose),
@@ -472,14 +500,6 @@ impl World {
             self.apply_all(&[Change::Add(Fixed::Assignment { on, to, act })]);
         }
         id
-    }
-
-    /// 依頼者の決まっていない下書きに戻す。決定権者は、起票者のまま。
-    pub fn forget_requester(&mut self, task: TaskId) {
-        let Some(Object::Task(own)) = self.objects.get_mut(&task.into()) else {
-            panic!()
-        };
-        own.now.held.requester = None;
     }
 
     /// 動いている実行を置く。
@@ -723,7 +743,19 @@ impl World {
     /// `from` が、ほかの製品の `to` を指す。
     pub fn put_outside_ref(&mut self, from: Obj, role: Role, to: &str) -> RefId {
         let id = RefId(self.ids.next());
-        let to = Ref::parse(to).unwrap().map(|_| TextId(self.ids.next()));
+        let to = Ref::parse(to).unwrap();
+        let to = to.map(|body| {
+            let id = TextId(self.ids.next());
+            let (of, field, audience) = (from, Field::Reference, None);
+            self.apply_all(&[Change::Text(NewText {
+                id,
+                of,
+                field,
+                body,
+                audience,
+            })]);
+            id
+        });
         self.apply_all(&[Change::Add(Fixed::Ref { id, from, role, to })]);
         id
     }
@@ -792,9 +824,15 @@ impl World {
         let Node::Task(upper) = world.nodes[2] else {
             panic!()
         };
-        let task = world.put_task(worker, Some(upper), &[]);
+        let task = world.put_unrequested(worker, Some(upper));
         world.put_task(lead, Some(task), &[]);
-        world.forget_requester(task);
+        // 依頼者の決まらないまま、管理者が引き取った下書き
+        let on = Node::Task(world.put_unrequested(lead, None));
+        let expect = None;
+        world.run(
+            &by(person),
+            &Op::GrantTakeOver(GrantTakeOver { on, expect }),
+        );
         for (owner, assignee, state) in [
             (lead, None, TaskState::Draft),
             (person, None, TaskState::Ready),
@@ -1330,12 +1368,16 @@ fn read_task(roll: Roll, world: &World, request: &mut Request) -> Op {
             let doc = doc
                 .clone()
                 .unwrap_or("wmh:doc/00000000000000000000000005".into());
-            let to = match roll(12) {
+            let to = match roll(20) {
                 0..4 => doc + "@1#sec=a",
                 4 | 5 => doc + "@1",
                 6 => doc,
                 7 => "wmh:bad".into(),
                 8 => "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=2".into(),
+                9 => doc + "@2",
+                10 => "git:9f1c2d3".into(),
+                11 => "kbp:source/01QAP30VM0P3WHJWZ8S2GTZJ0Y@0".into(),
+                12 | 13 => "git:9f1c2d3@1111aaaa:docs/other.md".into(),
                 _ => String::from("git:9f1c2d3@1111aaaa:docs/list.md"),
             };
             inputs.push(Ref::parse(&to).unwrap());
@@ -1418,7 +1460,15 @@ fn read_task(roll: Roll, world: &World, request: &mut Request) -> Op {
                 let made = own.now.state == TaskState::Draft && Some(own.made.by) == judge;
                 owned(own) || made || own.now.assignee == judge
             };
-            let task = pick(roll, &mine);
+            // たまに、依頼者の決まっていないものを、起票者が自分の判断で直す
+            let unnamed = roll(4) == 0;
+            let task = match unnamed {
+                true => pick(roll, &|own| own.now.held.requester.is_none()),
+                false => pick(roll, &mine),
+            };
+            if unnamed && roll(2) > 0 {
+                request.decided_by = None;
+            }
             let kind = roll(4);
             Op::TaskEdit(TaskEdit {
                 task,

@@ -609,6 +609,7 @@ fn every_outcome_happens() {
         "RequesterFixed",
         "RunActive",
         "NotAssignee",
+        "NotOwner",
         "版が増える",
         "同じ内容で直す",
         "下書きを直す",

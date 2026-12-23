@@ -240,6 +240,9 @@ fn a_failed_read_is_passed_on() {
         fn task_def(&self, _: TaskId, _: Ver) -> Result<Option<TaskDef>, Self::Error> {
             Err("task_def")
         }
+        fn has_version(&self, _: Obj, _: Ver) -> Result<bool, Self::Error> {
+            Err("has_version")
+        }
         fn reference(&self, _: RefId) -> Result<Option<Ref<TextId>>, Self::Error> {
             Err("reference")
         }
@@ -278,6 +281,8 @@ fn a_failed_read_is_passed_on() {
     assert_eq!(over.derived(ActorId(id(1)).into()), Err("derived"));
     let version = Ver::new(1).unwrap();
     assert_eq!(over.task_def(TaskId(id(1)), version), Err("task_def"));
+    let of = Obj::from(TaskId(id(1)));
+    assert_eq!(over.has_version(of, version), Err("has_version"));
     assert_eq!(over.reference(RefId(id(1))), Err("reference"));
     assert_eq!(over.running(TaskId(id(1))), Err("running"));
     assert_eq!(over.into_changes(), []);

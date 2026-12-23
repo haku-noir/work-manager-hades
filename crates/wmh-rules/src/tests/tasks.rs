@@ -2,7 +2,7 @@
 //!
 //! 通るはずか、通った後にどうなるはずかを、行と入力から求める。規則の関数は使わない。
 
-use std::{array, collections::BTreeSet, string::ToString, vec};
+use std::{array, collections::BTreeSet, format, string::ToString, vec};
 
 use super::{
     examples::*,
@@ -132,28 +132,53 @@ fn people(world: &World, request: &Request) -> Option<(Actor, Actor)> {
     ok.then_some((by, judge))
 }
 
-/// 約束の2章の表。
+/// 約束の2章の表。種類ごとに、版が要るか、付けられないか、使えないか。文字のまま見る。
 fn pinned(to: &Ref) -> bool {
     let text = to.to_string();
+    let (body, spot) = text.split_once('#').unwrap_or((&text, "-"));
+    let (product, rest) = body.split_once(':').unwrap();
+    if product == "git" {
+        let Some((_, place)) = rest.split_once('@') else {
+            return false;
+        };
+        let (commit, path) = place.split_once(':').unwrap_or((place, "-"));
+        let hex = commit.len() > 6 && commit.chars().all(|c| "0123456789abcdef".contains(c));
+        return hex && !path.is_empty() && !spot.is_empty();
+    }
+    if !["wmh", "kbp", "acz"].contains(&product) {
+        return true;
+    }
+    if matches!(to, Ref::Unknown(_)) {
+        return false;
+    }
     let versioned = [
-        "wmh:goal/",
-        "wmh:question/",
-        "wmh:task/",
-        "wmh:artifact/",
-        "wmh:doc/",
-        "kbp:source/",
-        "kbp:knowledge/",
-        "kbp:proposal/",
+        "goal",
+        "question",
+        "task",
+        "artifact",
+        "doc",
+        "source",
+        "knowledge",
+        "proposal",
     ];
-    if versioned.iter().any(|head| text.starts_with(head)) {
-        return text.contains('@');
+    match rest.split_once('/').unwrap().0 {
+        kind if versioned.contains(&kind) => rest.contains('@'),
+        "report" | "entry" | "message" => !rest.contains('@'),
+        "thread" => !rest.contains('@') && spot.starts_with("turn="),
+        _ => false,
     }
-    if text.starts_with("acz:thread/") {
-        return text.contains("#turn=");
-    }
-    let never = ["acz:profile/", "acz:workspace/"];
-    text.starts_with("wmh:report/")
-        || !(text.starts_with("wmh:") || never.iter().any(|head| text.starts_with(head)))
+}
+
+/// 今の資料の文章に、読む相手に送れないものがあるか。
+fn hides_input(world: &World, own: &Task, reader: &Reader) -> bool {
+    definition(world, own).inputs.iter().any(|id| {
+        let mut hidden = false;
+        let _ = world.refs[id].2.clone().map(|id| {
+            let value = world.texts[&id].audience.as_ref();
+            hidden |= value.is_some_and(|own| !sends(own, reader));
+        });
+        hidden
+    })
 }
 
 fn holds(world: &World, who: ActorId, right: Right, on: Node) -> bool {
@@ -201,11 +226,15 @@ pub fn allowed(world: &World, request: &Request, op: &Op) -> bool {
     };
     let refers = |fields: &TaskFields, origins: &[Origin]| {
         let mut inputs = fields.inputs.iter().flatten();
-        inputs.all(|to| !matches!(to, Ref::Wmh(obj, ..) if !shows(*obj)))
-            && origins.iter().all(|own| match own.to {
-                Ref::Wmh(obj, ..) => shows(obj),
-                _ => own.audience.is_some(),
-            })
+        inputs.all(|to| match to {
+            Ref::Wmh(obj, version, _) => {
+                shows(*obj) && version.is_none_or(|at| world.versions.contains(&(*obj, at)))
+            }
+            _ => true,
+        }) && origins.iter().all(|own| match own.to {
+            Ref::Wmh(obj, ..) => shows(obj),
+            _ => own.audience.is_some(),
+        })
     };
     let step = |id: TaskId, expect: Option<Rev>| {
         let known = shows(id.into()) && world.objects.contains_key(&id.into());
@@ -275,6 +304,8 @@ pub fn allowed(world: &World, request: &Request, op: &Op) -> bool {
                     || (!turns && edit.fields == TaskFields::default()))
                 && !(drops && (now.state == TaskState::InReview || running))
                 && (!requests || (now.held.requester.is_none() && draft))
+                && (!requests || now.held.owner == judge.id)
+                && (edit.fields.inputs.is_none() || !hides_input(world, &own, reader))
                 && (!requests
                     || edit
                         .requester
@@ -582,7 +613,8 @@ pub fn check(
     let wrote = retitled
         || new_text(&old_summary, &new_summary)
         || (had.texts.iter().zip(&has.texts)).any(|(old, new)| new_text(old, new))
-        || fresh(&had.conditions, &has.conditions);
+        || fresh(&had.conditions, &has.conditions)
+        || fresh(&had.inputs, &has.inputs);
     if wrote || before.is_none() {
         value = both(value, told);
     }
@@ -1324,8 +1356,7 @@ fn wmh_22_a_worker_cannot_permit_the_one_who_entrusted() {
         );
     }
     // 後から依頼者になった相手も、もういる担当を任せたことになる
-    let task = unnamed.put_task(other, None, &[]);
-    unnamed.forget_requester(task);
+    let task = unnamed.put_unrequested(other, None);
     unnamed.run(&by(other), &assign(task, Some(other)));
     unnamed.run(&by(other), &request_by(task, lead));
     assert_eq!(unnamed.entrusted, [(lead, other)]);
@@ -1549,7 +1580,7 @@ fn wmh_13_a_draft_does_not_drop_older_inputs() {
     let (mut world, [user, ..]) = team_of_five();
     let task = world.put_fixed_task(user, None, TaskState::Draft);
     let old: BTreeSet<_> = world.refs.keys().copied().collect();
-    let to = Ref::parse("git:9f1c2d3@1111aaaa:docs/list.md").unwrap();
+    let to = Ref::parse("git:9f1c2d3@1111aaaa:docs/other.md").unwrap();
     for (inputs, more) in [(vec![to], 1), (vec![], 0)] {
         let fields = TaskFields {
             inputs: Some(inputs),
@@ -1561,3 +1592,177 @@ fn wmh_13_a_draft_does_not_drop_older_inputs() {
         assert_eq!(refs.len(), old.len() + more);
     }
 }
+
+/// WMH-8：依頼者を初めて決めると、決定権者が替わる。できるのは、今の決定権者だけ。
+#[test]
+fn wmh_8_only_the_owner_names_the_requester() {
+    let (mut world, [admin, other, maker, helper, _]) = team_of_five();
+    let task = added(&mut world, &by(maker), draft());
+    for (right, to) in [(Right::Manage, helper), (Right::Plan, helper)] {
+        let give = GrantGive {
+            on: Node::Task(task),
+            expect: None,
+            power: Power::Right(right),
+            to,
+            may_delegate: true,
+            on_behalf_of: None,
+        };
+        world.run(&by(maker), &Op::GrantGive(give));
+    }
+    // `manage` を任されただけの相手は、内容は直せても、決定権者を替えられない
+    let no = (Reason::NotOwner, vec![]);
+    for to in [helper, maker, other] {
+        assert_eq!(why(world.decide(&by(helper), &request_by(task, to))), no);
+    }
+    let mut own = world.clone();
+    own.run(&by(maker), &request_by(task, other));
+    assert_eq!(self::task(&own, task).now.held.owner, other);
+
+    // 引き取られた後は、起票者にも取り戻せない。引き取った管理者が決める
+    let take_over = GrantTakeOver {
+        on: Node::Task(task),
+        expect: None,
+    };
+    world.run(&by(admin), &Op::GrantTakeOver(take_over));
+    for who in [maker, helper] {
+        let got = refused(world.decide(&by(who), &request_by(task, maker)));
+        assert_eq!(got.code(), Code::NotPermitted);
+    }
+    world.run(&by(maker), &assign(task, Some(maker)));
+    world.run(&proxy(maker, admin), &request_by(task, other));
+    let held = self::task(&world, task).now.held;
+    assert_eq!((held.requester, held.owner), (Some(other), other));
+}
+
+fn with_inputs(task: TaskId, inputs: &[&str]) -> Op {
+    let inputs = inputs.iter().map(|text| Ref::parse(text).unwrap());
+    let fields = TaskFields {
+        inputs: Some(inputs.collect()),
+        ..TaskFields::default()
+    };
+    redefine(task, fields)
+}
+
+/// WMH-33：資料も定義の一部。書いたら、Taskに会話の値を合わせる。
+#[test]
+fn wmh_33_inputs_close_the_task() {
+    let (mut world, [_, _, agent, ..]) = team_of_five();
+    let task = world.put_fixed_task(agent, None, TaskState::Ready);
+    let mut request = by(agent);
+    request.given.reader_env = Some(Reader::Ai(provider("claude")));
+    request.conversation = Conversation::Value(deny("codex"));
+    let same = "git:9f1c2d3@1111aaaa:docs/list.md";
+    for (inputs, value) in [
+        (&[same][..], open()),
+        (&[], open()),
+        (&["git:9f1c2d3@1111aaaa:docs/secret.md"], deny("codex")),
+    ] {
+        let mut world = world.clone();
+        world.run(&request, &with_inputs(task, inputs));
+        assert_eq!(self::task(&world, task).now.held.audience.ai, value);
+    }
+}
+
+/// WMH-17：前の資料の文章を送れない相手には、同じ内容かどうかを返事に表さない。
+#[test]
+fn wmh_17_a_withheld_path_is_not_compared() {
+    let (mut world, [user, ..]) = team_of_five();
+    let task = world.put_fixed_task(user, None, TaskState::Ready);
+    let paths = world.texts.values_mut();
+    for text in paths.filter(|text| text.field == Field::Reference) {
+        text.audience = Some(Audience {
+            ai: deny("codex"),
+            external: External::None,
+        });
+    }
+    let mut request = by(user);
+    request.given.reader_arg = Some(Reader::Ai(provider("codex")));
+    for inputs in [
+        &["git:9f1c2d3@1111aaaa:docs/list.md"][..],
+        &["git:9f1c2d3@1111aaaa:docs/other.md"],
+        &[],
+    ] {
+        let op = with_inputs(task, inputs);
+        let expected = (Reason::Withheld, vec![task.into()]);
+        assert_eq!(why(world.decide(&request, &op)), expected);
+        request.given.reader_arg = Some(Reader::Ai(provider("claude")));
+        assert!(world.decide(&request, &op).is_ok());
+        request.given.reader_arg = Some(Reader::Ai(provider("codex")));
+    }
+    // ほかの項目だけなら直せる
+    let scope = TaskFields {
+        scope: Some("範囲".into()),
+        ..TaskFields::default()
+    };
+    assert!(world.decide(&request, &redefine(task, scope)).is_ok());
+}
+
+/// 約束の2章：資料に使えるのは、後から中身が変わらない形で、実際にある版だけ。
+#[test]
+fn only_existing_versions_are_cited() {
+    let (mut world, [user, ..]) = team_of_five();
+    let task = world.put_fixed_task(user, None, TaskState::Ready);
+    let [goal, draft, doc] = [
+        world.put_goal(user, &[]).into(),
+        world.put_task(user, None, &[]).into(),
+        Obj::from(world.put_doc(user)),
+    ];
+    let question = Obj::from(world.put_question(user, user, &[]));
+    let (_, report, artifact) = world.put_report(task, user, &[]);
+    // 番号が飛んだ後でも、使われなかった番号の版はない
+    let Some(Object::Doc(own)) = world.objects.get_mut(&doc) else {
+        panic!()
+    };
+    own.now.version.used = 9;
+    let name = |obj: Obj, version: &str| format!("{obj}{version}");
+    for text in [
+        name(doc, "@1"),
+        name(question, "@1"),
+        name(artifact.into(), "@1#line=3"),
+        name(task.into(), "@1"),
+        name(report.into(), ""),
+        "git:9f1c2d3@1111aaaa".into(),
+        "git:local-name@1111aaaa:docs/list.md".into(),
+        format!("kbp:source/{ID}@1"),
+        format!("kbp:entry/{ID}"),
+        format!("acz:message/{ID}"),
+        format!("acz:thread/{ID}#turn=1-2"),
+        "wp:decision/12".into(),
+    ] {
+        let got = world.decide(&by(user), &with_inputs(task, &[&text]));
+        assert!(got.is_ok(), "{text} {got:?}");
+    }
+    for (obj, version) in [(goal, 1), (draft, 1), (doc, 2), (doc, 9), (question, 2)] {
+        let text = name(obj, &format!("@{version}"));
+        let reject = refused(world.decide(&by(user), &with_inputs(task, &[&text])));
+        let refs = vec![(obj, Ver::new(version))];
+        assert_eq!(
+            (reject.reason, reject.refs),
+            (Reason::NotFound, refs),
+            "{text}"
+        );
+    }
+    for text in [
+        name(doc, ""),
+        name(doc, "@0"),
+        name(report.into(), "@2"),
+        name(user.into(), ""),
+        "wmh:bad".into(),
+        "git:9f1c2d3".into(),
+        "git:9f1c2d3@main:docs/list.md".into(),
+        "git:9f1c2d3@1111aaaa:".into(),
+        format!("kbp:source/{ID}"),
+        format!("kbp:source/{ID}@0"),
+        format!("kbp:entry/{ID}@1"),
+        format!("acz:thread/{ID}"),
+        format!("acz:thread/{ID}#line=1"),
+        format!("acz:message/{ID}@1"),
+        format!("acz:profile/{ID}"),
+        format!("acz:other/{ID}@1"),
+    ] {
+        let got = world.decide(&by(user), &with_inputs(task, &[&text]));
+        assert_eq!(why(got), (Reason::Unfit(Input::Inputs), vec![]), "{text}");
+    }
+}
+
+const ID: &str = "01QAP30VM0P3WHJWZ8S2GTZJ0Y";

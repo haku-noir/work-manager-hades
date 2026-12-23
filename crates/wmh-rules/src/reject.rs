@@ -111,6 +111,8 @@ pub enum Reason {
     NotAdmin,
     /// その権利を任されていない。または、さらに任せてよいとされていない。
     NotEntrusted,
+    /// 今の決定権者だけができる。
+    NotOwner,
     /// 担当ではない。
     NotAssignee,
     /// 自分の結果への許可を出せる人ではない。
@@ -166,9 +168,11 @@ impl Reason {
             Self::MalformedOrigin | Self::OriginNotAllowed => (InvalidInput, Some(26), None),
             Self::OtherActor | Self::OtherReader => (NotPermitted, Some(40), None),
             Self::ReaderNotAllowed => (NotPermitted, Some(17), None),
-            Self::Retired | Self::NotAdmin | Self::NotEntrusted | Self::NotAssignee => {
-                (NotPermitted, Some(8), None)
-            }
+            Self::Retired
+            | Self::NotAdmin
+            | Self::NotEntrusted
+            | Self::NotOwner
+            | Self::NotAssignee => (NotPermitted, Some(8), None),
             Self::ProxyNotAllowed => (NotPermitted, Some(25), None),
             Self::ConversationUnreadable => (Unavailable, Some(33), None),
             Self::NotFound => (NotFound, None, None),

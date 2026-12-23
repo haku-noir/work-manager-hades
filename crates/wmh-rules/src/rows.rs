@@ -618,6 +618,22 @@ pub enum Fixed {
     },
 }
 
+impl Fixed {
+    /// 版の行なら、その対象と番号。
+    pub fn version(&self) -> Option<(Obj, Ver)> {
+        match self {
+            Self::GoalVersion { goal, version, .. } => Some(((*goal).into(), *version)),
+            Self::QuestionVersion {
+                question, version, ..
+            } => Some(((*question).into(), *version)),
+            Self::TaskVersion { task, version, .. } => Some(((*task).into(), *version)),
+            Self::ArtifactVersion(own) => Some((own.artifact.into(), own.version)),
+            Self::DocVersion { doc, version, .. } => Some(((*doc).into(), *version)),
+            _ => None,
+        }
+    }
+}
+
 /// `grants`。`act.decided_by` が任せた人。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grant {

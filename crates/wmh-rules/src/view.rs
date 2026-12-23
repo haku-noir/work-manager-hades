@@ -57,6 +57,9 @@ pub trait View {
     /// 決まった版の定義。まだ版になっていないものは、[`TaskNow::draft`] にある。
     fn task_def(&self, task: TaskId, version: Ver) -> Result<Option<TaskDef>, Self::Error>;
 
+    /// その番号の版が、実際にあるか。番号は飛ぶことがあるので、今の版との大小では決まらない。
+    fn has_version(&self, of: Obj, version: Ver) -> Result<bool, Self::Error>;
+
     /// `refs` の行が指す先。
     fn reference(&self, id: RefId) -> Result<Option<Ref<TextId>>, Self::Error>;
 
@@ -353,6 +356,11 @@ impl<V: View> View for Overlay<'_, V> {
             Some(def) => Ok(Some(def)),
             None => self.base.task_def(of, at),
         }
+    }
+
+    fn has_version(&self, of: Obj, at: Ver) -> Result<bool, V::Error> {
+        let mut added = self.added(Fixed::version);
+        Ok(added.any(|own| own == (of, at)) || self.base.has_version(of, at)?)
     }
 
     fn reference(&self, of: RefId) -> Result<Option<Ref<TextId>>, V::Error> {

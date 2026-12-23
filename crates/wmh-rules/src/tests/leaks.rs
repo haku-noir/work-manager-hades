@@ -411,6 +411,14 @@ fn disguise(world: &World, reader: &Reader, shut: bool) -> World {
             *own = value.clone();
         }
     }
+    // 参照の文章だけが送れないなら、中身も違うものにする
+    let texts = world.texts.values_mut();
+    for text in texts.filter(|text| text.field == Field::Reference) {
+        if let Some(own) = text.audience.as_mut().filter(|own| !sends(own, reader)) {
+            *own = value.clone();
+            text.body = if shut { "docs/other.md" } else { "x" }.into();
+        }
+    }
     world
 }
 
@@ -503,6 +511,31 @@ proptest! {
                 false => world.decide(&request, &op),
             };
             if let Ok(outcome) = decided {
+                world.apply(&outcome);
+            }
+        }
+    }
+
+    /// WMH-17：参照の文章だけが送れないときも、その中身で、答えは変わらない。
+    #[test]
+    fn wmh_17_no_answer_depends_on_a_withheld_path(
+        steps in many(dice(), 1..20),
+        names in many(0..3usize, 40),
+    ) {
+        let mut world = World::with_tasks();
+        let paths = world.texts.values_mut().filter(|text| text.field == Field::Reference);
+        for (text, at) in paths.zip(names) {
+            let name = ["codex", "claude", ""][at];
+            text.audience = (!name.is_empty()).then(|| Audience {
+                ai: deny(name),
+                external: External::None,
+            });
+        }
+        for dice in &steps {
+            let (request, op) = read_all(dice, &world);
+            if is_compared(&world, &op)
+                && let Ok(outcome) = same_for_any_withheld(&mut world, &request, &op)
+            {
                 world.apply(&outcome);
             }
         }

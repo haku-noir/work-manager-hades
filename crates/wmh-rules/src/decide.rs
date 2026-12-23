@@ -206,6 +206,14 @@ fn filled<E>(text: Option<&String>, input: Input) -> Result<(), Stop<E>> {
     }
 }
 
+/// 根拠、資料、問いの対象に使えない形の参照を断る。あるかは [`Desk::cited`] で確かめる。
+fn citable<E>(refs: &[Ref], input: Input) -> Result<(), Stop<E>> {
+    match refs.iter().all(Ref::is_pinned) {
+        true => Ok(()),
+        false => Err(Reason::Unfit(input).stop()),
+    }
+}
+
 /// 判断した人。代理で記録できるのは、エージェントが、活動中の人の判断を、発端を付けて
 /// 記録するときだけ（WMH-25）。
 fn judge<V: View>(
@@ -253,7 +261,7 @@ struct Desk<'a, V> {
     /// 判断の記録がある行のID。代理の記録が指す。
     record: Option<Ulid>,
     warnings: Vec<Warning>,
-    /// 対象の値に従う文章を書いたか。書いたら、対象の値に会話の値を合わせる（WMH-33）。
+    /// 対象の値に従う文章か、定義の資料を書いたか。書いたら、対象の値に会話の値を合わせる（WMH-33）。
     wrote: bool,
 }
 
@@ -295,6 +303,32 @@ impl<V: View> Desk<'_, V> {
         match found.now.audience.readable(&self.reader) {
             true => Ok(found),
             false => Err(Reason::Withheld.about(refs())),
+        }
+    }
+
+    /// 根拠、資料、問いの対象に挙げた、WMHの対象と版が、あって、読む相手に送れるか（WMH-17）。版が
+    /// あるかは、送れることを確かめた後に見る。
+    fn cited(&self, refs: &[Ref]) -> Result<(), Stop<V::Error>> {
+        for to in refs {
+            let Ref::Wmh(obj, version, _) = *to else {
+                continue;
+            };
+            let refs = || Vec::from([(obj, version)]);
+            self.seen(obj, refs)?;
+            if let Some(version) = version
+                && !self.now.has_version(obj, version)?
+            {
+                return Err(Reason::NotFound.about(refs()));
+            }
+        }
+        Ok(())
+    }
+
+    /// 依頼者を初めて決めると、決定権者が替わる。決められるのは、今の決定権者だけ（WMH-8）。
+    fn names_requester(&self, held: &Held) -> Result<(), Stop<V::Error>> {
+        match held.requester.is_some() || held.owner == self.judge.id {
+            true => Ok(()),
+            false => Err(Reason::NotOwner.stop()),
         }
     }
 

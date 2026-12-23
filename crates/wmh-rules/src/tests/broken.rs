@@ -24,6 +24,8 @@ struct Broken {
     versions: BTreeMap<(TaskId, Ver), TaskDef>,
     refs: BTreeMap<RefId, (Obj, Role, Ref<TextId>)>,
     running: Option<RunId>,
+    /// 文章の行が、すべて失われたか。
+    lost: bool,
     /// あと何回で読み出しに失敗するか。
     left: Cell<usize>,
 }
@@ -51,6 +53,7 @@ impl View for Broken {
 
     fn text_audience(&self, id: TextId) -> Result<TextAudience, Self::Error> {
         self.read(match id.0.bits() % 16 {
+            _ if self.lost => TextAudience::Missing,
             0 => TextAudience::Missing,
             1 => TextAudience::Own(closed()),
             _ => TextAudience::Follows,
@@ -86,6 +89,10 @@ impl View for Broken {
 
     fn task_def(&self, task: TaskId, version: Ver) -> Result<Option<TaskDef>, Self::Error> {
         self.read(self.versions.get(&(task, version)).cloned())
+    }
+
+    fn has_version(&self, of: Obj, _: Ver) -> Result<bool, Self::Error> {
+        self.read(of.id.bits().is_multiple_of(2))
     }
 
     fn reference(&self, id: RefId) -> Result<Option<Ref<TextId>>, Self::Error> {
@@ -168,6 +175,7 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
         versions: world.task_versions.clone(),
         refs: world.refs.clone(),
         running: None,
+        lost: false,
         left: Cell::new(0),
     };
     for fault in faults {
@@ -176,16 +184,17 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
         let node = |die: usize| world.nodes[usize::from(fault[die]) % world.nodes.len()];
         let person = |die: usize| world.actors[usize::from(fault[die]) % world.actors.len()];
         let project = |die: usize| world.projects[usize::from(fault[die]) % world.projects.len()];
-        match fault[0] % 19 {
+        match fault[0] % 23 {
             14 => {
                 if let Some(Object::Project(own)) = broken.objects.get_mut(&project(1).into()) {
                     own.now.parent = Some(project(2));
                 }
             }
+            19 => broken.lost = true,
             15 => broken.versions.clear(),
             16 => broken.refs.clear(),
             17 => broken.running = Some(RunId(other.id)),
-            18 => {
+            18 | 20..23 => {
                 for own in broken.objects.values_mut() {
                     if let Object::Task(own) = own {
                         own.now.version.used = u32::MAX;
@@ -311,6 +320,7 @@ fn every_way_to_stop_happens() {
         "Taskがない",
         "Taskの定義がない",
         "参照がない",
+        "参照の文章がない",
         "版の番号が尽きた",
     ];
     assert_eq!(seen, expected.into());
