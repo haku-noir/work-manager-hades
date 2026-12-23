@@ -66,7 +66,13 @@ impl Refusal {
 impl From<Reason> for Refusal {
     fn from(reason: Reason) -> Self {
         let refs = Vec::new();
-        Reject { reason, refs }.into()
+        let criteria = Vec::new();
+        Reject {
+            reason,
+            refs,
+            criteria,
+        }
+        .into()
     }
 }
 
@@ -196,6 +202,7 @@ pub fn label(input: Input) -> &'static str {
         Input::Criteria => "達成条件",
         Input::Criterion => "指定した条件",
         Input::Assignee => "担当",
+        Input::Evidence => "根拠",
     }
 }
 
@@ -277,6 +284,12 @@ fn sentence(reason: Reason) -> String {
             "自分が実行した結果と、自分が記録した報告は、許可がなければ受け入れられない。\
              管理者、受入を任せられる人、上の対象の決定権者が許せる"
         }
+        Reason::EvidenceNotAccepted => {
+            "「満たした」の根拠にできる報告は、受け入れられているものだけ"
+        }
+        Reason::EvidenceLost => "根拠の本文か実体が失われている",
+        Reason::ChildNotAchieved => "条件に必要な子の目標が、達成されていない",
+        Reason::CriteriaUnmet => "確かめていない条件か、確かめ直す条件がある",
         Reason::Unmeetable => "満たしようのない依存",
         Reason::AlreadyTied => "もう結んである",
         Reason::NotTied => "外す結び付きがない",

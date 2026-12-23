@@ -18,6 +18,7 @@ use crate::{
 };
 
 mod accept;
+mod achieve;
 mod actors;
 mod cancel;
 mod goals;
@@ -32,6 +33,9 @@ mod tasks;
 mod visibility;
 
 pub use accept::{TaskAccept, TaskCorrect, TaskReturn};
+pub use achieve::{
+    CriterionStanding, GoalAchieve, GoalAssess, GoalTurn, Recheck, criteria_standing,
+};
 pub use cancel::{TaskCancel, TaskReopen};
 pub use goals::{CriterionInput, GoalAdd, GoalEdit, GoalFields, GoalRequire, GoalStep};
 pub use grants::{GrantGive, GrantRevoke, GrantTakeOver, Power};
@@ -92,6 +96,10 @@ pub enum Op {
     GoalEdit(GoalEdit),
     GoalStart(GoalStep),
     GoalRequire(GoalRequire),
+    GoalAssess(GoalAssess),
+    GoalAchieve(GoalAchieve),
+    GoalAbandon(GoalTurn),
+    GoalReopen(GoalTurn),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -182,6 +190,11 @@ pub fn decide<V: View>(
             edit.fields.check()?;
         }
         Op::GoalStart(_) | Op::GoalRequire(_) => {}
+        Op::GoalAssess(assess) => citable(&assess.evidence, Input::Evidence)?,
+        Op::GoalAchieve(achieve) => achieve.check()?,
+        Op::GoalAbandon(turn) | Op::GoalReopen(turn) => {
+            filled(Some(&turn.reason), Input::Reason)?;
+        }
     }
     at_desk(view, ids, request, |desk| match op {
         Op::ActorAdd(add) => desk.add_actor(add),
@@ -210,6 +223,10 @@ pub fn decide<V: View>(
         Op::GoalEdit(edit) => desk.edit_goal(edit),
         Op::GoalStart(step) => desk.start_goal(step),
         Op::GoalRequire(require) => desk.require_goal(require),
+        Op::GoalAssess(assess) => desk.assess_goal(assess),
+        Op::GoalAchieve(achieve) => desk.achieve_goal(achieve),
+        Op::GoalAbandon(turn) => desk.abandon_goal(turn),
+        Op::GoalReopen(turn) => desk.reopen_goal(turn),
     })
 }
 

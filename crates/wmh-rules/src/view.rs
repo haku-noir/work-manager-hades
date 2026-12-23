@@ -74,6 +74,27 @@ pub trait View {
         revision: u32,
     ) -> Result<Option<(TextId, Vec<GoalId>)>, Self::Error>;
 
+    /// 達成条件の、その改訂への最後の評価。
+    fn assessment(
+        &self,
+        criterion: CriterionId,
+        revision: u32,
+    ) -> Result<Option<Assessment>, Self::Error>;
+
+    /// 有効な達成。
+    fn achievement(&self, goal: GoalId) -> Result<Option<AchievementId>, Self::Error>;
+
+    /// 根拠に挙げたものの、本文か実体が失われたか。
+    ///
+    /// - 報告と、文書のその版では、本文が消された
+    /// - 成果物のその版では、実体が失われた。次の版を足しても、前の版は失われたまま。足したときの値と、
+    ///   その版を付けた最後の履歴（`lost` か `state`）で決まる
+    /// - ほかは、失われない
+    fn is_lost(&self, of: Obj, version: Option<Ver>) -> Result<bool, Self::Error>;
+
+    /// 文章が、消されたか。
+    fn is_erased(&self, id: TextId) -> Result<bool, Self::Error>;
+
     /// その番号の版が、実際にあるか。番号は飛ぶことがあるので、今の版との大小では決まらない。
     fn has_version(&self, of: Obj, version: Ver) -> Result<bool, Self::Error>;
 
@@ -101,7 +122,7 @@ pub trait View {
     /// 有効な受入 `of` を使っているもの。見直しが必要になる相手。
     ///
     /// - 受け入れたTaskに依存し、最後の実行が、受け入れた後に始まったTask。版は付けない
-    /// - 今の条件の、最後の評価の根拠に、この受入を挙げているGoalと、その今の版
+    /// - 今の条件の、最後の評価が「満たした」で、根拠にこの受入を挙げているGoalと、その今の版
     fn users(&self, of: AcceptanceId) -> Result<Vec<(Obj, Option<Ver>)>, Self::Error>;
 
     /// 動いている実行。
@@ -183,6 +204,7 @@ typed! {
     question: QuestionId => Question,
     run: RunId => Run,
     report: ReportId => Report,
+    goal: GoalId => Goal,
 }
 
 /// 今のGoalの定義。まだ版になっていないものがあれば、それ。
@@ -235,7 +257,8 @@ pub fn readable<V: View>(
 /// [`View::above`] と [`View::below`] は、Taskの親子、TaskとGoalの結び付き、Goalに必要な子を反映する。
 /// [`View::linked`]、[`View::sources`]、[`View::projects`]、
 /// [`View::tasks_of`]、[`View::running`]、[`View::dependencies`]、[`View::waits`]、[`View::accepted`]、
-/// [`View::integrated_into`]、[`View::used_corrected`]、[`View::users`] は、重ねる前の答えを返す。
+/// [`View::integrated_into`]、[`View::used_corrected`]、[`View::users`]、
+/// [`View::assessment`]、[`View::achievement`]、[`View::is_lost`]、[`View::is_erased`] は、重ねる前の答えを返す。
 pub(crate) struct Overlay<'a, V> {
     base: &'a V,
     objects: BTreeMap<Obj, Object>,
@@ -495,6 +518,22 @@ impl<V: View> View for Overlay<'_, V> {
             Some(own) => Ok(Some(own)),
             None => self.base.criterion(of, at),
         }
+    }
+
+    fn assessment(&self, of: CriterionId, at: u32) -> Result<Option<Assessment>, V::Error> {
+        self.base.assessment(of, at)
+    }
+
+    fn achievement(&self, goal: GoalId) -> Result<Option<AchievementId>, V::Error> {
+        self.base.achievement(goal)
+    }
+
+    fn is_lost(&self, of: Obj, at: Option<Ver>) -> Result<bool, V::Error> {
+        self.base.is_lost(of, at)
+    }
+
+    fn is_erased(&self, id: TextId) -> Result<bool, V::Error> {
+        self.base.is_erased(id)
     }
 
     fn has_version(&self, of: Obj, at: Ver) -> Result<bool, V::Error> {
