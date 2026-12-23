@@ -212,6 +212,35 @@ pub fn task_reopen(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made 
     }))
 }
 
+/// 受入と差し戻しに要る更新番号は、規則が、なければ断る（WMH-11）
+pub fn task_accept(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    let report = fields.object("report", Kind::Report)?;
+    let report = needed(report, "report", "受け入れる報告", "報告の参照は必ず要る")?;
+    Ok(Op::TaskAccept(TaskAccept {
+        task: task(own)?,
+        expect,
+        report: ReportId(report.id),
+        meets_current: fields.flag("meets_current")?.unwrap_or(false),
+        note: fields.text("note")?,
+    }))
+}
+
+pub fn task_return(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    Ok(Op::TaskReturn(TaskReturn {
+        task: task(own)?,
+        expect,
+        reason: fields.text("reason")?.unwrap_or_default(),
+    }))
+}
+
+pub fn task_correct(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    Ok(Op::TaskCorrect(TaskCorrect {
+        task: task(own)?,
+        expect,
+        reason: fields.text("reason")?.unwrap_or_default(),
+    }))
+}
+
 pub fn run_start(_: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
     let task = task(own)?;
     Ok(Op::RunStart(TaskStep { task, expect }))

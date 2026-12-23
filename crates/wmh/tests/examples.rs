@@ -554,31 +554,76 @@ fn changes_match_the_examples() {
         own["more"],
         json!({"limited": left, "withheld": 0, "next": next})
     );
+}
 
-    // 受入では、Taskの状態と報告の受入を、別々に返す（`changes.acceptance`）
-    let args = [
-        "--after",
-        &from(0),
-        "--type",
-        "state,acceptance",
-        "--limit",
-        "200",
-    ];
-    let own = index.ok("changes", &[&me[..], &args].concat(), None);
-    let own = own["data"]["items"].as_array().unwrap();
-    let wanted = example("changes.acceptance")["stdout"]["data"]["items"].take();
-    for wanted in wanted.as_array().unwrap() {
-        let mut found = own.iter().filter(|own| own["ref"] == wanted["ref"]);
-        let last = found.next_back().unwrap();
-        assert_eq!(
-            (&last["type"], &last["actor"]),
-            (&wanted["type"], &wanted["actor"])
-        );
-    }
-    assert!(
-        own.iter()
-            .all(|own| ["state", "acceptance"].contains(&own["type"].as_str().unwrap()))
+/// 受入を取り消し、その変化を読む（`changes.acceptance`）。発端は、この世界のTaskに付けていない
+#[test]
+fn a_withdrawn_acceptance_matches_the_examples() {
+    let place = Place::new();
+    World::new(&place).tasks();
+    let from = format!("{}:{}", common::world::GENERATION, position(&place));
+    // 根拠にしているGoalを作れないので、使っている対象の知らせはない
+    let mut correct = example("task-correct.ok");
+    correct["stdout"]["warnings"] = json!([]);
+    same_but_rev(&place, &correct);
+    let read = example("changes.acceptance");
+    let read = replaced(&read, &[("01QAP30VM0WSGZ9J9NX2JTGCT9:412", &from)]);
+    let part = |reply: &Value| {
+        let items = reply["data"]["items"].as_array().unwrap().iter();
+        let items = items.map(|own| ["ref", "type", "actor"].map(|key| own[key].clone()));
+        items.collect::<Vec<_>>()
+    };
+    let got = play(&place, &read);
+    assert_eq!(part(&got), part(&read["stdout"]));
+    let shown = play(&place, &example("show.task-accepted"));
+    assert_eq!(
+        shown["data"]["items"][0]["detail"]["acceptance"],
+        Value::Null
     );
+}
+
+/// 報告の更新番号のほかを比べる。例では、判断された後も増えていない
+fn same_but_rev(place: &Place, example: &Value) {
+    let part = |mut reply: Value| {
+        for own in reply["data"]["items"].as_array_mut().into_iter().flatten() {
+            if own["ref"].as_str().unwrap().starts_with("wmh:report") {
+                own["rev"] = Value::Null;
+            }
+        }
+        even(reply)
+    };
+    let got = play(place, example);
+    assert_eq!(
+        part(got),
+        part(example["stdout"].clone()),
+        "{}",
+        example["name"]
+    );
+}
+
+#[test]
+fn acceptance_matches_the_examples() {
+    let place = Place::new();
+    World::new(&place).tasks();
+    // WMH-1、4、8、11、22
+    for name in [
+        "task-accept.children",
+        "task-accept.conflict",
+        "task-accept.not-permitted",
+        "task-accept.old-version",
+    ] {
+        same(&place, &example(name));
+    }
+    // 許可を出せる上のGoalを作れないので、参照は挙がらない
+    let mut own = example("task-accept.own-result");
+    own["stdout"]["error"]["refs"] = json!([]);
+    same(&place, &own);
+    for name in ["task-accept.meets-current", "task-accept.ok"] {
+        same(&place, &example(name));
+    }
+    let place = Place::new();
+    World::new(&place).tasks();
+    same(&place, &example("task-return.ok"));
 }
 
 /// 例は、版が決まったことと状態の変化を1件にまとめ、差し戻しをTaskの側に示す。規則は別々に残し、

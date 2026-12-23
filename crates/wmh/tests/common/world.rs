@@ -29,6 +29,8 @@ impl Ids for Chosen {
 pub struct World {
     pub store: Store,
     used: u128,
+    /// 次の操作だけに使う操作ID
+    next_op: Option<Ulid>,
     /// 利用者、ディレクター、リード、実装担当、索引作り、ACZの自動処理
     pub actors: Vec<ActorId>,
 }
@@ -49,6 +51,7 @@ impl World {
         let mut own = Self {
             store: Store::new(&root, &Settings::default()),
             used: 1 << 64,
+            next_op: None,
             actors: listed.iter().map(|own| ActorId(id(&own["ref"]))).collect(),
         };
         let text = |value: &Value| value.as_str().unwrap().to_owned();
@@ -124,7 +127,7 @@ impl World {
             channel: Channel::Cli,
             source: source.and_then(Ref::parse),
             at: Time(START + minute * 60_000),
-            op: OpId(Ulid::from_bits(self.used)),
+            op: OpId(self.next_op.take().unwrap_or(Ulid::from_bits(self.used))),
             conversation: Conversation::NotGiven,
         };
         let work = |view: &DbView| -> Result<_, Stop<StoreError>> {
@@ -189,7 +192,18 @@ impl World {
                 "T2" => self.first_result(task),
                 "T5" => self.measured(task),
                 "T6" => self.accepted_result(task),
-                "T7" | "T8" => self.handed_in(own),
+                "T7" => self.handed_in(own, "01QAP7WG30V6HQ6SN1JQHEZVWC"),
+                "T8" => {
+                    self.handed_in(own, "01QAP81ZW0AM595RSGN1QT18RM");
+                    self.give_more(0, "T8", Right::Accept, 1, true);
+                    // 例にはないが、T9を下に作るために、リードに要る
+                    self.give_plan(0, "T8", 2);
+                }
+                // 第1版で報告し、受入待ちの間に第2版になる
+                "T13" => {
+                    self.handed_in(own, "01QAP7YAP0WX45KSJWT7ZWJ0ZV");
+                    self.give(0, "T13", Right::Accept, 2);
+                }
                 _ => {}
             }
             if own.version == 2 {
@@ -232,10 +246,7 @@ impl World {
             }
         }
         // 子を結ぶと親の番号も増えるので、すべて作ってから、題を直して例の番号に合わせる
-        for own in TASKS
-            .iter()
-            .filter(|own| !["T2", "T6", "T7", "T8"].contains(&own.key))
-        {
+        for own in TASKS.iter().filter(|own| !["T2", "T6"].contains(&own.key)) {
             let (task, cancels) = (own.id(), own.state == "cancelled");
             let last = own.rev - u32::from(cancels);
             self.retitle(own, last, own.updated);
@@ -258,12 +269,16 @@ impl World {
     }
 
     pub fn give(&mut self, from: usize, on: &str, right: Right, to: usize) {
+        self.give_more(from, on, right, to, false);
+    }
+
+    fn give_more(&mut self, from: usize, on: &str, right: Right, to: usize, may_delegate: bool) {
         let give = GrantGive {
             on: Node::Task(task_of(on).id()),
             expect: None,
             power: Power::Right(right),
             to: self.actors[to],
-            may_delegate: false,
+            may_delegate,
             on_behalf_of: None,
         };
         let id = (on == "T1").then(|| ulid(GRANT));
@@ -344,56 +359,16 @@ impl World {
         self.start(task, "01QAP5K8B048J9N9GZT9CMWM4H", 45, 9);
         self.make_artifact(PHOTO_DATE, "撮影日の読み取り", 55);
         self.report("show.report-returned", 55, 9);
-        let Some(Object::Report(mut report)) = self.object(ReportId(ulid(RETURNED))) else {
-            panic!("報告がない")
-        };
-        let Some(Object::Task(mut own)) = self.object(task) else {
-            panic!("Taskがない")
-        };
         let shown = example("show.report-returned");
         let told = &shown["stdout"]["data"]["items"][0]["detail"]["returned"];
-        let (reason, op) = (TextId(self.unused()), told["op"].as_str().unwrap());
-        let (id, body) = (report.id, told["reason"].as_str().unwrap().to_owned());
-        let source = told["source"].as_str().unwrap().to_owned();
-        self.hand(2, 58, Some(op), Some((id.into(), &source)), |act| {
-            (report.now.state, report.now.rev) = (ReportState::Returned, Rev(2));
-            (own.now.state, own.now.in_review) = (TaskState::InProgress, None);
-            own.now.held.rev.0 += 1;
-            let text = NewText {
-                id: reason,
-                of: id.into(),
-                field: Field::Reason,
-                body,
-                audience: None,
-            };
-            let mut returned = turned(
-                EventKind::Acceptance,
-                id,
-                State::Report(ReportState::Pending),
-                State::Report(ReportState::Returned),
-            );
-            returned.reason = Some(reason);
-            let mut back = turned(
-                EventKind::State,
-                task,
-                State::Task(TaskState::InReview),
-                State::Task(TaskState::InProgress),
-            );
-            back.version = own.now.version.now;
-            vec![
-                Change::Text(text),
-                Change::Put(Row::Report(id, report.now)),
-                Change::Event(returned),
-                Change::Put(Row::Task(task, own.now)),
-                Change::Event(back),
-                Change::End(End::Report {
-                    id,
-                    kind: ReturnKind::Returned,
-                    reason,
-                    act,
-                }),
-            ]
-        });
+        self.next_op = Some(ulid(told["op"].as_str().unwrap()));
+        let back = TaskReturn {
+            task,
+            expect: Some(Rev(self.rev(task))),
+            reason: told["reason"].as_str().unwrap().into(),
+        };
+        let source = told["source"].as_str();
+        self.step_from(2, 58, source, &[], Op::TaskReturn(back));
     }
 
     /// 同じく2回目。受入待ちになる
@@ -430,10 +405,10 @@ impl World {
         self.start(task, "01QAP7KB4030T9KAQERAWWMDXX", 80, 16);
     }
 
-    /// 受入待ちにする。報告の中身は、例と違う。T8では、ディレクターに、さらに任せてよいとして受入を任せる
-    fn handed_in(&mut self, own: &Example) {
-        let (lead, task) = (2, own.id());
-        let report = RunReport {
+    /// 受入待ちにする。報告の中身は、例と違う
+    fn handed_in(&mut self, own: &Example, report: &str) {
+        let task = own.id();
+        let handed = RunReport {
             on: Reported::Task(task),
             expect: None,
             result: Ending::Succeeded,
@@ -448,19 +423,9 @@ impl World {
             external: None,
             derived_from: Vec::new(),
         };
-        self.step(lead, own.updated, &[], Op::RunReport(report));
-        if own.key == "T8" {
-            let give = GrantGive {
-                on: Node::Task(task),
-                expect: None,
-                power: Power::Right(Right::Accept),
-                to: self.actors[1],
-                may_delegate: true,
-                on_behalf_of: None,
-            };
-            self.step(0, 40, &[], Op::GrantGive(give));
-        }
-        self.retitle(own, own.rev, own.updated);
+        let report = [Some(ulid(report))];
+        let worker = own.assignee.unwrap();
+        self.step(worker, own.minute, &report, Op::RunReport(handed));
     }
 
     /// 「取り込み中の表示を付ける」。受け入れられる
@@ -470,52 +435,16 @@ impl World {
         self.report("show.report-for-index", 70, 10);
         let own = task_of("T6");
         self.retitle(own, own.rev - 1, 70);
-        let Some(Object::Report(mut report)) = self.object(ReportId(ulid(ACCEPTED))) else {
-            panic!("報告がない")
+        let accept = TaskAccept {
+            task,
+            expect: Some(Rev(self.rev(task))),
+            report: ReportId(ulid(ACCEPTED)),
+            meets_current: false,
+            note: None,
         };
-        let Some(Object::Task(mut own)) = self.object(task) else {
-            panic!("Taskがない")
-        };
-        let (id, row) = (report.id, AcceptanceId(self.unused()));
-        let source = "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=15";
-        let op = "01QAP7A650WM8XCM4TJPH6KBTD";
-        self.hand(2, 75, Some(op), Some((task.into(), source)), |act| {
-            (report.now.state, report.now.rev) = (ReportState::Accepted, Rev(2));
-            (own.now.state, own.now.in_review) = (TaskState::Done, None);
-            own.now.held.rev.0 += 1;
-            let row = Acceptance {
-                id: row,
-                task,
-                task_version: report.task_version,
-                report: id,
-                artifacts: report.artifacts.clone(),
-                meets_current: false,
-                own_result: false,
-                by_entrusted: false,
-                note: None,
-                act,
-            };
-            let accepted = turned(
-                EventKind::Acceptance,
-                id,
-                State::Report(ReportState::Pending),
-                State::Report(ReportState::Accepted),
-            );
-            let mut done = turned(
-                EventKind::State,
-                task,
-                State::Task(TaskState::InReview),
-                State::Task(TaskState::Done),
-            );
-            done.version = own.now.version.now;
-            vec![
-                Change::Add(Fixed::Acceptance(row)),
-                Change::Put(Row::Report(id, report.now)),
-                Change::Event(accepted),
-                Change::Put(Row::Task(task, own.now)),
-                Change::Event(done),
-            ]
-        });
+        self.next_op = Some(ulid("01QAP7A650WM8XCM4TJPH6KBTD"));
+        let source = Some("acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=15");
+        self.step_from(2, 75, source, &[], Op::TaskAccept(accept));
     }
 
     /// 成果物と、その第1版。登録する操作がまだないので、手で作る
@@ -649,15 +578,6 @@ fn told(kind: EventKind, obj: impl Into<Obj>) -> Event {
     }
 }
 
-fn turned(kind: EventKind, obj: impl Into<Obj>, from: State, to: State) -> Event {
-    let [from, to] = [from, to].map(|own| Some(change::Value::State(own)));
-    Event {
-        from,
-        to,
-        ..told(kind, obj)
-    }
-}
-
 fn written(id: TextId, of: impl Into<Obj>, field: Field, body: &str) -> Change {
     Change::Text(NewText {
         id,
@@ -684,7 +604,6 @@ fn version_row(artifact: ArtifactId, version: u32, place: TextId, act: Act) -> C
 /// 例の、リードに任せた `plan`
 const GRANT: &str = "01QAP47A30E4A31XGP9T9R0FCK";
 const PHOTO_DATE: &str = "01QAP65J902THPX1QPZVAX8SFZ";
-const RETURNED: &str = "01QAP65J90MY8KCVVFC80JAKPW";
 const ACCEPTED: &str = "01QAP71160XHZ012TZ9M2W8EJK";
 /// 例のリポジトリと、二つのコミット
 const REPO: &str = "9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c";
@@ -744,8 +663,7 @@ pub const GENERATION: &str = "01QAP30VM0WSGZ9J9NX2JTGCT9";
 /// 例の、一覧のTaskが待つ理由
 const WAIT: &str = "01QAP71160C32NJ3VJXVS95YAM";
 
-/// T9は、例ではT8の下にある。リードにT8の `plan` がなく、作れないので、親を付けない
-pub const TASKS: [Example; 12] = [
+pub const TASKS: [Example; 13] = [
     Example {
         key: "T1",
         id: "01QAP45FG03Y9P0FDN7FXDBJ93",
@@ -886,7 +804,7 @@ pub const TASKS: [Example; 12] = [
         owner: 2,
         by: 2,
         assignee: None,
-        parent: None,
+        parent: Some("T8"),
         condition: Some("見つけた誤りの一覧がある"),
         no_codex: false,
     },
@@ -937,5 +855,21 @@ pub const TASKS: [Example; 12] = [
         parent: None,
         condition: Some("気付いた点の一覧がある"),
         no_codex: true,
+    },
+    Example {
+        key: "T13",
+        id: "01QAP56E608FAX80326Z8Z2KBA",
+        minute: 38,
+        title: "同じ写真をまとめる",
+        state: "in_review",
+        version: 2,
+        rev: 10,
+        updated: 92,
+        owner: 0,
+        by: 1,
+        assignee: Some(3),
+        parent: None,
+        condition: Some("同じ写真は一つだけ出る"),
+        no_codex: false,
     },
 ];
