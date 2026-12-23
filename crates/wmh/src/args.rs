@@ -101,8 +101,12 @@ impl Args {
     }
 }
 
-/// `main` でない領域が、引数のどこかで指定されているか。引数の解釈に失敗したときにも使う
+/// `main` でない領域が、引数のどこかか、引数になければ `WMH_SPACE` で指定されているか。引数の解釈に
+/// 失敗したときにも使う
 pub fn asks_other_space(args: &[OsString]) -> bool {
+    if !args.iter().any(|own| is_option(own, "space")) {
+        return std::env::var_os("WMH_SPACE").is_some_and(|space| space != SPACE);
+    }
     args.windows(2)
         .any(|w| w[0] == "--space" && w[1] != SPACE && !w[1].as_encoded_bytes().starts_with(b"-"))
         || args
