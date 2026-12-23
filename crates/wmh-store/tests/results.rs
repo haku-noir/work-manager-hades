@@ -980,9 +980,12 @@ fn histories_name_what_exists() {
         &[Change::Event(told(EventKind::Acceptance, own.id, None))],
     );
     let mut right = accepting(&mut desk, &own).changes;
-    about(&mut right, Some(ver(99)));
-    desk.refuse_all("ない版の受入の履歴", &right);
-    about(&mut right, Some(ver(1)));
+    // 報告は版を持たないので、作業の版も付けられない
+    for number in [1, 99] {
+        about(&mut right, Some(ver(number)));
+        desk.refuse_all("版の付いた受入の履歴", &right);
+    }
+    about(&mut right, None);
     desk.hand(&right);
 
     let child = desk.child().into();

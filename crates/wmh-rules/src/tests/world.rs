@@ -109,7 +109,7 @@ impl View for World {
             let Object::Report(report) = object else {
                 continue;
             };
-            if of == report.task.into() {
+            if of == report.task.into() || report.corrects.is_some_and(|old| of == old.into()) {
                 users.push(report.id.into());
             }
             if of == report.id.into() {
@@ -2044,6 +2044,9 @@ fn read_run(
     derived_from: Vec<Origin>,
 ) -> Op {
     let nobody = Ulid::from_bits(5);
+    if roll(4) == 0 {
+        return read_correction(roll, world, request, expect, derived_from);
+    }
     let (mut tasks, mut runs) = (Vec::new(), Vec::new());
     for own in world.objects.values() {
         match own {
@@ -2089,6 +2092,9 @@ fn read_run(
             request.decided_by = None;
         }
     }
+    // たまに、エージェントが、ほかの人の分を記録する
+    let ran = run.map(|own| own.executor).or(assignee);
+    let executor = (roll(3) == 0).then(|| record_for(roll, world, request, ran));
     let id = task.map_or(TaskId(nobody), |own| own.id);
     let run = run.map(|own| own.id);
     let mut text = |sides: usize| if roll(sides) == 0 { " " } else { "a" }.into();
@@ -2109,6 +2115,8 @@ fn read_run(
                 (artifacts[roll(artifacts.len())], Ver::new(version).unwrap())
             });
             Op::RunReport(RunReport {
+                corrects: None,
+                executor: executor.flatten(),
                 on: run.map_or(Reported::Task(id), Reported::Run),
                 artifacts: artifacts.collect(),
                 expect,
@@ -2141,6 +2149,94 @@ fn read_run(
             })
         }
     }
+}
+
+/// `ran` の分を、最後のエージェントが記録することにして、実行した人として示す相手を返す。
+fn record_for(
+    roll: Roll,
+    world: &World,
+    request: &mut Request,
+    ran: Option<ActorId>,
+) -> Option<ActorId> {
+    if roll(4) > 0 {
+        let own = (None, Some(world.actors[4 % world.actors.len()]));
+        (request.given.actor_env, request.given.actor_arg) = own;
+        request.decided_by = None;
+    }
+    match roll(8) {
+        0 => Some(world.actors[roll(world.actors.len())]),
+        _ => ran,
+    }
+}
+
+/// 前の報告を訂正する。
+fn read_correction(
+    roll: Roll,
+    world: &World,
+    request: &mut Request,
+    expect: Option<Rev>,
+    derived_from: Vec<Origin>,
+) -> Op {
+    let nobody = Ulid::from_bits(5);
+    let reports = world.objects.values().filter_map(|own| match own {
+        Object::Report(own) => Some(own),
+        _ => None,
+    });
+    // 多くは、まだ訂正していないもの
+    let fresh = roll(6) > 0;
+    let reports: Vec<_> = reports
+        .filter(|own| !fresh || own.now.corrected_by.is_none())
+        .collect();
+    let old = (!reports.is_empty()).then(|| reports[roll(reports.len())]);
+    let mut executor = None;
+    if let Some(old) = old {
+        let Object::Task(on) = &world.objects[&old.task.into()] else {
+            panic!()
+        };
+        let who = [
+            Some(old.executor),
+            Some(old.made.by),
+            on.now.assignee,
+            Some(on.now.held.owner),
+        ][roll(4)];
+        if let Some(who) = who.filter(|_| roll(8) > 0) {
+            (request.given.actor_env, request.given.actor_arg) = (None, Some(who));
+            (request.given.reader_env, request.decided_by) = (None, None);
+        }
+        if roll(3) == 0 {
+            executor = record_for(roll, world, request, Some(old.executor));
+        }
+    }
+    let result = match old.map(|own| own.result) {
+        _ if roll(10) == 0 => Ending::ALL[roll(3)],
+        Some(RunState::Failed) => Ending::Failed,
+        Some(RunState::Interrupted) => Ending::Interrupted,
+        _ => Ending::Succeeded,
+    };
+    let other = roll(10) == 0;
+    Op::RunReport(RunReport {
+        on: match (old, roll(2)) {
+            (Some(_), _) if other => {
+                let runs = world.records.iter().filter(|own| own.kind == Kind::Run);
+                Reported::Run(RunId(runs.max().map_or(nobody, |own| own.id)))
+            }
+            (Some(old), 0) => Reported::Run(old.run),
+            (Some(old), _) => Reported::Task(old.task),
+            (None, _) => Reported::Task(TaskId(nobody)),
+        },
+        expect,
+        result,
+        summary: "訂正".into(),
+        body: "a".into(),
+        checked: None,
+        unchecked: (roll(2) == 0).then(|| "a".into()),
+        artifacts: Vec::new(),
+        corrects: Some(old.map_or(ReportId(nobody), |own| own.id)),
+        executor,
+        ai: (roll(4) == 0).then(|| deny(["codex", "claude"][roll(2)])),
+        external: None,
+        derived_from,
+    })
 }
 
 /// [`read`] に、Taskの操作を混ぜる。
