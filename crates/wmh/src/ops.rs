@@ -1,17 +1,13 @@
-//! 扱える操作の一覧と、入力から規則の操作への変換。操作を足すときは、[`OPERATIONS`] に1件を足す。
+//! 扱える操作の一覧。操作を足すときは、[`OPERATIONS`] に1件を足し、変換を [`make`] に書く。
 
 use serde_json::json;
-use wmh_rules::ids::*;
-use wmh_rules::refs::{Kind, Obj};
+use wmh_rules::ids::Rev;
 use wmh_rules::reject::{Input as Item, Reason};
-use wmh_rules::rows::{ActorKind, Life};
-use wmh_rules::{
-    ActorAdd, ActorEdit, Conversation, Ids, Init, Op, TaskAdd, TaskFields, init as first_admin,
-};
-use wmh_store::{CosmosFile, Done, Input, SCHEMA_VERSION, Store, claim_data_root, settings};
+use wmh_rules::{Conversation, Ids, Init, Op, init as first_admin};
+use wmh_store::{Done, Input, SCHEMA_VERSION, Store, claim_data_root, settings};
 
-use crate::call::{Call, reader_only, target, warnings};
-use crate::input::{Fields, SUMMARY, TITLE};
+use crate::call::{Call, reader_only, warnings};
+use crate::input::{Fields, TITLE};
 use crate::place::{agree, places};
 use crate::refusal::Refusal;
 use crate::reply::{CONTRACT, Reply, reference};
@@ -19,6 +15,8 @@ use crate::show;
 use crate::stamp::{NewIds, now};
 use crate::unsupported::Part;
 use crate::value_file::ValueFile;
+
+mod make;
 
 /// 入力と、対象、読んだときの更新番号から、規則に渡す操作を作る
 pub type Make = fn(&mut Fields, &str, Option<Rev>) -> Result<Op, Refusal>;
@@ -66,14 +64,14 @@ pub const OPERATIONS: &[Operation] = &[
     },
     Operation {
         name: "actor add",
-        run: Run::Change(actor_add),
+        run: Run::Change(make::actor_add),
         refs: Refs::None,
         texts: &["name", "kind"],
         flags: &["admin"],
     },
     Operation {
         name: "actor edit",
-        run: Run::Change(actor_edit),
+        run: Run::Change(make::actor_edit),
         refs: Refs::One,
         texts: &["name", "state"],
         flags: &["admin"],
@@ -86,6 +84,27 @@ pub const OPERATIONS: &[Operation] = &[
         flags: &[],
     },
     Operation {
+        name: "project add",
+        run: Run::Change(make::project_add),
+        refs: Refs::None,
+        texts: &["title", "summary", "parent", "external"],
+        flags: &[],
+    },
+    Operation {
+        name: "project edit",
+        run: Run::Change(make::project_edit),
+        refs: Refs::One,
+        texts: &["title", "summary", "parent", "state"],
+        flags: &[],
+    },
+    Operation {
+        name: "project list",
+        run: Run::Read(show::projects),
+        refs: Refs::None,
+        texts: &["limit", "after"],
+        flags: &["show_restricted"],
+    },
+    Operation {
         name: "show",
         run: Run::Read(show::show),
         refs: Refs::Many,
@@ -94,7 +113,7 @@ pub const OPERATIONS: &[Operation] = &[
     },
     Operation {
         name: "task add",
-        run: Run::Change(task_add),
+        run: Run::Change(make::task_add),
         refs: Refs::None,
         texts: &[
             "title",
@@ -109,6 +128,73 @@ pub const OPERATIONS: &[Operation] = &[
             "external",
         ],
         flags: &["ready", "start"],
+    },
+    Operation {
+        name: "task edit",
+        run: Run::Change(make::task_edit),
+        refs: Refs::One,
+        texts: &[
+            "title",
+            "summary",
+            "purpose",
+            "scope",
+            "out_of_scope",
+            "integrate_into",
+            "parent",
+            "requester",
+            "assignee",
+            "reason",
+        ],
+        flags: &[],
+    },
+    Operation {
+        name: "task ready",
+        run: Run::Change(make::task_ready),
+        refs: Refs::One,
+        texts: &[],
+        flags: &[],
+    },
+    Operation {
+        name: "task take",
+        run: Run::Change(make::task_take),
+        refs: Refs::One,
+        texts: &[],
+        flags: &[],
+    },
+    Operation {
+        name: "task check",
+        run: Run::Read(show::check),
+        refs: Refs::One,
+        texts: &[],
+        flags: &[],
+    },
+    Operation {
+        name: "task wait",
+        run: Run::Change(make::task_wait),
+        refs: Refs::One,
+        texts: &["kind", "on", "text", "clear"],
+        flags: &["blocks"],
+    },
+    Operation {
+        name: "task depend",
+        run: Run::Change(make::task_depend),
+        refs: Refs::One,
+        texts: &["on", "kind", "reason"],
+        flags: &["remove"],
+    },
+    Operation {
+        name: "task cancel",
+        run: Run::Change(make::task_cancel),
+        refs: Refs::One,
+        texts: &["reason"],
+        flags: &["end_runs"],
+    },
+    Operation {
+        name: "task reopen",
+        run: Run::Change(make::task_reopen),
+        refs: Refs::One,
+        texts: &["reason"],
+        flags: &["detach"],
     },
 ];
 
@@ -154,85 +240,17 @@ pub fn init(call: &Call) -> Result<Reply, Refusal> {
     let (root, file) = claim_data_root(&places)?;
     let generation = ids.next();
     let input = Input::new("init", &content);
-    let done = Store::new(&root, &settings).init(generation, op, &reader, &input, |view| {
+    let store = Store::new(&root, &settings);
+    let done = store.init(generation, op, &reader, &input, file, |view| {
         first_admin(view, &mut ids, &first)
     })?;
     let (Done::Applied(own) | Done::Replayed(own)) = done;
-    let settings = match file {
-        CosmosFile::Created => "created",
-        CosmosFile::Same => "same",
-    };
+    // 再送では、`cosmos.toml` の今の様子でなく、最初にしたことを返す（WMH-10）
+    let settings = own.settings.map(|own| own.name());
     let admin = own.items.first().map(|item| reference(item.obj, None));
     let root = root.path().to_string_lossy();
     Ok(Reply {
         warnings: warnings(&own),
         ..Reply::new(json!({"data_root": root, "settings": settings, "admin": admin}))
     })
-}
-
-fn actor_add(fields: &mut Fields, _: &str, _: Option<Rev>) -> Result<Op, Refusal> {
-    let kind = fields.named("kind", ActorKind::from_name)?;
-    Ok(Op::ActorAdd(ActorAdd {
-        name: fields.line("name", TITLE)?.unwrap_or_default(),
-        kind: kind.ok_or_else(|| {
-            let hint = "person、agent、automation のどれかが要る";
-            Refusal::lacking("kind", "種別がない", hint)
-        })?,
-        admin: fields.flag("admin")?.unwrap_or(false),
-    }))
-}
-
-fn actor_edit(fields: &mut Fields, on: &str, expect: Option<Rev>) -> Result<Op, Refusal> {
-    let actor = target(on, Kind::Actor);
-    Ok(Op::ActorEdit(ActorEdit {
-        actor: ActorId(actor.ok_or_else(|| wrong_target(Kind::Actor))?.id),
-        expect,
-        name: fields.line("name", TITLE)?,
-        admin: fields.flag("admin")?,
-        state: fields.named("state", Life::from_name)?,
-    }))
-}
-
-fn wrong_target(kind: Kind) -> Refusal {
-    let kind = kind.name();
-    Refusal::invalid(format!("対象は、wmh:{kind}/<ID> の形で渡す"))
-}
-
-fn task_add(fields: &mut Fields, _: &str, _: Option<Rev>) -> Result<Op, Refusal> {
-    if fields.flag("start")? == Some(true) {
-        return Err(Part::TaskStart.into());
-    }
-    let actor = |own: Option<Obj>| own.map(|own| ActorId(own.id));
-    Ok(Op::TaskAdd(TaskAdd {
-        title: fields.line("title", TITLE)?.unwrap_or_default(),
-        summary: fields.line("summary", SUMMARY)?,
-        fields: TaskFields {
-            purpose: fields.text("purpose")?,
-            scope: fields.text("scope")?,
-            out_of_scope: fields.text("out_of_scope")?,
-            conditions: fields.texts("conditions")?,
-            inputs: fields.refs("inputs")?,
-            integrate_into: fields.skip_null("integrate_into").text("integrate_into")?,
-        },
-        requester: actor(fields.object("requester", Kind::Actor)?),
-        assignee: actor(
-            fields
-                .skip_null("assignee")
-                .object("assignee", Kind::Actor)?,
-        ),
-        parent: fields
-            .skip_null("parent")
-            .object("parent", Kind::Task)?
-            .map(|own| TaskId(own.id)),
-        goals: ids(fields.objects("goals", Kind::Goal)?, GoalId),
-        projects: ids(fields.objects("projects", Kind::Project)?, ProjectId),
-        ready: fields.flag("ready")?.unwrap_or(false),
-        ai: fields.ai()?,
-        external: fields.external()?,
-        derived_from: fields.derived_from()?,
-    }))
-}
-
-fn ids<T>(all: Vec<Obj>, id: fn(Ulid) -> T) -> Vec<T> {
-    all.into_iter().map(|own| id(own.id)).collect()
 }

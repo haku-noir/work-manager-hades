@@ -250,7 +250,8 @@ fn a_missing_place_is_refused() {
         &["--admin-name", "名前", "--data", &place.path("data")],
         None,
     );
-    own.ok("actor list", &["--data", &place.path("data")], None);
+    // `cosmos.toml` が場所を決めた後は、`--data` も要らない
+    own.ok("actor list", &[], None);
 }
 
 #[test]
@@ -283,10 +284,9 @@ fn init_refuses_two_different_places_and_a_second_run() {
 
     let own = place.with(&[("WMH_DATA", &one)]);
     let first = own.ok("init", &[&args[..], &[&one]].concat(), None);
-    // WMH-10。`settings` だけは、今の様子を返す
-    let mut again = own.ok("init", &[&args[..], &[&one]].concat(), None);
-    assert_eq!(again["data"]["settings"], "same");
-    again["data"]["settings"] = "created".into();
+    // WMH-10
+    let again = own.ok("init", &[&args[..], &[&one]].concat(), None);
+    assert_eq!(again["data"]["settings"], "created");
     assert_eq!(again, first);
     own.refused("init", &["--admin-name", "名前"], None, "blocked");
     // WMH-40
@@ -659,7 +659,7 @@ fn wmh_17_nothing_of_a_withheld_object_is_shown() {
         linked: None,
         reason: None,
     };
-    world.step(0, 90, None, Op::Visibility(loosen));
+    world.step(0, 90, &[], Op::Visibility(loosen));
 
     let codex = [("WMH_FOR", "ai:codex")];
     let own = place
@@ -843,4 +843,234 @@ fn people_see_as_much_as_the_json_has() {
     ] {
         assert!(refused.stderr.contains(own), "{}", refused.stderr);
     }
+}
+
+// ---- 作業を進める ----
+
+/// 3章「親と子」。中止で変わるものを `--dry-run` で見てから、残すものを選ぶ
+#[test]
+fn cancelling_shows_the_tasks_below_before_choosing() {
+    let place = Place::new();
+    let world = World::new(&place);
+    let me = format!("wmh:actor/{}", world.actors[0].0);
+    let me = ["--as", me.as_str()];
+    let human = place.with(&HUMAN);
+    let make = |parent: Option<&String>, ai: Value| {
+        let mut own = ready_task(ai);
+        if let Some(parent) = parent {
+            own["parent"] = parent.as_str().into();
+        }
+        human.make("task add", &me, own)
+    };
+    let open = json!({"all": "allow"});
+    let top = make(None, open.clone());
+    let [one, two] = [(); 2].map(|()| make(Some(&top), open.clone()));
+    let below = make(Some(&one), open);
+    let hidden = make(Some(&top), no_codex());
+    let states = |own: &Value| {
+        let items = own["data"]["items"].as_array().unwrap().iter();
+        let text = |own: &Value| own.as_str().unwrap().split('@').next().unwrap().to_owned();
+        let items = items.map(|own| (text(&own["ref"]), text(&own["state"])));
+        items.collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let expect = |all: &[(&String, &str)]| {
+        let all = all
+            .iter()
+            .map(|(own, state)| ((*own).clone(), (*state).to_owned()));
+        all.collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let args = [&[top.as_str(), "--reason", "やめる"][..], &me].concat();
+    let look = [&args[..], &["--dry-run"]].concat();
+    let all = [&top, &one, &two, &below, &hidden].map(|own| (own, "cancelled"));
+    assert_eq!(states(&human.ok("task cancel", &look, None)), expect(&all));
+    // WMH-17。送れないものが一緒に中止されることは、示さない
+    let codex = place.with(&[("WMH_FOR", "ai:codex")]);
+    let shown = codex.ok("task cancel", &look, None);
+    assert_eq!(states(&shown), expect(&all[..4]));
+    assert_eq!(
+        shown["more"],
+        json!({"limited": 0, "withheld": 0, "next": null})
+    );
+
+    let keep = json!({"keep": [one]}).to_string();
+    let chosen = expect(&[
+        (&top, "cancelled"),
+        (&two, "cancelled"),
+        (&below, "cancelled"),
+        (&hidden, "cancelled"),
+        (&one, "ready"),
+    ]);
+    assert_eq!(states(&human.ok("task cancel", &look, Some(&keep))), chosen);
+    let unrelated = json!({"keep": [make(None, json!({"all": "allow"}))]}).to_string();
+    human.refused("task cancel", &look, Some(&unrelated), "invalid_input");
+    assert_eq!(show(&place, &[], &[&top])[0]["state"], "ready");
+
+    assert_eq!(states(&human.ok("task cancel", &args, Some(&keep))), chosen);
+    let kept = &show(&place, &[], &[&one])[0];
+    assert_eq!(
+        (&kept["state"], &kept["detail"]["parent"]),
+        (&json!("ready"), &Value::Null)
+    );
+}
+
+/// 題だけの下書きから、依頼、引き受け、手放し、中止、再開まで
+#[test]
+fn a_task_goes_from_draft_to_reopened() {
+    let (place, person, agent) = team();
+    let (human, claude) = (place.with(&HUMAN), place.with(&CLAUDE));
+    let (me, them) = (["--as", person.as_str()], ["--as", agent.as_str()]);
+    let task = human.make("task add", &me, json!({"title": "題"}));
+    let check = |field: &str| claude.ok("task check", &[&task], None)["data"][field].take();
+    let missing: Vec<Value> = check("missing")
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|own| own["field"].clone())
+        .collect();
+    assert_eq!(
+        (missing, check("can_ready")),
+        (vec![json!("purpose"), json!("conditions")], json!(false))
+    );
+    let on = |more: &[&'static str]| -> Vec<String> {
+        std::iter::once(task.clone())
+            .chain(more.iter().map(|own| own.to_string()))
+            .collect()
+    };
+    let run = |caller: &common::Caller,
+               op: &str,
+               who: &[&str],
+               more: &[&'static str],
+               input: Option<Value>| {
+        let args = on(more);
+        let args: Vec<&str> = args
+            .iter()
+            .map(String::as_str)
+            .chain(who.iter().copied())
+            .collect();
+        caller.ok(op, &args, input.map(|own| own.to_string()).as_deref())["data"]["items"][0].take()
+    };
+    let into = json!({"conditions": ["条件"], "summary": "要点", "integrate_into": "main", "assignee": agent});
+    run(&human, "task edit", &me, &["--purpose", "目的"], Some(into));
+    assert_eq!(check("can_ready"), true);
+    assert_eq!(
+        run(&human, "task ready", &me, &["--expect", "2"], None)["version"],
+        1
+    );
+    assert_eq!(
+        run(&claude, "task take", &them, &[], None)["state"],
+        "in_progress"
+    );
+    // `null` は、担当と取り込み先を外す。空の文章は、要点を消す
+    let clear = json!({"assignee": null, "integrate_into": null, "summary": ""});
+    let own = run(&human, "task edit", &me, &[], Some(clear));
+    assert_eq!(
+        (&own["state"], &own["version"]),
+        (&json!("ready"), &json!(2))
+    );
+    let shown = &show(&place, &[], &[&task])[0];
+    assert_eq!(
+        (
+            &shown["summary"],
+            &shown["detail"]["assignee"],
+            &shown["detail"]["integrate_into"]
+        ),
+        (&Value::Null, &Value::Null, &Value::Null)
+    );
+    assert_eq!(
+        run(&human, "task cancel", &me, &["--reason", "やめる"], None)["state"],
+        "cancelled"
+    );
+    let own = run(&human, "task reopen", &me, &["--reason", "戻す"], None);
+    assert_eq!(
+        (&own["state"], &own["version"]),
+        (&json!("draft"), &json!(2))
+    );
+
+    let base = [task.as_str(), "--as", &person];
+    for (op, input) in [
+        ("task cancel", json!({})),
+        ("task edit", json!({"parent": null})),
+        ("task edit", json!({"ai": {"all": "allow"}})),
+        ("task edit", json!({"title": null})),
+        ("task ready", json!({"title": "題"})),
+        ("task wait", json!({"kind": "external"})),
+        ("task wait", json!({"blocks": true})),
+        ("task wait", json!({"clear": OP, "blocks": true})),
+        ("task depend", json!({"kind": "done"})),
+        ("task depend", json!({"on": task})),
+    ] {
+        human.refused(op, &base, Some(&input.to_string()), "invalid_input");
+    }
+    // 版を付けた対象は、変える操作では断り、読むだけなら今の版だけを受ける
+    claude.ok("task check", &[&format!("{task}@2")], None);
+    claude.refused("task check", &[&format!("{task}@1")], None, "invalid_input");
+    human.refused(
+        "task ready",
+        &[&format!("{task}@1"), "--as", &person],
+        None,
+        "invalid_input",
+    );
+}
+
+/// Projectの登録、直し、一覧。一覧には、いつも `restricted` を付ける
+#[test]
+fn projects_are_added_edited_and_listed() {
+    let (place, person, _) = team();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let add = |input: Value| human.make("project add", &me, input);
+    let top = add(json!({"title": "上", "summary": "要点"}));
+    let below = add(json!({"title": "下", "parent": top}));
+    let hidden = add(json!({"title": "預かった名前", "ai": no_codex(), "external": "limited"}));
+    let edit = |input: Value| {
+        let args = [below.as_str(), "--as", &person];
+        human.ok("project edit", &args, Some(&input.to_string()))
+    };
+    let own = edit(json!({"title": "独立", "parent": null, "state": "retired"}));
+    assert_eq!(own["data"]["items"][0]["state"], "retired");
+    let own = &show(&place, &[], &[&below])[0];
+    assert_eq!(
+        (&own["title"], &own["detail"]["parent"]),
+        (&json!("独立"), &Value::Null)
+    );
+
+    let list = |env: &[(&str, &str)], args: &[&str]| place.with(env).ok("project list", args, None);
+    let refs = |own: &Value| -> Vec<String> {
+        own.as_array()
+            .unwrap()
+            .iter()
+            .map(|own| own["ref"].as_str().unwrap().into())
+            .collect()
+    };
+    let all = [top, below, hidden.clone()];
+    // ファイルの指定がなければ、分けずに、元として挙げるよう知らせる（WMH-34）
+    let own = list(&CLAUDE, &[]);
+    assert_eq!(
+        (refs(&own["data"]["items"]), &own["data"]["restricted"]),
+        (all.to_vec(), &json!([]))
+    );
+    assert_eq!(own["warnings"][0]["code"], "cite_source");
+    let codex = list(&[("WMH_FOR", "ai:codex")], &[]);
+    assert_eq!(
+        (refs(&codex["data"]["items"]), &codex["more"]["withheld"]),
+        (all[..2].to_vec(), &json!(1))
+    );
+
+    // WMH-39。`--show-restricted` のときだけ、題を返し、書き足す
+    let file = place.dir.join("ai.jsonl");
+    fs::write(&file, "{\"ai\":{\"all\":\"allow\"}}\n").unwrap();
+    let env = [("WMH_FOR", "ai:claude"), ("WMH_AI", "@ai.jsonl")];
+    let own = list(&env, &[]);
+    assert_eq!(
+        own["data"]["restricted"],
+        json!([{"ref": hidden, "ai": no_codex()}])
+    );
+    assert!(!own.to_string().contains("預かった名前"));
+    assert!(!fs::read_to_string(&file).unwrap().contains("deny"));
+    let own = list(&env, &["--show-restricted"]);
+    assert_eq!(
+        (refs(&own["data"]["items"]), &own["data"]["restricted"]),
+        (all.to_vec(), &json!([]))
+    );
+    assert!(fs::read_to_string(&file).unwrap().contains("deny"));
 }

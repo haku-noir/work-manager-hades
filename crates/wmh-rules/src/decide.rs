@@ -30,7 +30,9 @@ mod visibility;
 pub use cancel::{TaskCancel, TaskReopen};
 pub use grants::{GrantGive, GrantRevoke, GrantTakeOver, Power};
 pub use init::{Init, init};
-pub use links::{DependKind, TaskDepend, TaskWait, WaitKind, WaitStep};
+pub use links::{
+    DependKind, Review, Standing, TaskDepend, TaskWait, WaitKind, WaitStep, Waiting, standing,
+};
 pub use special::{Special, authorize};
 pub use tasks::{TaskAdd, TaskCheck, TaskEdit, TaskFields, TaskNote, TaskStep, check_task};
 pub use visibility::Visibility;

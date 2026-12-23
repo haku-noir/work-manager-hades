@@ -20,7 +20,7 @@ use wmh_rules::{
 
 use super::*;
 use crate::codec::{event_value, read_reply, read_tagged, reply_text};
-use crate::{DbView, Done, Input, Reply};
+use crate::{CosmosFile, DbView, Done, Input, Reply};
 
 /// ほかのプロセスとも重ならないID
 pub struct Fresh;
@@ -47,7 +47,8 @@ pub fn init(store: &Store, generation: &str, op: OpId) -> Changed {
     };
     let input = Input::new("init", &json!({"admin_name": own.admin_name}));
     let generation = Ulid::parse(generation).unwrap();
-    store.init(generation, op, &Reader::Human, &input, |view| {
+    let settings = CosmosFile::Same;
+    store.init(generation, op, &Reader::Human, &input, settings, |view| {
         wmh_rules::init(view, &mut Fresh, &own)
     })
 }
@@ -629,6 +630,7 @@ fn every_kind_of_reply_is_read_back() {
         items: items.collect(),
         grant: Some(id),
         warnings: warnings.collect(),
+        settings: None,
     };
     assert_eq!(read_reply(&reply_text(&reply)).as_ref(), Some(&reply));
     for item in &reply.items {
@@ -642,7 +644,12 @@ fn every_kind_of_reply_is_read_back() {
         }
     }
     reply.grant = None;
-    assert_eq!(read_reply(&reply_text(&reply)), Some(reply));
+    // `init` だけに付く項目は、ほかの操作の記録に表れない
+    assert!(!reply_text(&reply).contains("settings"));
+    for settings in [CosmosFile::Created, CosmosFile::Same] {
+        reply.settings = Some(settings);
+        assert_eq!(read_reply(&reply_text(&reply)).as_ref(), Some(&reply));
+    }
 }
 
 #[test]

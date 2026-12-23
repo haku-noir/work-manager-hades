@@ -99,7 +99,7 @@ pub(super) fn waits_for<V: View>(view: &V, id: TaskId) -> Result<Vec<TaskId>, V:
 
 /// まだ解けていない、待つ相手。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Waiting {
+pub enum Waiting {
     Dependency(TaskId),
     /// 受け入れた報告に成果物がないので、取り込みを待っても解けない。
     NothingToIntegrate(TaskId),
@@ -109,7 +109,7 @@ pub(crate) enum Waiting {
 
 /// 待っている側の、見直しが必要なこと。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Review {
+pub enum Review {
     DependencyCancelled(TaskId),
     /// 使い始めた後に、先のTaskの受入が訂正された。
     DependencyCorrected(TaskId),
@@ -117,9 +117,11 @@ pub(crate) enum Review {
     QuestionWithdrawn(QuestionId),
 }
 
-/// 待つ相手の今の様子。`run start` と `task check` は、同じこれを使う（WMH-15）。
+/// 待つ相手の今の様子。`run start` と `task check`、Taskを見せるときは、同じこれを使う（WMH-15）。
+///
+/// 読む相手に送れない相手も含む。見せる側は、相手ごとに、送れるかを確かめてから出す（WMH-17）。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Standing {
+pub struct Standing {
     /// 待つ相手と、実行の開始を止めるか。
     pub waiting: Vec<(Waiting, bool)>,
     /// 示すだけで、開始は止めない。
@@ -128,7 +130,7 @@ pub(crate) struct Standing {
 
 /// 依存が解けたか、「始めない」理由があるか、見直しが必要かを調べる。Taskの状態と、動いている実行は
 /// 見ない。
-pub(crate) fn standing<V: View>(view: &V, id: TaskId) -> Result<Standing, Stop<V::Error>> {
+pub fn standing<V: View>(view: &V, id: TaskId) -> Result<Standing, Stop<V::Error>> {
     let mut own = Standing::default();
     for (on, into) in view.dependencies(id)? {
         let other = task(view, on)?.ok_or(Stop::Broken("先のTaskがない"))?;
