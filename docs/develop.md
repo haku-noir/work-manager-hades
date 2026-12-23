@@ -21,7 +21,7 @@
 1. `cargo fmt --check`
 2. `cargo clippy --all-targets -- -D warnings`
 3. `cargo test`
-4. 約束の写しが変わっていないかの確かめ（`contracts/bundle.py verify`）と、入出力の例の確かめ（`contracts/wmh-io/check.py`、`test_check.py`）。`contracts/` は `integration-kronos` の写しなので、ここでは直さない
+4. 約束の写しが変わっていないかの確かめ（`contracts/bundle.py verify`）と、入出力の例の確かめ（`contracts/wmh-io/check.py`、`test_check.py`）。`contracts/` は `integration-guardian-kronos` の写しなので、ここでは直さない
 5. `wmh-rules` の文字と依存の確かめ
 6. `wmh-rules` を、`std` のない `x86_64-unknown-none` でビルド
 7. 全部のcrateのライセンスの記載

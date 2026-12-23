@@ -65,6 +65,14 @@ SESSIONS = [("制限なし", [{"ai": A}], A, []), ("制限のある知識を読�
 
 RESYNC = [("相手が戻って、厳しくした値が失われた", no("codex"), A), ("戻った後の値のほうが厳しい", A, no("agy")), ("両方が違う向きに変わった", no("codex"), no("agy")), ("変わっていない", only("claude"), only("claude"))]
 
+# 値の読み取り。同じ鍵が二度ある値は、読み解いた後では分からないので、JSONの文字列のまま渡す。ok が偽なら invalid_input で断る
+PARSE = [("一括だけ", '{"all":"allow"}', A), ("個別の指定がある", '{"all":"allow","except":{"codex":"deny"}}', no("codex")), ("後から増えたプロバイダの名前", '{"all":"deny","except":{"new-ai_2":"allow"}}', {"all": "deny", "except": {"new-ai_2": "allow"}}),
+         ("名前が32文字", '{"all":"allow","except":{"%s":"deny"}}' % ("a" * 32), {"all": "allow", "except": {"a" * 32: "deny"}}), ("名前が33文字", '{"all":"allow","except":{"%s":"deny"}}' % ("a" * 33), None),
+         ("大文字の名前", '{"all":"allow","except":{"CODEX":"deny"}}', None), ("名前に空白", '{"all":"allow","except":{"codex ":"deny"}}', None), ("全角の名前", '{"all":"allow","except":{"ｃｏｄｅｘ":"deny"}}', None),
+         ("all が二度ある", '{"all":"deny","all":"allow"}', None), ("書き方を変えて、all が二度ある", '{"all":"deny","\\u0061ll":"allow"}', None), ("同じプロバイダが二度ある", '{"all":"allow","except":{"codex":"deny","codex":"allow"}}', None),
+         ("except が二度ある", '{"all":"allow","except":{"codex":"deny"},"except":{}}', None), ("知らない項目", '{"all":"allow","codex":"deny"}', None), ("allow と deny のほかの値", '{"all":"allow","except":{"codex":"Deny"}}', None),
+         ("値が真偽値", '{"all":true}', None), ("all がない", '{"except":{"codex":"deny"}}', None), ("except がオブジェクトでない", '{"all":"allow","except":["codex"]}', None)]
+
 
 def main():
     rnd, pairs = random.Random(7), list(itertools.combinations_with_replacement(ALL, 2))
@@ -81,11 +89,12 @@ def main():
              "tighten": [{"value": v, "before": b, "after": a, "out": rules.tighten(v, b, a)} for v, b, a in rnd.sample(one, 60) + many],
              "propagate": [{"name": n, "about": t, "start": s, "from": f, "steps": st, "after": replay(s, f, st)} for n, t, s, f, st in STORIES],
              "session": [{"name": n, "lines": lines, "own": own, "from": src, "out": rules.write_value(own, src, lines)} for n, lines, own, src in SESSIONS],
-             "resync": [{"name": n, "known": k, "now": now, "keep": rules.after_resync(k, now), "derived_before": k, "derived_after": rules.tighten(k, k, now)} for n, k, now in RESYNC]}
+             "resync": [{"name": n, "known": k, "now": now, "keep": rules.after_resync(k, now), "derived_before": k, "derived_after": rules.tighten(k, k, now)} for n, k, now in RESYNC],
+             "parse": [{"name": n, "text": t, "ok": v is not None, **({"value": v} if v else {})} for n, t, v in PARSE]}
     with open(os.path.join(HERE, "visibility-cases.json"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write("{\n" + ",\n".join(' %s: %s' % (json.dumps(k), json.dumps(v, ensure_ascii=False) if not isinstance(v, list) else
                                                   "[\n  " + ",\n  ".join(json.dumps(x, ensure_ascii=False) for x in v) + "\n ]") for k, v in cases.items()) + "\n}\n")
-    print("合わせる %(combine)d、読めるか %(readable)d、厳しくする %(tighten)d、伝える %(propagate)d、会話の値 %(session)d、相手が戻ったとき %(resync)d" % {k: len(v) for k, v in cases.items() if isinstance(v, list)})
+    print("合わせる %(combine)d、読めるか %(readable)d、厳しくする %(tighten)d、伝える %(propagate)d、会話の値 %(session)d、相手が戻ったとき %(resync)d、値の読み取り %(parse)d" % {k: len(v) for k, v in cases.items() if isinstance(v, list)})
 
 
 if __name__ == "__main__":

@@ -24,6 +24,24 @@ PROVIDERS = ("claude", "codex", "agy")
 OTHER = "*"  # 後から増えるプロバイダ。一括の all が効く
 
 
+def parse(source):
+    """4章の書き方の値だけを読む。ほかは None（invalid_input で断る）。"""
+    def once(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError("同じ鍵が二度ある")
+        return dict(pairs)
+
+    try:
+        value = json.loads(source, object_pairs_hook=once)
+    except ValueError:
+        return None
+    if not isinstance(value, dict) or "all" not in value or set(value) - {"all", "except"}:
+        return None
+    other = value.get("except", {})
+    good = isinstance(other, dict) and all(re.fullmatch("[a-z0-9_-]{1,32}", p) for p in other)
+    return value if good and all(w in ("allow", "deny") for w in [value["all"], *other.values()]) else None
+
+
 def names(*values):
     return sorted({*PROVIDERS, *(p for v in values for p in v.get("except", {}))}) + [OTHER]
 
@@ -399,6 +417,7 @@ SOLVERS = {
     "session": (lambda c: session(c["own"], c["from"], c["lines"]), lambda c: c["out"], same),
     "resync": (lambda c: resync(c["known"], c["now"], c["derived_before"]), lambda c: (c["keep"], c["derived_after"]),
                lambda a, b: all(map(same, a, b))),
+    "parse": (lambda c: parse(c["text"]), lambda c: c.get("value"), lambda a, b: a == b if None in (a, b) else same(a, b)),
 }
 
 
@@ -409,6 +428,7 @@ VALUES = {
     "propagate": lambda c: [*c["start"].values(), *(s["value"] for s in c["steps"]), *(v for a in c["after"] for v in a.values())],
     "session": lambda c: [c["own"], *c["from"], *(line["ai"] for line in c["lines"]), c["out"]],
     "resync": lambda c: [c[k] for k in ("known", "now", "derived_before", "keep", "derived_after")],
+    "parse": lambda c: [c["value"]] if c["ok"] else [],
 }
 
 
