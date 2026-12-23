@@ -130,11 +130,12 @@ impl DbView<'_> {
         Ok(found.pop())
     }
 
-    /// 成果物を一緒に登録した報告
+    /// 成果物を、同じ操作で一緒に登録した報告。後の報告で挙げただけなら、含まない
     fn registered_with(&self, artifact: ArtifactId) -> Result<Vec<Obj>, StoreError> {
         self.all(
             "SELECT id FROM artifact_versions JOIN run_artifacts USING (artifact, version)
-             JOIN reports ON id = report AND run = made_by WHERE artifact = ?1",
+             JOIN reports ON id = report AND run = made_by AND made_op = op_id
+             WHERE artifact = ?1",
             [artifact.0.to_string()],
             |row| Ok(ReportId(ulid(row, "id")?).into()),
         )
@@ -571,7 +572,7 @@ impl View for DbView<'_> {
              UNION
              SELECT 'artifact', artifact FROM reports JOIN run_artifacts ON report = id
              JOIN artifact_versions USING (artifact, version)
-             WHERE ?2 = 'report' AND id = ?3 AND made_by = run",
+             WHERE ?2 = 'report' AND id = ?3 AND made_by = run AND made_op = op_id",
             (of.to_string(), of.kind.name(), of.id.to_string()),
             |row| {
                 Ok(Obj {
@@ -650,6 +651,24 @@ impl View for DbView<'_> {
 
     fn task_def(&self, task: TaskId, version: Ver) -> Result<Option<TaskDef>, StoreError> {
         self.task_definition(task, Some(version))
+    }
+
+    fn goal_def(&self, goal: GoalId, version: Ver) -> Result<Option<GoalDef>, StoreError> {
+        self.goal_definition(goal, Some(version))
+    }
+
+    fn criterion(
+        &self,
+        id: CriterionId,
+        revision: u32,
+    ) -> Result<Option<(TextId, Vec<GoalId>)>, StoreError> {
+        let own = || (id.0.to_string(), revision);
+        let sql = "SELECT text FROM criteria WHERE id = ?1 AND revision = ?2";
+        let text = self.all(sql, own(), |row| Ok(TextId(ulid(row, "text")?)))?;
+        let sql = "SELECT child FROM goal_requirements
+             WHERE criterion = ?1 AND revision = ?2 ORDER BY no";
+        let children = self.all(sql, own(), |row| Ok(GoalId(ulid(row, "child")?)))?;
+        Ok(text.into_iter().next().map(|text| (text, children)))
     }
 
     /// 問いは、まだ保存できない

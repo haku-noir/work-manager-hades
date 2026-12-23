@@ -20,9 +20,11 @@ use crate::{
 mod accept;
 mod actors;
 mod cancel;
+mod goals;
 mod grants;
 mod init;
 pub(crate) mod links;
+mod parts;
 mod projects;
 mod runs;
 mod special;
@@ -31,6 +33,7 @@ mod visibility;
 
 pub use accept::{TaskAccept, TaskCorrect, TaskReturn};
 pub use cancel::{TaskCancel, TaskReopen};
+pub use goals::{CriterionInput, GoalAdd, GoalEdit, GoalFields, GoalRequire, GoalStep};
 pub use grants::{GrantGive, GrantRevoke, GrantTakeOver, Power};
 pub use init::{Init, init};
 pub use links::{
@@ -85,6 +88,10 @@ pub enum Op {
     TaskAccept(TaskAccept),
     TaskReturn(TaskReturn),
     TaskCorrect(TaskCorrect),
+    GoalAdd(GoalAdd),
+    GoalEdit(GoalEdit),
+    GoalStart(GoalStep),
+    GoalRequire(GoalRequire),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -166,6 +173,15 @@ pub fn decide<V: View>(
         Op::TaskAccept(accept) => accept.check()?,
         Op::TaskReturn(back) => back.check()?,
         Op::TaskCorrect(correct) => filled(Some(&correct.reason), Input::Reason)?,
+        Op::GoalAdd(add) => {
+            filled(Some(&add.title), Input::Title)?;
+            add.fields.check()?;
+        }
+        Op::GoalEdit(edit) => {
+            filled(edit.title.as_ref(), Input::Title)?;
+            edit.fields.check()?;
+        }
+        Op::GoalStart(_) | Op::GoalRequire(_) => {}
     }
     at_desk(view, ids, request, |desk| match op {
         Op::ActorAdd(add) => desk.add_actor(add),
@@ -190,6 +206,10 @@ pub fn decide<V: View>(
         Op::TaskAccept(accept) => desk.accept_task(accept),
         Op::TaskReturn(back) => desk.return_task(back),
         Op::TaskCorrect(correct) => desk.correct_task(correct),
+        Op::GoalAdd(add) => desk.add_goal(add),
+        Op::GoalEdit(edit) => desk.edit_goal(edit),
+        Op::GoalStart(step) => desk.start_goal(step),
+        Op::GoalRequire(require) => desk.require_goal(require),
     })
 }
 

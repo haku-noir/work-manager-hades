@@ -41,6 +41,9 @@ names! {
         Corrects = "corrects",
         Executor = "executor",
         Expect = "expect",
+        Criteria = "criteria",
+        Criterion = "criterion",
+        Assignee = "assignee",
     }
     /// 次にできること。
     Next {
@@ -51,6 +54,7 @@ names! {
         TaskReturn = "task return",
         AcceptMeetsCurrent = "task accept --meets-current",
         GrantGive = "grant give",
+        GoalEdit = "goal edit",
         RunReport = "run report",
         RunSettle = "run settle",
         CancelEndRuns = "task cancel --end-runs",
@@ -71,6 +75,26 @@ impl Lack {
             (self.requester, Input::Requester),
             (self.purpose, Input::Purpose),
             (self.conditions, Input::Conditions),
+        ];
+        let lacking = all.into_iter().filter(|(lacks, _)| *lacks);
+        lacking.map(|(_, input)| input).collect()
+    }
+}
+
+/// 目標に取り組むのに足りないもの。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GoalLack {
+    pub requester: bool,
+    pub assignee: bool,
+    pub criteria: bool,
+}
+
+impl GoalLack {
+    pub fn inputs(self) -> Vec<Input> {
+        let all = [
+            (self.requester, Input::Requester),
+            (self.assignee, Input::Assignee),
+            (self.criteria, Input::Criteria),
         ];
         let lacking = all.into_iter().filter(|(lacks, _)| *lacks);
         lacking.map(|(_, input)| input).collect()
@@ -145,6 +169,8 @@ pub enum Reason {
     Cycle,
     /// 依頼に要るものが、そろっていない。
     NotReady(Lack),
+    /// 目標に取り組むのに要るものが、そろっていない。取り組み中になくす直しも同じ。
+    GoalNotReady(GoalLack),
     /// 今の状態では、その操作ができない。結ぶ相手が、もう終わっているときも同じ。
     WrongState,
     /// 依頼者は、一度決めたら変えられない。
@@ -231,6 +257,7 @@ impl Reason {
             Self::AdminNotPerson | Self::LastAdmin => (Blocked, Some(24), &[]),
             Self::Cycle => (Blocked, Some(5), &[]),
             Self::NotReady(_) => (Blocked, Some(18), &[Next::TaskEdit]),
+            Self::GoalNotReady(_) => (Blocked, Some(18), &[Next::GoalEdit]),
             Self::WrongState => (Blocked, Some(18), &[]),
             Self::RunActive => (Blocked, Some(2), &[Next::RunSettle]),
             Self::AlreadyRunning => (Blocked, Some(19), &[Next::RunReport, Next::RunSettle]),
@@ -282,6 +309,7 @@ impl Reject {
         match self.reason {
             Reason::Missing(input) => [input].into(),
             Reason::NotReady(lack) => lack.inputs(),
+            Reason::GoalNotReady(lack) => lack.inputs(),
             _ => Vec::new(),
         }
     }

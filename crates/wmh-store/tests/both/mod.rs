@@ -391,6 +391,12 @@ impl Both {
                 // 取り消した受入を使っているものは、もうない
                 assert!(*live || users.is_empty(), "{own:?}");
             }
+            for ((id, revision), own) in &world.criteria {
+                assert_eq!(view.criterion(*id, *revision)?.as_ref(), Some(own));
+            }
+            for ((goal, version), def) in &world.goal_versions {
+                assert_eq!(view.goal_def(*goal, *version)?.as_ref(), Some(def));
+            }
             assert_eq!(view.admins()?, world.admins().unwrap());
             for (id, own) in &world.handed {
                 assert_eq!(view.handed(*id)?.as_ref(), Some(own));
@@ -423,7 +429,7 @@ impl Both {
             }
             for (id, text) in &world.texts {
                 assert_eq!(view.text(*id)?.as_ref(), Some(text));
-                assert_eq!(view.text_audience(*id)?, text.into());
+                assert_eq!(view.text_audience(*id)?, value_of_text(text));
                 assert!(view.same_text(*id, &text.body)?);
             }
             for (id, own) in &world.refs {

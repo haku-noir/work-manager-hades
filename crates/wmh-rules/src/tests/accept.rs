@@ -862,7 +862,7 @@ fn wmh_22_25_three_marks() {
     }
 }
 
-/// WMH-25：差し戻しの代理の記録は報告を、受入の訂正の代理の記録は受入を指す。
+/// WMH-25：差し戻しの代理の記録は報告を、受入の訂正の代理の記録は受入を指す。発端は、どれもTaskに結ぶ。
 #[test]
 fn wmh_25_what_a_proxy_of_a_judgement_names() {
     let (mut world, [user, _, _, worker, _]) = team_of_five();
@@ -870,8 +870,18 @@ fn wmh_25_what_a_proxy_of_a_judgement_names() {
     let report = self::task(&world, task).now.in_review.unwrap();
     let mut other = world.clone();
     let back = other.run(&proxy(worker, user), &returning(&world, task));
-    let row = accepted(&world.run(&by(user), &accepting(&world, task)));
+    flow::check_source(
+        &other,
+        &proxy(worker, user),
+        &returning(&world, task),
+        &back,
+    );
+    let op = accepting(&world, task);
+    let outcome = world.run(&proxy(worker, user), &op);
+    flow::check_source(&world, &proxy(worker, user), &op, &outcome);
+    let row = accepted(&outcome);
     let undone = world.run(&proxy(worker, user), &correcting(task));
+    flow::check_source(&world, &proxy(worker, user), &correcting(task), &undone);
     for (outcome, decision, record, kind) in [
         (back, Decision::Return, report.0, ReturnKind::Returned),
         (undone, Decision::Correct, row.id.0, ReturnKind::Withdrawn),

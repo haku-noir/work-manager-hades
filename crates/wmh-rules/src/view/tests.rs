@@ -4,7 +4,7 @@ use std::{convert::Infallible, vec};
 
 use super::*;
 use crate::{
-    Ending, Op, Reported, RunReport,
+    Ending, External, Op, Reported, RunReport,
     change::*,
     tests::{
         runs::told,
@@ -151,6 +151,36 @@ fn impossible_changes_are_refused() {
     assert_eq!(over.into_changes(), [text(51, "名前")]);
 }
 
+/// 重ねた文章の値は、書いたとおりに返る。指定がなければ対象の値に従い、行がなければ壊れている。
+#[test]
+fn a_new_text_answers_with_its_own_value() {
+    let empty = World::empty();
+    let mut over = Overlay::new(&empty);
+    let closed = Audience {
+        ai: crate::tests::world::deny("codex"),
+        external: External::None,
+    };
+    for (number, audience) in [(20, None), (21, Some(closed.clone()))] {
+        let (id, of) = (TextId(id(number)), ProjectId(id(1)).into());
+        let (field, body) = (Field::Title, "題".into());
+        let text = NewText {
+            id,
+            of,
+            field,
+            body,
+            audience,
+        };
+        over.push(Change::Text(text)).unwrap();
+    }
+    let answers = [20, 21, 22].map(|number| over.text_audience(TextId(id(number))).unwrap());
+    let expected = [
+        TextAudience::Follows,
+        TextAudience::Own(closed),
+        TextAudience::Missing,
+    ];
+    assert_eq!(answers, expected);
+}
+
 /// 内容の元にした対象は、元の状態の分と、重ねた分の両方を返す。
 #[test]
 fn derived_objects_come_from_both_layers() {
@@ -260,6 +290,16 @@ fn a_failed_read_is_passed_on() {
         fn task_def(&self, _: TaskId, _: Ver) -> Result<Option<TaskDef>, Self::Error> {
             Err("task_def")
         }
+        fn goal_def(&self, _: GoalId, _: Ver) -> Result<Option<GoalDef>, Self::Error> {
+            Err("goal_def")
+        }
+        fn criterion(
+            &self,
+            _: CriterionId,
+            _: u32,
+        ) -> Result<Option<(TextId, Vec<GoalId>)>, Self::Error> {
+            Err("criterion")
+        }
         fn has_version(&self, _: Obj, _: Ver) -> Result<bool, Self::Error> {
             Err("has_version")
         }
@@ -339,5 +379,8 @@ fn a_failed_read_is_passed_on() {
     assert_eq!(over.same_words(text, text), Err("same_words"));
     assert_eq!(over.used_corrected(own, own), Err("used_corrected"));
     assert_eq!(over.users(AcceptanceId(id(1))), Err("users"));
+    let first = Ver::new(1).unwrap();
+    assert_eq!(over.goal_def(GoalId(id(1)), first), Err("goal_def"));
+    assert_eq!(over.criterion(CriterionId(id(1)), 1), Err("criterion"));
     assert_eq!(over.into_changes(), []);
 }

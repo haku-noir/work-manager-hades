@@ -62,7 +62,8 @@ fn pairs(world: &World) -> Pairs {
                 derived.extend(own.corrects.map(|old| (old.into(), own.id.into())));
                 for made in &world.artifact_versions {
                     let listed = own.artifacts.contains(&(made.artifact, made.version));
-                    if listed && made.made_by == Some(own.run) {
+                    let together = made.act.op == own.made.op;
+                    if listed && together && made.made_by == Some(own.run) {
                         derived.push((own.id.into(), made.artifact.into()));
                     }
                 }

@@ -13,6 +13,7 @@ mod broken;
 mod cancel;
 mod examples;
 mod flow;
+mod goals;
 mod leaks;
 mod links;
 mod rights;

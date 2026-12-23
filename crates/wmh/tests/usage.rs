@@ -201,6 +201,17 @@ fn only_the_main_space_is_known() {
     }
     let main = place.with(&[("WMH_SPACE", "other")]);
     main.ok("version", &["--space", "main"], None);
+    // 引数の解釈に失敗しても、領域が決まっていたかは変わらない
+    for (args, space) in [
+        (vec!["--unknown"], Value::Null),
+        (vec!["--unknown", "--space", "main"], json!("main")),
+    ] {
+        let own = main.call("version", &args, None);
+        assert_eq!(
+            (&own["error"]["code"], &own["space"]),
+            (&json!("invalid_input"), &space)
+        );
+    }
 }
 
 // ---- 場所 ----
