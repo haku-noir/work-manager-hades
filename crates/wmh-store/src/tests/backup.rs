@@ -265,6 +265,21 @@ fn old_backups_go_only_after_a_new_one_is_checked() {
         assert_eq!(names(&backups(&root)), before, "{point}");
         assert_eq!(troubles(&store), [Trouble::BackupFailed], "{point}");
     }
+    // 開けて印も読めるが、指す先のない行がある
+    let folder = backups(&root);
+    interrupt("backup:copied", move || {
+        let part = names(&folder)
+            .into_iter()
+            .find(|own| own.starts_with("making-"));
+        let conn = Connection::open(folder.join(part.unwrap())).unwrap();
+        conn.pragma_update(None, "foreign_keys", 0).unwrap();
+        let sql = "INSERT INTO task_goals(task, goal, op_id) VALUES ('x', 'x', 'x')";
+        conn.execute(sql, []).unwrap();
+    });
+    change_at(&store, NOON + 40 * DAY);
+    assert_eq!(names(&backups(&root)), before);
+    assert_eq!(troubles(&store), [Trouble::BackupFailed]);
+
     change_at(&store, NOON + 40 * DAY);
     let left = names(&backups(&root));
     assert_eq!((left.len(), &left[0]), (2, &before[0]));
@@ -429,8 +444,29 @@ fn wmh_37_a_copy_elsewhere_carries_the_record() {
     let record = backups(&root).join("notes.jsonl");
     fs::rename(&record, dir.join("kept")).unwrap();
     fs::create_dir(&record).unwrap();
+    interrupt("copy:created", || panic!("記録する前に作った"));
     assert!(unusable(back_up(&store, &next(NOON), Some(asked))));
     assert_eq!(names(&to), before);
+}
+
+/// 記録が失われたことに、ほかの場所へ書くときに初めて気づいても、写しの後をたどれる
+#[test]
+fn wmh_37_a_copy_remembers_the_new_record() {
+    let dir = TempDir::new("elsewhere-lost");
+    let root = made(&dir, "root");
+    let store = patient(&root);
+    fs::remove_file(backups(&root).join("notes.jsonl")).unwrap();
+    let to = dir.join("to");
+    fs::create_dir(&to).unwrap();
+    back_up(&store, &at(&store, NOON), to.to_str()).unwrap();
+    let [record, whole] = &names(&to)[..] else {
+        panic!()
+    };
+    let conn = Connection::open(to.join(whole)).unwrap();
+    let sql = "SELECT sum FROM notes";
+    let seen: String = conn.query_row(sql, [], |row| row.get(0)).unwrap();
+    let bytes = fs::read(to.join(record)).unwrap();
+    assert!(lines(&bytes, 0).iter().any(|own| own.sum == seen));
 }
 
 /// ほかの場所に書く途中で止まったら、書きかけを次に片付ける。人のファイルと、そろった組には触れない
@@ -520,6 +556,14 @@ fn a_broken_backup_is_told() {
         let (again, problems) = store.verify(own.id).unwrap().unwrap();
         assert_eq!((again, problems.len()), (own.clone(), 1), "{problems:?}");
         assert_eq!(items(&store)[0].0, own);
+    }
+    // どのページが壊れても分かる
+    for page in (1..whole.len() / 4096).step_by(5) {
+        let mut bytes = whole.clone();
+        bytes[page * 4096..(page + 1) * 4096].fill(0);
+        fs::write(&path, bytes).unwrap();
+        let (_, problems) = store.verify(own.id).unwrap().unwrap();
+        assert_ne!(problems, Vec::<String>::new(), "{page}");
     }
     fs::write(&path, whole).unwrap();
     let conn = Connection::open(&path).unwrap();
