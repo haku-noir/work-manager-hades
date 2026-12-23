@@ -1,5 +1,5 @@
-//! 成果物とその版、取り込み、受入と、代理の受入の確かめ。規則にまだ操作がないので、手で作った変更を
-//! 当てる。
+//! 成果物とその版、取り込み、受入と、代理の受入の確かめ。
+//! 規則が出さない形も断るかを見るので、手で作った変更を当てる。
 
 use std::collections::BTreeSet;
 
@@ -867,9 +867,16 @@ fn wmh_22_25_every_proxied_judgement_is_marked_once() {
     desk.both.acting = None;
     let (own, _) = hand_in_result(&mut desk, &[]);
     let stray = proxied(&desk.task, Decision::Return, own.id.0, own.made);
-    desk.refuse_all(
+    let put = desk.both.touched(desk.task.id);
+    let edited = Change::Add(Fixed::Proxy(Proxy {
+        decision: Decision::Edit,
+        record: None,
+        ..stray.clone()
+    }));
+    desk.refuse_because(
         "代理でない操作の記録",
-        &[Change::Add(Fixed::Proxy(stray.clone()))],
+        "代理の操作と、確かめを待つ記録の有無が合わない",
+        &[put, edited],
     );
 
     // 自分の結果の印

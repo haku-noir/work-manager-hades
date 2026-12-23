@@ -1,4 +1,5 @@
-//! 実行と報告、下書きから外した資料。規則にまだ操作がないので、手で作った変更を当てる。
+//! 実行と報告、下書きから外した資料。
+//! 規則が出さない形も断るかを見るので、手で作った変更を当てる。
 
 use wmh_rules::change::{Change, Event, EventKind, Field, State, Value};
 use wmh_rules::ids::*;
@@ -544,6 +545,14 @@ fn a_correction_after_acceptance_keeps_the_accepted_report() {
     desk.refuse("履歴のない訂正", |act| {
         [made(act), vec![change.clone()]].concat()
     });
+    let flagged = Change::Event(Event {
+        from: Some(Value::Flag(false)),
+        to: Some(Value::Flag(true)),
+        ..both::desk::told(EventKind::Replaced, own.id, None)
+    });
+    let wrong = [made(desk.goal.made), vec![change.clone(), flagged]].concat();
+    let why = "置き換えの履歴が、対象に合わない";
+    desk.refuse_because("状態でない値を持つ訂正の履歴", why, &wrong);
     desk.both
         .hand(|act| [made(act), vec![change, replaced(own.id)]].concat())
         .unwrap();

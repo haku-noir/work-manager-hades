@@ -1,5 +1,5 @@
-//! 条件の評価、目標の達成とその取り消し、文書の版と置き換え。規則にまだ操作がないので、手で作った
-//! 変更を当てる。
+//! 条件の評価、目標の達成とその取り消し、文書の版と置き換え。規則が出さない形も断るかを見るので、手で
+//! 作った変更を当てる。
 
 use wmh_rules::View;
 use wmh_rules::change::{Change, Event, EventKind, Field, State, Value};
@@ -618,6 +618,19 @@ fn wmh_6_13_assessments_follow_the_revision() {
         own.desk
             .refuse_because("変えていない対象の代理の記録", unchanged, &wrong);
     }
+    // 公開範囲を変えていても、ほかの種類の記録は付けられない
+    let audience = Some(Value::Audience(
+        goal(&own.desk, child).now.held.audience.clone(),
+    ));
+    let turned = Change::Event(Event {
+        from: audience.clone(),
+        to: audience,
+        ..told(EventKind::Visibility, child, None)
+    });
+    let row = noted(&own.desk, top, Decision::Edit, achieved.0).unwrap();
+    let wrong = [&moved[..], &[turned, row]].concat();
+    let name = "公開範囲を変えた操作の、変えていない対象の記録";
+    own.desk.refuse_because(name, unchanged, &wrong);
     let row = noted(&own.desk, child, Decision::Edit, achieved.0).unwrap();
     own.desk.hand(&[&moved[..], &[row]].concat());
 }

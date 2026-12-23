@@ -695,6 +695,13 @@ fn wmh_21_25_proxied_conclusions_are_reviewed() {
         ),
     ];
     refuse_each(&mut desk, &right, swaps);
+    let mut wrong = right.clone();
+    (
+        proxies(&mut wrong)[0].decision,
+        proxies(&mut wrong)[0].record,
+    ) = (Decision::Edit, None);
+    let why = "代理の判断に、確かめを待つ記録が一つずつない";
+    desk.refuse_because("確定の代わりに、編集とした記録", why, &wrong);
     desk.hand_every_part("代理でまとめて確定する", &right);
     let proxy = |desk: &Desk, of: ConclusionId| {
         let all = desk.both.world.changes.iter().rev();
