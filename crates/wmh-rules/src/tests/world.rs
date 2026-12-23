@@ -566,18 +566,83 @@ pub fn fixed<S: Strategy>(strategy: S, count: usize) -> Vec<S::Value> {
     (0..count).map(|_| one()).collect()
 }
 
-/// 今の世界に合わせて、操作を組み立てる。
+/// 面の数を渡すと、目を返す。
+type Roll<'a> = &'a mut dyn FnMut(usize) -> usize;
+
+/// 権利の操作を組み立てる。`judge` は、判断する人。
+fn read_rights(
+    judge: Option<ActorId>,
+    roll: Roll,
+    actor: &dyn Fn(Roll) -> ActorId,
+    world: &World,
+) -> Op {
+    let nobody = Ulid::from_bits(5);
+    // 半分は、判断する人が決定権者のもの
+    let owned = |on: &&Node| {
+        let object = world.objects.get(&(**on).into());
+        match object {
+            Some(Object::Goal(own)) => Some(own.now.held.owner) == judge,
+            Some(Object::Task(own)) => Some(own.now.held.owner) == judge,
+            Some(Object::Doc(own)) => Some(own.now.held.owner) == judge,
+            _ => false,
+        }
+    };
+    let own: Vec<_> = world.nodes.iter().filter(owned).copied().collect();
+    let on = match roll(16) {
+        15 => Node::Task(TaskId(nobody)),
+        0..8 if !own.is_empty() => own[roll(own.len())],
+        _ => world.nodes[roll(world.nodes.len())],
+    };
+    let expect = (roll(8) == 1).then(|| Rev(roll(3) as u32 + 1));
+    match roll(8) {
+        0 => Op::GrantTakeOver(GrantTakeOver { on, expect }),
+        1 | 2 => {
+            let ids: Vec<_> = world.handed.keys().copied().collect();
+            let grant = ids.get(roll(ids.len() + 1)).copied().unwrap_or(nobody);
+            let reason = (roll(2) > 0).then(|| "理由".into());
+            Op::GrantRevoke(GrantRevoke { grant, reason })
+        }
+        _ => {
+            // 多くは、その対象にある権利
+            let powers = match on {
+                Node::Goal(_) => [Right::Plan, Right::Achieve, Right::Answer],
+                Node::Task(_) => [Right::Plan, Right::Accept, Right::Answer],
+                Node::Doc(_) => [Right::Manage; 3],
+            };
+            let power = match roll(16) {
+                0 => Power::Right(Right::ALL[roll(5)]),
+                1..11 => Power::Right(powers[roll(3)]),
+                _ => Power::OwnResults,
+            };
+            let behalf = roll(if power == Power::Right(Right::Answer) {
+                2
+            } else {
+                16
+            });
+            Op::GrantGive(GrantGive {
+                on,
+                expect,
+                power,
+                to: actor(roll),
+                may_delegate: roll(if power == Power::OwnResults { 16 } else { 2 }) == 1,
+                on_behalf_of: (behalf == 1).then(|| actor(roll)),
+            })
+        }
+    }
+}
+
+/// 今の世界に合わせて、操作を組み立てる。権利を任せられる対象があれば、半分は権利の操作にする。
 pub fn read(dice: &[u8], world: &World) -> (Request, Op) {
     let mut dice = dice.iter().map(|die| usize::from(*die));
     let mut roll = |sides: usize| dice.next().unwrap_or(0) % sides;
     // 半分は最初の管理者。たまに、いないActorやProjectを指す
     let nobody = Ulid::from_bits(5);
-    let actor = |roll: &mut dyn FnMut(usize) -> usize| match roll(16) {
+    let actor = |roll: Roll| match roll(16) {
         15 => ActorId(nobody),
         0..8 => world.actors[0],
         _ => world.actors[roll(world.actors.len())],
     };
-    let project = |roll: &mut dyn FnMut(usize) -> usize| match roll(16) {
+    let project = |roll: Roll| match roll(16) {
         15 => ProjectId(nobody),
         _ => world.projects[roll(world.projects.len())],
     };
@@ -640,7 +705,9 @@ pub fn read(dice: &[u8], world: &World) -> (Request, Op) {
         ai: deny("other"),
         external: External::Public,
     };
+    let rights = !world.nodes.is_empty() && roll(2) > 0;
     let op = match roll(8) {
+        _ if rights => read_rights(decided_by.or(own), &mut roll, &actor, world),
         0..3 => Op::ProjectEdit(ProjectEdit {
             project: project(&mut roll),
             expect,

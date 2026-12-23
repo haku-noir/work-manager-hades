@@ -174,6 +174,68 @@ pub fn in_force<V: View>(view: &V, handed: &Handed) -> Result<bool, Stop<V::Erro
     }
 }
 
+/// 任せた記録に残す組。エージェントどうしで、違う相手だけにする。
+pub(crate) fn entrusting<V: View>(
+    view: &V,
+    from: &BTreeSet<ActorId>,
+    to: &BTreeSet<ActorId>,
+) -> Result<Vec<(ActorId, ActorId)>, Stop<V::Error>> {
+    let agents = |set: &BTreeSet<ActorId>| {
+        let mut agents = Vec::new();
+        for id in set {
+            let found = actor(view, *id)?;
+            agents.extend(
+                found
+                    .filter(|own| own.kind == ActorKind::Agent)
+                    .map(|own| own.id),
+            );
+        }
+        Ok::<_, Stop<V::Error>>(agents)
+    };
+    let (from, to) = (agents(from)?, agents(to)?);
+    let pairs = from
+        .iter()
+        .flat_map(|from| to.iter().map(move |to| (*from, *to)));
+    Ok(pairs.filter(|(from, to)| from != to).collect())
+}
+
+/// `on` の担当を `worker` に決めるときの、任せた記録の組。`by` は決めた人。自分で引き受けた
+/// ときも、Taskの決定権者からは任せたことになる。
+#[cfg_attr(not(test), expect(dead_code, reason = "使う操作がまだない"))]
+pub(crate) fn assigning<V: View>(
+    view: &V,
+    on: Node,
+    by: ActorId,
+    worker: ActorId,
+) -> Result<Vec<(ActorId, ActorId)>, Stop<V::Error>> {
+    let mut from = BTreeSet::from([by]);
+    if matches!(on, Node::Task(_)) {
+        from.extend(owner(view, on)?);
+    }
+    entrusting(view, &from, &BTreeSet::from([worker]))
+}
+
+/// `upper` の下に置くときの、任せた記録の組。`lower` は、置くものとその下の決定権者。今ある
+/// ものを置くなら [`owners_below`] で求め、新しく作るなら、その決定権者だけにする。
+#[cfg_attr(not(test), expect(dead_code, reason = "使う操作がまだない"))]
+pub(crate) fn placing<V: View>(
+    view: &V,
+    upper: Node,
+    lower: &BTreeSet<ActorId>,
+) -> Result<Vec<(ActorId, ActorId)>, Stop<V::Error>> {
+    let above = owners(view, reach(&[upper], |on| view.above(on))?)?;
+    entrusting(view, &above, lower)
+}
+
+/// `on` と、その下のすべての決定権者。
+#[cfg_attr(not(test), expect(dead_code, reason = "使う操作がまだない"))]
+pub(crate) fn owners_below<V: View>(
+    view: &V,
+    on: Node,
+) -> Result<BTreeSet<ActorId>, Stop<V::Error>> {
+    owners(view, reach(&[on], |on| view.below(on))?)
+}
+
 impl From<Node> for Obj {
     fn from(on: Node) -> Self {
         match on {

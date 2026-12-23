@@ -17,9 +17,11 @@ use crate::{
 };
 
 mod actors;
+mod grants;
 mod init;
 mod projects;
 
+pub use grants::{GrantGive, GrantRevoke, GrantTakeOver, Power};
 pub use init::{Init, init};
 
 /// 新しいID。使ったことのないものを返す。
@@ -48,6 +50,9 @@ pub enum Op {
     ActorEdit(ActorEdit),
     ProjectAdd(ProjectAdd),
     ProjectEdit(ProjectEdit),
+    GrantGive(GrantGive),
+    GrantRevoke(GrantRevoke),
+    GrantTakeOver(GrantTakeOver),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,6 +117,8 @@ pub fn decide<V: View>(
             add.derived_from.iter().try_for_each(traceable)?;
         }
         Op::ProjectEdit(edit) => filled(edit.title.as_ref(), Input::Title)?,
+        Op::GrantGive(give) => give.check()?,
+        Op::GrantRevoke(_) | Op::GrantTakeOver(_) => {}
     }
     let caller = caller(view, &request.given)?;
     let by = caller
@@ -138,6 +145,7 @@ pub fn decide<V: View>(
         judge,
         act,
         touched: Vec::new(),
+        grant: None,
         warnings: Vec::new(),
     };
     let (obj, decision) = match op {
@@ -145,6 +153,9 @@ pub fn decide<V: View>(
         Op::ActorEdit(edit) => desk.edit_actor(edit)?,
         Op::ProjectAdd(add) => desk.add_project(add)?,
         Op::ProjectEdit(edit) => desk.edit_project(edit)?,
+        Op::GrantGive(give) => desk.give(give)?,
+        Op::GrantRevoke(revoke) => desk.revoke(revoke)?,
+        Op::GrantTakeOver(take) => desk.take_over(take)?,
     };
     desk.finish(obj, decision)
 }
@@ -212,6 +223,8 @@ struct Desk<'a, V> {
     act: Act,
     /// 変わった対象。
     touched: Vec<Obj>,
+    /// 任せた権利か許可のID。
+    grant: Option<Ulid>,
     warnings: Vec<Warning>,
 }
 
@@ -460,7 +473,7 @@ impl<V: View> Desk<'_, V> {
                 decision,
                 obj,
                 version,
-                record: None,
+                record: self.grant,
                 own_result: false,
                 act: self.act,
             })))?;
@@ -469,7 +482,7 @@ impl<V: View> Desk<'_, V> {
             act: self.act,
             changes: self.now.into_changes(),
             items,
-            grant: None,
+            grant: self.grant,
             warnings: self.warnings,
         })
     }

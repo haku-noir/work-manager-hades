@@ -492,6 +492,10 @@ impl Object {
         held_of!(self, &)
     }
 
+    pub(crate) fn held_mut(&mut self) -> Option<&mut Held> {
+        held_of!(self, &mut)
+    }
+
     pub(crate) fn rev(&self) -> Rev {
         *rev_of!(self, &)
     }

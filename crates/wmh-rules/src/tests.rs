@@ -10,4 +10,5 @@ mod broken;
 mod examples;
 mod flow;
 mod leaks;
+mod rights;
 pub(crate) mod world;

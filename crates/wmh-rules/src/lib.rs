@@ -30,7 +30,8 @@ mod view;
 pub use audience::{Ai, Audience, Conversation, External, Permission, Provider, Reader};
 pub use caller::{Caller, Given, caller};
 pub use decide::{
-    ActorAdd, ActorEdit, Ids, Init, Op, Origin, ProjectAdd, ProjectEdit, Request, decide, init,
+    ActorAdd, ActorEdit, GrantGive, GrantRevoke, GrantTakeOver, Ids, Init, Op, Origin, Power,
+    ProjectAdd, ProjectEdit, Request, decide, init,
 };
 pub use rights::{in_force, may, may_answer};
 pub use view::{TextAudience, View, readable};

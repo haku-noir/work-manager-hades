@@ -1,0 +1,345 @@
+//! 権利を任せる、取り消す、引き取る（WMH-8、9、22）。
+
+use alloc::collections::BTreeSet;
+
+use super::*;
+use crate::rights::*;
+
+type Done<V> = Result<(Obj, Decision), Stop<<V as View>::Error>>;
+
+/// 任せるもの。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Power {
+    Right(Right),
+    /// 「自分の結果を受け入れてよい」という許可。
+    OwnResults,
+}
+
+impl Power {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Right(right) => right.name(),
+            Self::OwnResults => "own-results",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "own-results" => Some(Self::OwnResults),
+            _ => Right::from_name(name).map(Self::Right),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GrantGive {
+    pub on: Node,
+    pub expect: Option<Rev>,
+    pub power: Power,
+    pub to: ActorId,
+    pub may_delegate: bool,
+    /// `answer` で、誰宛ての問いか。省くと、任せる本人宛て。
+    pub on_behalf_of: Option<ActorId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GrantRevoke {
+    /// 権利か許可のID。
+    pub grant: Ulid,
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GrantTakeOver {
+    pub on: Node,
+    pub expect: Option<Rev>,
+}
+
+/// 形を確かめた、任せるもの。
+enum Fit {
+    Right(Right),
+    OwnResults(TaskId),
+}
+
+impl GrantGive {
+    pub(super) fn check<E>(&self) -> Result<(), Stop<E>> {
+        self.fit().map(|_| ())
+    }
+
+    /// 対象にない権利、権利に合わない指定を断る。
+    fn fit<E>(&self) -> Result<Fit, Stop<E>> {
+        let fit = match (self.power, self.on) {
+            (Power::OwnResults, Node::Task(task)) => Fit::OwnResults(task),
+            (Power::Right(right), on) if fits(right, on) => Fit::Right(right),
+            _ => return Err(Reason::Unfit(Input::Right).stop()),
+        };
+        if self.may_delegate && matches!(fit, Fit::OwnResults(_)) {
+            return Err(Reason::Unfit(Input::MayDelegate).stop());
+        }
+        if self.on_behalf_of.is_some() && !matches!(fit, Fit::Right(Right::Answer)) {
+            return Err(Reason::Unfit(Input::OnBehalfOf).stop());
+        }
+        Ok(fit)
+    }
+}
+
+/// その対象にある権利か。
+fn fits(right: Right, on: Node) -> bool {
+    match right {
+        Right::Manage => true,
+        Right::Plan | Right::Answer => !matches!(on, Node::Doc(_)),
+        Right::Accept => matches!(on, Node::Task(_)),
+        Right::Achieve => matches!(on, Node::Goal(_)),
+    }
+}
+
+impl<V: View> Desk<'_, V> {
+    pub(super) fn give(&mut self, give: &GrantGive) -> Done<V> {
+        let fit = give.fit()?;
+        let object = self.target(give.on)?;
+        let to = self.other_actor(give.to)?;
+        if let Some(asked) = give.on_behalf_of {
+            self.other_actor(asked)?;
+        }
+        self.needs_judgement()?;
+        match fit {
+            Fit::Right(right) => self.give_right(give, right, &object, &to),
+            Fit::OwnResults(task) => self.give_permit(give, task, &object, &to),
+        }
+    }
+
+    fn give_right(
+        &mut self,
+        give: &GrantGive,
+        right: Right,
+        object: &Object,
+        to: &Actor,
+    ) -> Done<V> {
+        let (on, from) = (give.on, self.judge.id);
+        let (root, asked) = match right {
+            Right::Answer => {
+                let asked = give.on_behalf_of.unwrap_or(from);
+                (Some(asked), Some(asked))
+            }
+            _ => (owner(&self.now, on)?, None),
+        };
+        if !may_pass(&self.now, from, right, on, asked)? {
+            return Err(Reason::NotEntrusted.stop());
+        }
+        self.can_receive(give, object, to)?;
+        if to.id == from || Some(to.id) == root {
+            return Err(Reason::AlreadyHolds.about([(to.id.into(), None)].into()));
+        }
+        let same = |own: &Grant| {
+            let people = (own.from(), own.to) == (from, to.id);
+            people && own.right == right && own.on_behalf_of == asked
+        };
+        if self.now.grants(on)?.iter().any(same) {
+            return Err(Reason::AlreadyGiven.about([(to.id.into(), None)].into()));
+        }
+
+        self.open(on.into())?;
+        let id = GrantId(self.ids.next());
+        self.now.push(Change::Add(Fixed::Grant(Grant {
+            id,
+            on,
+            right,
+            to: to.id,
+            may_delegate: give.may_delegate,
+            on_behalf_of: asked,
+            act: self.act,
+        })))?;
+        let pairs = entrusting(&self.now, &BTreeSet::from([from]), &BTreeSet::from([to.id]))?;
+        self.entrust(pairs, EntrustedBy::Grant)?;
+        self.grant = Some(id.0);
+        self.rights_changed(on, None, Some(Value::Record(id.0)), None)?;
+        Ok((on.into(), Decision::Grant))
+    }
+
+    /// 自分の結果を受け入れてよいと許す（WMH-22）。
+    fn give_permit(
+        &mut self,
+        give: &GrantGive,
+        task: TaskId,
+        object: &Object,
+        to: &Actor,
+    ) -> Done<V> {
+        let (by, giver) = (self.by.id, self.judge.clone());
+        // 確かめを省かれる側が、人の許しとして書くことはできない
+        if by != giver.id && (by == to.id || entrusted(&self.now, to.id)?.contains(&by)) {
+            return Err(Reason::PermitRecorder.stop());
+        }
+        if !may_permit(&self.now, &giver, to.id, task)? {
+            return Err(Reason::PermitNotAllowed.stop());
+        }
+        self.can_receive(give, object, to)?;
+        if to.kind != ActorKind::Agent {
+            return Err(Reason::PermitNotNeeded.about([(to.id.into(), None)].into()));
+        }
+        let same = |own: &Permit| (own.act.decided_by, own.to) == (giver.id, to.id);
+        if self.now.permits(task)?.iter().any(same) {
+            return Err(Reason::AlreadyGiven.about([(to.id.into(), None)].into()));
+        }
+
+        self.open(give.on.into())?;
+        let (id, act) = (PermitId(self.ids.next()), self.act);
+        let permit = Permit {
+            id,
+            task,
+            to: to.id,
+            act,
+        };
+        self.now.push(Change::Add(Fixed::Permit(permit)))?;
+        self.grant = Some(id.0);
+        self.rights_changed(give.on, None, Some(Value::Record(id.0)), None)?;
+        Ok((give.on.into(), Decision::Permit))
+    }
+
+    /// 任せた人と、元の持ち主（決定権者。`answer` では宛先）が取り消せる。受け取った人は返せる。
+    pub(super) fn revoke(&mut self, revoke: &GrantRevoke) -> Done<V> {
+        let found = self.now.handed(revoke.grant)?;
+        let (handed, live) = found.ok_or_else(|| Reason::NotFound.stop())?;
+        let on = handed.on();
+        self.target(on)?;
+        self.needs_judgement()?;
+        let root = match &handed {
+            Handed::Grant(own) if own.right == Right::Answer => own.on_behalf_of,
+            _ => owner(&self.now, on)?,
+        };
+        let who = self.judge.id;
+        if who != handed.from() && who != handed.to() && Some(who) != root {
+            return Err(Reason::NotEntrusted.stop());
+        }
+        if !live {
+            return Err(Reason::AlreadyEnded.stop());
+        }
+
+        self.open(on.into())?;
+        let reason = revoke
+            .reason
+            .as_ref()
+            .filter(|text| !text.trim().is_empty());
+        let reason = match reason {
+            Some(text) => {
+                let audience = self.own_audience()?;
+                Some(self.write(on.into(), Field::Reason, text, audience)?)
+            }
+            None => None,
+        };
+        let act = self.act;
+        self.now.push(Change::End(match handed {
+            Handed::Grant(own) => End::Grant {
+                id: own.id,
+                reason,
+                act,
+            },
+            Handed::Permit(own) => End::Permit {
+                id: own.id,
+                reason,
+                act,
+            },
+        }))?;
+        self.rights_changed(on, Some(Value::Record(revoke.grant)), None, reason)?;
+        Ok((on.into(), Decision::Revoke))
+    }
+
+    /// 管理者が、本人として決定権者になる。前の決定権者が任せた分は、たどれなくなって止まる。
+    pub(super) fn take_over(&mut self, take: &GrantTakeOver) -> Done<V> {
+        let mut object = self.target(take.on)?;
+        self.needs_person()?;
+        self.needs_admin()?;
+        self.expect(take.expect, object.item(false))?;
+        let (obj, new) = (Obj::from(take.on), self.judge.id);
+        let held = object.held_mut().ok_or(Stop::Broken("決定権者がない"))?;
+        let old = core::mem::replace(&mut held.owner, new);
+        if old != new {
+            self.open(obj)?;
+            self.put(object)?;
+            let [from, to] = [old, new].map(|id| Some(Value::Obj(id.into())));
+            self.rights_changed(take.on, from, to, None)?;
+        }
+        Ok((obj, Decision::Grant))
+    }
+
+    // ---- 部品 ----
+
+    fn target(&self, on: Node) -> Result<Object, Stop<V::Error>> {
+        let object = self.now.object(on.into())?;
+        let object = object.ok_or_else(|| Reason::NotFound.stop())?;
+        match readable(&self.now, &object, &self.reader)? {
+            true => Ok(object),
+            false => Err(Reason::Withheld.stop()),
+        }
+    }
+
+    /// 相手として渡されたActor。
+    fn other_actor(&self, id: ActorId) -> Result<Actor, Stop<V::Error>> {
+        let refs = || [(id.into(), None)].into();
+        let found = actor(&self.now, id)?.ok_or_else(|| Reason::NotFound.about(refs()))?;
+        match readable(&self.now, &Object::Actor(found.clone()), &self.reader)? {
+            true => Ok(found),
+            false => Err(Reason::Withheld.about(refs())),
+        }
+    }
+
+    /// 自動処理の判断は、記録しない（WMH-23）。
+    fn needs_judgement(&self) -> Result<(), Stop<V::Error>> {
+        match self.judge.kind {
+            ActorKind::Automation => Err(Reason::AutomationCannotDecide.stop()),
+            _ => Ok(()),
+        }
+    }
+
+    fn can_receive(
+        &self,
+        give: &GrantGive,
+        object: &Object,
+        to: &Actor,
+    ) -> Result<(), Stop<V::Error>> {
+        self.expect(give.expect, object.item(false))?;
+        match to.now.state {
+            Life::Active => Ok(()),
+            Life::Retired => Err(Reason::RetiredActor.about([(to.id.into(), None)].into())),
+        }
+    }
+
+    /// 任せた記録を残す。もうある組は、重ねて残さない。
+    fn entrust(
+        &mut self,
+        pairs: Vec<(ActorId, ActorId)>,
+        by: EntrustedBy,
+    ) -> Result<(), Stop<V::Error>> {
+        for (from, to) in pairs {
+            if !self.now.entrusted(from)?.contains(&to) {
+                let act = self.act;
+                self.now
+                    .push(Change::Add(Fixed::Entrustment { from, to, by, act }))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 権利が変わったことを履歴に残し、対象の更新番号を増やす。
+    fn rights_changed(
+        &mut self,
+        on: Node,
+        from: Option<Value>,
+        to: Option<Value>,
+        reason: Option<TextId>,
+    ) -> Result<(), Stop<V::Error>> {
+        let obj = Obj::from(on);
+        let object = self
+            .now
+            .object(obj)?
+            .ok_or(Stop::Broken("操作の相手がない"))?;
+        let version = object.item(false).version;
+        self.event(Event {
+            version,
+            from,
+            to,
+            reason,
+            ..Event::new(EventKind::Rights, obj)
+        })?;
+        self.put(object)
+    }
+}
