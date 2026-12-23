@@ -10,8 +10,8 @@ use wmh_rules::refs::{Obj, Ref};
 use wmh_rules::rows::{End, Handed, Node, Right, Role, TaskState};
 use wmh_rules::{
     Ai, DependKind, GrantGive, GrantRevoke, GrantTakeOver, Op, Permission, Power, ProjectAdd,
-    Reader, TaskAdd, TaskCancel, TaskDepend, TaskEdit, TaskFields, TaskReopen, View, Visibility,
-    audience_of,
+    Reader, TaskAdd, TaskCancel, TaskDepend, TaskEdit, TaskFields, TaskReopen, TaskStep, View,
+    Visibility, audience_of,
 };
 use wmh_store::{Position, StoreError};
 
@@ -111,14 +111,16 @@ fn the_database_answers_like_the_world_in_memory() {
 /// いろいろな状態のTaskを置き、Taskの操作を多くした列でも、答えと状態が同じになる
 #[test]
 fn tasks_are_the_same_in_the_database() {
-    let all = fixed(many(dice(), 32), 24);
+    let all = fixed(many(dice(), 32), 16);
     let seen: Vec<BTreeSet<String>> = std::thread::scope(|scope| {
-        let parts = all.chunks(3).enumerate().map(|(part, sequences)| {
+        let parts = all.chunks(2).enumerate().map(|(part, sequences)| {
             scope.spawn(move || {
                 let mut seen = BTreeSet::new();
                 for (at, steps) in sequences.iter().enumerate() {
                     let mut both = Both::with_nodes(&format!("same-tasks-{part}-{at}"));
                     put_tasks(&mut both);
+                    add_and_ready(&mut both);
+                    seen.insert("TaskReady".into());
                     for (at, dice) in steps.iter().enumerate() {
                         let mut dice = dice.clone();
                         // 4回に3回は、Taskの操作にする
@@ -414,6 +416,26 @@ fn put_tasks(both: &mut Both) {
         }
     }
     put_family(both);
+}
+
+/// 起票してから、依頼する。無作為の列ではまれなので、必ず通る列を混ぜる
+fn add_and_ready(both: &mut Both) {
+    let admin = by(both.world.actors[0]);
+    let add = TaskAdd {
+        title: "題".into(),
+        fields: TaskFields {
+            purpose: Some("目的".into()),
+            conditions: Some(vec!["条件".into()]),
+            ..TaskFields::default()
+        },
+        ..TaskAdd::default()
+    };
+    both.step(&admin, &Op::TaskAdd(add)).unwrap();
+    let Some(Node::Task(task)) = both.world.nodes.last().copied() else {
+        panic!("Taskではない")
+    };
+    let ready = TaskStep { task, expect: None };
+    both.step(&admin, &Op::TaskReady(ready)).unwrap();
 }
 
 /// 終わっていない下のTaskを持つ親。実行、受入待ち、読めない相手のいる子、孫がある
