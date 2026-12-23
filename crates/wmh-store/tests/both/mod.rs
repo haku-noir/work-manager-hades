@@ -13,7 +13,7 @@ use wmh_rules::ids::{OpId, TextId, Time, Ulid};
 use wmh_rules::refs::Obj;
 use wmh_rules::reject::Stop;
 use wmh_rules::rows::{Act, ActorKind, Channel, End, Node, Object};
-use wmh_rules::{Ids, Op, ProjectAdd, Reader, Request, View, decide, init};
+use wmh_rules::{Ids, Op, ProjectAdd, Reader, Request, Source, View, decide, init};
 use wmh_store::{ChangeError, DataRoot, Done, Input, Position, Settings, Store, StoreError};
 
 #[path = "../common/mod.rs"]
@@ -83,7 +83,7 @@ impl Both {
     }
 
     /// 作る操作のない対象を世界に直接置き、同じ変更を、同じ順でDBにも当てる
-    fn place<T>(&mut self, put: impl FnOnce(&mut World) -> T) -> T {
+    pub fn place<T>(&mut self, put: impl FnOnce(&mut World) -> T) -> T {
         let before = self.world.changes.len();
         let placed = put(&mut self.world);
         let changes = self.world.changes[before..].to_vec();
@@ -262,6 +262,17 @@ impl Both {
                 let users = |all: Vec<Obj>| all.into_iter().collect::<BTreeSet<_>>();
                 let expected = world.derived(*obj).unwrap();
                 assert_eq!(users(view.derived(*obj)?), users(expected));
+                let expected = world.linked(*obj).unwrap();
+                assert_eq!(users(View::linked(view, *obj)?), users(expected));
+                let sources = |all: Vec<Source>| {
+                    let own = all.into_iter().map(|own| match own {
+                        Source::Wmh(obj) => Some(obj),
+                        Source::Outside => None,
+                    });
+                    own.collect::<BTreeSet<_>>()
+                };
+                let expected = world.sources(*obj).unwrap();
+                assert_eq!(sources(View::sources(view, *obj)?), sources(expected));
             }
             assert_eq!(view.admins()?, world.admins().unwrap());
             for (id, own) in &world.handed {

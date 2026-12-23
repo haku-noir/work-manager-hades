@@ -1,18 +1,22 @@
 //! 規則の試験と同じ無作為の操作の列を、メモリの世界と実際のDBの両方に流し、答えと状態が同じに
 //! なることを確かめる。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::collection::vec as many;
+use wmh_rules::change::Change;
 use wmh_rules::ids::Ulid;
-use wmh_rules::rows::{Handed, Right};
-use wmh_rules::{GrantGive, GrantRevoke, Op, Power};
+use wmh_rules::refs::Obj;
+use wmh_rules::rows::{Handed, Right, Role};
+use wmh_rules::{
+    Ai, GrantGive, GrantRevoke, Op, Permission, Power, Reader, Visibility, audience_of,
+};
 use wmh_store::Position;
 
 mod both;
 
 use both::Both;
-use both::world::{by, dice, fixed, read};
+use both::world::{by, deny, dice, fixed, read, read_only_visibility};
 
 /// 権利と許可を渡し、それぞれを取り消す
 fn hand_and_end(both: &mut Both) {
@@ -97,6 +101,117 @@ fn the_database_answers_like_the_world_in_memory() {
         assert!(seen.contains(op), "{op}");
     }
     assert!(seen.len() >= 30, "{seen:?}");
+}
+
+/// 半分を公開範囲の操作にした列でも、答えと状態が同じになる
+#[test]
+fn visibility_is_the_same_in_the_database() {
+    let all = fixed(many(dice(), 20), 24);
+    let seen: Vec<BTreeSet<String>> = std::thread::scope(|scope| {
+        let parts = all.chunks(3).enumerate().map(|(part, sequences)| {
+            scope.spawn(move || {
+                let mut seen = BTreeSet::new();
+                for (at, steps) in sequences.iter().enumerate() {
+                    let mut both = Both::with_nodes(&format!("same-visibility-{part}-{at}"));
+                    for (at, dice) in steps.iter().enumerate() {
+                        let (request, mut op) = match at % 2 {
+                            0 => read_only_visibility(dice, &both.world),
+                            _ => read(dice, &both.world),
+                        };
+                        // 一つの理由を、複数の対象の履歴に付けた変更は、まだ保存できない
+                        if let Op::Visibility(change) = &mut op {
+                            change.reason = None;
+                        }
+                        let before = both.world.changes.len();
+                        if let Err(reason) = both.step(&request, &op) {
+                            seen.insert(reason);
+                        } else if let Op::Visibility(change) = &op {
+                            let after = both.world.changes[before..].iter();
+                            let count = after.filter(|own| matches!(own, Change::Event(_)));
+                            let spread = count.count() > change.targets.len();
+                            seen.insert(if spread { "Spread" } else { "Visibility" }.into());
+                        }
+                    }
+                    both.compare();
+                }
+                seen
+            })
+        });
+        let parts: Vec<_> = parts.collect();
+        parts.into_iter().map(|own| own.join().unwrap()).collect()
+    });
+    let seen: BTreeSet<String> = seen.into_iter().flatten().collect();
+    for name in [
+        "Visibility",
+        "Spread",
+        "NeedsPersonToLoosen",
+        "NeedsPersonToLink",
+        "Withheld",
+        "NotEntrusted",
+    ] {
+        assert!(seen.contains(name), "{name} {seen:?}");
+    }
+}
+
+/// WMH-26、32。結び付きと内容の元を、表の行からたどって、公開範囲を伝え、緩められないものを断る
+#[test]
+fn wmh_26_32_visibility_follows_the_stored_rows() {
+    let mut both = Both::with_nodes("visibility");
+    let user = both.world.actors[0];
+    let mut admin = by(user);
+    admin.given.reader_arg = Some(Reader::Human);
+    let foreign = "kbp:source/01QAP30VM0P3WHJWZ8S2GTZJ0Y@1";
+    let goal = both.place(|world| world.put_goal(user, &[]));
+    let top = both.place(|world| world.put_task(user, None, &[goal]));
+    let child = both.place(|world| world.put_task(user, Some(top), &[]));
+    let made = both.place(|world| {
+        let made = world.put_task(user, None, &[]);
+        world.put_ref(made.into(), Role::MadeFrom, child.into());
+        // ほかの製品の `made_from` は、元に数えない
+        world.put_outside_ref(made.into(), Role::MadeFrom, foreign);
+        made
+    });
+    both.compare();
+    let turn = |obj: Obj, ai: Ai, linked| {
+        Op::Visibility(Visibility {
+            targets: vec![(obj, None)],
+            ai: Some(ai),
+            external: None,
+            linked,
+            reason: Some("架空の理由".into()),
+        })
+    };
+    let open = || Ai::new(Permission::Allow, BTreeMap::new());
+    let all = [goal.into(), top.into(), child.into(), Obj::from(made)];
+    let closed = |both: &Both| {
+        both.compare();
+        let ai = |obj| {
+            audience_of(&both.world, &both.world.objects[&obj])
+                .unwrap()
+                .ai
+        };
+        all.map(|obj| ai(obj) == deny("codex"))
+    };
+    both.step(&admin, &turn(goal.into(), deny("codex"), None))
+        .unwrap();
+    assert_eq!(closed(&both), [true; 4]);
+    both.step(&admin, &turn(goal.into(), open(), None)).unwrap();
+    assert_eq!(closed(&both), [false, true, true, true]);
+    both.step(&admin, &turn(top.into(), open(), Some(true)))
+        .unwrap();
+    assert_eq!(closed(&both), [false; 4]);
+
+    // ほかの製品の内容も元にしていれば、一緒には緩められない
+    both.place(|world| {
+        let both = world.put_task(user, None, &[]);
+        world.put_ref(both.into(), Role::DerivedFrom, top.into());
+        world.put_outside_ref(both.into(), Role::DerivedFrom, foreign);
+    });
+    both.step(&admin, &turn(goal.into(), deny("codex"), None))
+        .unwrap();
+    let refused = both.step(&admin, &turn(goal.into(), open(), Some(true)));
+    assert_eq!(refused, Err("SourceStillClosed".into()));
+    assert_eq!(closed(&both), [true; 4]);
 }
 
 #[test]

@@ -5,7 +5,7 @@ use wmh_rules::change::{Field, NewText};
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj, Ref, Spot, Unit};
 use wmh_rules::rows::*;
-use wmh_rules::{TextAudience, View};
+use wmh_rules::{Source, TextAudience, View};
 
 use crate::StoreError;
 use crate::codec::{audience, broken, named, optional_ulid, ulid};
@@ -410,6 +410,37 @@ impl View for DbView<'_> {
                 })
             },
         )
+    }
+
+    fn sources(&self, of: Obj) -> Result<Vec<Source>, StoreError> {
+        let all = self.all(
+            "SELECT * FROM refs WHERE from_kind = ?1 AND from_id = ?2
+             AND role IN ('derived_from', 'made_from')",
+            (of.kind.name(), of.id.to_string()),
+            |row| Ok((named(row, "role", Role::from_name)?, target(row)?)),
+        )?;
+        let sources = all.into_iter().filter_map(|(role, to)| match to {
+            Ref::Wmh(obj, ..) => Some(Source::Wmh(obj)),
+            _ => (role == Role::DerivedFrom).then_some(Source::Outside),
+        });
+        Ok(sources.collect())
+    }
+
+    /// Projectの記録と問いは、まだ保存できない
+    fn linked(&self, of: Obj) -> Result<Vec<Obj>, StoreError> {
+        let sql = match of.kind {
+            Kind::Goal => "SELECT task AS id FROM task_goals WHERE goal = ?1",
+            Kind::Task => "SELECT id FROM tasks WHERE parent = ?1",
+            _ => return Ok(Vec::new()),
+        };
+        self.all(sql, [of.id.to_string()], |row| {
+            Ok(TaskId(ulid(row, "id")?).into())
+        })
+    }
+
+    /// 成果物は、まだ保存できない
+    fn tasks_of(&self, _: ArtifactId) -> Result<Vec<TaskId>, StoreError> {
+        Ok(Vec::new())
     }
 
     fn grants(&self, on: Node) -> Result<Vec<Grant>, StoreError> {

@@ -59,7 +59,7 @@ fn listed(on: Node) -> &'static [Right] {
 }
 
 /// `pass` なら、さらに任せてよいか。
-fn holds(world: &World, rows: &Rows, who: ActorId, key: Key, pass: bool) -> bool {
+pub fn holds(world: &World, rows: &Rows, who: ActorId, key: Key, pass: bool) -> bool {
     listed(key.0).contains(&key.1)
         && traces(rows, who, root_of(world, key), key, pass, &mut Vec::new())
 }

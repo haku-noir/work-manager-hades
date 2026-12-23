@@ -2,8 +2,6 @@
 
 use super::*;
 
-type Done<V> = Result<(Obj, Decision), Stop<<V as View>::Error>>;
-
 impl<V: View> Desk<'_, V> {
     /// 人の登録は管理者、管理者の指名は管理者が本人として行う。ほかの登録は、誰でもできる。
     pub(super) fn add_actor(&mut self, add: &ActorAdd) -> Done<V> {
@@ -32,7 +30,7 @@ impl<V: View> Desk<'_, V> {
             made: self.act,
             now,
         }))?;
-        Ok((id.into(), Decision::Register))
+        Ok(([id.into()].into(), Decision::Register))
     }
 
     pub(super) fn edit_actor(&mut self, edit: &ActorEdit) -> Done<V> {
@@ -87,7 +85,7 @@ impl<V: View> Desk<'_, V> {
         if new != old {
             self.put(Object::Actor(new))?;
         }
-        Ok((id.into(), Decision::Edit))
+        Ok(([id.into()].into(), Decision::Edit))
     }
 
     /// 名前を書く。Actorは公開範囲を持たないので、エージェントが書いた名前は、文章ごとに値を持つ。
