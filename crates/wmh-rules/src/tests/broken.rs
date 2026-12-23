@@ -231,16 +231,16 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
 /// 起きたことの名前を返す。
 fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'static str> {
     let mut world = match last[2] % 2 {
-        0 => World::with_nodes(),
+        0 => World::with_tasks(),
         _ => World::with_records(),
     };
     for dice in steps {
-        let (request, op) = read(dice, &world);
+        let (request, op) = read_all(dice, &world);
         if let Ok(outcome) = world.decide(&request, &op) {
             world.apply(&outcome);
         }
     }
-    let (request, op) = read(last, &world);
+    let (request, op) = read_all(last, &world);
     let broken = damage(&world, faults);
     // 今ある対象のIDか、二つだけの新しいID
     let used = match last[1] % 2 {
@@ -309,6 +309,9 @@ fn every_way_to_stop_happens() {
         "同じIDの文章がある",
         "同じIDの対象がある",
         "Taskがない",
+        "Taskの定義がない",
+        "参照がない",
+        "版の番号が尽きた",
     ];
     assert_eq!(seen, expected.into());
 }

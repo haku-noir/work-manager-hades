@@ -5,7 +5,12 @@
 
 #![allow(dead_code, reason = "読み込む側ごとに、使うものが違う")]
 
-use std::{collections::BTreeMap, convert::Infallible, string::String, vec::Vec};
+use std::{
+    collections::BTreeMap,
+    convert::Infallible,
+    string::{String, ToString},
+    vec::Vec,
+};
 
 use proptest::{
     collection::vec as many,
@@ -779,6 +784,35 @@ impl World {
         world
     }
 
+    /// `with_nodes` に、いろいろな状態のTaskを足す。
+    pub fn with_tasks() -> Self {
+        let mut world = Self::with_nodes();
+        let [person, lead, automation, worker] = [0, 2, 3, 4].map(|at| world.actors[at]);
+        // 依頼者の決まっていない下書き。上と下に、違う決定権者がいる
+        let Node::Task(upper) = world.nodes[2] else {
+            panic!()
+        };
+        let task = world.put_task(worker, Some(upper), &[]);
+        world.put_task(lead, Some(task), &[]);
+        world.forget_requester(task);
+        for (owner, assignee, state) in [
+            (lead, None, TaskState::Draft),
+            (person, None, TaskState::Ready),
+            (person, Some(automation), TaskState::Ready),
+            (lead, Some(worker), TaskState::InProgress),
+            (person, Some(worker), TaskState::InProgress),
+            (lead, Some(worker), TaskState::InReview),
+            (person, Some(worker), TaskState::Done),
+            (lead, None, TaskState::Cancelled),
+        ] {
+            let task = world.put_fixed_task(owner, assignee, state);
+            if (owner, state) == (person, TaskState::InProgress) {
+                world.put_running(task, worker);
+            }
+        }
+        world
+    }
+
     /// `with_nodes` に、問い、報告、成果物と、結び付き、元の関係を足す。
     ///
     /// 元の関係は、結び付きと交わり、輪も一つある。
@@ -1245,5 +1279,204 @@ pub fn read(dice: &[u8], world: &World) -> (Request, Op) {
             state,
         }),
     };
+    (request, op)
+}
+
+/// Taskの操作を組み立てる。通りやすいように、多くは、判断する人が扱えるTaskを選ぶ。
+fn read_task(roll: Roll, world: &World, request: &mut Request) -> Op {
+    let nobody = Ulid::from_bits(5);
+    let own = request.given.actor_env.or(request.given.actor_arg);
+    let judge = request.decided_by.or(own);
+    let tasks = world.objects.values().filter_map(|object| match object {
+        Object::Task(own) => Some(own.clone()),
+        _ => None,
+    });
+    let tasks: Vec<_> = tasks.collect();
+    let person = |roll: Roll| match roll(16) {
+        15 => ActorId(nobody),
+        _ => world.actors[roll(world.actors.len())],
+    };
+    let pick = |roll: Roll, fits: &dyn Fn(&Task) -> bool| {
+        let own: Vec<_> = tasks.iter().filter(|own| fits(own)).collect();
+        match roll(16) {
+            15 => TaskId(nobody),
+            0..12 if !own.is_empty() => own[roll(own.len())].id,
+            _ if tasks.is_empty() => TaskId(nobody),
+            _ => tasks[roll(tasks.len())].id,
+        }
+    };
+    let text = |roll: Roll| match roll(8) {
+        0..5 => None,
+        5 => Some("題".into()),
+        6 => Some("a".into()),
+        _ => Some(String::from(["b", " "][roll(2)])),
+    };
+    let fields = |roll: Roll| {
+        let conditions: [&[&str]; 8] = [
+            &["題"],
+            &["a"],
+            &["a", "b"],
+            &["b", "a", "a"],
+            &["題", "a"],
+            &[],
+            &["b"],
+            &["a", " "],
+        ];
+        let conditions = conditions[roll(8)].iter().map(|text| String::from(*text));
+        let doc = world.nodes.iter().find(|on| matches!(on, Node::Doc(_)));
+        let doc = doc.map(|on| Obj::from(*on).to_string());
+        let mut inputs = Vec::new();
+        for _ in 0..roll(3) {
+            let doc = doc
+                .clone()
+                .unwrap_or("wmh:doc/00000000000000000000000005".into());
+            let to = match roll(12) {
+                0..4 => doc + "@1#sec=a",
+                4 | 5 => doc + "@1",
+                6 => doc,
+                7 => "wmh:bad".into(),
+                8 => "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=2".into(),
+                _ => String::from("git:9f1c2d3@1111aaaa:docs/list.md"),
+            };
+            inputs.push(Ref::parse(&to).unwrap());
+        }
+        TaskFields {
+            purpose: text(roll),
+            scope: text(roll),
+            out_of_scope: text(roll),
+            conditions: (roll(3) == 0).then(|| conditions.collect()),
+            inputs: (roll(4) == 0).then_some(inputs),
+            integrate_into: text(roll),
+        }
+    };
+    let origins = |roll: Roll| {
+        let mut origins = Vec::new();
+        if roll(6) == 0 {
+            let to = match roll(4) {
+                0 => Ref::parse("kbp:source/01QAP30VM0P3WHJWZ8S2GTZJ0Y@1").unwrap(),
+                1 if !world.nodes.is_empty() => {
+                    Ref::Wmh(world.nodes[roll(world.nodes.len())].into(), None, None)
+                }
+                _ => Ref::Wmh(
+                    world.projects[roll(world.projects.len())].into(),
+                    None,
+                    None,
+                ),
+            };
+            let audience = (roll(4) > 0).then(|| Audience {
+                ai: deny(["codex", "other"][roll(2)]),
+                external: External::Public,
+            });
+            origins.push(Origin { to, audience });
+        }
+        origins
+    };
+    let expect = (roll(8) == 1).then(|| Rev(roll(3) as u32 + 1));
+    let owned = |own: &Task| Some(own.now.held.owner) == judge;
+    match roll(8) {
+        0..2 => {
+            let whole = roll(2) > 0;
+            let mut fields = fields(roll);
+            if whole {
+                fields.purpose = Some("a".into());
+                fields.conditions.get_or_insert(["a".into()].into());
+            }
+            let goals = world.nodes.iter().filter_map(|on| match on {
+                Node::Goal(id) => Some(*id),
+                _ => None,
+            });
+            let goals: Vec<_> = goals.collect();
+            let some = !goals.is_empty() && roll(3) == 0;
+            let goals = (0..if some { roll(3) } else { 0 }).map(|_| goals[roll(goals.len())]);
+            let goals = goals.collect();
+            let parent = (roll(4) == 0).then(|| pick(roll, &owned));
+            let projects = (0..roll(6) / 4).map(|_| world.projects[roll(world.projects.len())]);
+            let projects = projects.collect();
+            Op::TaskAdd(TaskAdd {
+                title: String::from(
+                    ["題", "題", "a", " "][roll(16) / 4 % 4 * usize::from(roll(4) == 0)],
+                ),
+                summary: text(roll),
+                fields,
+                requester: match roll(4) {
+                    0 | 1 => judge,
+                    2 => Some(person(roll)),
+                    _ => None,
+                },
+                assignee: (roll(3) == 0).then(|| person(roll)),
+                parent,
+                goals,
+                projects,
+                ready: roll(2) > 0,
+                ai: (roll(4) == 0).then(|| deny(["codex", "claude"][roll(2)])),
+                external: (roll(4) == 0).then_some(External::Public),
+                derived_from: origins(roll),
+            })
+        }
+        2..5 => {
+            let mine = |own: &Task| {
+                let made = own.now.state == TaskState::Draft && Some(own.made.by) == judge;
+                owned(own) || made || own.now.assignee == judge
+            };
+            let task = pick(roll, &mine);
+            let kind = roll(4);
+            Op::TaskEdit(TaskEdit {
+                task,
+                expect,
+                title: text(roll).filter(|_| kind == 0),
+                summary: text(roll).filter(|_| kind == 0),
+                fields: match kind {
+                    0 | 1 => fields(roll),
+                    _ => TaskFields::default(),
+                },
+                requester: {
+                    let open = |own: &&Task| own.id == task && own.now.held.requester.is_none();
+                    let sides = if tasks.iter().any(|own| open(&own)) {
+                        2
+                    } else {
+                        6
+                    };
+                    (roll(sides) == 0).then(|| person(roll))
+                },
+                assignee: match (kind, roll(3)) {
+                    (2, 0) => Some(None),
+                    (2, _) => Some(Some(person(roll))),
+                    _ => None,
+                },
+                derived_from: origins(roll),
+                reason: (roll(3) == 0).then(|| "理由".into()),
+            })
+        }
+        5 => {
+            let task = pick(roll, &|own| owned(own) && own.now.state == TaskState::Draft);
+            Op::TaskReady(TaskStep { task, expect })
+        }
+        _ => {
+            if roll(8) > 0 {
+                request.decided_by = None;
+            }
+            let task = pick(roll, &|task| {
+                let free = task.now.assignee.is_none() || task.now.assignee == own;
+                free && task.now.state == TaskState::Ready
+            });
+            Op::TaskTake(TaskStep { task, expect })
+        }
+    }
+}
+
+/// [`read`] に、Taskの操作を混ぜる。
+pub fn read_all(dice: &[u8], world: &World) -> (Request, Op) {
+    let (mut request, op) = read(dice, world);
+    if dice.last().is_none_or(|die| die % 5 < 3) {
+        return (request, op);
+    }
+    // 同じ目を、違う並びで使う
+    let mut at = 0;
+    let mut roll = |sides: usize| {
+        at += 1;
+        let die = usize::from(dice[at * 7 % dice.len()]) + 31 * (at / dice.len());
+        (die ^ (at * 13)) % sides
+    };
+    let op = read_task(&mut roll, world, &mut request);
     (request, op)
 }

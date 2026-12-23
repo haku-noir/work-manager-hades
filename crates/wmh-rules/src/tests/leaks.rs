@@ -495,9 +495,9 @@ proptest! {
         steps in many(dice(), 1..20),
         records in any::<bool>(),
     ) {
-        let mut world = if records { World::with_records() } else { World::with_nodes() };
+        let mut world = if records { World::with_records() } else { World::with_tasks() };
         for dice in &steps {
-            let (request, op) = read(dice, &world);
+            let (request, op) = read_all(dice, &world);
             let decided = match is_compared(&world, &op) {
                 true => same_for_any_withheld(&mut world, &request, &op),
                 false => world.decide(&request, &op),

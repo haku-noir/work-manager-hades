@@ -1,13 +1,781 @@
 //! Taskの起票、依頼、引き受け、定義と担当の試験。
+//!
+//! 通るはずか、通った後にどうなるはずかを、行と入力から求める。規則の関数は使わない。
 
-use std::{collections::BTreeSet, string::ToString, vec};
+use std::{array, collections::BTreeSet, string::ToString, vec};
 
-use super::{examples::*, visibility::open, *};
+use super::{
+    examples::*,
+    flow::{is_admin, sends},
+    visibility::{Bits, bits, check_values, open},
+    *,
+};
+
+// ---- 別の判定 ----
 
 fn task(world: &World, id: TaskId) -> Task {
     match &world.objects[&id.into()] {
         Object::Task(own) => own.clone(),
         other => panic!("{other:?}"),
+    }
+}
+
+fn body(world: &World, id: TextId) -> String {
+    world.texts[&id].body.clone()
+}
+
+/// 定義の内容。文章と参照を、文字で並べる。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Content {
+    texts: [Option<String>; 4],
+    conditions: Vec<String>,
+    inputs: Vec<String>,
+}
+
+fn content(world: &World, def: &TaskDef) -> Content {
+    let text = |id: Option<TextId>| id.map(|id| body(world, id));
+    let input = |id: &RefId| {
+        let to = world.refs[id].2.clone();
+        to.map(|id| body(world, id)).to_string()
+    };
+    Content {
+        texts: [def.purpose, def.scope, def.out_of_scope, def.integrate_into].map(text),
+        conditions: def
+            .conditions
+            .iter()
+            .map(|own| body(world, own.1))
+            .collect(),
+        inputs: def.inputs.iter().map(input).collect(),
+    }
+}
+
+fn definition(world: &World, own: &Task) -> TaskDef {
+    let fixed = || world.task_versions[&(own.id, own.now.version.now.unwrap())].clone();
+    own.now.draft.clone().unwrap_or_else(fixed)
+}
+
+fn filled(text: &str) -> Option<String> {
+    (!text.trim().is_empty()).then(|| text.into())
+}
+
+fn applied(old: &Content, fields: &TaskFields) -> Content {
+    let given = [
+        &fields.purpose,
+        &fields.scope,
+        &fields.out_of_scope,
+        &fields.integrate_into,
+    ];
+    let mut new = old.clone();
+    for (own, given) in new.texts.iter_mut().zip(given) {
+        if let Some(text) = given {
+            *own = filled(text);
+        }
+    }
+    if let Some(conditions) = &fields.conditions {
+        new.conditions = conditions.clone();
+    }
+    if let Some(inputs) = &fields.inputs {
+        new.inputs = inputs.iter().map(|to| to.to_string()).collect();
+    }
+    new
+}
+
+/// 依頼できる内容か。
+fn complete(requester: Option<ActorId>, own: &Content) -> bool {
+    requester.is_some() && own.texts[0].is_some() && !own.conditions.is_empty()
+}
+
+fn reader_of(request: &Request) -> &Reader {
+    let given = &request.given;
+    let reader = given.reader_arg.as_ref().or(given.reader_env.as_ref());
+    reader.unwrap_or(&Reader::AnyAi)
+}
+
+/// あって、読む相手に送れるか。Actorは名前の値で見る。
+fn shown(world: &World, obj: Obj, reader: &Reader) -> bool {
+    let value = match world.objects.get(&obj) {
+        None => return false,
+        Some(Object::Actor(own)) => world.texts[&own.now.name].audience.as_ref(),
+        Some(Object::Run(own)) => world.objects[&own.task.into()].audience(),
+        Some(own) => own.audience(),
+    };
+    value.is_none_or(|own| sends(own, reader))
+}
+
+/// 操作する人、判断した人、読む相手が、渡し方の決まりに合うか。合えば、操作した人と判断した人。
+fn people(world: &World, request: &Request) -> Option<(Actor, Actor)> {
+    let given = &request.given;
+    let find = |id: ActorId| match world.objects.get(&id.into()) {
+        Some(Object::Actor(own)) => Some(own.clone()),
+        _ => None,
+    };
+    let by = find(given.actor_env.or(given.actor_arg)?)?;
+    let same = given.actor_env.is_none() || given.actor_arg.is_none_or(|id| id == by.id);
+    let narrowed = match (&given.reader_env, &given.reader_arg) {
+        (Some(env), Some(own)) => own == env || *own == Reader::AnyAi,
+        _ => true,
+    };
+    let fits = match reader_of(request) {
+        Reader::Human => by.kind == ActorKind::Person,
+        Reader::Index => by.kind == ActorKind::Automation,
+        _ => true,
+    };
+    let by_env = given.actor_env.is_some() && by.kind == ActorKind::Person;
+    let judge = find(request.decided_by.unwrap_or(by.id))?;
+    let proxy = by.kind == ActorKind::Agent
+        && judge.kind == ActorKind::Person
+        && request.source.is_some()
+        && shown(world, judge.id.into(), reader_of(request));
+    let reads = by.kind != ActorKind::Agent || request.conversation != Conversation::Unreadable;
+    let live = by.now.state == Life::Active && judge.now.state == Life::Active;
+    let ok = same && narrowed && fits && !by_env && live && reads && (proxy || by.id == judge.id);
+    ok.then_some((by, judge))
+}
+
+/// 約束の2章の表。
+fn pinned(to: &Ref) -> bool {
+    let text = to.to_string();
+    let versioned = [
+        "wmh:goal/",
+        "wmh:question/",
+        "wmh:task/",
+        "wmh:artifact/",
+        "wmh:doc/",
+        "kbp:source/",
+        "kbp:knowledge/",
+        "kbp:proposal/",
+    ];
+    if versioned.iter().any(|head| text.starts_with(head)) {
+        return text.contains('@');
+    }
+    if text.starts_with("acz:thread/") {
+        return text.contains("#turn=");
+    }
+    let never = ["acz:profile/", "acz:workspace/"];
+    text.starts_with("wmh:report/")
+        || !(text.starts_with("wmh:") || never.iter().any(|head| text.starts_with(head)))
+}
+
+fn holds(world: &World, who: ActorId, right: Right, on: Node) -> bool {
+    rights::holds(world, &world.handed, who, (on, right, None), false)
+}
+
+fn is_over(world: &World, obj: Obj) -> bool {
+    match &world.objects[&obj] {
+        Object::Goal(own) => [GoalState::Achieved, GoalState::Abandoned].contains(&own.now.state),
+        Object::Task(own) => [TaskState::Done, TaskState::Cancelled].contains(&own.now.state),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn requester_of(add: &TaskAdd, by: &Actor) -> Option<ActorId> {
+    let own = (by.kind == ActorKind::Person).then_some(by.id);
+    add.requester.or(own)
+}
+
+fn writes(edit: &TaskEdit) -> bool {
+    edit.title.is_some()
+        || edit.summary.is_some()
+        || edit.requester.is_some()
+        || !edit.derived_from.is_empty()
+        || edit.fields != TaskFields::default()
+}
+
+/// 通るはずか。3章から5章の条件を、一つずつ見る。
+pub fn allowed(world: &World, request: &Request, op: &Op) -> bool {
+    let Some((by, judge)) = people(world, request) else {
+        return false;
+    };
+    let reader = reader_of(request);
+    let shows = |obj: Obj| shown(world, obj, reader);
+    let kind = |id: ActorId| world.actor(id).kind;
+    let active = |id: ActorId| world.actor(id).now.state == Life::Active;
+    let people_shown =
+        |ids: [Option<ActorId>; 2]| ids.iter().flatten().all(|id| shows((*id).into()));
+    let form = |title: Option<&String>, fields: &TaskFields| {
+        let mut conditions = fields.conditions.iter().flatten();
+        let mut inputs = fields.inputs.iter().flatten();
+        title.is_none_or(|text| filled(text).is_some())
+            && conditions.all(|text| filled(text).is_some())
+            && inputs.all(pinned)
+    };
+    let refers = |fields: &TaskFields, origins: &[Origin]| {
+        let mut inputs = fields.inputs.iter().flatten();
+        inputs.all(|to| !matches!(to, Ref::Wmh(obj, ..) if !shows(*obj)))
+            && origins.iter().all(|own| match own.to {
+                Ref::Wmh(obj, ..) => shows(obj),
+                _ => own.audience.is_some(),
+            })
+    };
+    let step = |id: TaskId, expect: Option<Rev>| {
+        let known = shows(id.into()) && world.objects.contains_key(&id.into());
+        known
+            .then(|| task(world, id))
+            .filter(|own| expect.is_none_or(|rev| rev == own.now.held.rev))
+    };
+    match op {
+        Op::TaskAdd(add) => {
+            let uppers = add.goals.iter().map(|id| Node::Goal(*id));
+            let mut uppers = uppers.chain(add.parent.map(Node::Task));
+            let requester = requester_of(add, &by);
+            let new = applied(&Content::default(), &add.fields);
+            judge.kind != ActorKind::Automation
+                && form(Some(&add.title), &add.fields)
+                && refers(&add.fields, &add.derived_from)
+                && people_shown([add.requester, add.assignee])
+                && add.projects.iter().all(|id| shows((*id).into()))
+                && uppers.all(|on| {
+                    shows(on.into())
+                        && holds(world, judge.id, Right::Plan, on)
+                        && !is_over(world, on.into())
+                })
+                && add
+                    .requester
+                    .is_none_or(|id| active(id) && kind(id) != ActorKind::Automation)
+                && add.assignee.is_none_or(active)
+                && (!add.ready || (complete(requester, &new) && requester == Some(judge.id)))
+        }
+        Op::TaskReady(own) => step(own.task, own.expect).is_some_and(|own| {
+            own.now.state == TaskState::Draft
+                && holds(world, judge.id, Right::Manage, Node::Task(own.id))
+                && judge.kind != ActorKind::Automation
+                && complete(
+                    own.now.held.requester,
+                    &content(world, &definition(world, &own)),
+                )
+        }),
+        Op::TaskTake(own) => step(own.task, own.expect).is_some_and(|own| {
+            let free = own.now.assignee.is_none() && by.kind != ActorKind::Automation;
+            own.now.state == TaskState::Ready
+                && by.id == judge.id
+                && (free || own.now.assignee == Some(by.id))
+        }),
+        Op::TaskEdit(edit) => step(edit.task, edit.expect).is_some_and(|own| {
+            let (now, on) = (&own.now, Node::Task(own.id));
+            let draft = now.state == TaskState::Draft;
+            let makes = draft && own.made.by == judge.id;
+            let old = content(world, &definition(world, &own));
+            let new = applied(&old, &edit.fields);
+            let turns = edit.assignee.is_some_and(|to| to != now.assignee);
+            let drops = turns && edit.assignee == Some(None);
+            let running = world.running(own.id).unwrap().is_some();
+            let leaves = edit.assignee == Some(None) && now.assignee == Some(judge.id);
+            let requests = edit
+                .requester
+                .is_some_and(|id| now.held.requester != Some(id));
+            let manages = makes || holds(world, judge.id, Right::Manage, on);
+            let plans = makes || leaves || holds(world, judge.id, Right::Plan, on);
+            judge.kind != ActorKind::Automation
+                && form(edit.title.as_ref(), &edit.fields)
+                && refers(&edit.fields, &edit.derived_from)
+                && people_shown([edit.requester, edit.assignee.flatten()])
+                && (manages || (!writes(edit) && edit.assignee.is_some()))
+                && (plans || edit.assignee.is_none())
+                && (!is_over(world, own.id.into())
+                    || (!turns && edit.fields == TaskFields::default()))
+                && !(drops && (now.state == TaskState::InReview || running))
+                && (!requests || (now.held.requester.is_none() && draft))
+                && (!requests
+                    || edit
+                        .requester
+                        .is_some_and(|id| active(id) && kind(id) != ActorKind::Automation))
+                && (!turns || edit.assignee.flatten().is_none_or(active))
+                && (draft || new == old || complete(now.held.requester, &new))
+        }),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// `on` と、その上のすべて。
+fn above(world: &World, on: Node) -> BTreeSet<Node> {
+    rights::above(world, on).into_iter().collect()
+}
+
+/// 任せた組のうち、残すはずのもの。エージェントどうしで、違う相手だけ。
+fn pairs(
+    world: &World,
+    from: impl IntoIterator<Item = ActorId>,
+    to: impl IntoIterator<Item = ActorId> + Clone,
+) -> BTreeSet<(ActorId, ActorId)> {
+    let agent = |id: ActorId| world.actor(id).kind == ActorKind::Agent;
+    let all = from
+        .into_iter()
+        .flat_map(|from| to.clone().into_iter().map(move |to| (from, to)));
+    all.filter(|(from, to)| from != to && agent(*from) && agent(*to))
+        .collect()
+}
+
+type Told = (EventKind, Option<Field>, Option<Value>, Option<Value>);
+
+/// 通った操作の、前と後を比べる。
+pub fn check(
+    world: &World,
+    old: &World,
+    request: &Request,
+    op: &Op,
+    outcome: &Outcome,
+    seen: &mut BTreeSet<String>,
+) {
+    let act = outcome.act;
+    let (by, judge) = people(old, request).unwrap();
+    assert_eq!((act.by, act.decided_by), (by.id, judge.id));
+    let reader = reader_of(request);
+    let id = match op {
+        Op::TaskAdd(_) => match world.nodes.last() {
+            Some(Node::Task(id)) if !old.objects.contains_key(&Obj::from(*id)) => *id,
+            other => panic!("{other:?}"),
+        },
+        Op::TaskEdit(edit) => edit.task,
+        Op::TaskReady(step) | Op::TaskTake(step) => step.task,
+        other => panic!("{other:?}"),
+    };
+    let (obj, on, new) = (Obj::from(id), Node::Task(id), task(world, id));
+    let before = old.objects.get(&obj).map(|_| task(old, id));
+    let had = before
+        .as_ref()
+        .map(|own| content(old, &definition(old, own)));
+    let had = had.unwrap_or_default();
+    let has = content(world, &definition(world, &new));
+    let changed = !outcome.changes.is_empty();
+    let events = outcome.changes.iter().filter_map(|change| match change {
+        Change::Event(own) => Some(own),
+        _ => None,
+    });
+    let events: Vec<_> = events.collect();
+    let id_of = |id: ActorId| Value::Obj(id.into());
+    let state = |own: TaskState| Some(Value::State(State::Task(own)));
+
+    // 入力と前の状態から、あるはずの今の状態を作る。文章のIDは、内容を別に比べる
+    let mut now = match (&before, op) {
+        (Some(own), _) => own.now.clone(),
+        (None, Op::TaskAdd(add)) => {
+            let requester = requester_of(add, &by);
+            assert_eq!(new.made, act);
+            TaskNow {
+                held: Held {
+                    requester,
+                    owner: requester.unwrap_or(by.id),
+                    rev: Rev(1),
+                    audience: new.now.held.audience.clone(),
+                },
+                assignee: add.assignee,
+                parent: add.parent,
+                ..TaskNow {
+                    state: TaskState::Draft,
+                    version: Version::default(),
+                    draft: Some(definition(world, &new)),
+                    in_review: None,
+                    ..new.now.clone()
+                }
+            }
+        }
+        other => panic!("{other:?}"),
+    };
+    let mut expected: Vec<Told> = Vec::new();
+    if before.is_none() {
+        expected.push((EventKind::Created, None, None, state(TaskState::Draft)));
+        let (to, kind) = (now.assignee.map(id_of), EventKind::Assignment);
+        expected.extend(to.map(|to| (kind, None, None, Some(to))));
+    }
+    let empty = TaskFields::default();
+    let (title, summary, fields) = match op {
+        Op::TaskAdd(add) => (Some(&add.title), add.summary.as_ref(), &add.fields),
+        Op::TaskEdit(edit) => (edit.title.as_ref(), edit.summary.as_ref(), &edit.fields),
+        _ => (None, None, &empty),
+    };
+    assert_eq!(has, applied(&had, fields), "{op:?}");
+    let was = |id: Option<TextId>| id.map(|id| body(world, id));
+    let old_title = before.as_ref().map(|own| body(world, own.now.title));
+    let old_summary = before.as_ref().and_then(|own| was(own.now.summary));
+    let new_title = title.cloned().or(old_title.clone());
+    let new_summary = summary.map_or(old_summary.clone(), |text| filled(text));
+    assert_eq!(Some(body(world, new.now.title)), new_title);
+    assert_eq!(was(new.now.summary), new_summary);
+    let retitled = before.is_some() && old_title != new_title;
+    let resummed = before.is_some() && old_summary != new_summary;
+    let text = |id: TextId| Value::Text(id);
+    if let Some(own) = &before {
+        // 同じ内容なら、前の行を使い続ける
+        assert_eq!(own.now.title == new.now.title, !retitled);
+        assert_eq!(own.now.summary == new.now.summary, !resummed);
+        let kind = EventKind::Edited;
+        expected.extend(retitled.then(|| {
+            let [from, to] = [own.now.title, new.now.title].map(|id| Some(text(id)));
+            (kind, Some(Field::Title), from, to)
+        }));
+        expected.extend(resummed.then(|| {
+            let [from, to] = [own.now.summary, new.now.summary].map(|id| id.map(text));
+            (kind, Some(Field::Summary), from, to)
+        }));
+    }
+    (now.title, now.summary) = (new.now.title, new.now.summary);
+
+    // WMH-13、18：版と状態
+    let same = had == has;
+    let mut fix = |now: &mut TaskNow, expected: &mut Vec<Told>| {
+        let next = Ver::new(now.version.used + 1).unwrap();
+        let from = now.version.now.map(Value::Version);
+        expected.push((EventKind::Version, None, from, Some(Value::Version(next))));
+        now.version = Version {
+            now: Some(next),
+            used: next.number(),
+        };
+        now.draft = None;
+        seen.insert("版が増える".into());
+    };
+    let turn = |now: &mut TaskNow, to: TaskState, expected: &mut Vec<Told>| {
+        expected.push((EventKind::State, None, state(now.state), state(to)));
+        now.state = to;
+    };
+    let mut becomes = None;
+    match op {
+        Op::TaskAdd(add) if add.ready => {
+            fix(&mut now, &mut expected);
+            turn(&mut now, TaskState::Ready, &mut expected);
+        }
+        Op::TaskAdd(_) => {}
+        Op::TaskReady(_) => {
+            if now.draft.is_some() {
+                fix(&mut now, &mut expected);
+            }
+            turn(&mut now, TaskState::Ready, &mut expected);
+        }
+        Op::TaskTake(_) => {
+            if now.assignee.is_none() {
+                becomes = Some(Some(by.id));
+            }
+            turn(&mut now, TaskState::InProgress, &mut expected);
+        }
+        Op::TaskEdit(edit) => {
+            let own = before.as_ref().unwrap();
+            if !same && now.state != TaskState::Draft {
+                fix(&mut now, &mut expected);
+            } else if !same {
+                let new_def = new.now.draft.clone().unwrap();
+                let old_def = definition(old, own);
+                let ids =
+                    |def: &TaskDef| [def.purpose, def.scope, def.out_of_scope, def.integrate_into];
+                let names = [
+                    Field::Purpose,
+                    Field::Scope,
+                    Field::OutOfScope,
+                    Field::IntegrateInto,
+                ];
+                for (at, field) in names.into_iter().enumerate() {
+                    let [from, to] = [ids(&old_def)[at], ids(&new_def)[at]];
+                    assert_eq!(from == to, had.texts[at] == has.texts[at]);
+                    if from != to {
+                        let (from, to) = (from.map(text), to.map(text));
+                        expected.push((EventKind::Edited, Some(field), from, to));
+                    }
+                }
+                for (field, moved) in [
+                    (Field::Condition, had.conditions != has.conditions),
+                    (Field::Reference, had.inputs != has.inputs),
+                ] {
+                    let kind = EventKind::Edited;
+                    expected.extend(moved.then_some((kind, Some(field), None, None)));
+                }
+                now.draft = Some(new_def);
+                seen.insert("下書きを直す".into());
+            }
+            let turns = edit.assignee.filter(|to| *to != now.assignee);
+            if let Some(requester) = edit.requester.filter(|_| now.held.requester.is_none()) {
+                let from = Some(id_of(now.held.owner));
+                expected.push((EventKind::Rights, None, from, Some(id_of(requester))));
+                (now.held.requester, now.held.owner) = (Some(requester), requester);
+                seen.insert("依頼者を決める".into());
+            }
+            if turns == Some(None) && now.state == TaskState::InProgress {
+                turn(&mut now, TaskState::Ready, &mut expected);
+                seen.insert("担当を外して戻る".into());
+            }
+            becomes = turns;
+            for origin in &edit.derived_from {
+                let to = match origin.to {
+                    Ref::Wmh(to, ..) => Some(Value::Obj(to)),
+                    _ => None,
+                };
+                expected.push((EventKind::Link, None, None, to));
+            }
+        }
+        other => panic!("{other:?}"),
+    }
+    if let Some(to) = becomes {
+        let [from, to] = [now.assignee, to].map(|own| own.map(id_of));
+        expected.push((EventKind::Assignment, None, from, to));
+        now.assignee = becomes.unwrap();
+    }
+    let was_draft = before
+        .as_ref()
+        .is_some_and(|own| own.now.state == TaskState::Draft);
+    if same && fields != &empty && before.is_some() && !was_draft {
+        seen.insert("同じ内容で直す".into());
+    }
+    now.held.audience = new.now.held.audience.clone();
+    now.held.rev = Rev(before
+        .as_ref()
+        .map_or(1, |own| own.now.held.rev.0 + u32::from(changed)));
+    assert_eq!(new.now, now, "{op:?}");
+    assert_eq!(new.made, before.as_ref().map_or(act, |own| own.made));
+    let quiet = before.is_some() && expected.is_empty();
+    assert_eq!(changed, !quiet, "{op:?}");
+
+    // WMH-13：前からの版は変わらず、足した版は今の内容だけ
+    for (key, def) in &old.task_versions {
+        assert_eq!(&world.task_versions[key], def);
+        assert_eq!(content(world, def), content(old, def));
+    }
+    let more = world.task_versions.len() - old.task_versions.len();
+    let raised = before.as_ref().map(|own| own.now.version) != Some(now.version);
+    assert_eq!(more, usize::from(raised && now.version.now.is_some()));
+    // 資料の参照は、どれかの版か下書きが使っているものだけが残る
+    let mut used: BTreeSet<RefId> = BTreeSet::new();
+    for ((_, _), def) in world.task_versions.iter().filter(|own| own.0.0 == id) {
+        used.extend(&def.inputs);
+    }
+    used.extend(new.now.draft.iter().flat_map(|def| &def.inputs));
+    let kept = world
+        .refs
+        .iter()
+        .filter(|(_, own)| (own.0, own.1) == (obj, Role::Input));
+    assert_eq!(kept.map(|(id, _)| *id).collect::<BTreeSet<_>>(), used);
+    if let Some(own) = before.as_ref().filter(|_| had.conditions == has.conditions) {
+        let old = definition(old, own);
+        assert_eq!(old.conditions, definition(world, &new).conditions);
+    }
+
+    // WMH-26、33：値
+    let both = |a: Bits, b: Bits| -> Bits { array::from_fn(|at| a[at] && b[at]) };
+    let told = match &request.conversation {
+        Conversation::Value(ai) if by.kind == ActorKind::Agent => bits(&Audience {
+            ai: ai.clone(),
+            external: External::Public,
+        }),
+        _ => [true; 6],
+    };
+    let own = |obj: Obj| bits(old.objects[&obj].audience().unwrap());
+    let origins = match op {
+        Op::TaskAdd(add) => &add.derived_from[..],
+        Op::TaskEdit(edit) => &edit.derived_from,
+        _ => &[],
+    };
+    let first = match op {
+        Op::TaskAdd(add) => bits(&Audience {
+            ai: add.ai.clone().unwrap_or(open()),
+            external: add.external.unwrap_or(External::None),
+        }),
+        _ => own(obj),
+    };
+    let mut value = first;
+    for origin in origins {
+        value = both(value, origin.audience.as_ref().map_or([true; 6], bits));
+        if let Ref::Wmh(obj, ..) = origin.to {
+            value = both(value, own(obj));
+        }
+    }
+    let fresh = |old: &[String], new: &[String]| {
+        let count = |all: &[String], text| all.iter().filter(|own| *own == text).count();
+        new.iter().any(|text| count(new, text) > count(old, text))
+    };
+    let new_text = |old: &Option<String>, new: &Option<String>| new.is_some() && old != new;
+    let wrote = retitled
+        || new_text(&old_summary, &new_summary)
+        || (had.texts.iter().zip(&has.texts)).any(|(old, new)| new_text(old, new))
+        || fresh(&had.conditions, &has.conditions);
+    if wrote || before.is_none() {
+        value = both(value, told);
+    }
+    let mut turns = Vec::new();
+    if let Op::TaskAdd(add) = op {
+        let ties = add.goals.iter().map(|id| Obj::from(*id));
+        let ties = ties.chain(add.projects.iter().map(|id| (*id).into()));
+        let ties: Vec<_> = ties.chain(add.parent.map(Obj::from)).collect();
+        value = ties.iter().fold(value, |now, tie| both(now, own(*tie)));
+        let goals: BTreeSet<_> = add.goals.iter().map(|goal| (id, *goal)).collect();
+        let projects: BTreeSet<_> = add.projects.iter().map(|own| (*own, obj)).collect();
+        let linked = &world.task_goals[old.task_goals.len()..];
+        assert!(linked.iter().copied().eq(goals));
+        let linked = &world.project_links[old.project_links.len()..];
+        assert!(linked.iter().copied().eq(projects));
+    } else {
+        assert_eq!(world.task_goals, old.task_goals);
+        assert_eq!(world.project_links, old.project_links);
+        turns.push((obj, new.now.held.audience.clone()));
+    }
+    assert_eq!(bits(&new.now.held.audience), value, "{op:?}");
+    check_values(world, old, &turns, false, None);
+    let warning = Warning {
+        code: WarningCode::StricterApplied,
+        obj: Some((obj, None)),
+    };
+    let warned = Vec::from_iter((value != first).then_some(warning));
+    assert_eq!(outcome.warnings, warned);
+
+    // WMH-22：任せた相手
+    let owner = new.now.held.owner;
+    let requested = before
+        .as_ref()
+        .is_some_and(|own| own.now.held.requester != new.now.held.requester);
+    let owner_of = |on: &Node| world.objects[&(*on).into()].held().unwrap().owner;
+    let mut entrusts = BTreeSet::new();
+    let mut workers = BTreeSet::new();
+    if before.is_none() || becomes.is_some() || matches!(op, Op::TaskTake(_)) {
+        workers.extend([judge.id, owner]);
+    }
+    if requested {
+        workers.insert(owner);
+    }
+    entrusts.extend(pairs(world, workers, new.now.assignee));
+    if before.is_none() || requested {
+        let uppers = above(world, on);
+        let lowers = world
+            .nodes
+            .iter()
+            .filter(|low| above(world, **low).contains(&on));
+        let lowers: Vec<_> = lowers.map(owner_of).collect();
+        entrusts.extend(pairs(world, uppers.iter().map(owner_of), lowers));
+    }
+    let known: BTreeSet<_> = old.entrusted.iter().copied().collect();
+    let added = &world.entrusted[old.entrusted.len()..];
+    let expected_pairs: BTreeSet<_> = entrusts.difference(&known).copied().collect();
+    assert_eq!(added.len(), expected_pairs.len());
+    assert_eq!(
+        added.iter().copied().collect::<BTreeSet<_>>(),
+        expected_pairs,
+        "{op:?}"
+    );
+    seen.extend((!added.is_empty()).then(|| "Taskで任せる".into()));
+    let assigned = outcome.changes.iter().filter_map(|change| match change {
+        Change::Add(Fixed::Assignment { on, to, act }) => Some((*on, *to, *act)),
+        _ => None,
+    });
+    let first_worker = before
+        .is_none()
+        .then_some(new.now.assignee)
+        .filter(Option::is_some);
+    let to = becomes.or(first_worker);
+    assert!(assigned.eq(to.map(|to| (on, to, act))));
+
+    // ほかの対象は、公開範囲と、子が増えた親の更新番号のほかは変わらない
+    let parent = before
+        .is_none()
+        .then_some(new.now.parent)
+        .flatten()
+        .map(Obj::from);
+    let mut items = vec![(obj, new.now.held.rev, before.is_none())];
+    let mut others = Vec::new();
+    for (other, was) in old.objects.iter().filter(|own| *own.0 != obj) {
+        let is = &world.objects[other];
+        let moved = is.audience() != was.audience();
+        let mut expected = was.clone();
+        if moved {
+            *expected.audience_mut().unwrap() = is.audience().unwrap().clone();
+            let [from, to] = [was, is].map(|own| Value::Audience(own.audience().unwrap().clone()));
+            others.push((*other, from, to));
+        }
+        let bumped = moved || parent == Some(*other);
+        expected.rev_mut().0 += u32::from(bumped);
+        assert_eq!(*is, expected, "{op:?}");
+        if bumped && shown(old, *other, reader) {
+            items.push((*other, is.rev(), false));
+        }
+    }
+    let returned = outcome.items.iter().map(|own| (own.obj, own.rev, own.made));
+    let returned: Vec<_> = returned.collect();
+    assert_eq!(returned[0], items[0]);
+    let set = |all: Vec<(Obj, Rev, bool)>| all.into_iter().collect::<BTreeSet<_>>();
+    assert_eq!((returned.len(), set(returned)), (items.len(), set(items)));
+
+    // 履歴
+    if let Some(own) = before.as_ref().filter(|_| value != first) {
+        let [from, to] =
+            [own, &new].map(|own| Some(Value::Audience(own.now.held.audience.clone())));
+        expected.push((EventKind::Visibility, None, from, to));
+    }
+    let given = match op {
+        Op::TaskEdit(edit) => edit.reason.as_deref().and_then(filled),
+        _ => None,
+    };
+    let reasons = outcome.changes.iter().filter_map(|change| match change {
+        Change::Text(own) if own.field == Field::Reason => Some(own),
+        _ => None,
+    });
+    let reasons: Vec<_> = reasons.collect();
+    let bodies = reasons.iter().map(|own| (own.body.clone(), own.of));
+    assert!(bodies.eq(given.filter(|_| changed).map(|text| (text, obj))));
+    let reason = reasons.first().map(|own| own.id);
+    let mut happened = Vec::new();
+    for event in events {
+        if event.obj != obj {
+            let values = (event.from.clone().unwrap(), event.to.clone().unwrap());
+            let own = (event.obj, values.0, values.1);
+            assert_eq!(event.kind, EventKind::Visibility);
+            others.remove(others.iter().position(|other| *other == own).unwrap());
+            continue;
+        }
+        let made = event.kind == EventKind::Created;
+        let turned = event.kind == EventKind::Visibility;
+        assert_eq!(event.version, now.version.now.filter(|_| !made));
+        assert_eq!(event.reason, reason.filter(|_| !turned));
+        let own = event.clone();
+        happened.push((own.kind, own.field, own.from, own.to));
+    }
+    assert_eq!(others, []);
+    assert_eq!(happened.len(), expected.len(), "{happened:?} {expected:?}");
+    let all = expected.iter().all(|own| happened.contains(own));
+    assert!(all, "{happened:?} {expected:?}");
+
+    // WMH-25
+    let proxies = outcome.changes.iter().filter_map(|change| match change {
+        Change::Add(Fixed::Proxy(own)) => {
+            Some((own.obj, own.version, own.decision, own.record, own.act))
+        }
+        _ => None,
+    });
+    let decision = match op {
+        Op::TaskAdd(add) if !add.ready => Decision::Register,
+        Op::TaskAdd(_) | Op::TaskReady(_) => Decision::Ready,
+        Op::TaskEdit(edit) if writes(edit) || edit.assignee.is_none() => Decision::Edit,
+        _ => Decision::Assign,
+    };
+    let noted =
+        (changed && by.id != judge.id).then_some((obj, now.version.now, decision, None, act));
+    assert!(proxies.eq(noted));
+
+    // WMH-33：エージェントが書いた文章
+    for change in &outcome.changes {
+        let Change::Text(own) = change else { continue };
+        assert_eq!(own.of, obj);
+        let apart = [Field::Reference, Field::Reason].contains(&own.field);
+        let limited = own.audience.as_ref().map(bits);
+        assert_eq!(limited.is_some(), apart && by.kind == ActorKind::Agent);
+        let limited = limited.unwrap_or(bits(&new.now.held.audience));
+        if by.kind == ActorKind::Agent {
+            assert_eq!(both(limited, told), limited);
+        }
+    }
+    for (name, happened) in [
+        ("上に結ぶ", before.is_none() && above(world, on).len() > 1),
+        (
+            "担当を替える",
+            becomes.is_some_and(|to| to.is_some())
+                && before
+                    .as_ref()
+                    .is_some_and(|own| own.now.assignee.is_some()),
+        ),
+        (
+            "作り手が直す",
+            matches!(op, Op::TaskEdit(_)) && !holds(old, judge.id, Right::Manage, on),
+        ),
+        ("管理者でない人", !is_admin(&judge)),
+        ("自動処理が引き受ける", by.kind == ActorKind::Automation),
+        (
+            "元に合わせて厳しくする",
+            value != first && before.is_some() && !origins.is_empty(),
+        ),
+    ] {
+        seen.extend(happened.then(|| name.into()));
     }
 }
 
