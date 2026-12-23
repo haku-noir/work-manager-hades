@@ -1,7 +1,7 @@
 {
  "name": "changes.ok",
  "op": "changes",
- "about": "公開範囲、消した、削除だけを返す。first_turn は、値が変わった最初のTurn。元の資料が厳しくなって変わったときは、actor が null になる",
+ "about": "公開範囲、消した、削除だけを返す。first_turn は、値が変わった最初のTurn。WMHにつないでいないとき、元の資料が厳しくなって自動で変わったものは、actor が null になる",
  "env": {
   "ACZ_FOR": "index"
  },

@@ -381,7 +381,7 @@ example("changes.wait-timeout", "待っても変化がなかったとき", ["--a
 example("changes.resync", "控えから復元した後。全体を読み直す", ["--after", ulid("old-generation", 0) + ":350"],
         error=err("resync", "渡された位置は、復元する前のもの。全体を読み直してください", nxt=["list", "changes"]), actor="U", env={"WMH_FOR": "human"})
 example("project-list.ok", "Projectの一覧", [], {"items": [item("P")]}, env=CLAUDE)
-example("actor-list.ok", "Actorの一覧。種別は後から変わらない", [], {"items": [item(k) for k in ("U", "D", "L", "K", "X")]}, env=CLAUDE)
+example("actor-list.ok", "Actorの一覧。種別は後から変わらない", [], {"items": [item(k) for k in ("U", "D", "L", "K", "X", "Y")]}, env=CLAUDE)
 
 
 def grant(g):
