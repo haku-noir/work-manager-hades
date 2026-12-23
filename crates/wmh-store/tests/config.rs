@@ -154,7 +154,8 @@ fn claiming_leaves_files_it_did_not_make() {
     let dir = TempDir::new("leftover");
     let places = places(&dir);
     let id = std::process::id();
-    let names = ["", "-0", "-1"].map(|n| format!("{COSMOS}.{id}{n}.new"));
+    // 番号は、この試験のプロセスの中で増え続けるので、使われうる番号のすべてに置く
+    let names: Vec<_> = (0..300).map(|n| format!("{COSMOS}.{id}-{n}.new")).collect();
     for name in &names {
         write(&places, name, "ほかの誰かの中身");
     }
@@ -165,7 +166,7 @@ fn claiming_leaves_files_it_did_not_make() {
         let left = fs::read_to_string(places.config_dir.join(name));
         assert_eq!(left.unwrap(), "ほかの誰かの中身");
     }
-    assert_eq!(fs::read_dir(&places.config_dir).unwrap().count(), 4);
+    assert_eq!(fs::read_dir(&places.config_dir).unwrap().count(), 301);
 }
 
 #[test]
