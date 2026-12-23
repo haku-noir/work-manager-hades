@@ -148,7 +148,7 @@ impl<V: View> Desk<'_, V> {
     }
 
     /// 読む相手に送れる対象を読む。ないか、送れなければ、`refs` を示して断る（WMH-17）。
-    fn seen(
+    pub(super) fn seen(
         &self,
         obj: Obj,
         refs: impl Fn() -> Vec<(Obj, Option<Ver>)>,

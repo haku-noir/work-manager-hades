@@ -226,7 +226,7 @@ fn check(
         Op::GrantGive(GrantGive { on, expect, .. })
         | Op::GrantTakeOver(GrantTakeOver { on, expect }) => ((*on).into(), *expect),
         Op::GrantRevoke(revoke) => (old.handed[&revoke.grant].0.on().into(), revoke.expect),
-        Op::Visibility(_) => unreachable!("別に確かめる"),
+        _ => unreachable!("別に確かめる"),
     };
     // WMH-17：任せる相手と、宛先も、読めたものだけ
     if let Op::GrantGive(give) = op {
@@ -255,7 +255,7 @@ fn check(
             Op::GrantGive(give) if give.power == Power::OwnResults => Decision::Permit,
             Op::GrantGive(_) => Decision::Grant,
             Op::GrantRevoke(_) => Decision::Revoke,
-            Op::GrantTakeOver(_) | Op::Visibility(_) => panic!("{op:?}"),
+            _ => panic!("{op:?}"),
         };
         assert_eq!((by.kind, judge.kind), (ActorKind::Agent, ActorKind::Person));
         let record = match op {

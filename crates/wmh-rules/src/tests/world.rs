@@ -47,6 +47,7 @@ pub struct World {
     pub project_links: Vec<(ProjectId, Obj)>,
     pub question_links: Vec<(QuestionId, Node)>,
     pub artifact_versions: Vec<ArtifactVersion>,
+    pub task_versions: BTreeMap<(TaskId, Ver), TaskDef>,
     /// 作った順の、Actor、Project、権利を任せられる対象。
     pub actors: Vec<ActorId>,
     pub projects: Vec<ProjectId>,
@@ -154,6 +155,23 @@ impl View for World {
         Ok(tasks.collect())
     }
 
+    fn task_def(&self, task: TaskId, version: Ver) -> Result<Option<TaskDef>, Infallible> {
+        Ok(self.task_versions.get(&(task, version)).cloned())
+    }
+
+    fn reference(&self, id: RefId) -> Result<Option<Ref<TextId>>, Infallible> {
+        Ok(self.refs.get(&id).map(|(_, _, to)| to.clone()))
+    }
+
+    fn running(&self, task: TaskId) -> Result<Option<RunId>, Infallible> {
+        let mut runs = self.objects.values().filter_map(|object| match object {
+            Object::Run(own) if own.task == task => Some(own),
+            _ => None,
+        });
+        let running = runs.find(|own| own.now.state == RunState::Running);
+        Ok(running.map(|own| own.id))
+    }
+
     fn grants(&self, on: Node) -> Result<Vec<Grant>, Infallible> {
         let grants = self.live().filter_map(|own| match own {
             Handed::Grant(own) if own.on == on => Some(own.clone()),
@@ -227,6 +245,7 @@ impl World {
             project_links: Vec::new(),
             question_links: Vec::new(),
             artifact_versions: Vec::new(),
+            task_versions: BTreeMap::new(),
             ids: Counter(1000),
             actors: Vec::new(),
             projects: Vec::new(),
@@ -333,6 +352,13 @@ impl World {
                     self.question_links.push((question, on));
                 }
                 Change::Add(Fixed::ArtifactVersion(own)) => self.artifact_versions.push(own),
+                Change::Add(Fixed::TaskVersion {
+                    task, version, def, ..
+                }) => {
+                    // WMH-13：決まった版は、書き換えない
+                    let old = self.task_versions.insert((task, version), def);
+                    assert_eq!(old, None);
+                }
                 Change::End(End::Ref { id, .. }) => assert!(self.refs.remove(&id).is_some()),
                 Change::Add(_) | Change::End(_) | Change::Link(_) | Change::Unlink(_) => {}
                 Change::Event(_) => {}
@@ -386,6 +412,87 @@ impl World {
                 goal: *goal,
             })]);
         }
+        id
+    }
+
+    /// 第1版が決まったTaskを、`state` の状態で置く。下書きなら、中止から再開したもの。
+    pub fn put_fixed_task(
+        &mut self,
+        owner: ActorId,
+        assignee: Option<ActorId>,
+        state: TaskState,
+    ) -> TaskId {
+        let id = TaskId(self.ids.next());
+        let obj = Obj::from(id);
+        let [title, purpose, condition] =
+            [Field::Title, Field::Purpose, Field::Condition].map(|field| self.put_text(obj, field));
+        let (condition, version) = ((ConditionId(self.ids.next()), condition), Ver::new(1));
+        let now = TaskNow {
+            held: held(owner),
+            title,
+            summary: None,
+            state,
+            version: Version {
+                now: version,
+                used: 1,
+            },
+            draft: None,
+            assignee,
+            parent: None,
+            in_review: None,
+        };
+        let act = self.act(owner);
+        let input = "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=2";
+        let input = self.put_outside_ref(obj, Role::Input, input);
+        let def = TaskDef {
+            purpose: Some(purpose),
+            scope: None,
+            out_of_scope: None,
+            conditions: [condition].into(),
+            inputs: [input].into(),
+            integrate_into: None,
+        };
+        let (on, made) = (Node::Task(id), act);
+        self.apply_all(&[
+            Change::Add(Fixed::TaskVersion {
+                task: id,
+                version: version.unwrap(),
+                def,
+                act,
+            }),
+            Change::Make(Object::Task(Task { id, made, now })),
+        ]);
+        if assignee.is_some() {
+            let to = assignee;
+            self.apply_all(&[Change::Add(Fixed::Assignment { on, to, act })]);
+        }
+        id
+    }
+
+    /// 依頼者の決まっていない下書きに戻す。決定権者は、起票者のまま。
+    pub fn forget_requester(&mut self, task: TaskId) {
+        let Some(Object::Task(own)) = self.objects.get_mut(&task.into()) else {
+            panic!()
+        };
+        own.now.held.requester = None;
+    }
+
+    /// 動いている実行を置く。
+    pub fn put_running(&mut self, task: TaskId, executor: ActorId) -> RunId {
+        let (id, made) = (RunId(self.ids.next()), self.act(executor));
+        let now = RunNow {
+            state: RunState::Running,
+            ended_at: None,
+            rev: Rev(1),
+        };
+        self.apply_all(&[Change::Make(Object::Run(Run {
+            id,
+            task,
+            task_version: Ver::new(1).unwrap(),
+            executor,
+            made,
+            now,
+        }))]);
         id
     }
 
@@ -609,10 +716,11 @@ impl World {
     }
 
     /// `from` が、ほかの製品の `to` を指す。
-    pub fn put_outside_ref(&mut self, from: Obj, role: Role, to: &str) {
+    pub fn put_outside_ref(&mut self, from: Obj, role: Role, to: &str) -> RefId {
         let id = RefId(self.ids.next());
         let to = Ref::parse(to).unwrap().map(|_| TextId(self.ids.next()));
         self.apply_all(&[Change::Add(Fixed::Ref { id, from, role, to })]);
+        id
     }
 
     pub fn put_in_project(&mut self, project: ProjectId, obj: Obj) {

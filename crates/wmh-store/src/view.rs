@@ -384,6 +384,20 @@ impl View for DbView<'_> {
         Ok(Vec::new())
     }
 
+    /// 決まった版は、まだ保存できない
+    fn task_def(&self, _: TaskId, _: Ver) -> Result<Option<TaskDef>, StoreError> {
+        Ok(None)
+    }
+
+    fn reference(&self, id: RefId) -> Result<Option<Ref<TextId>>, StoreError> {
+        Ok(DbView::reference(self, id)?.map(|(_, _, to)| to))
+    }
+
+    /// 実行は、まだ保存できない
+    fn running(&self, _: TaskId) -> Result<Option<RunId>, StoreError> {
+        Ok(None)
+    }
+
     fn grants(&self, on: Node) -> Result<Vec<Grant>, StoreError> {
         let on = Obj::from(on);
         self.all(

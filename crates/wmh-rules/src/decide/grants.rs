@@ -250,7 +250,7 @@ impl<V: View> Desk<'_, V> {
 
     // ---- 部品 ----
 
-    fn target(&self, on: Node) -> Result<Object, Stop<V::Error>> {
+    pub(super) fn target(&self, on: Node) -> Result<Object, Stop<V::Error>> {
         let object = find(&self.now, on.into())?;
         let object = object.ok_or_else(|| Reason::NotFound.stop())?;
         match readable(&self.now, &object, &self.reader)? {
@@ -260,7 +260,7 @@ impl<V: View> Desk<'_, V> {
     }
 
     /// 相手として渡されたActor。
-    fn other_actor(&self, id: ActorId) -> Result<Actor, Stop<V::Error>> {
+    pub(super) fn other_actor(&self, id: ActorId) -> Result<Actor, Stop<V::Error>> {
         let refs = || [(id.into(), None)].into();
         let found = actor(&self.now, id)?.ok_or_else(|| Reason::NotFound.about(refs()))?;
         match readable(&self.now, &Object::Actor(found.clone()), &self.reader)? {
@@ -283,7 +283,7 @@ impl<V: View> Desk<'_, V> {
     }
 
     /// 任せた記録を残す。もうある組は、重ねて残さない。
-    fn entrust(
+    pub(super) fn entrust(
         &mut self,
         pairs: Vec<(ActorId, ActorId)>,
         by: EntrustedBy,

@@ -187,6 +187,31 @@ fn range<T>(text: &str) -> Option<Spot<T>> {
     (from <= to).then_some(Spot::Range(unit, from, to))
 }
 
+impl Ref {
+    /// 根拠や資料に使えるか。指す内容が、後から変わらない形に限る。
+    pub fn is_pinned(&self) -> bool {
+        match self {
+            Self::Wmh(obj, version, _) => match obj.kind {
+                Kind::Report => true,
+                Kind::Project | Kind::Actor | Kind::Run => false,
+                Kind::Goal | Kind::Question | Kind::Task | Kind::Artifact | Kind::Doc => {
+                    version.is_some()
+                }
+            },
+            Self::Foreign(kind, _, version, spot) => match kind {
+                Foreign::KbpSource | Foreign::KbpKnowledge | Foreign::KbpProposal => {
+                    version.is_some()
+                }
+                Foreign::KbpEntry | Foreign::AczMessage => true,
+                Foreign::AczThread => matches!(spot, Some(Spot::Range(Unit::Turn, ..))),
+                Foreign::AczProfile | Foreign::AczWorkspace => false,
+            },
+            Self::Git { .. } => true,
+            Self::Unknown(text) => !text.starts_with("wmh:"),
+        }
+    }
+}
+
 impl<T> Ref<T> {
     /// 文字だけを置き換える。
     pub fn map<U>(self, mut text: impl FnMut(T) -> U) -> Ref<U> {

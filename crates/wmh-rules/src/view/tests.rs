@@ -237,6 +237,15 @@ fn a_failed_read_is_passed_on() {
         fn tasks_of(&self, _: ArtifactId) -> Result<Vec<TaskId>, Self::Error> {
             Err("tasks_of")
         }
+        fn task_def(&self, _: TaskId, _: Ver) -> Result<Option<TaskDef>, Self::Error> {
+            Err("task_def")
+        }
+        fn reference(&self, _: RefId) -> Result<Option<Ref<TextId>>, Self::Error> {
+            Err("reference")
+        }
+        fn running(&self, _: TaskId) -> Result<Option<RunId>, Self::Error> {
+            Err("running")
+        }
         fn grants(&self, _: Node) -> Result<Vec<Grant>, Self::Error> {
             Err("grants")
         }
@@ -267,5 +276,9 @@ fn a_failed_read_is_passed_on() {
     assert_eq!(over.text_audience(TextId(id(1))), Err("audience"));
     assert_eq!(over.same_text(TextId(id(1)), ""), Err("text"));
     assert_eq!(over.derived(ActorId(id(1)).into()), Err("derived"));
+    let version = Ver::new(1).unwrap();
+    assert_eq!(over.task_def(TaskId(id(1)), version), Err("task_def"));
+    assert_eq!(over.reference(RefId(id(1))), Err("reference"));
+    assert_eq!(over.running(TaskId(id(1))), Err("running"));
     assert_eq!(over.into_changes(), []);
 }
