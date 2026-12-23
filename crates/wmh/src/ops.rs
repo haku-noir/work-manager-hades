@@ -21,18 +21,28 @@ mod make;
 /// 入力と、対象、読んだときの更新番号から、規則に渡す操作を作る
 pub type Make = fn(&mut Fields, &str, Option<Rev>) -> Result<Op, Refusal>;
 
+/// 同じく、対象と、そのそれぞれの更新番号から作る
+pub type MakeEach = fn(&mut Fields, &[Target]) -> Result<Op, Refusal>;
+
+/// 変える対象の参照と、読んだときの更新番号
+pub type Target<'a> = (&'a str, Option<Rev>);
+
 #[derive(Clone, Copy)]
 pub enum Run {
     Version,
     Init,
     Read(fn(&Call) -> Result<Reply, Refusal>),
     Change(Make),
+    /// 対象をいくつでも取る変更
+    ChangeEach(MakeEach),
 }
 
 /// 対象の引数
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Refs {
     None,
+    /// 引数には取らず、入力の項目で示す
+    Inside,
     One,
     Many,
 }
@@ -103,6 +113,113 @@ pub const OPERATIONS: &[Operation] = &[
         refs: Refs::None,
         texts: &["limit", "after"],
         flags: &["show_restricted"],
+    },
+    Operation {
+        name: "task accept",
+        run: Run::Change(make::task_accept),
+        refs: Refs::One,
+        texts: &["report", "note"],
+        flags: &["meets_current"],
+    },
+    Operation {
+        name: "task return",
+        run: Run::Change(make::task_return),
+        refs: Refs::One,
+        texts: &["reason"],
+        flags: &[],
+    },
+    Operation {
+        name: "task correct",
+        run: Run::Change(make::task_correct),
+        refs: Refs::One,
+        texts: &["reason"],
+        flags: &[],
+    },
+    Operation {
+        name: "run start",
+        run: Run::Change(make::run_start),
+        refs: Refs::One,
+        texts: &[],
+        flags: &[],
+    },
+    Operation {
+        name: "run report",
+        run: Run::Change(make::run_report),
+        refs: Refs::One,
+        texts: &[
+            "result",
+            "summary",
+            "body",
+            "checked",
+            "unchecked",
+            "corrects",
+            "executor",
+            "external",
+        ],
+        flags: &[],
+    },
+    Operation {
+        name: "run settle",
+        run: Run::Change(make::run_settle),
+        refs: Refs::One,
+        texts: &["to", "reason"],
+        flags: &[],
+    },
+    Operation {
+        name: "visibility",
+        run: Run::ChangeEach(make::visibility),
+        refs: Refs::Many,
+        texts: &["external", "reason"],
+        flags: &["linked"],
+    },
+    Operation {
+        name: "grant give",
+        run: Run::Change(make::grant_give),
+        refs: Refs::One,
+        texts: &["right", "to", "on_behalf_of"],
+        flags: &["may_delegate"],
+    },
+    Operation {
+        name: "grant revoke",
+        run: Run::Change(make::grant_revoke),
+        refs: Refs::Inside,
+        texts: &["grant", "reason"],
+        flags: &[],
+    },
+    Operation {
+        name: "grant take-over",
+        run: Run::Change(make::grant_take_over),
+        refs: Refs::One,
+        texts: &[],
+        flags: &[],
+    },
+    Operation {
+        name: "grant list",
+        run: Run::Read(show::grants),
+        refs: Refs::None,
+        texts: &["to", "limit", "after"],
+        flags: &[],
+    },
+    Operation {
+        name: "resolve",
+        run: Run::Read(show::resolve),
+        refs: Refs::Many,
+        texts: &[],
+        flags: &[],
+    },
+    Operation {
+        name: "changes",
+        run: Run::Read(show::changes),
+        refs: Refs::None,
+        texts: &["after", "type", "wait", "limit"],
+        flags: &[],
+    },
+    Operation {
+        name: "history",
+        run: Run::Read(show::history),
+        refs: Refs::One,
+        texts: &["limit", "after"],
+        flags: &[],
     },
     Operation {
         name: "show",

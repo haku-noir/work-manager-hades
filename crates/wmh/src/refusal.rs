@@ -82,9 +82,18 @@ impl From<Reject> for Refusal {
             };
             (input.name(), hint)
         });
+        let mut missing: Vec<_> = missing.collect();
+        // 合わない項目も、どれかが分かるように挙げる
+        if let Reason::Unfit(input) = reject.reason {
+            let hint = match input {
+                Input::OnBehalfOf => "answer のときだけ".into(),
+                _ => format!("{}を直す", label(input)),
+            };
+            missing.push((input.name(), hint));
+        }
         Self {
             rule: reject.rule(),
-            missing: missing.collect(),
+            missing,
             next: reject.next().iter().map(|next| next.name()).collect(),
             refs: reject
                 .refs
@@ -110,7 +119,10 @@ impl From<StoreError> for Refusal {
                 rule: Some(38),
                 ..Self::new("unsupported", message + "。WMHを更新してください")
             },
-            StoreError::Resync => Self::new("resync", message),
+            StoreError::Resync => Self {
+                next: vec!["list", "changes"],
+                ..Self::new("resync", message + "。全体を読み直してください")
+            },
             StoreError::Unavailable(_) => Self::new("unavailable", message),
             StoreError::Internal(_) => Self::new("internal", message),
         }
@@ -190,6 +202,7 @@ pub fn label(input: Input) -> &'static str {
 fn sentence(reason: Reason) -> String {
     let text = match reason {
         Reason::Missing(input) => return format!("{}がない", label(input)),
+        Reason::Unfit(Input::OnBehalfOf) => "on_behalf_of は、answer を任せるときだけ使える",
         Reason::Unfit(input) => return format!("{}が、対象かほかの項目に合わない", label(input)),
         Reason::NotReady(lack) => {
             let lacking: Vec<_> = lack.inputs().into_iter().map(label).collect();
@@ -290,7 +303,7 @@ pub fn warning(code: WarningCode) -> &'static str {
             "制限のある内容。元にして書くときは、derived_from に挙げてください"
         }
         WarningCode::ValueFileFailed => {
-            "会話の値のファイルに書き足せない。制限のあるものは返さない"
+            "会話の値のファイルを読めないか、書き足せない。制限のあるものは返さない"
         }
         WarningCode::BackupNoteFailed => {
             "厳しくしたことか消したことを、控えの場所の記録に書けなかった。次の操作で足す"

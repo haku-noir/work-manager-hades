@@ -6,10 +6,8 @@ use crate::refusal::Refusal;
 
 /// 約束にあるが、まだ扱えない操作
 pub const OPERATIONS: &[&str] = &[
-    "resolve",
     "list",
     "find",
-    "history",
     "diff",
     "brief",
     "inbox",
@@ -17,9 +15,6 @@ pub const OPERATIONS: &[&str] = &[
     "links",
     "backup list",
     "backup verify",
-    "changes",
-    "grant list",
-    "visibility",
     "backup create",
     "backup restore",
     "export",
@@ -38,20 +33,11 @@ pub const OPERATIONS: &[&str] = &[
     "question defer",
     "question withdraw",
     "question reopen",
-    "task accept",
-    "task return",
-    "task correct",
-    "run start",
-    "run report",
-    "run settle",
     "artifact add",
     "artifact version",
     "artifact integrated",
     "doc add",
     "doc revise",
-    "grant give",
-    "grant take-over",
-    "grant revoke",
     "link add",
     "link remove",
     "review",
@@ -63,22 +49,20 @@ pub const OPERATIONS: &[&str] = &[
 pub enum Part {
     /// `init --dry-run`
     InitDryRun,
-    /// `task add` の `start`
-    TaskStart,
-    /// Actor、Project、Taskのほかを `show` で開く
+    /// Actor、Project、Task、実行、報告、成果物のほかを `show` で開く
     ShowKind(Kind),
-    /// 実行、依存、待つ理由のどれかがあるTaskを `show` で開く
-    TaskWithRuns,
+    /// `run report` と一緒の、成果物か、その版の登録
+    NewArtifact,
 }
 
 impl From<Part> for Refusal {
     fn from(part: Part) -> Self {
         let message = match part {
             Part::InitDryRun => "init の --dry-run は、この版では扱えない".into(),
-            Part::TaskStart => "task add の start は、この版では扱えない".into(),
             Part::ShowKind(kind) => format!("{} を開くことは、この版では扱えない", kind.name()),
-            Part::TaskWithRuns => {
-                "実行、依存、待つ理由のあるTaskを開くことは、この版では扱えない".into()
+            Part::NewArtifact => {
+                "報告と一緒に成果物を登録することは、この版では扱えない。登録済みの版だけを挙げられる"
+                    .into()
             }
         };
         Self::new("unsupported", message)

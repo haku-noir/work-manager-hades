@@ -2,8 +2,9 @@
 //! 直に渡して作る。まだ扱えない操作で作るものは、入れない。
 
 use serde_json::Value;
-use wmh_rules::change::{self, Change, Event, EventKind, Outcome, State};
+use wmh_rules::change::{self, Change, Event, EventKind, Field, NewText, Outcome, State};
 use wmh_rules::ids::*;
+use wmh_rules::refs::{Obj, Ref};
 use wmh_rules::reject::Stop;
 use wmh_rules::rows::*;
 use wmh_rules::*;
@@ -28,6 +29,8 @@ impl Ids for Chosen {
 pub struct World {
     pub store: Store,
     used: u128,
+    /// 次の操作だけに使う操作ID
+    next_op: Option<Ulid>,
     /// 利用者、ディレクター、リード、実装担当、索引作り、ACZの自動処理
     pub actors: Vec<ActorId>,
 }
@@ -48,6 +51,7 @@ impl World {
         let mut own = Self {
             store: Store::new(&root, &Settings::default()),
             used: 1 << 64,
+            next_op: None,
             actors: listed.iter().map(|own| ActorId(id(&own["ref"]))).collect(),
         };
         let text = |value: &Value| value.as_str().unwrap().to_owned();
@@ -61,7 +65,7 @@ impl World {
         let input = Input::new("init", &Value::Null);
         let mut ids = own.ids(&[Some(own.actors[0].0)]);
         let work = |view: &DbView| init(view, &mut ids, &first);
-        let generation = Ulid::from_bits(2);
+        let generation = Ulid::parse(GENERATION).unwrap();
         let made = own.store.init(
             generation,
             first.op,
@@ -100,6 +104,18 @@ impl World {
         chosen: &[Option<Ulid>],
         op: Op,
     ) -> wmh_store::Reply {
+        self.step_from(by, minute, None, chosen, op)
+    }
+
+    /// 発端を付けて行う
+    fn step_from(
+        &mut self,
+        by: usize,
+        minute: u64,
+        source: Option<&str>,
+        chosen: &[Option<Ulid>],
+        op: Op,
+    ) -> wmh_store::Reply {
         let mut ids = self.ids(chosen);
         let request = Request {
             given: Given {
@@ -109,9 +125,9 @@ impl World {
             },
             decided_by: None,
             channel: Channel::Cli,
-            source: None,
+            source: source.and_then(Ref::parse),
             at: Time(START + minute * 60_000),
-            op: OpId(Ulid::from_bits(self.used)),
+            op: OpId(self.next_op.take().unwrap_or(Ulid::from_bits(self.used))),
             conversation: Conversation::NotGiven,
         };
         let work = |view: &DbView| -> Result<_, Stop<StoreError>> {
@@ -143,13 +159,15 @@ impl World {
         for own in &TASKS {
             let task = own.id();
             // 後で直さないものは、初めから例の題にする
-            let fixed = ["T11", "T12"].contains(&own.key);
+            let fixed = ["T5", "T11", "T12"].contains(&own.key);
             let add = TaskAdd {
                 title: if fixed { own.title } else { "初めの題" }.into(),
                 fields: TaskFields {
                     purpose: Some("初めの目的".into()),
                     conditions: own.condition.map(|own| vec![own.into()]),
-                    integrate_into: (own.key == "T2").then(|| "写真整理アプリ main".into()),
+                    integrate_into: ["T2", "T6"]
+                        .contains(&own.key)
+                        .then(|| "写真整理アプリ main".into()),
                     ..TaskFields::default()
                 },
                 requester: Some(self.actors[own.owner]),
@@ -166,9 +184,27 @@ impl World {
             if own.version > 0 {
                 self.step(own.owner, own.minute, &[], Op::TaskReady(step()));
             }
-            if own.state == "in_progress" {
+            if ["in_progress", "in_review", "done"].contains(&own.state) {
                 let worker = own.assignee.unwrap();
                 self.step(worker, own.minute, &[], Op::TaskTake(step()));
+            }
+            match own.key {
+                "T2" => self.first_result(task),
+                "T5" => self.measured(task),
+                "T6" => self.accepted_result(task),
+                "T7" => self.handed_in(own, "01QAP7WG30V6HQ6SN1JQHEZVWC"),
+                "T8" => {
+                    self.handed_in(own, "01QAP81ZW0AM595RSGN1QT18RM");
+                    self.give_more(0, "T8", Right::Accept, 1, true);
+                    // 例にはないが、T9を下に作るために、リードに要る
+                    self.give_plan(0, "T8", 2);
+                }
+                // 第1版で報告し、受入待ちの間に第2版になる
+                "T13" => {
+                    self.handed_in(own, "01QAP7YAP0WX45KSJWT7ZWJ0ZV");
+                    self.give(0, "T13", Right::Accept, 2);
+                }
+                _ => {}
             }
             if own.version == 2 {
                 self.step(
@@ -179,6 +215,7 @@ impl World {
                 );
             }
             match own.key {
+                "T2" => self.second_result(own),
                 "T1" => {
                     self.give_plan(0, "T1", 2);
                 }
@@ -209,18 +246,10 @@ impl World {
             }
         }
         // 子を結ぶと親の番号も増えるので、すべて作ってから、題を直して例の番号に合わせる
-        for own in &TASKS {
+        for own in TASKS.iter().filter(|own| !["T2", "T6"].contains(&own.key)) {
             let (task, cancels) = (own.id(), own.state == "cancelled");
             let last = own.rev - u32::from(cancels);
-            let mut now = self.rev(task);
-            while now < last {
-                now += 1;
-                let title = match now == last {
-                    true => own.title.into(),
-                    false => format!("仮の題 {now}"),
-                };
-                self.step(own.owner, own.updated, &[], edit(task, Some(title), None));
-            }
+            self.retitle(own, last, own.updated);
             if cancels {
                 let cancel = TaskCancel {
                     task,
@@ -236,15 +265,24 @@ impl World {
     }
 
     pub fn give_plan(&mut self, from: usize, on: &str, to: usize) {
+        self.give(from, on, Right::Plan, to);
+    }
+
+    pub fn give(&mut self, from: usize, on: &str, right: Right, to: usize) {
+        self.give_more(from, on, right, to, false);
+    }
+
+    fn give_more(&mut self, from: usize, on: &str, right: Right, to: usize, may_delegate: bool) {
         let give = GrantGive {
             on: Node::Task(task_of(on).id()),
             expect: None,
-            power: Power::Right(Right::Plan),
+            power: Power::Right(right),
             to: self.actors[to],
-            may_delegate: false,
+            may_delegate,
             on_behalf_of: None,
         };
-        self.step(from, 21, &[], Op::GrantGive(give));
+        let id = (on == "T1").then(|| ulid(GRANT));
+        self.step(from, 21, &[id], Op::GrantGive(give));
     }
 
     fn rev(&self, task: TaskId) -> u32 {
@@ -255,46 +293,233 @@ impl World {
         }
     }
 
-    /// 例の、「取り込みの速さを測る」の動いている実行。始める操作がまだないので、手で作る
-    pub fn running(&mut self) {
-        let (id, task) = (RunId(Ulid::parse(RUN).unwrap()), task_of("T5").id());
-        let worker = self.actors[3];
-        self.hand(3, 80, |act| {
-            let run = Object::Run(Run {
-                id,
-                task,
-                task_version: Ver::new(1).unwrap(),
-                executor: worker,
-                made: act,
-                now: RunNow {
-                    state: RunState::Running,
-                    ended_at: None,
-                    rev: Rev(1),
-                },
-            });
-            let event = Event {
-                kind: EventKind::Created,
-                obj: id.into(),
-                version: None,
-                field: None,
-                from: None,
-                to: Some(change::Value::State(State::Run(RunState::Running))),
-                reason: None,
+    /// 題を直して、更新番号を `last` にする。最後に、例の題にする
+    fn retitle(&mut self, own: &Example, last: u32, minute: u64) {
+        let mut now = self.rev(own.id());
+        while now < last {
+            now += 1;
+            let title = match now == last {
+                true => own.title.into(),
+                false => format!("仮の題 {now}"),
             };
-            vec![Change::Make(run), Change::Event(event)]
+            self.step(own.owner, minute, &[], edit(own.id(), Some(title), None));
+        }
+    }
+
+    fn start(&mut self, task: TaskId, run: &str, minute: u64, turn: u32) {
+        let step = TaskStep { task, expect: None };
+        let source = worker_turn(turn);
+        self.step_from(
+            3,
+            minute,
+            Some(&source),
+            &[Some(ulid(run))],
+            Op::RunStart(step),
+        );
+    }
+
+    /// 例の報告を、例の文章のまま届ける
+    fn report(&mut self, name: &str, minute: u64, turn: u32) {
+        let shown = example(name)["stdout"]["data"]["items"][0].take();
+        let detail = &shown["detail"];
+        let text = |value: &Value| value.as_str().map(str::to_owned);
+        let listed = detail["artifacts"].as_array().unwrap().iter();
+        let report = RunReport {
+            on: Reported::Run(RunId(id(&detail["run"]))),
+            expect: None,
+            result: Ending::from_name(detail["result"].as_str().unwrap()).unwrap(),
+            summary: text(&shown["summary"]).unwrap(),
+            body: text(&detail["body"]).unwrap(),
+            checked: text(&detail["checked"]),
+            unchecked: text(&detail["unchecked"]),
+            artifacts: listed
+                .map(|own| match Ref::parse(own.as_str().unwrap()) {
+                    Some(Ref::Wmh(obj, Some(version), None)) => (ArtifactId(obj.id), version),
+                    other => panic!("{other:?}"),
+                })
+                .collect(),
+            corrects: None,
+            executor: None,
+            ai: None,
+            external: None,
+            derived_from: Vec::new(),
+        };
+        let own = Some(id(&shown["ref"]));
+        self.step_from(
+            3,
+            minute,
+            Some(&worker_turn(turn)),
+            &[own],
+            Op::RunReport(report),
+        );
+    }
+
+    /// 「撮影日を読み取る」の1回目。差し戻される
+    fn first_result(&mut self, task: TaskId) {
+        self.start(task, "01QAP5K8B048J9N9GZT9CMWM4H", 45, 9);
+        self.make_artifact(PHOTO_DATE, "撮影日の読み取り", 55);
+        self.report("show.report-returned", 55, 9);
+        let shown = example("show.report-returned");
+        let told = &shown["stdout"]["data"]["items"][0]["detail"]["returned"];
+        self.next_op = Some(ulid(told["op"].as_str().unwrap()));
+        let back = TaskReturn {
+            task,
+            expect: Some(Rev(self.rev(task))),
+            reason: told["reason"].as_str().unwrap().into(),
+        };
+        let source = told["source"].as_str();
+        self.step_from(2, 58, source, &[], Op::TaskReturn(back));
+    }
+
+    /// 同じく2回目。受入待ちになる
+    fn second_result(&mut self, own: &Example) {
+        self.retitle(own, own.rev - 2, 60);
+        self.start(own.id(), "01QAP6QW70E4X5QCPHE346GJ9Q", 65, 13);
+        let Some(Object::Artifact(mut artifact)) = self.object(ArtifactId(ulid(PHOTO_DATE))) else {
+            panic!("成果物がない")
+        };
+        let (id, place) = (artifact.id, TextId(self.unused()));
+        self.hand(3, 90, None, None, |act| {
+            let two = Ver::new(2);
+            artifact.now.version = Version { now: two, used: 2 };
+            artifact.now.held.rev = Rev(2);
+            let event = Event {
+                from: Ver::new(1).map(change::Value::Version),
+                to: two.map(change::Value::Version),
+                ..told(EventKind::Version, id)
+            };
+            vec![
+                written(place, id, Field::Place, &format!("git:{REPO}@{SECOND}")),
+                version_row(id, 2, place, act),
+                Change::Put(Row::Artifact(id, artifact.now)),
+                Change::Event(event),
+            ]
+        });
+        self.report("show.report", 90, 13);
+    }
+
+    /// 「取り込みの速さを測る」。1回目は中断し、2回目が動いている
+    fn measured(&mut self, task: TaskId) {
+        self.start(task, "01QAP5A3C009G6YFPF584F895T", 40, 8);
+        self.report("show.report-interrupted", 44, 8);
+        self.start(task, "01QAP7KB4030T9KAQERAWWMDXX", 80, 16);
+    }
+
+    /// 受入待ちにする。報告の中身は、例と違う
+    fn handed_in(&mut self, own: &Example, report: &str) {
+        let task = own.id();
+        let handed = RunReport {
+            on: Reported::Task(task),
+            expect: None,
+            result: Ending::Succeeded,
+            summary: "架空の要点".into(),
+            body: "架空の本文".into(),
+            checked: None,
+            unchecked: None,
+            artifacts: Vec::new(),
+            corrects: None,
+            executor: None,
+            ai: None,
+            external: None,
+            derived_from: Vec::new(),
+        };
+        let report = [Some(ulid(report))];
+        let worker = own.assignee.unwrap();
+        self.step(worker, own.minute, &report, Op::RunReport(handed));
+    }
+
+    /// 「取り込み中の表示を付ける」。受け入れられる
+    fn accepted_result(&mut self, task: TaskId) {
+        self.start(task, "01QAP5WDA0VSWKQ8CK6320WJCS", 50, 10);
+        self.make_artifact("01QAP71160S0V1Z6T6HSMCGVD0", "取り込み中の表示", 70);
+        self.report("show.report-for-index", 70, 10);
+        let own = task_of("T6");
+        self.retitle(own, own.rev - 1, 70);
+        let accept = TaskAccept {
+            task,
+            expect: Some(Rev(self.rev(task))),
+            report: ReportId(ulid(ACCEPTED)),
+            meets_current: false,
+            note: None,
+        };
+        self.next_op = Some(ulid("01QAP7A650WM8XCM4TJPH6KBTD"));
+        let source = Some("acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=15");
+        self.step_from(2, 75, source, &[], Op::TaskAccept(accept));
+    }
+
+    /// 成果物と、その第1版。登録する操作がまだないので、手で作る
+    fn make_artifact(&mut self, artifact: &str, name: &str, minute: u64) {
+        let (id, [title, kind, place]) = (
+            ArtifactId(ulid(artifact)),
+            [(); 3].map(|()| TextId(self.unused())),
+        );
+        let (requester, name) = (self.actors[2], name.to_owned());
+        self.hand(3, minute, None, None, |act| {
+            let one = Ver::new(1);
+            let own = Artifact {
+                id,
+                kind,
+                made: act,
+                now: ArtifactNow {
+                    held: Held {
+                        requester: Some(requester),
+                        owner: requester,
+                        rev: Rev(1),
+                        audience: Audience {
+                            ai: Ai::new(Permission::Allow, Default::default()),
+                            external: External::None,
+                        },
+                    },
+                    title,
+                    summary: None,
+                    version: Version { now: one, used: 1 },
+                    availability: Availability::Available,
+                },
+            };
+            let created = Event {
+                version: one,
+                to: Some(change::Value::State(State::Artifact(
+                    Availability::Available,
+                ))),
+                ..told(EventKind::Created, id)
+            };
+            vec![
+                written(title, id, Field::Title, &name),
+                written(kind, id, Field::ArtifactKind, "code"),
+                written(place, id, Field::Place, &format!("git:{REPO}@{FIRST}")),
+                Change::Make(Object::Artifact(own)),
+                version_row(id, 1, place, act),
+                Change::Event(created),
+            ]
         });
     }
 
-    /// 規則を通さずに、変更を当てる
-    fn hand(&mut self, by: usize, minute: u64, changes: impl FnOnce(Act) -> Vec<Change>) {
-        self.used += 1000;
-        let (by, op) = (self.actors[by], OpId(Ulid::from_bits(self.used)));
+    fn object(&self, obj: impl Into<Obj>) -> Option<Object> {
+        let obj = obj.into();
+        self.store.read(|view| view.object(obj)).unwrap()
+    }
+
+    fn unused(&mut self) -> Ulid {
+        self.ids(&[]).next()
+    }
+
+    /// 規則を通さずに、変更を当てる。`source` は、発端を結ぶ対象と、その参照
+    fn hand(
+        &mut self,
+        by: usize,
+        minute: u64,
+        op: Option<&str>,
+        source: Option<(Obj, &str)>,
+        changes: impl FnOnce(Act) -> Vec<Change>,
+    ) {
+        let op = OpId(op.map_or_else(|| self.unused(), ulid));
+        let (by, refer) = (self.actors[by], RefId(self.unused()));
         let (channel, at) = (Channel::Cli, Time(START + minute * 60_000));
         let act = Act {
             by,
             decided_by: by,
             channel,
-            source: None,
+            source: source.map(|_| refer),
             at,
             op,
         };
@@ -310,19 +535,80 @@ impl World {
             op,
             conversation: Conversation::NotGiven,
         };
+        let mut all = changes(act);
+        all.extend(source.map(|(from, to)| {
+            Change::Add(Fixed::Ref {
+                id: refer,
+                from,
+                role: Role::Source,
+                to: Ref::parse(to).unwrap().map(|own| panic!("{own}")),
+            })
+        }));
         let outcome = Outcome {
             act,
-            changes: changes(act),
+            changes: all,
             items: Vec::new(),
             grant: None,
             warnings: Vec::new(),
         };
         let input = Input::new("hand", &Value::Null);
-        self.store
-            .change(&request, &input, |_| Ok(outcome))
-            .unwrap();
+        let done = self.store.change(&request, &input, |_| Ok(outcome));
+        done.unwrap();
     }
 }
+
+fn ulid(text: &str) -> Ulid {
+    Ulid::parse(text).unwrap()
+}
+
+/// 実装担当の会話の、発端
+fn worker_turn(turn: u32) -> String {
+    format!("acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn={turn}")
+}
+
+fn told(kind: EventKind, obj: impl Into<Obj>) -> Event {
+    Event {
+        kind,
+        obj: obj.into(),
+        version: None,
+        field: None,
+        from: None,
+        to: None,
+        reason: None,
+    }
+}
+
+fn written(id: TextId, of: impl Into<Obj>, field: Field, body: &str) -> Change {
+    Change::Text(NewText {
+        id,
+        of: of.into(),
+        field,
+        body: body.into(),
+        audience: None,
+    })
+}
+
+fn version_row(artifact: ArtifactId, version: u32, place: TextId, act: Act) -> Change {
+    Change::Add(Fixed::ArtifactVersion(ArtifactVersion {
+        artifact,
+        version: Ver::new(version).unwrap(),
+        place: Some(place),
+        digest: None,
+        availability: Availability::Available,
+        made_from: Vec::new(),
+        made_by: None,
+        act,
+    }))
+}
+
+/// 例の、リードに任せた `plan`
+const GRANT: &str = "01QAP47A30E4A31XGP9T9R0FCK";
+const PHOTO_DATE: &str = "01QAP65J902THPX1QPZVAX8SFZ";
+const ACCEPTED: &str = "01QAP71160XHZ012TZ9M2W8EJK";
+/// 例のリポジトリと、二つのコミット
+const REPO: &str = "9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c";
+const FIRST: &str = "1111aaaa2222bbbb3333cccc4444dddd5555eeee";
+const SECOND: &str = "2222bbbb3333cccc4444dddd5555eeee6666ffff";
 
 fn edit(task: TaskId, title: Option<String>, purpose: Option<&str>) -> Op {
     Op::TaskEdit(TaskEdit {
@@ -372,12 +658,12 @@ pub fn task_of(key: &str) -> &'static Example {
     TASKS.iter().find(|own| own.key == key).unwrap()
 }
 
+/// 例の `changes` の位置にある、DBの世代
+pub const GENERATION: &str = "01QAP30VM0WSGZ9J9NX2JTGCT9";
 /// 例の、一覧のTaskが待つ理由
 const WAIT: &str = "01QAP71160C32NJ3VJXVS95YAM";
-const RUN: &str = "01QAP7KB4030T9KAQERAWWMDXX";
 
-/// T2は、例では受入待ち。報告する操作がまだないので、作業中にする。T9の親（T8）は、置かない
-pub const TASKS: [Example; 9] = [
+pub const TASKS: [Example; 13] = [
     Example {
         key: "T1",
         id: "01QAP45FG03Y9P0FDN7FXDBJ93",
@@ -399,7 +685,7 @@ pub const TASKS: [Example; 9] = [
         id: "01QAP4EMF01XGQQACED87M4S8Q",
         minute: 25,
         title: "撮影日を読み取る",
-        state: "in_progress",
+        state: "in_review",
         version: 2,
         rev: 17,
         updated: 90,
@@ -459,6 +745,54 @@ pub const TASKS: [Example; 9] = [
         no_codex: false,
     },
     Example {
+        key: "T6",
+        id: "01QAP4SM10DPYTZ4XD3Z1QX67F",
+        minute: 31,
+        title: "取り込み中の表示を付ける",
+        state: "done",
+        version: 1,
+        rev: 11,
+        updated: 75,
+        owner: 2,
+        by: 2,
+        assignee: Some(3),
+        parent: None,
+        condition: Some("取り込みの途中でも、読み終わった写真が出る"),
+        no_codex: false,
+    },
+    Example {
+        key: "T7",
+        id: "01QAP4VEM0Y02YJFFF17VJWVGP",
+        minute: 32,
+        title: "使い方の文書を直す",
+        state: "in_review",
+        version: 1,
+        rev: 7,
+        updated: 85,
+        owner: 2,
+        by: 2,
+        assignee: Some(2),
+        parent: None,
+        condition: Some("並べ替えの手順が書かれている"),
+        no_codex: false,
+    },
+    Example {
+        key: "T8",
+        id: "01QAP4X970C1FW3NNF782FNKMQ",
+        minute: 33,
+        title: "公開前の確かめ",
+        state: "in_review",
+        version: 1,
+        rev: 9,
+        updated: 88,
+        owner: 0,
+        by: 1,
+        assignee: Some(2),
+        parent: None,
+        condition: Some("確かめた項目と結果の一覧がある"),
+        no_codex: false,
+    },
+    Example {
         key: "T9",
         id: "01QAP4Z3T0F2KRMKM2Q9TYKME5",
         minute: 34,
@@ -470,7 +804,7 @@ pub const TASKS: [Example; 9] = [
         owner: 2,
         by: 2,
         assignee: None,
-        parent: None,
+        parent: Some("T8"),
         condition: Some("見つけた誤りの一覧がある"),
         no_codex: false,
     },
@@ -521,5 +855,21 @@ pub const TASKS: [Example; 9] = [
         parent: None,
         condition: Some("気付いた点の一覧がある"),
         no_codex: true,
+    },
+    Example {
+        key: "T13",
+        id: "01QAP56E608FAX80326Z8Z2KBA",
+        minute: 38,
+        title: "同じ写真をまとめる",
+        state: "in_review",
+        version: 2,
+        rev: 10,
+        updated: 92,
+        owner: 0,
+        by: 1,
+        assignee: Some(3),
+        parent: None,
+        condition: Some("同じ写真は一つだけ出る"),
+        no_codex: false,
     },
 ];
