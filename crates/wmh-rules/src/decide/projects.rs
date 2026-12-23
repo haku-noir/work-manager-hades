@@ -1,33 +1,26 @@
 //! Projectの登録と変更（WMH-5）。
 
-use super::*;
-
-type Done<V> = Result<(Obj, Decision), Stop<<V as View>::Error>>;
+use super::{visibility::Basis, *};
 
 impl<V: View> Desk<'_, V> {
     pub(super) fn add_project(&mut self, add: &ProjectAdd) -> Done<V> {
         let (parent, origins) = (add.parent, &add.derived_from);
-        let unspecified = Audience::unspecified();
-        let own = Audience {
-            ai: add.ai.clone().unwrap_or(unspecified.ai),
-            external: add.external.unwrap_or(unspecified.external),
-        };
         if let Some(parent) = parent {
             self.project(parent, &[parent])?;
         }
-        let mut sources = Vec::new();
-        for origin in origins {
-            sources.extend(self.origin(origin)?);
-        }
+        let sources = self.sources(
+            Kind::Project,
+            Basis {
+                derived_from: origins,
+                ..Basis::default()
+            },
+        )?;
         self.needs_admin()?;
 
         let id = ProjectId(self.ids.next());
         let obj = Obj::from(id);
         self.open(obj)?;
-        let audience = self.written(&own, &sources)?;
-        if audience != own {
-            self.warn(WarningCode::StricterApplied, obj);
-        }
+        let audience = self.made_value(obj, (add.ai.clone(), add.external), &sources)?;
         for origin in origins {
             self.refer(obj, Role::DerivedFrom, &origin.to)?;
         }
@@ -50,7 +43,7 @@ impl<V: View> Desk<'_, V> {
         if let Some(parent) = parent {
             self.bump(parent.into())?;
         }
-        Ok((obj, Decision::Register))
+        Ok(([obj].into(), Decision::Register))
     }
 
     pub(super) fn edit_project(&mut self, edit: &ProjectEdit) -> Done<V> {
@@ -129,9 +122,9 @@ impl<V: View> Desk<'_, V> {
         if wrote {
             let before = old.now.audience;
             let after = self.written(&before, [])?;
-            self.tighten(obj, &before, after)?;
+            self.tighten(obj, before, after)?;
         }
-        Ok((obj, Decision::Edit))
+        Ok(([obj].into(), Decision::Edit))
     }
 
     fn write_summary(
@@ -159,20 +152,5 @@ impl<V: View> Desk<'_, V> {
             at = project(&self.now, id)?.and_then(|own| own.now.parent);
         }
         Ok(false)
-    }
-
-    /// 内容の元の値。WMHの対象は、今の値と、渡された値の両方。ほかは、渡された値。
-    fn origin(&self, origin: &Origin) -> Result<Vec<Audience>, Stop<V::Error>> {
-        let mut values = Vec::from_iter(origin.audience.clone());
-        if let Ref::Wmh(obj, version, _) = origin.to {
-            let refs = || [(obj, version)].into();
-            let object = find(&self.now, obj)?;
-            let object = object.ok_or_else(|| Reason::NotFound.about(refs()))?;
-            if !readable(&self.now, &object, &self.reader)? {
-                return Err(Reason::Withheld.about(refs()));
-            }
-            values.extend(object.audience().cloned());
-        }
-        Ok(values)
     }
 }

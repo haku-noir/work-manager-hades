@@ -13,4 +13,6 @@ mod examples;
 mod flow;
 mod leaks;
 mod rights;
+mod visibility;
+
 pub(crate) mod world;

@@ -36,8 +36,23 @@ pub trait View {
     ///
     /// - `of` を `derived_from` か `made_from` で挙げたもの
     /// - `of` がTaskなら、その報告
-    /// - `of` が報告なら、一緒に登録した成果物（その実行が作った版のあるもの）
+    /// - `of` が報告なら、一緒に登録した成果物。報告に挙げた版のうち、その実行が作ったもの。前からある
+    ///   版を挙げただけなら、含まない
     fn derived(&self, of: Obj) -> Result<Vec<Obj>, Self::Error>;
+
+    /// `of` が直接、内容の元にしたもの。[`View::derived`] の逆に、ほかの製品の `derived_from` を足したもの。
+    fn sources(&self, of: Obj) -> Result<Vec<Source>, Self::Error>;
+
+    /// `of` に結んだ、下の対象。
+    ///
+    /// - Projectなら、その記録（Goal、問い、Task、成果物、文書）。子のProjectは含まない
+    /// - Goalなら、結んだTaskと問い。子のGoalは含まない
+    /// - Taskなら、子のTaskと、結んだ問い
+    /// - ほかは、なし
+    fn linked(&self, of: Obj) -> Result<Vec<Obj>, Self::Error>;
+
+    /// 成果物の版を作った実行の、Task。
+    fn tasks_of(&self, artifact: ArtifactId) -> Result<Vec<TaskId>, Self::Error>;
 
     /// `on` について任せた権利。取り消したものは除く。
     fn grants(&self, on: Node) -> Result<Vec<Grant>, Self::Error>;
@@ -57,6 +72,14 @@ pub trait View {
 
     /// すぐ下にある対象。[`View::above`] の逆。
     fn below(&self, of: Node) -> Result<Vec<Node>, Self::Error>;
+}
+
+/// 内容の元。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Wmh(Obj),
+    /// ほかの製品のもの。値は、挙げたときに渡されるだけで、残していない。
+    Outside,
 }
 
 /// `texts` の行が持つ、文章だけの値。
@@ -105,27 +128,32 @@ typed! {
     project: ProjectId => Project,
 }
 
+/// 対象の公開範囲。Actorは名前の文章の値、実行はTaskの値で決まる。
+pub fn audience_of<V: View>(view: &V, object: &Object) -> Result<Audience, Stop<V::Error>> {
+    match object {
+        Object::Actor(own) => match view.text_audience(own.now.name)? {
+            TextAudience::Missing => Err(Stop::Broken("名前の文章がない")),
+            TextAudience::Follows => Ok(Audience::unspecified()),
+            TextAudience::Own(own) => Ok(own),
+        },
+        Object::Run(run) => match find(view, run.task.into())? {
+            Some(Object::Task(task)) => Ok(task.now.held.audience),
+            _ => Err(Stop::Broken("実行のTaskがない")),
+        },
+        _ => object
+            .audience()
+            .cloned()
+            .ok_or(Stop::Broken("公開範囲がない")),
+    }
+}
+
 /// 対象を、読む相手に送ってよいか（WMH-17）。読む操作は、送れないものを `withheld` とする。
-///
-/// Actorは名前の文章の値、実行はTaskの値で決まる。
 pub fn readable<V: View>(
     view: &V,
     object: &Object,
     reader: &Reader,
 ) -> Result<bool, Stop<V::Error>> {
-    let own = match object {
-        Object::Actor(own) => match view.text_audience(own.now.name)? {
-            TextAudience::Missing => return Err(Stop::Broken("名前の文章がない")),
-            TextAudience::Follows => None,
-            TextAudience::Own(own) => Some(own),
-        },
-        Object::Run(run) => match find(view, run.task.into())? {
-            Some(Object::Task(task)) => Some(task.now.held.audience),
-            _ => return Err(Stop::Broken("実行のTaskがない")),
-        },
-        _ => object.audience().cloned(),
-    };
-    Ok(own.is_none_or(|own| own.readable(reader)))
+    Ok(audience_of(view, object)?.readable(reader))
 }
 
 /// 変更を重ねた状態。元の状態は変えない。
@@ -134,7 +162,8 @@ pub fn readable<V: View>(
 ///
 /// 権利と許可の終わりのほかの [`Change::End`] と、[`Change::Link`]、[`Change::Unlink`] は、残すだけで
 /// 読み出しに反映しない。参照を外す変更を重ねても、[`View::derived`] は外す前の答えを返す。
-/// [`View::above`] と [`View::below`] は、重ねる前の答えを返す。
+/// [`View::above`]、[`View::below`]、[`View::linked`]、[`View::sources`]、[`View::tasks_of`] は、
+/// 重ねる前の答えを返す。
 pub(crate) struct Overlay<'a, V> {
     base: &'a V,
     objects: BTreeMap<Obj, Object>,
@@ -261,18 +290,46 @@ impl<V: View> View for Overlay<'_, V> {
     }
 
     fn derived(&self, of: Obj) -> Result<Vec<Obj>, V::Error> {
-        let added = self.changes.iter().filter_map(|change| match change {
-            Change::Add(Fixed::Ref {
+        let mut derived = self.base.derived(of)?;
+        derived.extend(self.added::<Obj>(|own| match own {
+            Fixed::Ref {
                 from,
-                role,
+                role: Role::DerivedFrom | Role::MadeFrom,
                 to: Ref::Wmh(to, ..),
                 ..
-            }) if *to == of && matches!(role, Role::DerivedFrom | Role::MadeFrom) => Some(*from),
+            } if *to == of => Some(*from),
             _ => None,
-        });
-        let mut derived = self.base.derived(of)?;
-        derived.extend(added);
+        }));
+        for object in self.objects.values() {
+            let Object::Report(report) = object else {
+                continue;
+            };
+            if of == report.task.into() && !derived.contains(&report.id.into()) {
+                derived.push(report.id.into());
+            }
+            if of == report.id.into() {
+                derived.extend(self.added::<Obj>(|own| match own {
+                    Fixed::ArtifactVersion(own) if own.made_by == Some(report.run) => {
+                        let listed = report.artifacts.contains(&(own.artifact, own.version));
+                        listed.then(|| own.artifact.into())
+                    }
+                    _ => None,
+                }));
+            }
+        }
         Ok(derived)
+    }
+
+    fn sources(&self, of: Obj) -> Result<Vec<Source>, V::Error> {
+        self.base.sources(of)
+    }
+
+    fn linked(&self, of: Obj) -> Result<Vec<Obj>, V::Error> {
+        self.base.linked(of)
+    }
+
+    fn tasks_of(&self, artifact: ArtifactId) -> Result<Vec<TaskId>, V::Error> {
+        self.base.tasks_of(artifact)
     }
 
     fn grants(&self, on: Node) -> Result<Vec<Grant>, V::Error> {

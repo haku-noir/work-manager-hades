@@ -27,6 +27,8 @@ names! {
         Right = "right",
         MayDelegate = "may_delegate",
         OnBehalfOf = "on_behalf_of",
+        Target = "target",
+        Ai = "ai",
     }
     /// 次にできること。
     Next { AsOption = "--as", Show = "show", BackupCreate = "backup create", }
@@ -60,8 +62,14 @@ pub enum Reason {
     MalformedOrigin,
     /// Actorか実行を、内容の元に挙げた。実行の内容は、報告を挙げる。
     OriginNotAllowed,
+    /// 公開範囲を持たない対象。実行はTaskの値に従い、Actorは名前ごとに値を持つ。
+    NoAudience,
     /// 人が本人として行う操作。
     NeedsPerson,
+    /// 公開範囲を緩めるのは、人が本人として行う。
+    NeedsPersonToLoosen,
+    /// 結んだ記録への当てはめを明記できるのは、人が判断したときだけ。
+    NeedsPersonToLink,
     /// 控えをほかの場所へ書くのは、人が本人として行う。
     NeedsPersonToCopy,
     /// すべての本文の書き出しと、控えから戻すことは、人が本人として行う。
@@ -86,6 +94,8 @@ pub enum Reason {
     LastAdmin,
     /// 親子が循環する。
     Cycle,
+    /// 一緒に緩める記録に、まだ送れないほかの元がある。
+    SourceStillClosed,
     /// 領域には、もう対象がある。
     NotEmpty,
     /// 活動を終えたActorには任せられない。
@@ -110,6 +120,10 @@ impl Reason {
             Self::Missing(Input::Source) => (InvalidInput, Some(25), None),
             Self::Missing(_) | Self::Unfit(_) => (InvalidInput, None, None),
             Self::PersonByEnvironment => (InvalidInput, None, Some(Next::AsOption)),
+            Self::NoAudience => (InvalidInput, None, None),
+            Self::NeedsPersonToLoosen => (NeedsPerson, Some(26), None),
+            Self::NeedsPersonToLink => (NeedsPerson, None, None),
+            Self::SourceStillClosed => (Blocked, Some(26), None),
             Self::MalformedOrigin | Self::OriginNotAllowed => (InvalidInput, Some(26), None),
             Self::OtherActor | Self::OtherReader => (NotPermitted, Some(40), None),
             Self::ReaderNotAllowed => (NotPermitted, Some(17), None),

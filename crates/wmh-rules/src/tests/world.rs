@@ -44,10 +44,15 @@ pub struct World {
     pub criteria: BTreeMap<(CriterionId, u32), Vec<GoalId>>,
     /// TaskとGoalの結び付き。
     pub task_goals: Vec<(TaskId, GoalId)>,
+    pub project_links: Vec<(ProjectId, Obj)>,
+    pub question_links: Vec<(QuestionId, Node)>,
+    pub artifact_versions: Vec<ArtifactVersion>,
     /// 作った順の、Actor、Project、権利を任せられる対象。
     pub actors: Vec<ActorId>,
     pub projects: Vec<ProjectId>,
     pub nodes: Vec<Node>,
+    /// 作った順の、問い、実行、報告、成果物。
+    pub records: Vec<Obj>,
 }
 
 impl View for World {
@@ -78,13 +83,75 @@ impl View for World {
         Ok(text.map_or(TextAudience::Missing, TextAudience::from))
     }
 
-    /// 参照で挙げた分だけを返す。報告と成果物は、まだ作られない。
     fn derived(&self, of: Obj) -> Result<Vec<Obj>, Infallible> {
         let users = self.refs.values().filter(|(_, role, to)| {
             let source = matches!(role, Role::DerivedFrom | Role::MadeFrom);
             source && matches!(to, Ref::Wmh(to, ..) if *to == of)
         });
-        Ok(users.map(|(from, ..)| *from).collect())
+        let mut users: Vec<_> = users.map(|(from, ..)| *from).collect();
+        for object in self.objects.values() {
+            let Object::Report(report) = object else {
+                continue;
+            };
+            if of == report.task.into() {
+                users.push(report.id.into());
+            }
+            if of == report.id.into() {
+                let made = self.artifact_versions.iter().filter(|own| {
+                    let listed = report.artifacts.contains(&(own.artifact, own.version));
+                    listed && own.made_by == Some(report.run)
+                });
+                users.extend(made.map(|own| Obj::from(own.artifact)));
+            }
+        }
+        Ok(users)
+    }
+
+    fn sources(&self, of: Obj) -> Result<Vec<Source>, Infallible> {
+        let outside = self.refs.values().filter_map(|(from, role, to)| {
+            let foreign = *role == Role::DerivedFrom && !matches!(to, Ref::Wmh(..));
+            (*from == of && foreign).then_some(Source::Outside)
+        });
+        let users = |source: &&Obj| self.derived(**source).unwrap().contains(&of);
+        let inside = self.objects.keys().filter(users);
+        Ok(inside
+            .map(|source| Source::Wmh(*source))
+            .chain(outside)
+            .collect())
+    }
+
+    fn linked(&self, of: Obj) -> Result<Vec<Obj>, Infallible> {
+        let records = self.project_links.iter().map(|(up, low)| (up.0, *low));
+        let tasks = self
+            .task_goals
+            .iter()
+            .map(|(low, up)| (up.0, (*low).into()));
+        let questions = self
+            .question_links
+            .iter()
+            .map(|(low, up)| (Obj::from(*up).id, (*low).into()));
+        let children = self.objects.values().filter_map(|object| match object {
+            Object::Task(own) => own.now.parent.map(|up| (up.0, own.id.into())),
+            _ => None,
+        });
+        let pairs = records.chain(tasks).chain(questions).chain(children);
+        Ok(pairs
+            .filter(|(up, _)| *up == of.id)
+            .map(|(_, low)| low)
+            .collect())
+    }
+
+    fn tasks_of(&self, artifact: ArtifactId) -> Result<Vec<TaskId>, Infallible> {
+        let versions = self
+            .artifact_versions
+            .iter()
+            .filter(|own| own.artifact == artifact);
+        let runs = versions.filter_map(|own| self.objects.get(&own.made_by?.into()));
+        let tasks = runs.map(|run| match run {
+            Object::Run(run) => run.task,
+            other => panic!("{other:?}"),
+        });
+        Ok(tasks.collect())
     }
 
     fn grants(&self, on: Node) -> Result<Vec<Grant>, Infallible> {
@@ -157,10 +224,14 @@ impl World {
             entrusted: Vec::new(),
             criteria: BTreeMap::new(),
             task_goals: Vec::new(),
+            project_links: Vec::new(),
+            question_links: Vec::new(),
+            artifact_versions: Vec::new(),
             ids: Counter(1000),
             actors: Vec::new(),
             projects: Vec::new(),
             nodes: Vec::new(),
+            records: Vec::new(),
         }
     }
 
@@ -217,7 +288,7 @@ impl World {
                         Object::Goal(own) => self.nodes.push(Node::Goal(own.id)),
                         Object::Task(own) => self.nodes.push(Node::Task(own.id)),
                         Object::Doc(own) => self.nodes.push(Node::Doc(own.id)),
-                        _ => {}
+                        _ => self.records.push(object.obj()),
                     }
                     assert!(self.objects.insert(object.obj(), object).is_none());
                 }
@@ -255,6 +326,13 @@ impl World {
                     assert!(matches!(own, Handed::Permit(_)) && core::mem::replace(live, false));
                 }
                 Change::Link(Edge::TaskGoal { task, goal }) => self.task_goals.push((task, goal)),
+                Change::Link(Edge::Project { project, obj }) => {
+                    self.project_links.push((project, obj));
+                }
+                Change::Link(Edge::Question { question, on }) => {
+                    self.question_links.push((question, on));
+                }
+                Change::Add(Fixed::ArtifactVersion(own)) => self.artifact_versions.push(own),
                 Change::End(End::Ref { id, .. }) => assert!(self.refs.remove(&id).is_some()),
                 Change::Add(_) | Change::End(_) | Change::Link(_) | Change::Unlink(_) => {}
                 Change::Event(_) => {}
@@ -374,6 +452,173 @@ impl World {
         id
     }
 
+    /// `asker` から `to` への、決める問いを置く。
+    pub fn put_question(&mut self, asker: ActorId, to: ActorId, on: &[Node]) -> QuestionId {
+        let id = QuestionId(self.ids.next());
+        let title = self.put_text(id.into(), Field::Title);
+        let (made, version) = (self.act(asker), Ver::new(1));
+        let now = QuestionNow {
+            held: held(asker),
+            title,
+            summary: None,
+            state: QuestionState::Open,
+            version: Version {
+                now: version,
+                used: 1,
+            },
+            person_only: false,
+            deferred_until: None,
+        };
+        let def = QuestionDef {
+            text: self.put_text(id.into(), Field::QuestionText),
+            options: Vec::new(),
+            recommended: None,
+            recommended_reason: None,
+            targets: Vec::new(),
+        };
+        let (question, act) = (id, made);
+        let version = version.unwrap();
+        self.apply_all(&[
+            Change::Add(Fixed::QuestionVersion {
+                question,
+                version,
+                def,
+                act,
+            }),
+            Change::Make(Object::Question(Question {
+                id,
+                kind: QuestionKind::Decide,
+                to: Some(to),
+                group: None,
+                made,
+                now,
+            })),
+        ]);
+        for on in on.iter().copied() {
+            self.apply_all(&[Change::Link(Edge::Question { question, on })]);
+        }
+        id
+    }
+
+    /// 成果物の版を置く。`run` は作った実行。
+    pub fn put_artifact(
+        &mut self,
+        owner: ActorId,
+        made_from: &[Obj],
+        run: Option<RunId>,
+    ) -> ArtifactId {
+        let id = ArtifactId(self.ids.next());
+        let [title, kind] =
+            [Field::Title, Field::ArtifactKind].map(|field| self.put_text(id.into(), field));
+        let (made, version) = (self.act(owner), Ver::new(1));
+        let now = ArtifactNow {
+            held: held(owner),
+            title,
+            summary: None,
+            version: Version {
+                now: version,
+                used: 1,
+            },
+            availability: Availability::Available,
+        };
+        let made_from = made_from
+            .iter()
+            .map(|to| self.put_ref(id.into(), Role::MadeFrom, *to));
+        let first = ArtifactVersion {
+            artifact: id,
+            version: version.unwrap(),
+            place: None,
+            digest: None,
+            availability: Availability::Available,
+            made_from: made_from.collect(),
+            made_by: run,
+            act: made,
+        };
+        self.apply_all(&[
+            Change::Add(Fixed::ArtifactVersion(first)),
+            Change::Make(Object::Artifact(Artifact {
+                id,
+                kind,
+                made,
+                now,
+            })),
+        ]);
+        id
+    }
+
+    /// `worker` の成功した実行と、受入待ちでない報告を置く。返すのは、一緒に登録した成果物も。
+    /// 報告には、前からある成果物 `listed` も挙げる。
+    pub fn put_report(
+        &mut self,
+        task: TaskId,
+        worker: ActorId,
+        listed: &[ArtifactId],
+    ) -> (RunId, ReportId, ArtifactId) {
+        let (run, id) = (RunId(self.ids.next()), ReportId(self.ids.next()));
+        let (made, task_version) = (self.act(worker), Ver::new(1).unwrap());
+        let (rev, executor) = (Rev(1), worker);
+        let now = RunNow {
+            state: RunState::Succeeded,
+            ended_at: Some(Time(1)),
+            rev,
+        };
+        let object = Object::Run(Run {
+            id: run,
+            task,
+            task_version,
+            executor,
+            made,
+            now,
+        });
+        self.apply_all(&[Change::Make(object)]);
+        let artifact = self.put_artifact(worker, &[], Some(run));
+        let artifacts = listed
+            .iter()
+            .chain([&artifact])
+            .map(|id| (*id, task_version));
+        let report = Report {
+            id,
+            task,
+            task_version,
+            run,
+            executor,
+            result: RunState::Succeeded,
+            summary: self.put_text(id.into(), Field::Summary),
+            body: self.put_text(id.into(), Field::Body),
+            checked: None,
+            unchecked: None,
+            artifacts: artifacts.collect(),
+            corrects: None,
+            made,
+            now: ReportNow {
+                state: ReportState::Recorded,
+                corrected_by: None,
+                rev,
+                audience: held(worker).audience,
+            },
+        };
+        self.apply_all(&[Change::Make(Object::Report(report))]);
+        (run, id, artifact)
+    }
+
+    /// `from` が `to` を、`role` として使う。
+    pub fn put_ref(&mut self, from: Obj, role: Role, to: Obj) -> RefId {
+        let (id, to) = (RefId(self.ids.next()), Ref::Wmh(to, None, None));
+        self.apply_all(&[Change::Add(Fixed::Ref { id, from, role, to })]);
+        id
+    }
+
+    /// `from` が、ほかの製品の `to` を指す。
+    pub fn put_outside_ref(&mut self, from: Obj, role: Role, to: &str) {
+        let id = RefId(self.ids.next());
+        let to = Ref::parse(to).unwrap().map(|_| TextId(self.ids.next()));
+        self.apply_all(&[Change::Add(Fixed::Ref { id, from, role, to })]);
+    }
+
+    pub fn put_in_project(&mut self, project: ProjectId, obj: Obj) {
+        self.apply_all(&[Change::Link(Edge::Project { project, obj })]);
+    }
+
     /// 任せた記録を、直接残す。
     pub fn put_entrusted(&mut self, pairs: &[(ActorId, ActorId)], by: EntrustedBy) {
         for (from, to) in pairs.iter().copied() {
@@ -423,6 +668,38 @@ impl World {
         world.put_task(worker, Some(task), &[]);
         world.put_task(person, None, &[]);
         world.put_doc(lead);
+        world
+    }
+
+    /// `with_nodes` に、問い、報告、成果物と、結び付き、元の関係を足す。
+    ///
+    /// 元の関係は、結び付きと交わり、輪も一つある。
+    pub fn with_records() -> Self {
+        let mut world = Self::with_nodes();
+        let [person, lead, worker] = [0, 2, 4].map(|at| world.actors[at]);
+        let [goal, top, task, child, alone, doc] = [0, 1, 2, 3, 4, 5].map(|at| world.nodes[at]);
+        let Node::Task(child_task) = child else {
+            panic!()
+        };
+        let [first, second] = [world.projects[0], world.projects[1]];
+        for on in [top, alone, doc] {
+            world.put_in_project(first, on.into());
+        }
+        let about_goal = world.put_question(lead, person, &[goal]);
+        world.put_question(worker, person, &[child, task]);
+        world.put_in_project(second, about_goal.into());
+        let old = world.put_artifact(person, &[], None);
+        let (_, report, artifact) = world.put_report(child_task, worker, &[old]);
+        world.put_artifact(lead, &[artifact.into()], None);
+        let note = world.put_doc(worker);
+        for (user, source) in [
+            (note.into(), report.into()),
+            (alone.into(), Obj::from(note)),
+            (doc.into(), alone.into()),
+            (note.into(), doc.into()),
+        ] {
+            world.put_ref(user, Role::DerivedFrom, source);
+        }
         world
     }
 
@@ -592,7 +869,32 @@ fn read_rights(
         _ => world.nodes[roll(world.nodes.len())],
     };
     let expect = (roll(8) == 1).then(|| Rev(roll(3) as u32 + 1));
+    let given: Vec<_> = world
+        .live()
+        .filter(|own| Some(own.from()) == judge)
+        .collect();
     match roll(8) {
+        // 同じものを、もう一度任せる
+        7 if !given.is_empty() && roll(2) > 0 => {
+            let (power, may_delegate, on_behalf_of) = match given[roll(given.len())] {
+                Handed::Grant(own) => (Power::Right(own.right), own.may_delegate, own.on_behalf_of),
+                Handed::Permit(_) => (Power::OwnResults, false, None),
+            };
+            let same = |own: &&&Handed| match own {
+                Handed::Grant(own) => power == Power::Right(own.right),
+                Handed::Permit(_) => power == Power::OwnResults,
+            };
+            let own = given.iter().find(same).unwrap();
+            let (on, to) = (own.on(), own.to());
+            Op::GrantGive(GrantGive {
+                on,
+                expect,
+                power,
+                to,
+                may_delegate,
+                on_behalf_of,
+            })
+        }
         0 => Op::GrantTakeOver(GrantTakeOver { on, expect }),
         1 | 2 => {
             let ids: Vec<_> = world.handed.keys().copied().collect();
@@ -633,7 +935,82 @@ fn read_rights(
     }
 }
 
-/// 今の世界に合わせて、操作を組み立てる。権利を任せられる対象があれば、半分は権利の操作にする。
+/// `visibility` を組み立てる。
+fn read_visibility(roll: Roll, world: &World) -> Op {
+    let nodes = world.nodes.iter().map(|on| Obj::from(*on));
+    let projects = world.projects.iter().map(|id| Obj::from(*id));
+    let objs: Vec<_> = nodes
+        .chain(projects)
+        .chain(world.records.iter().copied())
+        .collect();
+    let mut target = || {
+        let expect = (roll(8) == 1).then(|| Rev(roll(3) as u32 + 1));
+        let obj = match roll(32) {
+            31 => TaskId(Ulid::from_bits(5)).into(),
+            30 => world.actors[0].into(),
+            _ => objs[roll(objs.len())],
+        };
+        (obj, expect)
+    };
+    let mut targets = [target()].to_vec();
+    if roll(4) == 1 {
+        let (obj, expect) = targets[0];
+        targets.push(match roll(4) {
+            0 => (obj, expect),
+            _ => (objs[roll(objs.len())], None),
+        });
+    }
+    // もう制限のある対象を、同じ値のまま、結んだ記録へ広げる
+    if roll(6) == 1 {
+        let value = |obj: &Obj| audience_of(world, &world.objects[obj]).unwrap().ai;
+        let whole = Ai::new(Permission::Allow, BTreeMap::new());
+        let limited: Vec<_> = objs.iter().filter(|obj| value(obj) != whole).collect();
+        if !limited.is_empty() {
+            let obj = *limited[roll(limited.len())];
+            return Op::Visibility(Visibility {
+                targets: [(obj, None)].into(),
+                ai: Some(value(&obj)),
+                external: None,
+                linked: Some(true),
+                reason: Some("理由".into()),
+            });
+        }
+    }
+    let shut = Ai::new(Permission::Deny, BTreeMap::new());
+    let only = [(provider("claude"), Permission::Allow)].into();
+    let values = [
+        Some(deny("codex")),
+        Some(Ai::new(Permission::Allow, BTreeMap::new())),
+        Some(deny("claude")),
+        Some(shut),
+        Some(Ai::new(Permission::Deny, only)),
+        None,
+    ];
+    let externals = [
+        None,
+        Some(External::None),
+        Some(External::Limited),
+        Some(External::Public),
+    ];
+    Op::Visibility(Visibility {
+        targets,
+        ai: values[roll(6)].clone(),
+        external: externals[roll(8) % 5 % 4],
+        linked: [None, None, Some(true), Some(false)][roll(4)],
+        reason: (roll(3) == 1).then(|| "理由".into()),
+    })
+}
+
+/// 今の世界に合わせて、公開範囲の操作だけを組み立てる。
+pub fn read_only_visibility(dice: &[u8], world: &World) -> (Request, Op) {
+    let (request, _) = read(dice, world);
+    let mut dice = dice.iter().rev().map(|die| usize::from(*die));
+    let mut roll = |sides: usize| dice.next().unwrap_or(0) % sides;
+    (request, read_visibility(&mut roll, world))
+}
+
+/// 今の世界に合わせて、操作を組み立てる。権利を任せられる対象や、結び付いた記録があれば、半分は
+/// 権利か公開範囲の操作にする。
 pub fn read(dice: &[u8], world: &World) -> (Request, Op) {
     let mut dice = dice.iter().map(|die| usize::from(*die));
     let mut roll = |sides: usize| dice.next().unwrap_or(0) % sides;
@@ -707,9 +1084,11 @@ pub fn read(dice: &[u8], world: &World) -> (Request, Op) {
         ai: deny("other"),
         external: External::Public,
     };
-    let rights = !world.nodes.is_empty() && roll(2) > 0;
+    let special = !world.nodes.is_empty() && roll(2) > 0;
+    let shown = special && !world.records.is_empty() && roll(3) > 0;
     let op = match roll(8) {
-        _ if rights => read_rights(decided_by.or(own), &mut roll, &actor, world),
+        _ if shown => read_visibility(&mut roll, world),
+        _ if special => read_rights(decided_by.or(own), &mut roll, &actor, world),
         0..3 => Op::ProjectEdit(ProjectEdit {
             project: project(&mut roll),
             expect,
