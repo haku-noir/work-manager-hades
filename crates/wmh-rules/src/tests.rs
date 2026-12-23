@@ -12,6 +12,7 @@ mod broken;
 mod examples;
 mod flow;
 mod leaks;
+mod links;
 mod rights;
 mod tasks;
 mod visibility;

@@ -63,6 +63,24 @@ pub trait View {
     /// `refs` の行が指す先。
     fn reference(&self, id: RefId) -> Result<Option<Ref<TextId>>, Self::Error>;
 
+    /// `task` が待つ、先のTask。取り込みを待つものには、登録した時の取り込み先を付ける。
+    fn dependencies(&self, task: TaskId) -> Result<Vec<(TaskId, Option<TextId>)>, Self::Error>;
+
+    /// 待つ理由。外したものは除く。
+    fn waits(&self, task: TaskId) -> Result<Vec<Wait>, Self::Error>;
+
+    /// 有効な受入。
+    fn accepted(&self, task: TaskId) -> Result<Option<Acceptance>, Self::Error>;
+
+    /// 成果物の版を取り込んだ、すべての取り込み先。
+    fn integrated_into(&self, of: ArtifactId, version: Ver) -> Result<Vec<TextId>, Self::Error>;
+
+    /// 二つの文章が同じか。
+    fn same_words(&self, one: TextId, other: TextId) -> Result<bool, Self::Error>;
+
+    /// `task` の最後の実行が、`on` の受入が有効な間に始まり、その受入が後で取り消されたか。
+    fn used_corrected(&self, task: TaskId, on: TaskId) -> Result<bool, Self::Error>;
+
     /// 動いている実行。
     fn running(&self, task: TaskId) -> Result<Option<RunId>, Self::Error>;
 
@@ -139,6 +157,7 @@ typed! {
     actor: ActorId => Actor,
     project: ProjectId => Project,
     task: TaskId => Task,
+    question: QuestionId => Question,
 }
 
 /// 対象の公開範囲。Actorは名前の文章の値、実行はTaskの値で決まる。
@@ -175,8 +194,9 @@ pub fn readable<V: View>(
 ///
 /// 権利と許可の終わりのほかの [`Change::End`] と、[`Change::Link`]、[`Change::Unlink`] は、残すだけで
 /// 読み出しに反映しない。参照を外す変更を重ねても、[`View::derived`] は外す前の答えを返す。
-/// [`View::above`]、[`View::below`]、[`View::linked`]、[`View::sources`]、[`View::tasks_of`]、
-/// [`View::running`] は、重ねる前の答えを返す。
+/// [`View::above`] と [`View::below`] は、Taskの親子だけを反映する。[`View::linked`]、[`View::sources`]、
+/// [`View::tasks_of`]、[`View::running`]、[`View::dependencies`]、[`View::waits`]、[`View::accepted`]、
+/// [`View::integrated_into`]、[`View::used_corrected`] は、重ねる前の答えを返す。
 pub(crate) struct Overlay<'a, V> {
     base: &'a V,
     objects: BTreeMap<Obj, Object>,
@@ -374,6 +394,35 @@ impl<V: View> View for Overlay<'_, V> {
         }
     }
 
+    fn dependencies(&self, task: TaskId) -> Result<Vec<(TaskId, Option<TextId>)>, V::Error> {
+        self.base.dependencies(task)
+    }
+
+    fn waits(&self, task: TaskId) -> Result<Vec<Wait>, V::Error> {
+        self.base.waits(task)
+    }
+
+    fn accepted(&self, task: TaskId) -> Result<Option<Acceptance>, V::Error> {
+        self.base.accepted(task)
+    }
+
+    fn integrated_into(&self, of: ArtifactId, version: Ver) -> Result<Vec<TextId>, V::Error> {
+        self.base.integrated_into(of, version)
+    }
+
+    fn same_words(&self, one: TextId, other: TextId) -> Result<bool, V::Error> {
+        match (self.texts.get(&one), self.texts.get(&other)) {
+            (Some(one), Some(other)) => Ok(one.body == other.body),
+            (Some(own), None) => self.base.same_text(other, &own.body),
+            (None, Some(own)) => self.base.same_text(one, &own.body),
+            (None, None) => self.base.same_words(one, other),
+        }
+    }
+
+    fn used_corrected(&self, task: TaskId, on: TaskId) -> Result<bool, V::Error> {
+        self.base.used_corrected(task, on)
+    }
+
     fn running(&self, task: TaskId) -> Result<Option<RunId>, V::Error> {
         self.base.running(task)
     }
@@ -418,11 +467,25 @@ impl<V: View> View for Overlay<'_, V> {
     }
 
     fn above(&self, of: Node) -> Result<Vec<Node>, V::Error> {
-        self.base.above(of)
+        let mut above = self.base.above(of)?;
+        if let Some(Object::Task(own)) = self.objects.get(&of.into()) {
+            above.retain(|on| !matches!(on, Node::Task(_)));
+            above.extend(own.now.parent.map(Node::Task));
+        }
+        Ok(above)
     }
 
     fn below(&self, of: Node) -> Result<Vec<Node>, V::Error> {
-        self.base.below(of)
+        let mut below = self.base.below(of)?;
+        let Node::Task(parent) = of else {
+            return Ok(below);
+        };
+        below.retain(|on| !self.objects.contains_key(&(*on).into()));
+        below.extend(self.objects.values().filter_map(|object| match object {
+            Object::Task(own) if own.now.parent == Some(parent) => Some(Node::Task(own.id)),
+            _ => None,
+        }));
+        Ok(below)
     }
 }
 

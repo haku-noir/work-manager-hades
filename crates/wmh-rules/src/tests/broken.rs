@@ -24,6 +24,9 @@ struct Broken {
     versions: BTreeMap<(TaskId, Ver), TaskDef>,
     refs: BTreeMap<RefId, (Obj, Role, Ref<TextId>)>,
     running: Option<RunId>,
+    dependencies: Vec<(TaskId, TaskId, Option<TextId>)>,
+    waits: Vec<Wait>,
+    accepted: Option<Acceptance>,
     /// 文章の行が、すべて失われたか。
     lost: bool,
     /// あと何回で読み出しに失敗するか。
@@ -97,6 +100,32 @@ impl View for Broken {
 
     fn reference(&self, id: RefId) -> Result<Option<Ref<TextId>>, Self::Error> {
         self.read(self.refs.get(&id).map(|(_, _, to)| to.clone()))
+    }
+
+    fn dependencies(&self, task: TaskId) -> Result<Vec<(TaskId, Option<TextId>)>, Self::Error> {
+        let own = self.dependencies.iter().filter(|own| own.0 == task);
+        self.read(own.map(|own| (own.1, own.2)).collect())
+    }
+
+    fn waits(&self, task: TaskId) -> Result<Vec<Wait>, Self::Error> {
+        let own = self.waits.iter().filter(|own| own.task == task);
+        self.read(own.cloned().collect())
+    }
+
+    fn accepted(&self, _: TaskId) -> Result<Option<Acceptance>, Self::Error> {
+        self.read(self.accepted.clone())
+    }
+
+    fn integrated_into(&self, _: ArtifactId, _: Ver) -> Result<Vec<TextId>, Self::Error> {
+        self.read([TextId(Ulid::from_bits(2))].into())
+    }
+
+    fn same_words(&self, one: TextId, _: TextId) -> Result<bool, Self::Error> {
+        self.read(one.0.bits().is_multiple_of(2))
+    }
+
+    fn used_corrected(&self, task: TaskId, _: TaskId) -> Result<bool, Self::Error> {
+        self.read(task.0.bits().is_multiple_of(2))
     }
 
     fn running(&self, task: TaskId) -> Result<Option<RunId>, Self::Error> {
@@ -175,6 +204,9 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
         versions: world.task_versions.clone(),
         refs: world.refs.clone(),
         running: None,
+        dependencies: world.dependencies.clone(),
+        waits: world.waits.values().map(|own| own.0.clone()).collect(),
+        accepted: world.acceptances.values().next().map(|own| own.0.clone()),
         lost: false,
         left: Cell::new(0),
     };
@@ -184,13 +216,22 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
         let node = |die: usize| world.nodes[usize::from(fault[die]) % world.nodes.len()];
         let person = |die: usize| world.actors[usize::from(fault[die]) % world.actors.len()];
         let project = |die: usize| world.projects[usize::from(fault[die]) % world.projects.len()];
-        match fault[0] % 23 {
-            14 => {
+        match fault[0] % 26 {
+            14 | 25 => {
                 if let Some(Object::Project(own)) = broken.objects.get_mut(&project(1).into()) {
                     own.now.parent = Some(project(2));
                 }
             }
             19 => broken.lost = true,
+            // どこを待つ相手も、ないものか、自分へ戻るものにする
+            23 | 24 => {
+                let ends = [TaskId(other.id), TaskId(one.id)];
+                for (at, own) in broken.dependencies.iter_mut().enumerate() {
+                    own.1 = ends[at % 2];
+                }
+                let id = QuestionId(other.id);
+                broken.waits.iter_mut().for_each(|own| own.on = Some(id));
+            }
             15 => broken.versions.clear(),
             16 => broken.refs.clear(),
             17 => broken.running = Some(RunId(other.id)),
@@ -237,6 +278,31 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
     broken
 }
 
+/// 管理者が、Projectの親か、記録の公開範囲を変える。壊れた親子と、記録の先のTaskをたどる。
+fn turn_known(dice: &[u8], world: &World) -> (Request, Op) {
+    let at = |die: usize, sides: usize| usize::from(dice[die]) % sides;
+    let mut request = by(world.actors[0]);
+    request.given.reader_arg = Some(Reader::Human);
+    let [project, parent] = [5, 6].map(|die| world.projects[at(die, 2)]);
+    let edit = ProjectEdit {
+        parent: Some(Some(parent)),
+        ..edit_project(project)
+    };
+    let reports = world.records.iter().filter(|own| own.kind == Kind::Report);
+    let reports = Vec::from_iter(reports);
+    let op = match reports.get(at(7, reports.len() * 2)) {
+        Some(report) => Op::Visibility(Visibility {
+            targets: [(**report, None)].into(),
+            ai: Some(deny("codex")),
+            external: None,
+            linked: None,
+            reason: None,
+        }),
+        None => Op::ProjectEdit(edit),
+    };
+    (request, op)
+}
+
 /// 起きたことの名前を返す。
 fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'static str> {
     let mut world = match last[2] % 2 {
@@ -249,8 +315,9 @@ fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'stat
             world.apply(&outcome);
         }
     }
-    let (request, op) = match last[4] % 4 {
-        0 => leaks::replace_inputs(last, &world),
+    let (request, op) = match last[4] % 8 {
+        0 | 1 => leaks::replace_inputs(last, &world),
+        2 => turn_known(last, &world),
         _ => read_all(last, &world),
     };
     let broken = damage(&world, faults);
@@ -322,6 +389,8 @@ fn every_way_to_stop_happens() {
         "同じIDの対象がある",
         "Taskがない",
         "Taskの定義がない",
+        "先のTaskがない",
+        "待っている問いがない",
         "参照がない",
         "参照の文章がない",
         "版の番号が尽きた",

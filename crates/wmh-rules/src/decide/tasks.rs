@@ -2,7 +2,11 @@
 
 use alloc::collections::BTreeSet;
 
-use super::{visibility::Basis, *};
+use super::{
+    links::{Waiting, standing},
+    visibility::Basis,
+    *,
+};
 use crate::{
     names::names,
     reject::Lack,
@@ -52,6 +56,8 @@ pub struct TaskEdit {
     pub requester: Option<ActorId>,
     /// `Some(None)` は、担当を外す。
     pub assignee: Option<Option<ActorId>>,
+    /// `Some(None)` は、親から外す。外すときは、`reason` が要る。
+    pub parent: Option<Option<TaskId>>,
     pub derived_from: Vec<Origin>,
     pub reason: Option<String>,
 }
@@ -69,6 +75,8 @@ names! {
         NotForAllProviders = "not_for_all_providers",
         NoAssignee = "no_assignee",
         InputChanged = "input_changed",
+        DependencyOpen = "dependency_open",
+        QuestionOpen = "question_open",
     }
 }
 
@@ -90,6 +98,19 @@ impl TaskFields {
     }
 }
 
+impl TaskEdit {
+    pub(super) fn check<E>(&self) -> Result<(), Stop<E>> {
+        self.fields.check()?;
+        match self.parent {
+            Some(None) => filled(
+                Some(self.reason.as_ref().unwrap_or(&String::new())),
+                Input::Reason,
+            ),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// 依頼に足りないもの。`task check` と `task ready` は、同じこれを使う。
 fn lack(requester: Option<ActorId>, def: &TaskDef) -> Lack {
     Lack {
@@ -100,7 +121,7 @@ fn lack(requester: Option<ActorId>, def: &TaskDef) -> Lack {
 }
 
 /// 今の定義。まだ版になっていないものがあれば、それ。
-fn definition<V: View>(view: &V, task: &Task) -> Result<TaskDef, Stop<V::Error>> {
+pub(super) fn definition<V: View>(view: &V, task: &Task) -> Result<TaskDef, Stop<V::Error>> {
     if let Some(def) = &task.now.draft {
         return Ok(def.clone());
     }
@@ -144,13 +165,25 @@ pub fn check_task<V: View>(
             break;
         }
     }
+    let waiting = standing(view, id)?.waiting;
+    let mut waits = |note, is: fn(&Waiting) -> bool| {
+        if waiting.iter().any(|(own, _)| is(own)) {
+            notes.push(note);
+        }
+    };
+    waits(TaskNote::DependencyOpen, |own| {
+        matches!(own, Waiting::Dependency(_) | Waiting::NothingToIntegrate(_))
+    });
+    waits(TaskNote::QuestionOpen, |own| {
+        matches!(own, Waiting::Question(_))
+    });
     Ok(TaskCheck {
         missing: lack(own.now.held.requester, &def).inputs(),
         notes,
     })
 }
 
-fn is_over(object: &Object) -> bool {
+pub(super) fn is_over(object: &Object) -> bool {
     match object {
         Object::Goal(own) => matches!(own.now.state, GoalState::Achieved | GoalState::Abandoned),
         Object::Task(own) => matches!(own.now.state, TaskState::Done | TaskState::Cancelled),
@@ -323,10 +356,18 @@ impl<V: View> Desk<'_, V> {
         let requester = edit.requester.map(|id| self.other_actor(id)).transpose()?;
         let assignee = edit.assignee.flatten();
         let assignee = assignee.map(|id| self.other_actor(id)).transpose()?;
+        // 前の親も、渡された親も、読む相手に送れるかを確かめる。同じ親を渡されたときも、先に確かめる
+        let moved = edit.parent.filter(|to| *to != old.now.parent);
+        let left = old.now.parent.filter(|_| moved.is_some());
+        for parent in edit.parent.flatten().into_iter().chain(left) {
+            self.seen(parent.into(), || [(parent.into(), None)].into())?;
+        }
+        let ties = moved.flatten().map(Obj::from);
         let sources = self.sources(
             Kind::Task,
             Basis {
                 derived_from: &edit.derived_from,
+                ties: ties.as_slice(),
                 ..Basis::default()
             },
         )?;
@@ -354,6 +395,9 @@ impl<V: View> Desk<'_, V> {
             || (drops && state == TaskState::InReview)
         {
             return Err(Reason::WrongState.stop());
+        }
+        if let Some(to) = moved {
+            self.can_move(&old, to)?;
         }
         if drops && let Some(run) = self.now.running(id)? {
             return Err(Reason::RunActive.about([(run.into(), None)].into()));
@@ -402,12 +446,24 @@ impl<V: View> Desk<'_, V> {
                 events.push(turn(&mut own, TaskState::Ready));
             }
         }
+        if let Some(to) = moved {
+            own.now.parent = to;
+            let [from, to] = [left, to].map(|own| own.map(|id| Value::Obj(id.into())));
+            events.push(Event {
+                from,
+                to,
+                ..Event::new(EventKind::Link, obj)
+            });
+        }
         events.extend(self.derive(obj, &edit.derived_from)?);
         if own != old || !events.is_empty() {
             self.put(Object::Task(own.clone()))?;
         }
-        if requested.is_some() {
-            // 決定権者が替わったので、上の決定権者、下の決定権者、担当との間を残す
+        for parent in left.into_iter().chain(moved.flatten()) {
+            self.bump(parent.into())?;
+        }
+        if requested.is_some() || moved.flatten().is_some() {
+            // 決定権者か親が替わったので、上の決定権者と、下の決定権者の間を残す
             let below = owners_below(&self.now, Node::Task(id))?;
             let pairs = placing(&self.now, Node::Task(id), &below)?;
             self.entrust(pairs, EntrustedBy::Below)?;
@@ -440,16 +496,28 @@ impl<V: View> Desk<'_, V> {
     /// 直してよいか。担当のほかも直すなら `true`。
     ///
     /// 下書きの間は、起票者も、内容と担当を直せる。担当は、自分から外れられる。依頼者を初めて決めるのは、
-    /// 今の決定権者だけ。
+    /// 今の決定権者だけ。親に結ぶには、そのTaskの `manage` と、親の `plan` が、外すには、親の `plan` が要る。
     fn may_edit(&self, old: &Task, edit: &TaskEdit) -> Result<bool, Stop<V::Error>> {
         let (who, on) = (self.judge.id, Node::Task(old.id));
         let makes = old.now.state == TaskState::Draft && old.made.by == who;
         let texts = edit.title.is_some() || edit.summary.is_some();
         let others = edit.requester.is_some() || !edit.derived_from.is_empty();
         let writes = texts || others || edit.fields != TaskFields::default();
-        if (writes || edit.assignee.is_none()) && !makes && !may(&self.now, who, Right::Manage, on)?
+        let manages = may(&self.now, who, Right::Manage, on)?;
+        let (joins, left) = (edit.parent.flatten(), old.now.parent);
+        let ties = joins.is_some() || (edit.parent.is_some() && left.is_some());
+        if (joins.is_some() && !manages)
+            || ((writes || (edit.assignee.is_none() && !ties)) && !makes && !manages)
         {
             return Err(Reason::NotEntrusted.stop());
+        }
+        if ties {
+            let left = left.filter(|_| joins != left);
+            for parent in joins.into_iter().chain(left) {
+                if !may(&self.now, who, Right::Plan, Node::Task(parent))? {
+                    return Err(Reason::NotEntrusted.about([(parent.into(), None)].into()));
+                }
+            }
         }
         if edit.requester.is_some() {
             self.names_requester(&old.now.held)?;
@@ -460,20 +528,43 @@ impl<V: View> Desk<'_, V> {
                 return Err(Reason::NotEntrusted.stop());
             }
         }
-        Ok(writes || edit.assignee.is_none())
+        Ok(writes || ties || edit.assignee.is_none())
+    }
+
+    /// 親を `to` にできる状態か（WMH-4、5、20）。
+    fn can_move(&self, old: &Task, to: Option<TaskId>) -> Result<(), Stop<V::Error>> {
+        if let Some(left) = old.now.parent {
+            let parent = task(&self.now, left)?;
+            if parent.is_some_and(|own| own.now.state == TaskState::Done) {
+                return Err(Reason::WrongState.about([(left.into(), None)].into()));
+            }
+        }
+        let Some(to) = to else { return Ok(()) };
+        if old.now.state == TaskState::Cancelled {
+            return Err(Reason::WrongState.stop());
+        }
+        let parent = find(&self.now, to.into())?;
+        if parent.as_ref().is_none_or(is_over) {
+            return Err(Reason::WrongState.about([(to.into(), None)].into()));
+        }
+        self.no_cycle(old.id, to, to)
     }
 
     // ---- 部品 ----
 
     /// 操作の相手。
-    fn task(&self, id: TaskId) -> Result<Task, Stop<V::Error>> {
+    pub(super) fn task(&self, id: TaskId) -> Result<Task, Stop<V::Error>> {
         match self.target(Node::Task(id))? {
             Object::Task(own) => Ok(own),
             _ => Err(Stop::Broken("違う対象が返った")),
         }
     }
 
-    fn expect_task(&self, expect: Option<Rev>, own: &Task) -> Result<(), Stop<V::Error>> {
+    pub(super) fn expect_task(
+        &self,
+        expect: Option<Rev>,
+        own: &Task,
+    ) -> Result<(), Stop<V::Error>> {
         self.expect(expect, Object::Task(own.clone()).item(false))
     }
 
@@ -745,7 +836,7 @@ impl<V: View> Desk<'_, V> {
     }
 
     /// 履歴に、変えた後の版と理由を付けて残す。
-    fn tell(
+    pub(super) fn tell(
         &mut self,
         own: &Task,
         events: Vec<Event>,
