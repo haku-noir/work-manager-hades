@@ -58,9 +58,9 @@ impl DbView<'_> {
         })
     }
 
-    /// `refs` の1行。どの対象が、どの役割で、何を指すか。文章は [`DbView::text`] で読む
+    /// `refs` の1行。どの対象が、どの役割で、何を指すか。外した参照は、ないものとする。文章は [`DbView::text`] で読む
     pub fn reference(&self, id: RefId) -> Result<Option<(Obj, Role, Ref<TextId>)>, StoreError> {
-        let sql = "SELECT * FROM refs WHERE id = ?1";
+        let sql = "SELECT * FROM refs WHERE id = ?1 AND ended_op IS NULL";
         self.one(sql, id.0.to_string(), |row| {
             let from = Obj {
                 kind: named(row, "from_kind", Kind::from_name)?,
@@ -177,7 +177,62 @@ impl DbView<'_> {
                     draft,
                     assignee: optional_ulid(row, "assignee")?.map(ActorId),
                     parent: optional_ulid(row, "parent")?.map(TaskId),
-                    in_review: None,
+                    in_review: optional_ulid(row, "in_review")?.map(ReportId),
+                },
+            }))
+        })
+    }
+
+    /// 受入待ちの報告のすべて
+    pub(crate) fn pending(&self, task: TaskId) -> Result<Vec<ReportId>, StoreError> {
+        let sql = "SELECT id FROM reports WHERE task = ?1 AND state = 'pending'";
+        self.all(sql, [task.0.to_string()], |row| {
+            Ok(ReportId(ulid(row, "id")?))
+        })
+    }
+
+    fn run(&self, id: RunId) -> Result<Option<Object>, StoreError> {
+        let sql = "SELECT * FROM runs LEFT JOIN acts ON op_id = made_op WHERE id = ?1";
+        self.one(sql, id.0.to_string(), |row| {
+            let ended_at: Option<i64> = row.get("ended_at")?;
+            let time = |at: i64| at.try_into().map(Time).map_err(|_| broken());
+            Ok(Object::Run(Run {
+                id,
+                task: TaskId(ulid(row, "task")?),
+                task_version: number(row, "task_version")?,
+                executor: ActorId(ulid(row, "executor")?),
+                made: act(row)?,
+                now: RunNow {
+                    state: named(row, "state", RunState::from_name)?,
+                    ended_at: ended_at.map(time).transpose()?,
+                    rev: Rev(row.get("rev")?),
+                },
+            }))
+        })
+    }
+
+    fn report(&self, id: ReportId) -> Result<Option<Object>, StoreError> {
+        let sql = "SELECT * FROM reports LEFT JOIN acts ON op_id = made_op WHERE id = ?1";
+        self.one(sql, id.0.to_string(), |row| {
+            Ok(Object::Report(Report {
+                id,
+                task: TaskId(ulid(row, "task")?),
+                task_version: number(row, "task_version")?,
+                run: RunId(ulid(row, "run")?),
+                executor: ActorId(ulid(row, "executor")?),
+                result: named(row, "result", RunState::from_name)?,
+                summary: TextId(ulid(row, "summary")?),
+                body: TextId(ulid(row, "body")?),
+                checked: text_id(row, "checked")?,
+                unchecked: text_id(row, "unchecked")?,
+                artifacts: Vec::new(),
+                corrects: optional_ulid(row, "corrects")?.map(ReportId),
+                made: act(row)?,
+                now: ReportNow {
+                    state: named(row, "state", ReportState::from_name)?,
+                    corrected_by: optional_ulid(row, "corrected_by")?.map(ReportId),
+                    rev: Rev(row.get("rev")?),
+                    audience: audience(row)?.ok_or_else(broken)?,
                 },
             }))
         })
@@ -213,6 +268,11 @@ fn held(row: &Row) -> Result<Held, StoreError> {
         rev: Rev(row.get("rev")?),
         audience: audience(row)?.ok_or_else(broken)?,
     })
+}
+
+/// 決まった版の番号の列
+fn number(row: &Row, column: &str) -> Result<Ver, StoreError> {
+    Ver::new(row.get(column)?).ok_or_else(broken)
 }
 
 fn version(row: &Row) -> Result<Version, StoreError> {
@@ -352,6 +412,8 @@ impl View for DbView<'_> {
             Kind::Goal => self.goal(GoalId(obj.id)),
             Kind::Task => self.task(TaskId(obj.id)),
             Kind::Doc => self.doc(DocId(obj.id)),
+            Kind::Run => self.run(RunId(obj.id)),
+            Kind::Report => self.report(ReportId(obj.id)),
             _ => Ok(None),
         }
     }
@@ -384,8 +446,10 @@ impl View for DbView<'_> {
     fn derived(&self, of: Obj) -> Result<Vec<Obj>, StoreError> {
         self.all(
             "SELECT DISTINCT from_kind, from_id FROM refs
-             WHERE target = ?1 AND role IN ('derived_from', 'made_from')",
-            [of.to_string()],
+             WHERE target = ?1 AND role IN ('derived_from', 'made_from') AND ended_op IS NULL
+             UNION
+             SELECT 'report', id FROM reports WHERE ?2 = 'task' AND task = ?3",
+            (of.to_string(), of.kind.name(), of.id.to_string()),
             |row| {
                 Ok(Obj {
                     kind: named(row, "from_kind", Kind::from_name)?,
@@ -398,7 +462,7 @@ impl View for DbView<'_> {
     fn sources(&self, of: Obj) -> Result<Vec<Source>, StoreError> {
         let all = self.all(
             "SELECT * FROM refs WHERE from_kind = ?1 AND from_id = ?2
-             AND role IN ('derived_from', 'made_from')",
+             AND role IN ('derived_from', 'made_from') AND ended_op IS NULL",
             (of.kind.name(), of.id.to_string()),
             |row| Ok((named(row, "role", Role::from_name)?, target(row)?)),
         )?;
@@ -407,12 +471,17 @@ impl View for DbView<'_> {
         };
         let outside = all.iter().filter(outside).map(|_| Source::Outside);
         // 同じ対象を何度挙げても、元としては一つ
+        let task = match self.object(of)? {
+            Some(Object::Report(own)) => Some(own.task.into()),
+            _ => None,
+        };
         let inside: BTreeSet<Obj> = all
             .iter()
             .filter_map(|(_, to)| match to {
                 Ref::Wmh(obj, ..) => Some(*obj),
                 _ => None,
             })
+            .chain(task)
             .collect();
         Ok(inside.into_iter().map(Source::Wmh).chain(outside).collect())
     }
@@ -466,9 +535,9 @@ impl View for DbView<'_> {
         Ok(DbView::reference(self, id)?.map(|(_, _, to)| to))
     }
 
-    /// 実行は、まだ保存できない
-    fn running(&self, _: TaskId) -> Result<Option<RunId>, StoreError> {
-        Ok(None)
+    fn running(&self, task: TaskId) -> Result<Option<RunId>, StoreError> {
+        let sql = "SELECT id FROM runs WHERE task = ?1 AND state = 'running'";
+        self.one(sql, task.0.to_string(), |row| Ok(RunId(ulid(row, "id")?)))
     }
 
     fn grants(&self, on: Node) -> Result<Vec<Grant>, StoreError> {
