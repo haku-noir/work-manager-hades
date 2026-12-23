@@ -68,8 +68,8 @@ struct End {
 
 /// `effect` を記録し、記憶装置に届いたことを確かめる。DBに確定する前に、鍵を持って呼ぶ。
 ///
-/// 番号が上限を超えるのに、先の上限を書けなければ断る。厳しくしたことを書けなければ、足りない分を
-/// DBに覚えて真を返す。覚えた分は、次の操作で足す
+/// 番号を使うのに、要る上限を書けなければ断る。厳しくしたことを書けなければ、足りない分をDBに覚えて
+/// 真を返す。覚えた分は、次の操作で足す。`effect` に何もなければ、覚えた分だけを足す
 pub(crate) fn note(
     tx: &Transaction,
     folder: &Path,
@@ -99,7 +99,8 @@ pub(crate) fn note(
 }
 
 /// `told` を書き足し、書けたら真を返す。`top` が上限を超えるか、続きにする行がないか、場所が変わって
-/// いれば、先に上限を書く。書けないまま `top` が上限を超えるなら断る
+/// いれば、先に上限を書く。番号を使う（`top` が0でない）のに、その上限を書けなければ断る。記録を読めず、
+/// 失われたかが分からないだけなら、覚えている上限までの番号は使える
 pub(crate) fn write(
     tx: &Transaction,
     folder: &Path,
@@ -112,14 +113,15 @@ pub(crate) fn write(
     let here = place(folder)?;
     let lost = end.as_ref().is_ok_and(|end| end.sum.is_none());
     let (known, old) = (memory.is_some(), memory.as_ref().map_or(0, |own| own.top));
-    let kept = memory.is_some_and(|own| own.place == here) && !lost;
+    let moved = memory.is_some_and(|own| own.place != here);
     let beyond = u64::from(top) > old;
+    let stale = beyond || lost || moved;
     let mut limit = old;
     while limit < u64::from(top) {
         limit += STEP;
     }
     let mut bodies = Vec::new();
-    if beyond || !kept {
+    if stale {
         let time = number(at.0)?;
         let mut own = json!({"kind": "limit", "top": limit, "place": here, "at": time});
         if lost {
@@ -143,7 +145,7 @@ pub(crate) fn write(
             }
             .keep(tx)?;
         }
-        Err(_) if beyond => {
+        Err(_) if stale && top > 0 => {
             return Err(StoreError::Unavailable(
                 "使ってよい番号の上限を、控えの場所に書けない".into(),
             ));
@@ -170,6 +172,14 @@ impl Record {
         let all = lines(&self.0, 0).into_iter();
         all.filter_map(|own| serde_json::from_str(own.body).ok())
             .collect()
+    }
+
+    /// 今のDBが覚えている最後の行があり、DBにまだ書けていない分もないか
+    pub fn is_current(&self, tx: &Transaction) -> Result<bool, StoreError> {
+        let unsaid = tx.prepare("SELECT 1 FROM unsaid")?.exists([])?;
+        let memory = Memory::read(tx)?.ok_or_else(broken)?;
+        let mut all = lines(&self.0, 0).into_iter();
+        Ok(!unsaid && all.any(|own| (own.at, own.sum) == (memory.at, &*memory.sum)))
     }
 
     /// 照合値が `seen` の行があり、その後に、前の行の失われた行がないか。書いた後に確定しなかった行が
@@ -203,9 +213,14 @@ pub(crate) fn copy(folder: &Path, at: Time, to: &Path) -> Result<(), StoreError>
     Ok(())
 }
 
-/// 控えに、今の記録の最後の行を覚えさせる。写した後に始め直した記録でも、その後をたどれる
+/// 控えに、今の記録の最後の行を覚えさせる。写した後に始め直した記録でも、その後をたどれる。まだ書けて
+/// いない分も、今と同じにする。残っていれば、その控えの当て直しには欠けがある
 pub(crate) fn remember(tx: &Transaction, copy: &Connection) -> Result<(), StoreError> {
-    Memory::read(tx)?.ok_or_else(broken)?.keep(copy)
+    Memory::read(tx)?.ok_or_else(broken)?.keep(copy)?;
+    if !tx.prepare("SELECT 1 FROM unsaid")?.exists([])? {
+        copy.execute("DELETE FROM unsaid", [])?;
+    }
+    Ok(())
 }
 
 impl Memory {

@@ -6,7 +6,7 @@ use rusqlite::backup::Backup as Copy;
 use serde_json::{Value, json};
 use wmh_rules::ids::{ActorId, OpId, ProjectId, Time, Ulid};
 use wmh_rules::reject::Reason;
-use wmh_rules::{Op, Request};
+use wmh_rules::{Ai, Op, Permission, Provider, Request, Visibility};
 
 use super::change::{
     add_agent, add_project, admin, applied, dump, edit_title, input, project_of, request, resend,
@@ -139,14 +139,8 @@ fn the_first_change_of_a_day_is_backed_up() {
 }
 
 fn kept(by: Option<ActorId>, day: i64, month: i64, at: u64) -> Kept {
-    let (at, readable) = (Time(at), true);
-    Kept {
-        by,
-        at,
-        day,
-        month,
-        readable,
-    }
+    let at = Time(at);
+    Kept { by, at, day, month }
 }
 
 /// WMH-42。30日の間のものと、作り手ごとの、各月の最初の1個を、今の月を含めて12か月分残す
@@ -176,7 +170,7 @@ fn wmh_42_recent_and_first_backups_are_kept() {
         let have: Vec<Kept> = have
             .map(|own| kept(own.by, own.day, own.month, own.at.0))
             .collect();
-        let gone: BTreeSet<_> = expired(&have, &now).into_iter().collect();
+        let gone: BTreeSet<_> = expired(&have, &now, |_| true).into_iter().collect();
         for (no, own) in have.iter().enumerate() {
             let shift = ids.iter().position(|by| *by == own.by).unwrap() as i64;
             let first = own.day % 30 == 7 * shift && now.month - own.month <= 11;
@@ -191,8 +185,8 @@ fn wmh_42_recent_and_first_backups_are_kept() {
     }
 }
 
-/// WMH-42。同じ時刻に並んだものは、どれも残す。読めないものは、読めるものの代わりにならない。時計が
-/// 戻っても、先の日付のものを消さない
+/// WMH-42。同じ時刻に並んだものは、どれも残す。検査に通らないものは、最初の1個に数えず、消しもしない。
+/// 時計が戻っても、先の日付のものを消さない。検査は、消すものがある月だけで行う
 #[test]
 fn wmh_42_what_cannot_be_decided_is_kept() {
     let now = Local {
@@ -200,19 +194,29 @@ fn wmh_42_what_cannot_be_decided_is_kept() {
         month: 5,
         stamp: String::new(),
     };
-    let mut all = vec![
+    let all = [
         kept(None, 1, 0, 10),
         kept(None, 1, 0, 10),
         kept(None, 2, 0, 20),
+        kept(None, 3, 0, 30),
         kept(None, 200, 9, 900),
+        // 1個だけの月と、30日の間の1個がある月
+        kept(None, 40, 1, 400),
+        kept(None, 69, 2, 690),
+        kept(None, 70, 2, 700),
     ];
-    assert_eq!(expired(&all, &now), [2]);
-    for own in &mut all[..2] {
-        own.readable = false;
-    }
-    assert_eq!(expired(&all, &now), [0; 0]);
+    let mut checked = BTreeSet::new();
+    let gone = expired(&all, &now, |no| checked.insert(no) || true);
+    assert_eq!(gone, [2, 3]);
+    assert_eq!(checked, [0].into());
+    // 初めの三つが壊れていれば、四つ目が最初の1個になる
+    assert_eq!(expired(&all, &now, |no| no > 0), [2, 3]);
+    assert_eq!(expired(&all, &now, |no| no > 1), [3]);
+    assert_eq!(expired(&all, &now, |no| no > 2), [0; 0]);
+    assert_eq!(expired(&all, &now, |_| false), [0; 0]);
     let later = Local { month: 12, ..now };
-    assert_eq!(expired(&all, &later), [0, 1, 2]);
+    let gone = expired(&all, &later, |_| panic!("検査は要らない"));
+    assert_eq!(gone, [0, 1, 2, 3]);
 }
 
 /// 日と月は、PCの時刻の暦で数える
@@ -390,17 +394,17 @@ fn wmh_37_a_copy_elsewhere_carries_the_record() {
     fs::create_dir(&to).unwrap();
     let asked = to.to_str().unwrap();
     let stamp = view(&store, |view| Local::of(view.0, Time(NOON)).unwrap().stamp);
-    // 人のファイルが、記録の名前だけを使っている
     let taken = to.join(format!("wmh-{stamp}.notes.jsonl"));
     fs::write(&taken, "人のファイル").unwrap();
 
     let first = at(&store, NOON);
     let own = back_up(&store, &first, Some(asked)).unwrap();
-    assert_eq!(own.place, format!("{asked}/wmh-{stamp}-2.sqlite3"));
+    let name = format!("wmh-{stamp}-{}", own.id);
+    assert_eq!(own.place, format!("{asked}/{name}.sqlite3"));
     assert_eq!(fs::read_to_string(&taken).unwrap(), "人のファイル");
     let expected = [
-        format!("wmh-{stamp}-2.notes.jsonl"),
-        format!("wmh-{stamp}-2.sqlite3"),
+        format!("{name}.notes.jsonl"),
+        format!("{name}.sqlite3"),
         format!("wmh-{stamp}.notes.jsonl"),
     ];
     assert_eq!(names(&to), expected);
@@ -610,4 +614,247 @@ fn a_backup_can_be_written_back() {
     change_at(&store, NOON + DAY);
     assert_eq!(items(&store).len(), 2);
     assert_sound(&store, &root);
+}
+
+/// 記録のファイルを、読めるが書けないようにする
+fn read_only(path: &Path, on: bool) {
+    let mut own = fs::metadata(path).unwrap().permissions();
+    own.set_readonly(on);
+    fs::set_permissions(path, own).unwrap();
+}
+
+fn edit(store: &Store, project: ProjectId, time: u64) -> Result<Done, ChangeError> {
+    let title = Fresh.next().to_string();
+    run(
+        store,
+        &by_person(store, time),
+        &Op::ProjectEdit(edit_title(project, &title)),
+    )
+}
+
+fn by_person(store: &Store, time: u64) -> Request {
+    let mut own = at(store, time);
+    own.given.reader_arg = Some(wmh_rules::Reader::Human);
+    own
+}
+
+/// `codex` に送れるかを変える
+fn turn(store: &Store, project: ProjectId, own: Permission, time: u64) {
+    let except = [(Provider::parse("codex").unwrap(), own)].into();
+    let op = Op::Visibility(Visibility {
+        targets: vec![(project.into(), None)],
+        ai: Some(Ai::new(Permission::Allow, except)),
+        external: None,
+        linked: Some(false),
+        reason: None,
+    });
+    applied(run(store, &by_person(store, time), &op));
+}
+
+fn new_project(store: &Store, time: u64) -> ProjectId {
+    let add = Op::ProjectAdd(add_project("架空の題"));
+    project_of(&applied(run(store, &at(store, time), &add)))
+}
+
+/// WMH-36。記録が古いか、場所が変わったと分かっているのに、上限を書き直せなければ、番号を使わない
+#[test]
+fn wmh_36_a_stale_record_is_renewed_before_numbers_are_used() {
+    let dir = TempDir::new("stale");
+    let root = made(&dir, "root");
+    let store = patient(&root);
+    let project = new_project(&store, NOON);
+    let record = backups(&root).join("notes.jsonl");
+    let early = fs::read(&record).unwrap();
+    raw(&root)
+        .execute("UPDATE projects SET rev = 1000", [])
+        .unwrap();
+    applied(edit(&store, project, NOON));
+    fs::write(&record, early).unwrap();
+    let refused = |store: &Store| {
+        let before = dump(store);
+        let done = edit(store, project, NOON);
+        let unavailable = matches!(done, Err(ChangeError::Store(StoreError::Unavailable(_))));
+        assert!(unavailable, "{done:?}");
+        assert!(dump(store) == before);
+    };
+    read_only(&record, true);
+    refused(&store);
+    read_only(&record, false);
+    applied(edit(&store, project, NOON));
+
+    let moved = dir.join("moved");
+    fs::rename(&root, &moved).unwrap();
+    let store = patient(&moved);
+    let record = backups(&moved).join("notes.jsonl");
+    read_only(&record, true);
+    refused(&store);
+    read_only(&record, false);
+    applied(edit(&store, project, NOON));
+}
+
+/// 別のDBが、同じ時刻に同じ場所へ書き、片方が途中で止まっても、互いの組を壊さない
+#[test]
+fn copies_of_two_databases_never_meet() {
+    std::thread::scope(|scope| {
+        for point in stop::COPY {
+            scope.spawn(move || {
+                let dir = TempDir::new("two-databases");
+                let [one, two] = ["one", "two"].map(|name| made(&dir, name));
+                let to = dir.join("to");
+                fs::create_dir(&to).unwrap();
+                let asked = to.to_str().unwrap();
+                let mut child = Process::start(&one, Some(point), &format!("back {asked}"));
+                child.wait_for(REACHED);
+                let other = patient(&two);
+                let other = back_up(&other, &at(&other, NOON), Some(asked)).unwrap();
+                child.kill();
+                let store = patient(&one);
+                let own = back_up(&store, &at(&store, NOON), Some(asked)).unwrap();
+                let pairs = if point == "copy:placed" { 3 } else { 2 };
+                assert_eq!(names(&to).len(), pairs * 2, "{point}");
+                for own in [own, other] {
+                    let whole = PathBuf::from(&own.place);
+                    let conn = Connection::open(&whole).unwrap();
+                    let sql = "SELECT id, (SELECT sum FROM notes) FROM backup_info";
+                    let read = |row: &rusqlite::Row| Ok((row.get(0)?, row.get(1)?));
+                    let (id, seen): (String, String) = conn.query_row(sql, [], read).unwrap();
+                    assert_eq!(id, own.id.to_string());
+                    let record = own.place.replace(".sqlite3", ".notes.jsonl");
+                    let bytes = fs::read(record).unwrap();
+                    assert!(
+                        lines(&bytes, 0).iter().any(|own| own.sum == seen),
+                        "{point}"
+                    );
+                }
+            });
+        }
+    });
+}
+
+/// WMH-37。記録の終わりが消えたことは、次の変更を待たずに、一覧で分かる
+#[test]
+fn wmh_37_a_lost_end_is_told_at_once() {
+    let dir = TempDir::new("lost-end");
+    let root = made(&dir, "root");
+    let store = patient(&root);
+    let project = new_project(&store, NOON);
+    let record = backups(&root).join("notes.jsonl");
+    let early = fs::read(&record).unwrap();
+    turn(&store, project, Permission::Deny, NOON);
+    assert!(items(&store)[0].1);
+    // 読めるが、書けなかった分がある
+    read_only(&record, true);
+    turn(&store, project, Permission::Allow, NOON);
+    turn(&store, project, Permission::Deny, NOON);
+    assert!(!items(&store)[0].1);
+    read_only(&record, false);
+    applied(edit(&store, project, NOON));
+    assert!(items(&store)[0].1);
+    fs::write(&record, early).unwrap();
+    assert!(!items(&store)[0].1);
+}
+
+/// WMH-37。前に書けなかった分は、控えより先に書く。人が緩めた後の控えに、前の不可を当て直さない。書けない
+/// まま作った控えは、当て直しに欠けがあると分かる
+#[test]
+fn wmh_37_unsaid_notes_go_before_a_backup() {
+    let dir = TempDir::new("unsaid-backup");
+    for daily in [false, true] {
+        let root = made(&dir, if daily { "daily" } else { "asked" });
+        let store = patient(&root);
+        let project = new_project(&store, NOON);
+        let record = backups(&root).join("notes.jsonl");
+        let kept = folder(&root).join("kept");
+        fs::rename(&record, &kept).unwrap();
+        fs::create_dir(&record).unwrap();
+        turn(&store, project, Permission::Deny, NOON);
+        assert!(!items(&store)[0].1);
+        // 書けない間の控え
+        let lacking = back_up(&store, &at(&store, NOON + 1), None).unwrap();
+        turn(&store, project, Permission::Allow, NOON + 2);
+        fs::remove_dir(&record).unwrap();
+        fs::rename(&kept, &record).unwrap();
+
+        let day = if daily { NOON + DAY } else { NOON + 3 };
+        if !daily {
+            back_up(&store, &at(&store, day), None).unwrap();
+        }
+        applied(edit(&store, project, day));
+        let all = items(&store);
+        assert_eq!(all[0].0.at, Time(day));
+        let whole: Vec<_> = all.iter().map(|own| own.1).collect();
+        assert_eq!((whole, all[1].0.id), (vec![true, false, true], lacking.id));
+        let conn = Connection::open(folder(&root).join(&all[0].0.place)).unwrap();
+        let sql = "SELECT sum FROM notes";
+        let seen: String = conn.query_row(sql, [], |row| row.get(0)).unwrap();
+        let bytes = fs::read(&record).unwrap();
+        let mut after = lines(&bytes, 0)
+            .into_iter()
+            .skip_while(|own| own.sum != seen);
+        assert!(after.all(|own| !own.body.contains("shut")));
+        assert!(fs::read_to_string(&record).unwrap().contains("shut"));
+    }
+}
+
+/// WMH-42。自動で消すのは、開けて、中の番号が自分の記録にある控えだけ。月の最初の1個は、検査に通るもの
+#[test]
+fn wmh_42_only_proven_backups_are_removed() {
+    let dir = TempDir::new("proven");
+    let [root, other] = ["root", "other"].map(|name| made(&dir, name));
+    let store = patient(&root);
+    for day in [0, 1, 2, 3] {
+        change_at(&store, NOON + day * DAY);
+    }
+    let own = names(&backups(&root));
+    // 初めのものは、開けるが、検査に通らない。二つ目の名前は、人のファイルになった
+    let conn = Connection::open(backups(&root).join(&own[0])).unwrap();
+    conn.execute("UPDATE backup_info SET objects = 7", [])
+        .unwrap();
+    drop(conn);
+    fs::write(backups(&root).join(&own[1]), "人のファイル").unwrap();
+    // ほかのDBの控えが、置かれている
+    let theirs = patient(&other);
+    change_at(&theirs, NOON + 4 * DAY);
+    let strange = names(&backups(&other)).remove(0);
+    let from = backups(&other).join(&strange);
+    fs::copy(from, backups(&root).join(&strange)).unwrap();
+
+    change_at(&store, NOON + 40 * DAY);
+    let left = names(&backups(&root));
+    assert_eq!(left.len(), 5);
+    assert_eq!(
+        left[..4],
+        [&own[..3], std::slice::from_ref(&strange)].concat()
+    );
+    change_at(&store, NOON + 500 * DAY);
+    let left = names(&backups(&root));
+    assert_eq!(left.len(), 3, "{left:?}");
+    assert!(left.contains(&own[1]) && left.contains(&strange));
+}
+
+/// その日の控えがあるかは、使えるものがあるかで決める。人のファイル、壊れた控え、ほかのDBの控えは数えない
+#[test]
+fn only_a_usable_backup_counts_for_the_day() {
+    let dir = TempDir::new("usable");
+    let [root, other] = ["root", "other"].map(|name| made(&dir, name));
+    let theirs = patient(&other);
+    raw(&other)
+        .execute("UPDATE meta SET generation = ?1", [OTHER_GENERATION])
+        .unwrap();
+    change_at(&theirs, NOON);
+    let name = names(&backups(&other)).remove(0);
+    let store = patient(&root);
+    let path = backups(&root).join(&name);
+    fs::copy(backups(&other).join(&name), &path).unwrap();
+    change_at(&store, NOON);
+    assert_eq!(names(&backups(&root)).len(), 2);
+    fs::write(&path, "人のファイル").unwrap();
+    change_at(&store, NOON);
+    let all = names(&backups(&root));
+    assert_eq!(all.len(), 2);
+    let own = all.into_iter().find(|own| *own != name).unwrap();
+    fs::write(backups(&root).join(own), "壊れた").unwrap();
+    change_at(&store, NOON);
+    assert_eq!(names(&backups(&root)).len(), 3);
+    assert_eq!(troubles(&store), []);
 }

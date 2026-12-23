@@ -16,7 +16,7 @@ use wmh_rules::{Request, Special, authorize};
 
 use crate::codec::{broken, number, optional_ulid, ulid};
 use crate::lock::Lock;
-use crate::notes::{self, FOLDER};
+use crate::notes::{self, Effect, FOLDER};
 use crate::request::{Key, Record};
 use crate::schema::OBJECTS;
 use crate::store::{check_mark, configure, connect, read_header, set_journal_mode, sync_folder};
@@ -130,31 +130,39 @@ pub(crate) struct Kept {
     pub at: Time,
     pub day: i64,
     pub month: i64,
-    /// 開いて、中の印を読めたか
-    pub readable: bool,
 }
 
 /// 消してよい控えの番号（WMH-42）。作ってから30日の間のものと、作り手ごとの、今の月を含む12か月の各月の
-/// 最初の1個を残す。同じ時刻に並んで最初が決まらなければ、どれも残す。読めない控えは、読めるものの代わりに
-/// 数えない
-pub(crate) fn expired(all: &[Kept], now: &Local) -> Vec<usize> {
-    let mut first: BTreeMap<_, Time> = BTreeMap::new();
-    for own in all {
-        for group in [Some(false), own.readable.then_some(true)]
-            .into_iter()
-            .flatten()
-        {
-            let least = first.entry((own.by, own.month, group)).or_insert(own.at);
-            *least = own.at.min(*least);
-        }
+/// 最初の1個を残す。同じ時刻に並んで最初が決まらなければ、どれも残す。
+///
+/// 最初の1個に数えるのは、検査に通るものだけ。`sound` での検査は重いので、消すものがある月だけで行う。
+/// 検査に通らないものは、消さない
+pub(crate) fn expired(
+    all: &[Kept],
+    now: &Local,
+    mut sound: impl FnMut(usize) -> bool,
+) -> Vec<usize> {
+    let mut months: BTreeMap<_, Vec<usize>> = BTreeMap::new();
+    for (no, own) in all.iter().enumerate() {
+        months.entry((own.by, own.month)).or_default().push(no);
     }
-    let kept = |own: &Kept| {
-        let firsts = [false, true].map(|group| first.get(&(own.by, own.month, group)));
-        now.day - own.day <= DAYS
-            || now.month - own.month < MONTHS && firsts.contains(&Some(&own.at))
-    };
-    let gone = all.iter().enumerate().filter(|(_, own)| !kept(own));
-    gone.map(|(at, _)| at).collect()
+    let mut gone = Vec::new();
+    for ((_, month), mut own) in months {
+        own.sort_by_key(|no| all[*no].at);
+        let mut old = own.clone();
+        old.retain(|no| now.day - all[*no].day > DAYS);
+        if now.month - month < MONTHS {
+            let earliest = all[own[0]].at;
+            if old.iter().all(|no| all[*no].at == earliest) {
+                continue;
+            }
+            let first = own.into_iter().find(|no| sound(*no));
+            old.retain(|no| first.is_some_and(|first| all[*no].at > all[first].at));
+        }
+        gone.extend(old);
+    }
+    gone.sort_unstable();
+    gone
 }
 
 /// 自分が作ったファイル。最後まで進まなければ消す
@@ -235,10 +243,12 @@ fn open(path: &Path) -> Result<Connection, StoreError> {
     connect(path, OpenFlags::SQLITE_OPEN_READ_ONLY, Instant::now())
 }
 
-/// 控えの中の印と、控えが覚えている、記録の最後の行
+/// 控えの中の印と、控えが覚えている、記録の最後の行。まだ書けていない分を残した控えでは、行を返さない
 fn describe(conn: &Connection, place: String) -> Result<(Backup, Option<String>), StoreError> {
     let view = DbView(conn);
-    let sql = "SELECT id, at, by_actor, objects, (SELECT sum FROM notes) AS seen FROM backup_info";
+    let sql = "SELECT id, at, by_actor, objects,
+                      (SELECT sum FROM notes WHERE NOT EXISTS (SELECT 1 FROM unsaid)) AS seen
+               FROM backup_info";
     let found = view.all(sql, [], |row| {
         let unsigned = |name| u64::try_from(row.get::<_, i64>(name)?).map_err(|_| broken());
         let own = Backup {
@@ -273,9 +283,10 @@ fn from_note(own: &Value) -> Option<Backup> {
 struct Found {
     path: PathBuf,
     backup: Backup,
-    /// 覚えている、記録の最後の行。読めなければ `None`
+    /// 覚えている、記録の最後の行。読めないか、たどれなければ `None`
     seen: Option<String>,
-    readable: bool,
+    /// 開けて、中の番号が、自分の記録にある
+    ours: bool,
 }
 
 /// これから作る控え
@@ -300,9 +311,18 @@ impl Store {
         deadline: Instant,
     ) -> Result<(), StoreError> {
         let made = Local::of(tx, at).and_then(|now| {
+            // 名前だけでは決めない。人のファイルや、壊れた控えのことがある。世代が違えば、ほかのDBか、戻す
+            // 前のもの
             let today = format!("{HEAD}{}", &now.stamp[..now.stamp.len() - 4]);
+            let generation = DbView(tx).position()?.generation;
+            let usable = |name: &String| {
+                let own = open(&self.backups_folder().join(name));
+                let own = own.and_then(|conn| describe(&conn, String::new()));
+                own.is_ok_and(|(own, _)| own.position.generation == generation)
+            };
             let known = self.backup_names()?;
-            if known.iter().any(|name| name.starts_with(&today)) {
+            let mut known = known.iter().filter(|name| name.starts_with(&today));
+            if known.any(usable) {
                 return Ok(());
             }
             let by = None;
@@ -385,11 +405,13 @@ impl Store {
         #[cfg(test)]
         crate::stop::at("backup:created");
         let conn = self.copy(&part, making.deadline)?;
-        let name = free_name(&folder, &now.stamp, |_| true)?;
+        let name = free_name(&folder, &now.stamp)?;
         let own = mark(&conn, id, making, &name)?;
         #[cfg(test)]
         crate::stop::at("backup:copied");
-        // 書けなくても、控えは使える。控えが覚えている行は、写したときのまま
+        // 前の操作で書けなかった分は、この控えの後に書くと、人が緩めたものまで、戻すときに厳しくなる。書け
+        // なくても、控えは使える。控えが覚えている行は、写したときのまま
+        notes::note(making.tx, &self.folder, making.at, &Effect::default())?;
         let line = to_note(&own).to_string();
         if notes::write(making.tx, &self.folder, making.at, 0, &[line])? {
             notes::remember(making.tx, &conn)?;
@@ -412,7 +434,8 @@ impl Store {
     }
 
     /// ほかの場所に、控えの後の記録と組にして書く。途中で止まると、書きかけにも本文が残るので、場所を先に
-    /// 記録する。記録が先に決まった名前になるので、控えがあれば、記録もある
+    /// 記録する。記録が先に決まった名前になるので、控えがあれば、記録もある。名前に番号を入れるので、同じ場所に書く、
+    /// ほかのDBの控えとも、人のファイルとも重ならない
     fn make_elsewhere(
         &self,
         making: &Making,
@@ -427,11 +450,9 @@ impl Store {
             return Err(unavailable("DBのフォルダの中は、ほかの場所にならない"));
         }
         let id = new_id(making.at)?;
-        let name = free_name(&to, &now.stamp, |name| {
-            matches!(fs::exists(to.join(paired(name))), Ok(false))
-        })?;
-        let (whole, record) = (to.join(&name), to.join(paired(&name)));
-        let [part, record_part] = [&whole, &record].map(|own| beside(own, &format!(".{id}.part")));
+        let name = format!("{HEAD}{}-{id}{TAIL}", now.stamp);
+        let [whole, record, part, record_part] = files_of(&to.join(&name));
+        notes::note(making.tx, &self.folder, making.at, &Effect::default())?;
         let line = json!({"kind": "copy", "id": id.to_string(), "at": number(making.at.0)?,
                           "by": making.by.map(|own| own.0.to_string()),
                           "place": whole.to_string_lossy()});
@@ -443,7 +464,7 @@ impl Store {
         #[cfg(test)]
         crate::stop::at("copy:told");
         let mut made = Made::default();
-        for path in [&record, &whole, &record_part, &part] {
+        for path in [&part, &record_part] {
             made.create(path)?;
         }
         #[cfg(test)]
@@ -456,6 +477,7 @@ impl Store {
         #[cfg(test)]
         crate::stop::at("copy:checked");
         fs::rename(&record_part, &record)?;
+        made.0.push(record);
         #[cfg(test)]
         crate::stop::at("copy:half");
         fs::rename(&part, &whole)?;
@@ -500,8 +522,8 @@ impl Store {
         Ok(names)
     }
 
-    /// ほかの場所に書いている途中で止まったものを消す。触れるのは、先に記録した名前のうち、中身から自分が
-    /// 作ったと分かるものだけ。場所が今なければ、次に任せる
+    /// ほかの場所に書いている途中で止まったものを消す。触れるのは、番号の入った、先に記録した名前のものだけ。
+    /// 場所が今なければ、次に任せる
     fn remove_unfinished_copies(&self) {
         let lines = notes::read(&self.folder).unwrap_or_default().bodies();
         let of = |kind: &'static str| lines.iter().filter(move |own| own["kind"] == kind);
@@ -512,20 +534,13 @@ impl Store {
             if of("copied").any(|done| done["id"] == id) {
                 continue;
             }
-            let (whole, name) = (PathBuf::from(place), place.trim_end_matches(TAIL));
-            let record = PathBuf::from(format!("{name}{RECORD}"));
-            for path in [&whole, &record] {
-                remove_whole(&beside(path, &format!(".{id}.part")));
+            let [_, record, part, record_part] = files_of(Path::new(place));
+            // 控えが書きかけなら、記録が先に決まった名前になっていても、組になっていない
+            if part.exists() {
+                let _ = fs::remove_file(record);
             }
-            let empty = |path: &Path| fs::metadata(path).is_ok_and(|own| own.len() == 0);
-            let told = |path: &Path| fs::read_to_string(path).is_ok_and(|own| own.contains(id));
-            // 控えの方が空なら、記録の方も、まだ組になっていない
-            if empty(&record) || empty(&whole) && told(&record) {
-                let _ = fs::remove_file(&record);
-            }
-            if empty(&whole) {
-                let _ = fs::remove_file(&whole);
-            }
+            remove_whole(&record_part);
+            remove_whole(&part);
         }
     }
 
@@ -558,28 +573,32 @@ impl Store {
                 format!("{FOLDER}/{name}"),
             );
             let own = open(&path).and_then(|conn| describe(&conn, place));
-            let noted = || {
-                let mut all = lines.iter().rev();
-                let own = all.find(|own| own["kind"] == "backup" && own["file"] == *name)?;
-                from_note(own)
-            };
+            let mut noted = lines.iter().rev().filter(|own| own["kind"] == "backup");
             let found = match own {
-                Ok((backup, seen)) => Some((backup, seen, true)),
-                Err(_) => noted().map(|backup| (backup, None, false)),
+                Ok((backup, seen)) => {
+                    let ours = noted.any(|own| own["id"] == backup.id.to_string());
+                    Some((backup, seen, ours))
+                }
+                Err(_) => {
+                    let own = noted.find(|own| own["file"] == *name).and_then(from_note);
+                    own.map(|backup| (backup, None, false))
+                }
             };
-            all.extend(found.map(|(backup, seen, readable)| Found {
+            all.extend(found.map(|(backup, seen, ours)| Found {
                 path,
                 backup,
                 seen,
-                readable,
+                ours,
             }));
         }
         Ok(all)
     }
 
+    /// 古い控えを消す。自分が作ったと確かめられないものには、触れない
     fn prune(&self, conn: &Connection, now: &Local) -> Result<(), StoreError> {
         let lines = notes::read(&self.folder).unwrap_or_default();
-        let all = self.found(&lines.bodies())?;
+        let mut all = self.found(&lines.bodies())?;
+        all.retain(|own| own.ours);
         let mut kept = Vec::new();
         for own in &all {
             let local = Local::of(conn, own.backup.at)?;
@@ -588,10 +607,10 @@ impl Store {
                 at: own.backup.at,
                 day: local.day,
                 month: local.month,
-                readable: own.readable,
             });
         }
-        for at in expired(&kept, now) {
+        let sound = |at: usize| all[at].problems().is_empty();
+        for at in expired(&kept, now, sound) {
             fs::remove_file(&all[at].path)?;
         }
         Ok(())
@@ -600,19 +619,24 @@ impl Store {
     /// 控えの一覧。今のDBが読めなくても返す。戻す控えを選ぶときに要る
     pub fn backups(&self) -> Result<Backups, StoreError> {
         let lines = notes::read(&self.folder).unwrap_or_default();
-        let found = self.found(&lines.bodies())?.into_iter();
+        let found = self.found(&lines.bodies())?;
+        // 今のDBが読めなければ、記録の行だけから決める
+        let now = self.read_until(self.deadline(), |tx| {
+            Ok((lines.is_current(tx)?, Trouble::all(tx)?))
+        });
+        let (current, troubles) = match now {
+            Ok(now) => now,
+            Err(StoreError::Missing) if found.is_empty() => return Err(StoreError::Missing),
+            Err(_) => (true, Vec::new()),
+        };
         let mut items: Vec<_> = found
+            .into_iter()
             .map(|own| {
                 let whole = own.seen.is_some_and(|seen| lines.whole_since(&seen));
-                (own.backup, whole)
+                (own.backup, whole && current)
             })
             .collect();
         items.sort_by_key(|(own, _)| std::cmp::Reverse((own.at, own.id)));
-        let troubles = match self.read_until(self.deadline(), Trouble::all) {
-            Ok(troubles) => troubles,
-            Err(StoreError::Missing) if items.is_empty() => return Err(StoreError::Missing),
-            Err(_) => Vec::new(),
-        };
         Ok(Backups { items, troubles })
     }
 
@@ -623,13 +647,19 @@ impl Store {
         let Some(own) = all.find(|own| own.backup.id == id) else {
             return Ok(None);
         };
-        let found = open(&own.path).and_then(|conn| {
-            let (backup, _) = describe(&conn, own.backup.place.clone())?;
+        let found = own.problems();
+        Ok(Some((own.backup, found)))
+    }
+}
+
+impl Found {
+    /// 壊れていないかを、中まで調べる。途中で読めなくなることも、壊れていることに入る
+    fn problems(&self) -> Vec<String> {
+        let found = open(&self.path).and_then(|conn| {
+            let (backup, _) = describe(&conn, self.backup.place.clone())?;
             problems(&conn, &backup)
         });
-        // 途中で読めなくなることも、壊れていることに入る
-        let found = found.unwrap_or_else(|_| vec!["控えとして開けない".into()]);
-        Ok(Some((own.backup, found)))
+        found.unwrap_or_else(|_| vec!["控えとして開けない".into()])
     }
 }
 
@@ -641,24 +671,23 @@ fn placed(own: Backup, to: Option<&str>) -> Backup {
     Backup { place, ..own }
 }
 
-/// 組にする、控えの後の記録の名前
-fn paired(name: &str) -> String {
-    format!("{}{RECORD}", name.trim_end_matches(TAIL))
+/// ほかの場所に書く控え、組にする記録、それぞれの書きかけの名前
+fn files_of(whole: &Path) -> [PathBuf; 4] {
+    let name = whole.to_string_lossy();
+    let record = PathBuf::from(format!("{}{RECORD}", name.trim_end_matches(TAIL)));
+    let [part, record_part] = [whole, &record].map(|own| beside(own, ".part"));
+    [whole.to_owned(), record, part, record_part]
 }
 
 /// まだない名前。同じ分に作ったものがあれば、番号を付ける
-fn free_name(
-    folder: &Path,
-    stamp: &str,
-    also: impl Fn(&str) -> bool,
-) -> Result<String, StoreError> {
+fn free_name(folder: &Path, stamp: &str) -> Result<String, StoreError> {
     let mut number = 1;
     loop {
         let name = match number {
             1 => format!("{HEAD}{stamp}{TAIL}"),
             _ => format!("{HEAD}{stamp}-{number}{TAIL}"),
         };
-        if !fs::exists(folder.join(&name))? && also(&name) {
+        if !fs::exists(folder.join(&name))? {
             return Ok(name);
         }
         number += 1;
