@@ -1,0 +1,336 @@
+//! 実行の開始、報告、確定（WMH-2、13、15、18、19、33）。
+
+use super::{
+    links::{Waiting, standing},
+    tasks::turn,
+    visibility::Basis,
+    *,
+};
+use crate::{
+    names::names,
+    rights::may,
+    view::{run, task},
+};
+
+names! {
+    /// 報告する結果。
+    Ending {
+        Succeeded = "succeeded",
+        Failed = "failed",
+        Interrupted = "interrupted",
+    }
+    /// 報告を待たずに決める、実行の状態。
+    Settled {
+        Unknown = "unknown",
+        Failed = "failed",
+        Interrupted = "interrupted",
+    }
+}
+
+impl From<Ending> for RunState {
+    fn from(own: Ending) -> Self {
+        match own {
+            Ending::Succeeded => Self::Succeeded,
+            Ending::Failed => Self::Failed,
+            Ending::Interrupted => Self::Interrupted,
+        }
+    }
+}
+
+impl From<Settled> for RunState {
+    fn from(own: Settled) -> Self {
+        match own {
+            Settled::Unknown => Self::Unknown,
+            Settled::Failed => Self::Failed,
+            Settled::Interrupted => Self::Interrupted,
+        }
+    }
+}
+
+/// 報告する相手。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reported {
+    Run(RunId),
+    /// 動いている実行。なければ、始めてから報告する。
+    Task(TaskId),
+}
+
+/// 実行の結果を決め、報告を足す。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunReport {
+    pub on: Reported,
+    /// `on` を読んだときの更新番号。
+    pub expect: Option<Rev>,
+    pub result: Ending,
+    pub summary: String,
+    pub body: String,
+    pub checked: Option<String>,
+    pub unchecked: Option<String>,
+    pub artifacts: Vec<(ArtifactId, Ver)>,
+    pub ai: Option<Ai>,
+    pub external: Option<External>,
+    pub derived_from: Vec<Origin>,
+}
+
+/// 報告の届かない実行を `unknown` にするか、`unknown` の結果を決める。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunSettle {
+    pub run: RunId,
+    pub expect: Option<Rev>,
+    pub to: Settled,
+    pub reason: String,
+}
+
+impl RunReport {
+    pub(super) fn check<E>(&self) -> Result<(), Stop<E>> {
+        filled(Some(&self.summary), Input::Summary)?;
+        filled(Some(&self.body), Input::Body)
+    }
+}
+
+/// 代理にならない操作の、判断の種類。代理の記録を作らないので、どこにも残らない。
+const NOT_JUDGED: Decision = Decision::Register;
+
+impl<V: View> Desk<'_, V> {
+    pub(super) fn start_run(&mut self, step: &TaskStep) -> Done<V> {
+        let own = self.task(step.task)?;
+        let by = self.works()?;
+        if own.now.assignee != Some(by) {
+            return Err(Reason::NotAssignee.stop());
+        }
+        self.expect_task(step.expect, &own)?;
+        self.can_start(&own)?;
+
+        let id = RunId(self.ids.next());
+        self.open(id.into())?;
+        self.begin_run(id, &own)?;
+        self.put(Object::Task(own.clone()))?;
+        Ok(([id.into(), own.id.into()].into(), NOT_JUDGED))
+    }
+
+    pub(super) fn report_run(&mut self, report: &RunReport) -> Done<V> {
+        let (known, mut own) = match report.on {
+            Reported::Run(id) => {
+                let (run, own) = self.run_and_task(id)?;
+                (Some(run), own)
+            }
+            Reported::Task(id) => {
+                let own = self.task(id)?;
+                let known = self.now.running(id)?;
+                let known = known.map(|id| self.run_and_task(id)).transpose()?;
+                (known.map(|own| own.0), own)
+            }
+        };
+        let sources = self.sources(
+            Kind::Report,
+            Basis {
+                derived_from: &report.derived_from,
+                ties: &[own.id.into()],
+                ..Basis::default()
+            },
+        )?;
+        let mut artifacts = Vec::new();
+        for listed in &report.artifacts {
+            let to = Ref::Wmh(listed.0.into(), Some(listed.1), None);
+            self.cited(&[to])?;
+            if !artifacts.contains(listed) {
+                artifacts.push(*listed);
+            }
+        }
+        let by = self.works()?;
+        if own.now.assignee != Some(by) {
+            match &known {
+                Some(run) if run.executor == by => {}
+                Some(_) => return Err(Reason::NotExecutor.stop()),
+                None => return Err(Reason::NotAssignee.stop()),
+            }
+        }
+        match (report.on, &known) {
+            (Reported::Run(_), Some(run)) => self.expect_run(report.expect, run)?,
+            _ => self.expect_task(report.expect, &own)?,
+        }
+        match &known {
+            Some(run) if matches!(run.now.state, RunState::Running | RunState::Unknown) => {}
+            Some(_) => return Err(Reason::WrongState.stop()),
+            None => self.can_start(&own)?,
+        }
+
+        let id = ReportId(self.ids.next());
+        let obj = Obj::from(id);
+        self.open(obj)?;
+        let mut run = match known {
+            Some(run) => run,
+            None => {
+                let id = RunId(self.ids.next());
+                self.begin_run(id, &own)?
+            }
+        };
+        self.turn_run(&mut run, report.result.into(), None)?;
+        let given = (report.ai.clone(), report.external);
+        let audience = self.made_value(obj, given, &sources)?;
+        self.derive(obj, &report.derived_from)?;
+        let summary = self.write(obj, Field::Summary, &report.summary, None)?;
+        let body = self.write(obj, Field::Body, &report.body, None)?;
+        let [checked, unchecked] = [
+            (Field::Checked, &report.checked),
+            (Field::Unchecked, &report.unchecked),
+        ]
+        .map(|(field, text)| {
+            let text = text.as_ref().filter(|text| !text.trim().is_empty());
+            text.map(|text| self.write(obj, field, text, None))
+                .transpose()
+        });
+        // 遅れて届いた報告は、作業中で、ほかに動いている実行がないときだけ、受入の対象になる
+        let others = self.now.running(own.id)?.is_some_and(|on| on != run.id);
+        let reviewed =
+            report.result == Ending::Succeeded && own.now.state == TaskState::InProgress && !others;
+        self.make(Object::Report(Report {
+            id,
+            task: own.id,
+            task_version: run.task_version,
+            run: run.id,
+            executor: run.executor,
+            result: run.now.state,
+            summary,
+            body,
+            checked: checked?,
+            unchecked: unchecked?,
+            artifacts,
+            corrects: None,
+            made: self.act,
+            now: ReportNow {
+                state: match reviewed {
+                    true => ReportState::Pending,
+                    false => ReportState::Recorded,
+                },
+                corrected_by: None,
+                rev: Rev(1),
+                audience,
+            },
+        }))?;
+        if own.now.version.now != Some(run.task_version) {
+            self.warn(WarningCode::OlderVersion, obj);
+        }
+        let event = reviewed.then(|| turn(&mut own, TaskState::InReview));
+        if reviewed {
+            own.now.in_review = Some(id);
+        }
+        self.put(Object::Task(own.clone()))?;
+        self.tell(&own, Vec::from_iter(event), None)?;
+        Ok(([run.id.into(), obj, own.id.into()].into(), NOT_JUDGED))
+    }
+
+    pub(super) fn settle_run(&mut self, settle: &RunSettle) -> Done<V> {
+        let (mut run, own) = self.run_and_task(settle.run)?;
+        let by = self.works()?;
+        let stands = run.executor == by || own.now.assignee == Some(by);
+        if !stands && !may(&self.now, by, Right::Plan, Node::Task(own.id))? {
+            return Err(Reason::NotEntrusted.stop());
+        }
+        self.expect_run(settle.expect, &run)?;
+        let from = match settle.to {
+            Settled::Unknown => RunState::Running,
+            Settled::Failed | Settled::Interrupted => RunState::Unknown,
+        };
+        if run.now.state != from {
+            return Err(Reason::WrongState.stop());
+        }
+
+        let obj = Obj::from(run.id);
+        self.open(obj)?;
+        let reason = self.write_reason(obj, Some(&settle.reason))?;
+        self.turn_run(&mut run, settle.to.into(), reason)?;
+        self.put(Object::Task(own.clone()))?;
+        Ok(([obj, own.id.into()].into(), NOT_JUDGED))
+    }
+
+    // ---- 部品 ----
+
+    /// 実行と、そのTask。
+    fn run_and_task(&self, id: RunId) -> Result<(Run, Task), Stop<V::Error>> {
+        self.seen(id.into(), Vec::new)?;
+        let own = run(&self.now, id)?.ok_or(Stop::Broken("実行がない"))?;
+        let task = task(&self.now, own.task)?.ok_or(Stop::Broken("実行のTaskがない"))?;
+        Ok((own, task))
+    }
+
+    fn expect_run(&self, expect: Option<Rev>, own: &Run) -> Result<(), Stop<V::Error>> {
+        self.expect(expect, Object::Run(own.clone()).item(false))
+    }
+
+    /// 引き受けと実行は、判断ではなく作業なので、操作した人について確かめ、代理では記録できない。
+    pub(super) fn works(&self) -> Result<ActorId, Stop<V::Error>> {
+        match self.by.id == self.judge.id {
+            true => Ok(self.by.id),
+            false => Err(Reason::ProxyNotAllowed.stop()),
+        }
+    }
+
+    /// 実行を始められる状態か（WMH-15、18、19）。待つ相手は、読めるものだけを示す（WMH-17）。
+    fn can_start(&self, own: &Task) -> Result<(), Stop<V::Error>> {
+        if own.now.state != TaskState::InProgress {
+            return Err(Reason::WrongState.stop());
+        }
+        if let Some(run) = self.now.running(own.id)? {
+            return Err(Reason::AlreadyRunning.about([(run.into(), None)].into()));
+        }
+        let waiting = standing(&self.now, own.id)?.waiting;
+        let mut blocks = waiting.into_iter().filter(|(_, blocks)| *blocks);
+        let (mut waits, mut never, mut stops) = (Vec::new(), Vec::new(), false);
+        blocks.try_for_each(|(on, _)| {
+            stops = true;
+            let (obj, refs) = match on {
+                Waiting::Dependency(on) => (Obj::from(on), &mut waits),
+                Waiting::NothingToIntegrate(on) => (on.into(), &mut never),
+                Waiting::Question(on) => (on.into(), &mut waits),
+                Waiting::External(_) => return Ok(()),
+            };
+            refs.extend(self.shown(obj)?.then_some((obj, None)));
+            Ok::<_, Stop<V::Error>>(())
+        })?;
+        match stops {
+            // 待っても解けないものがあれば、それを先に知らせる
+            true if !never.is_empty() => Err(Reason::NothingToIntegrate.about(never)),
+            true => Err(Reason::StillWaiting.about(waits)),
+            false => Ok(()),
+        }
+    }
+
+    /// 操作した人の実行を、Taskの今の版で始める。
+    pub(super) fn begin_run(&mut self, id: RunId, own: &Task) -> Result<Run, Stop<V::Error>> {
+        let version = own.now.version.now;
+        let run = Run {
+            id,
+            task: own.id,
+            task_version: version.ok_or(Stop::Broken("Taskの版がない"))?,
+            executor: self.by.id,
+            made: self.act,
+            now: RunNow {
+                state: RunState::Running,
+                ended_at: None,
+                rev: Rev(1),
+            },
+        };
+        self.make(Object::Run(run.clone()))?;
+        Ok(run)
+    }
+
+    /// 実行の状態を変える。`unknown` なら、終わった時刻も分からない。
+    pub(super) fn turn_run(
+        &mut self,
+        own: &mut Run,
+        to: RunState,
+        reason: Option<TextId>,
+    ) -> Result<(), Stop<V::Error>> {
+        let from = core::mem::replace(&mut own.now.state, to);
+        own.now.ended_at = (to != RunState::Unknown).then_some(self.act.at);
+        self.put(Object::Run(own.clone()))?;
+        let [from, to] = [from, to].map(|own| Some(Value::State(State::Run(own))));
+        self.event(Event {
+            from,
+            to,
+            reason,
+            ..Event::new(EventKind::Run, own.id.into())
+        })
+    }
+}

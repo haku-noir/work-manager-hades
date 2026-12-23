@@ -3,7 +3,10 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 
 use super::{links::children, tasks::*, *};
-use crate::{rights::may, view::task};
+use crate::{
+    rights::may,
+    view::{run, task},
+};
 
 /// 中止する。下の終わっていないTaskも、`keep` に挙げたもののほかは、一緒に中止する。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,8 +80,9 @@ impl<V: View> Desk<'_, V> {
             let report = own.now.in_review.take();
             self.put(Object::Task(own.clone()))?;
             self.tell(&own, [event].into(), reason.filter(|_| own.id == id))?;
-            if let Some(run) = self.now.running(own.id)? {
-                self.lose_run(run)?;
+            if let Some(id) = self.now.running(own.id)? {
+                let mut own = run(&self.now, id)?.ok_or(Stop::Broken("実行がない"))?;
+                self.turn_run(&mut own, RunState::Unknown, None)?;
             }
             if let Some(report) = report {
                 self.shelve(report)?;
@@ -174,21 +178,6 @@ impl<V: View> Desk<'_, V> {
             ..Event::new(EventKind::Link, own.id.into())
         };
         self.tell(own, [event].into(), None)
-    }
-
-    /// 動いている実行を、終わったか分からないものとする。終わった時刻も分からない。
-    fn lose_run(&mut self, id: RunId) -> Result<(), Stop<V::Error>> {
-        let Some(Object::Run(mut own)) = find(&self.now, id.into())? else {
-            return Err(Stop::Broken("実行がない"));
-        };
-        let from = core::mem::replace(&mut own.now.state, RunState::Unknown);
-        self.put(Object::Run(own))?;
-        let [from, to] = [from, RunState::Unknown].map(|own| Some(Value::State(State::Run(own))));
-        self.event(Event {
-            from,
-            to,
-            ..Event::new(EventKind::Run, id.into())
-        })
     }
 
     /// 受入待ちの報告を、受入の対象から外す。

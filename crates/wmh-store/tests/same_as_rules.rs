@@ -5,13 +5,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::collection::vec as many;
 use wmh_rules::change::Change;
-use wmh_rules::ids::{TaskId, TextId, Ulid, Ver};
+use wmh_rules::ids::{RunId, TaskId, TextId, Ulid, Ver};
 use wmh_rules::refs::{Obj, Ref};
-use wmh_rules::rows::{End, Fixed, Handed, Node, Object, Right, Role, TaskState};
+use wmh_rules::rows::{End, Fixed, Handed, Node, Object, Right, Role, RunState, TaskState};
 use wmh_rules::{
-    Ai, DependKind, GrantGive, GrantRevoke, GrantTakeOver, Op, Permission, Power, ProjectAdd,
-    Reader, TaskAdd, TaskCancel, TaskDepend, TaskEdit, TaskFields, TaskReopen, TaskStep, TaskWait,
-    View, Visibility, WaitKind, WaitStep, audience_of,
+    Ai, DependKind, Ending, GrantGive, GrantRevoke, GrantTakeOver, Op, Origin, Permission, Power,
+    ProjectAdd, Reader, Reported, RunReport, RunSettle, Settled, TaskAdd, TaskCancel, TaskDepend,
+    TaskEdit, TaskFields, TaskReopen, TaskStep, TaskWait, View, Visibility, WaitKind, WaitStep,
+    audience_of,
 };
 use wmh_store::{Position, StoreError};
 
@@ -121,7 +122,7 @@ fn tasks_are_the_same_in_the_database() {
                     let both = Both::with_nodes(&format!("same-tasks-{part}-{at}"));
                     let mut both = put_tasks(both);
                     pass_rare_steps(&mut both);
-                    seen.extend(["TaskReady", "TaskReopen"].map(String::from));
+                    seen.extend(["TaskReady", "TaskReopen", "RunsLeft"].map(String::from));
                     for (at, dice) in steps.iter().enumerate() {
                         let mut dice = dice.clone();
                         // 4回に3回は、Taskの操作にする
@@ -175,6 +176,9 @@ fn tasks_are_the_same_in_the_database() {
         "TaskDepend",
         "TaskCancel",
         "TaskReopen",
+        "RunStart",
+        "RunReport",
+        "RunSettle",
         "RunsLeft",
         "TaskWait",
         "EndedWait",
@@ -374,6 +378,135 @@ fn wmh_20_cancelling_is_the_same_in_the_database() {
     assert_eq!(states, [TaskState::Cancelled, kept, kept]);
 }
 
+/// WMH-2、13、18、19。始め、報告し、不明にし、遅れて報告しても、答えと状態が同じになる
+#[test]
+fn wmh_2_19_runs_are_the_same_in_the_database() {
+    let mut both = Both::with_nodes("runs");
+    let [person, lead, worker] = [0, 2, 4].map(|at| both.world.actors[at]);
+    let working = TaskState::InProgress;
+    let task = both.place(|world| world.put_fixed_task(person, Some(worker), working));
+    let artifact = both.place(|world| world.put_artifact(person, &[], None));
+    let doc = both.world.nodes[5];
+    let expect = None;
+    let start = || Op::RunStart(TaskStep { task, expect });
+    let report = |on, result| {
+        let to = Ref::Wmh(doc.into(), None, None);
+        Op::RunReport(RunReport {
+            on,
+            expect,
+            result,
+            summary: "架空の要点".into(),
+            body: "架空の本文".into(),
+            checked: Some("確かめたこと".into()),
+            unchecked: Some(" ".into()),
+            artifacts: vec![(artifact, Ver::new(1).unwrap())],
+            ai: Some(deny("other")),
+            external: None,
+            derived_from: vec![Origin { to, audience: None }],
+        })
+    };
+    let settle = |run, to| {
+        Op::RunSettle(RunSettle {
+            run,
+            expect,
+            to,
+            reason: "架空の理由".into(),
+        })
+    };
+    let last = |both: &Both| {
+        let runs = both.world.objects.values().filter_map(|own| match own {
+            Object::Run(own) => Some(own.id),
+            _ => None,
+        });
+        runs.max().unwrap()
+    };
+    let step = |both: &mut Both, who, op: &Op, refused: Option<&str>| {
+        let got = both.step(&by(who), op);
+        assert_eq!(got, refused.map_or(Ok(()), |own| Err(own.into())), "{op:?}");
+        both.compare();
+    };
+    use {Ending::*, Settled::Unknown};
+    let on_task = Reported::Task(task);
+    step(&mut both, worker, &start(), None);
+    let first = last(&both);
+    step(&mut both, worker, &start(), Some("AlreadyRunning"));
+    step(
+        &mut both,
+        person,
+        &settle(first, Settled::Failed),
+        Some("WrongState"),
+    );
+    step(&mut both, person, &settle(first, Unknown), None);
+    // 次の実行の間に、遅れて届く。残った実行は、受入待ちに進む
+    let assign = TaskEdit {
+        assignee: Some(Some(lead)),
+        ..no_edit(task)
+    };
+    step(&mut both, person, &Op::TaskEdit(assign), None);
+    step(&mut both, lead, &start(), None);
+    step(
+        &mut both,
+        worker,
+        &report(Reported::Run(first), Succeeded),
+        None,
+    );
+    step(
+        &mut both,
+        worker,
+        &report(on_task, Failed),
+        Some("NotExecutor"),
+    );
+    step(&mut both, lead, &report(on_task, Interrupted), None);
+    // 始めずに報告し、一度に受入待ちへ進む
+    step(&mut both, lead, &report(on_task, Succeeded), None);
+    step(
+        &mut both,
+        lead,
+        &report(on_task, Succeeded),
+        Some("WrongState"),
+    );
+
+    // 中止した後に届く。結果は、報告がなくても決められる
+    let other = both.place(|world| world.put_fixed_task(person, Some(worker), working));
+    for result in [None, Some(Succeeded)] {
+        let run: RunId = both.place(|world| world.put_running(other, worker));
+        step(&mut both, worker, &settle(run, Unknown), None);
+        if let Some(result) = result {
+            let cancel = TaskCancel {
+                task: other,
+                expect,
+                reason: "架空の理由".into(),
+                keep: vec![],
+                end_runs: false,
+            };
+            step(&mut both, person, &Op::TaskCancel(cancel), None);
+            step(&mut both, worker, &report(Reported::Run(run), result), None);
+        } else {
+            step(&mut both, worker, &settle(run, Settled::Interrupted), None);
+        }
+    }
+    // 起票から開始までを、代理でも一度に行う
+    let add = Op::TaskAdd(TaskAdd {
+        title: "題".into(),
+        fields: TaskFields {
+            purpose: Some("目的".into()),
+            conditions: Some(vec!["条件".into()]),
+            ..TaskFields::default()
+        },
+        requester: Some(person),
+        start: true,
+        ..TaskAdd::default()
+    });
+    for request in [by(person), proxy(worker, person)] {
+        both.step(&request, &add).unwrap();
+        both.compare();
+        let Object::Run(run) = &both.world.objects[&last(&both).into()] else {
+            panic!()
+        };
+        assert_eq!(run.now.state, RunState::Running);
+    }
+}
+
 /// WMH-26。GoalとProjectを結び、外しても、答えと状態が同じになる
 #[test]
 fn wmh_26_goal_and_project_ties_are_the_same_in_the_database() {
@@ -470,7 +603,8 @@ fn put_tasks(mut both: Both) -> Both {
     both
 }
 
-/// 起票してから、依頼し、中止し、再開する。無作為の列ではまれなので、必ず通る列を混ぜる
+/// 起票してから、依頼し、中止し、再開する。動いている実行があれば、中止を断る。無作為の列では
+/// まれなので、必ず通る列を混ぜる
 fn pass_rare_steps(both: &mut Both) {
     let admin = by(both.world.actors[0]);
     let add = TaskAdd {
@@ -502,11 +636,16 @@ fn pass_rare_steps(both: &mut Both) {
     };
     for op in [
         Op::TaskReady(TaskStep { task, expect }),
-        Op::TaskCancel(cancel),
+        Op::TaskCancel(cancel.clone()),
         Op::TaskReopen(reopen),
     ] {
         both.step(&admin, &op).unwrap();
     }
+    let (person, working) = (both.world.actors[0], TaskState::InProgress);
+    let task = both.place(|world| world.put_fixed_task(person, None, working));
+    both.place(|world| world.put_running(task, person));
+    let cancel = Op::TaskCancel(TaskCancel { task, ..cancel });
+    assert_eq!(both.step(&admin, &cancel), Err("RunsLeft".into()));
 }
 
 /// 終わっていない下のTaskを持つ親。実行、受入待ち、読めない相手のいる子、孫がある

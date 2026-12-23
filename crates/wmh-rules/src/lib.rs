@@ -30,10 +30,11 @@ mod view;
 pub use audience::{Ai, Audience, Conversation, External, Permission, Provider, Reader};
 pub use caller::{Caller, Given, caller};
 pub use decide::{
-    ActorAdd, ActorEdit, DependKind, GrantGive, GrantRevoke, GrantTakeOver, Ids, Init, Op, Origin,
-    Power, ProjectAdd, ProjectEdit, Request, Special, TaskAdd, TaskCancel, TaskCheck, TaskDepend,
-    TaskEdit, TaskFields, TaskNote, TaskReopen, TaskStep, TaskWait, Visibility, WaitKind, WaitStep,
-    authorize, check_task, decide, init,
+    ActorAdd, ActorEdit, DependKind, Ending, GrantGive, GrantRevoke, GrantTakeOver, Ids, Init, Op,
+    Origin, Power, ProjectAdd, ProjectEdit, Reported, Request, RunReport, RunSettle, Settled,
+    Special, TaskAdd, TaskCancel, TaskCheck, TaskDepend, TaskEdit, TaskFields, TaskNote,
+    TaskReopen, TaskStep, TaskWait, Visibility, WaitKind, WaitStep, authorize, check_task, decide,
+    init,
 };
 pub use rights::in_force;
 pub use view::{Source, TextAudience, View, audience_of, readable};

@@ -1130,9 +1130,27 @@ impl World {
             ] {
                 let task = world.put_fixed_task(owner, assignee, state);
                 if (owner, state) == (person, TaskState::InProgress) {
+                    // 前の実行の結果は、まだ届いていない
+                    let act = world.act(worker);
+                    world.make_run((task, worker), act, RunState::Unknown);
                     world.put_running(task, worker);
                 }
             }
+            // 前の担当の、結果の届いていない実行があるTaskと、取り込むもののないTaskを待つTask
+            let working = TaskState::InProgress;
+            let lost = world.put_fixed_task(person, Some(worker), working);
+            let run = world.put_running(lost, lead);
+            let settle = RunSettle {
+                run,
+                expect: None,
+                to: Settled::Unknown,
+                reason: "理由".into(),
+            };
+            world.run(&by(worker), &Op::RunSettle(settle));
+            let stuck = world.put_fixed_task(person, Some(worker), working);
+            let on = world.put_fixed_task(person, Some(worker), TaskState::Done);
+            world.put_dependency(stuck, on, true);
+            world.put_artifact(person, &[], None);
             // 終わった親と子、依存、待つ理由
             for state in [TaskState::Done, TaskState::Cancelled] {
                 let [parent, child] =
@@ -1761,7 +1779,11 @@ fn read_task(roll: Roll, world: &World, request: &mut Request) -> Op {
         let made = own.now.state == TaskState::Draft && Some(own.made.by) == judge;
         owned(own) || made || own.now.assignee == judge
     };
-    match roll(17) {
+    match roll(22) {
+        17.. => {
+            let origins = origins(roll);
+            return read_run(roll, world, request, expect, origins);
+        }
         12 | 13 => {
             let task = pick(roll, &|own| mine(own) && live(own));
             let under = |own: &&Task| {
@@ -1949,6 +1971,7 @@ fn read_task(roll: Roll, world: &World, request: &mut Request) -> Op {
                 goals,
                 projects,
                 ready: roll(2) > 0,
+                start: roll(4) == 0,
                 ai: (roll(4) == 0).then(|| deny(["codex", "claude"][roll(2)])),
                 external: (roll(4) == 0).then_some(External::Public),
                 derived_from: origins(roll),
@@ -2008,6 +2031,114 @@ fn read_task(roll: Roll, world: &World, request: &mut Request) -> Op {
                 free && task.now.state == TaskState::Ready
             });
             Op::TaskTake(TaskStep { task, expect })
+        }
+    }
+}
+
+/// 実行の操作を組み立てる。通りやすいように、多くは、相手を選んでから、行える人が行う。
+fn read_run(
+    roll: Roll,
+    world: &World,
+    request: &mut Request,
+    expect: Option<Rev>,
+    derived_from: Vec<Origin>,
+) -> Op {
+    let nobody = Ulid::from_bits(5);
+    let (mut tasks, mut runs) = (Vec::new(), Vec::new());
+    for own in world.objects.values() {
+        match own {
+            Object::Task(own) => tasks.push(own),
+            Object::Run(own) => runs.push(own),
+            _ => {}
+        }
+    }
+    let kind = roll(5);
+    let lost = kind == 4 && roll(2) > 0;
+    let open = |own: &&&Run| match own.now.state {
+        // 遅れた報告を、ほかの実行の間にも届ける
+        RunState::Running => !lost && kind != 3,
+        RunState::Unknown => kind < 4 || lost,
+        _ => false,
+    };
+    let free = |own: &&&Task| own.now.state == TaskState::InProgress;
+    let some = roll(12) > 0;
+    let open: Vec<_> = runs.iter().filter(|own| !some || open(own)).collect();
+    let free: Vec<_> = tasks.iter().filter(|own| !some || free(own)).collect();
+    let run = (!open.is_empty() && kind > 1).then(|| *open[roll(open.len())]);
+    let task = (!free.is_empty()).then(|| *free[roll(free.len())]);
+    let on_task = match run {
+        Some(run) => tasks.iter().find(|own| own.id == run.task).copied(),
+        None => task,
+    };
+    let assignee = on_task.and_then(|own| own.now.assignee);
+    let who = match roll(8) {
+        0..3 => run.map(|own| own.executor).or(assignee),
+        3..6 => assignee,
+        6 => on_task.map(|own| own.now.held.owner),
+        _ => None,
+    };
+    if who.is_some() {
+        let given = &mut request.given;
+        (given.actor_env, given.actor_arg) = (None, who);
+        for reader in [&mut given.reader_env, &mut given.reader_arg] {
+            if matches!(reader, Some(Reader::Human | Reader::Index)) {
+                *reader = None;
+            }
+        }
+        if roll(8) > 0 {
+            request.decided_by = None;
+        }
+    }
+    let id = task.map_or(TaskId(nobody), |own| own.id);
+    let run = run.map(|own| own.id);
+    let mut text = |sides: usize| if roll(sides) == 0 { " " } else { "a" }.into();
+    let (summary, body, reason) = (text(16), text(16), text(16));
+    let more = [text(3), text(3)].map(|own: String| (roll(2) > 0).then_some(own));
+    let [checked, unchecked] = more;
+    match kind {
+        0 => Op::RunStart(TaskStep { task: id, expect }),
+        1..4 => {
+            let artifacts = world
+                .records
+                .iter()
+                .filter(|own| own.kind == Kind::Artifact);
+            let artifacts: Vec<_> = artifacts.map(|own| ArtifactId(own.id)).collect();
+            let count = if artifacts.is_empty() { 0 } else { roll(3) };
+            let artifacts = (0..count).map(|_| {
+                let version = if roll(8) == 0 { 2 } else { 1 };
+                (artifacts[roll(artifacts.len())], Ver::new(version).unwrap())
+            });
+            Op::RunReport(RunReport {
+                on: run.map_or(Reported::Task(id), Reported::Run),
+                artifacts: artifacts.collect(),
+                expect,
+                result: [
+                    Ending::Succeeded,
+                    Ending::Succeeded,
+                    Ending::Failed,
+                    Ending::Interrupted,
+                ][roll(4)],
+                summary,
+                body,
+                checked,
+                unchecked,
+                ai: (roll(4) == 0).then(|| deny(["codex", "claude"][roll(2)])),
+                external: (roll(4) == 0).then_some(External::Public),
+                derived_from,
+            })
+        }
+        _ => {
+            let to = [Settled::Failed, Settled::Interrupted, Settled::Unknown];
+            Op::RunSettle(RunSettle {
+                run: run.unwrap_or(RunId(nobody)),
+                expect,
+                to: match (lost, roll(8)) {
+                    (_, 0) => to[roll(3)],
+                    (true, own) => to[own % 2],
+                    (false, _) => Settled::Unknown,
+                },
+                reason,
+            })
         }
     }
 }

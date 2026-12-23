@@ -161,6 +161,7 @@ typed! {
     project: ProjectId => Project,
     task: TaskId => Task,
     question: QuestionId => Question,
+    run: RunId => Run,
 }
 
 /// 対象の公開範囲。Actorは名前の文章の値、実行はTaskの値で決まる。
