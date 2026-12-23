@@ -99,7 +99,7 @@ impl View for World {
 
     fn text_audience(&self, id: TextId) -> Result<TextAudience, Infallible> {
         let text = self.texts.get(&id);
-        Ok(text.map_or(TextAudience::Missing, TextAudience::from))
+        Ok(text.map_or(TextAudience::Missing, value_of_text))
     }
 
     fn derived(&self, of: Obj) -> Result<Vec<Obj>, Infallible> {
@@ -352,6 +352,28 @@ impl View for World {
     }
 }
 
+/// 足した版の、対象と番号。本体の部品は使わない。
+fn version_made(own: &Fixed) -> Option<(Obj, Ver)> {
+    Some(match own {
+        Fixed::GoalVersion { goal, version, .. } => ((*goal).into(), *version),
+        Fixed::QuestionVersion {
+            question, version, ..
+        } => ((*question).into(), *version),
+        Fixed::TaskVersion { task, version, .. } => ((*task).into(), *version),
+        Fixed::DocVersion { doc, version, .. } => ((*doc).into(), *version),
+        Fixed::ArtifactVersion(own) => (own.artifact.into(), own.version),
+        _ => return None,
+    })
+}
+
+/// 文章だけの値。本体の変換は使わない。
+pub fn value_of_text(text: &NewText) -> TextAudience {
+    match &text.audience {
+        Some(own) => TextAudience::Own(own.clone()),
+        None => TextAudience::Follows,
+    }
+}
+
 pub type Decided = Result<Outcome, Stop<Infallible>>;
 
 impl World {
@@ -440,7 +462,7 @@ impl World {
     fn apply_all(&mut self, changes: &[Change]) {
         for change in changes {
             if let Change::Add(own) = change {
-                self.versions.extend(own.version());
+                self.versions.extend(version_made(own));
             }
             match change.clone() {
                 Change::Text(text) => assert!(self.texts.insert(text.id, text).is_none()),
@@ -1245,6 +1267,7 @@ impl World {
             let on = world.put_fixed_task(person, Some(worker), TaskState::Done);
             world.put_dependency(stuck, on, true);
             world.put_artifact(person, &[], None);
+            world.put_artifact(lead, &[], None);
             // 受け入れたTaskを使い始めたTaskと、許可のある自分の結果、古い版で行われた報告
             let used = world.put_fixed_task(person, Some(worker), working);
             world.put_dependency(used, on, false);
@@ -2310,21 +2333,12 @@ fn read_run(
     match kind {
         0 => Op::RunStart(TaskStep { task: id, expect }),
         1..4 => {
-            let artifacts = world
-                .records
-                .iter()
-                .filter(|own| own.kind == Kind::Artifact);
-            let artifacts: Vec<_> = artifacts.map(|own| ArtifactId(own.id)).collect();
-            let count = if artifacts.is_empty() { 0 } else { roll(3) };
-            let artifacts = (0..count).map(|_| {
-                let version = if roll(8) == 0 { 2 } else { 1 };
-                (artifacts[roll(artifacts.len())], Ver::new(version).unwrap())
-            });
+            let artifacts = listed_artifacts(roll, world);
             Op::RunReport(RunReport {
                 corrects: None,
                 executor: executor.flatten(),
                 on: run.map_or(Reported::Task(id), Reported::Run),
-                artifacts: artifacts.collect(),
+                artifacts,
                 expect,
                 result: [
                     Ending::Succeeded,
@@ -2436,6 +2450,21 @@ fn read_judgement(roll: Roll, world: &World, request: &mut Request, expect: Opti
     })
 }
 
+/// 報告に挙げる成果物の版。たまに、ない版や、同じものを挙げる。
+fn listed_artifacts(roll: Roll, world: &World) -> Vec<(ArtifactId, Ver)> {
+    let all = world
+        .records
+        .iter()
+        .filter(|own| own.kind == Kind::Artifact);
+    let all: Vec<_> = all.map(|own| ArtifactId(own.id)).collect();
+    let count = if all.is_empty() { 0 } else { roll(3) };
+    let listed = (0..count).map(|_| {
+        let version = if roll(8) == 0 { 2 } else { 1 };
+        (all[roll(all.len())], Ver::new(version).unwrap())
+    });
+    listed.collect()
+}
+
 /// `ran` の分を、最後のエージェントが記録することにして、実行した人として示す相手を返す。
 fn record_for(
     roll: Roll,
@@ -2499,6 +2528,18 @@ fn read_correction(
         _ => Ending::Succeeded,
     };
     let other = roll(10) == 0;
+    // 前の報告と一緒に登録した成果物を挙げ直したときに、訂正の値も成果物に伝えるかは決まっていないので、
+    // 挙げない
+    let registered = |listed: &(ArtifactId, Ver)| {
+        let mut all = world.artifact_versions.iter();
+        all.any(|own| {
+            (own.artifact, own.version) == *listed
+                && own.made_by.is_some()
+                && own.made_by == old.map(|old| old.run)
+        })
+    };
+    let mut artifacts = listed_artifacts(roll, world);
+    artifacts.retain(|listed| !registered(listed));
     Op::RunReport(RunReport {
         on: match (old, roll(2)) {
             (Some(_), _) if other => {
@@ -2515,7 +2556,7 @@ fn read_correction(
         body: "a".into(),
         checked: None,
         unchecked: (roll(2) == 0).then(|| "a".into()),
-        artifacts: Vec::new(),
+        artifacts,
         corrects: Some(old.map_or(ReportId(nobody), |own| own.id)),
         executor,
         ai: (roll(4) == 0).then(|| deny(["codex", "claude"][roll(2)])),

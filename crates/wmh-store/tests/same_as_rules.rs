@@ -393,7 +393,8 @@ fn wmh_2_19_runs_are_the_same_in_the_database() {
     let [person, lead, worker] = [0, 2, 4].map(|at| both.world.actors[at]);
     let working = TaskState::InProgress;
     let task = both.place(|world| world.put_fixed_task(person, Some(worker), working));
-    let artifact = both.place(|world| world.put_artifact(person, &[], None));
+    let [artifact, second] =
+        [0; 2].map(|_| both.place(|world| world.put_artifact(person, &[], None)));
     let doc = both.world.nodes[5];
     let expect = None;
     let start = || Op::RunStart(TaskStep { task, expect });
@@ -487,7 +488,9 @@ fn wmh_2_19_runs_are_the_same_in_the_database() {
         });
         reports.collect::<Vec<_>>()
     };
-    let correct = |both: &Both, at: usize| {
+    let one = Ver::new(1).unwrap();
+    let (a, b) = ((artifact, one), (second, one));
+    let correct = |both: &Both, at: usize, artifacts: &[_]| {
         let old = &reports(both)[at];
         let result = match old.result {
             RunState::Succeeded => Succeeded,
@@ -498,22 +501,44 @@ fn wmh_2_19_runs_are_the_same_in_the_database() {
         };
         Op::RunReport(RunReport {
             corrects: Some(old.id),
+            artifacts: artifacts.to_vec(),
             ..own
         })
     };
     assert_eq!(reports(&both).len(), 3);
-    let elsewhere = correct(&both, 1);
+    let elsewhere = correct(&both, 1, &[]);
     step(&mut both, lead, &elsewhere, None);
-    let pending = correct(&both, 2);
+    let pending = correct(&both, 2, &[b]);
     step(&mut both, lead, &pending, None);
     step(&mut both, lead, &pending, Some("AlreadyCorrected"));
-    let last_one = correct(&both, 4);
+    let last_one = correct(&both, 4, &[b, a]);
     step(&mut both, lead, &last_one, None);
     let now = &reports(&both)[5];
     assert_eq!(
         (now.corrects, now.now.state),
         (Some(reports(&both)[4].id), ReportState::Pending)
     );
+
+    // 成果物は、それぞれの訂正に挙げたものが、挙げた順に残り、最後のものが受入に残る
+    let listed: Vec<_> = reports(&both)
+        .into_iter()
+        .map(|own| own.artifacts)
+        .collect();
+    let expected = [vec![a], vec![a], vec![a], vec![], vec![b], vec![b, a]];
+    assert_eq!(listed, expected);
+    let Object::Task(own) = &both.world.objects[&task.into()] else {
+        panic!()
+    };
+    let accept = TaskAccept {
+        task,
+        expect: Some(own.now.held.rev),
+        report: own.now.in_review.unwrap(),
+        meets_current: false,
+        note: None,
+    };
+    step(&mut both, person, &Op::TaskAccept(accept), None);
+    let row = both.store.read(|view| view.accepted(task)).unwrap();
+    assert_eq!(row.unwrap().artifacts, [b, a]);
 
     // 人の実行を、エージェントが、始めたところから代わりに記録する
     let mine = both.place(|world| world.put_fixed_task(lead, Some(person), working));

@@ -131,6 +131,66 @@ fn closer(world: &World, old: &World, request: &Request, op: &Op, by: ActorKind)
     value != first
 }
 
+/// 発端は、操作の先頭の対象にだけ結び、渡されたものをそのまま指す（WMH-25）。何も変えなければ残さない。
+pub fn check_source(world: &World, request: &Request, op: &Op, outcome: &Outcome) {
+    let made = |kind| {
+        let mut all = outcome.changes.iter().filter_map(|change| match change {
+            Change::Make(own) if own.obj().kind == kind => Some(own.obj()),
+            _ => None,
+        });
+        all.next().unwrap()
+    };
+    // 実行の開始と報告では、作った実行か報告を先頭とする
+    let first = || match op {
+        Op::ActorAdd(_) => made(Kind::Actor),
+        Op::ProjectAdd(_) => made(Kind::Project),
+        Op::GoalAdd(_) => made(Kind::Goal),
+        Op::TaskAdd(_) => made(Kind::Task),
+        Op::RunStart(_) => made(Kind::Run),
+        Op::RunReport(_) => made(Kind::Report),
+        Op::ActorEdit(own) => own.actor.into(),
+        Op::ProjectEdit(own) => own.project.into(),
+        Op::GrantGive(own) => own.on.into(),
+        Op::GrantTakeOver(own) => own.on.into(),
+        Op::GrantRevoke(own) => match &world.handed[&own.grant].0 {
+            Handed::Grant(own) => own.on.into(),
+            Handed::Permit(own) => own.task.into(),
+        },
+        Op::Visibility(own) => own.targets[0].0,
+        Op::TaskEdit(own) => own.task.into(),
+        Op::TaskReady(own) | Op::TaskTake(own) => own.task.into(),
+        Op::TaskDepend(own) => own.task.into(),
+        Op::TaskWait(own) => own.task.into(),
+        Op::TaskCancel(own) => own.task.into(),
+        Op::TaskReopen(own) => own.task.into(),
+        Op::TaskAccept(own) => own.task.into(),
+        Op::TaskReturn(own) => own.task.into(),
+        Op::TaskCorrect(own) => own.task.into(),
+        Op::RunSettle(own) => own.run.into(),
+        Op::GoalEdit(own) => own.goal.into(),
+        Op::GoalStart(own) => own.goal.into(),
+        Op::GoalRequire(own) => own.goal.into(),
+    };
+    let changed = !outcome.changes.is_empty();
+    let given = request.source.clone().filter(|_| changed);
+    let expected = given.map(|to| (outcome.act.source, first(), to));
+    let sources = outcome.changes.iter().filter_map(|change| match change {
+        Change::Add(Fixed::Ref {
+            id,
+            from,
+            role: Role::Source,
+            to,
+        }) => {
+            let to = to.clone().map(|id| world.texts[&id].body.clone());
+            Some((Some(*id), *from, to))
+        }
+        _ => None,
+    });
+    let sources: Vec<_> = sources.collect();
+    assert_eq!(sources, Vec::from_iter(expected), "{op:?}");
+    assert_eq!(outcome.act.source.is_some(), !sources.is_empty(), "{op:?}");
+}
+
 /// 通った操作の前と後を比べる。
 fn check(
     world: &World,
@@ -264,16 +324,6 @@ fn check(
         };
         let version = version_of(&world.objects[&target]);
         assert_eq!(proxies, [(target, version, decision, record, act)]);
-        let source = outcome.changes.iter().find_map(|change| match change {
-            Change::Add(Fixed::Ref {
-                id,
-                role: Role::Source,
-                from,
-                ..
-            }) => Some((*id, *from)),
-            _ => None,
-        });
-        assert_eq!(source, act.source.map(|id| (id, target)));
     }
 
     // 前と後の行の違いから、履歴、更新番号、返す対象を求める
@@ -545,6 +595,7 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
         match decided {
             Ok(outcome) => {
                 world.apply(&outcome);
+                check_source(&world, &request, &op, &outcome);
                 match &op {
                     Op::Visibility(change) => {
                         visibility::check(&world, &old, &request, change, &outcome, seen);
@@ -703,6 +754,7 @@ fn every_outcome_happens() {
         "訂正で置き換える",
         "訂正だけを残す",
         "訂正を直す",
+        "成果物を挙げて訂正する",
         "人の分を記録する",
         "人の分を始めて記録する",
         "ResultFixed",

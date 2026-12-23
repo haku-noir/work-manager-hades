@@ -25,6 +25,23 @@ fn report_of(world: &World, id: Obj) -> Report {
 
 // ---- 別の判定 ----
 
+/// 報告した結果の、あるはずの実行の状態。本体の変換は使わない。
+fn ended(result: Ending) -> RunState {
+    match result {
+        Ending::Succeeded => RunState::Succeeded,
+        Ending::Failed => RunState::Failed,
+        Ending::Interrupted => RunState::Interrupted,
+    }
+}
+
+fn settled(to: Settled) -> RunState {
+    match to {
+        Settled::Unknown => RunState::Unknown,
+        Settled::Failed => RunState::Failed,
+        Settled::Interrupted => RunState::Interrupted,
+    }
+}
+
 /// 実行を始めるのを止める相手が、残っているか。表の行を直接見る。
 fn waits(world: &World, id: TaskId) -> bool {
     let integrated = |on: TaskId, into: TextId| {
@@ -111,7 +128,7 @@ pub fn allowed(world: &World, request: &Request, op: &Op, by: ActorId) -> bool {
                     now.is_some_and(|now| same(own.expect, now))
                         && records(old.executor, mine)
                         && old.now.corrected_by.is_none()
-                        && old.result == own.result.into()
+                        && old.result == ended(own.result)
                 };
                 let on = match own.on {
                     _ if !known => false,
@@ -225,8 +242,8 @@ pub fn check(
     let ends = match op {
         Op::RunStart(_) => None,
         Op::RunReport(own) if own.corrects.is_some() => None,
-        Op::RunReport(own) => Some(RunState::from(own.result)),
-        Op::RunSettle(own) => Some(own.to.into()),
+        Op::RunReport(own) => Some(ended(own.result)),
+        Op::RunSettle(own) => Some(settled(own.to)),
         other => panic!("{other:?}"),
     };
     if let Some(to) = ends {
@@ -290,7 +307,7 @@ pub fn check(
             task_version: run.task_version,
             run: run.id,
             executor: run.executor,
-            result: told.result.into(),
+            result: ended(told.result),
             artifacts: listed,
             corrects: told.corrects,
             made: act,
@@ -350,6 +367,10 @@ pub fn check(
         for (name, happened) in [
             ("訂正で置き換える", !first && reviewed),
             ("訂正だけを残す", !first && !reviewed),
+            (
+                "成果物を挙げて訂正する",
+                !first && !told.artifacts.is_empty(),
+            ),
             (
                 "訂正を直す",
                 replaced.is_some_and(|own| own.corrects.is_some()),
@@ -448,15 +469,6 @@ pub fn check(
         happened.push((own.obj, own.kind, own.from.clone(), own.to.clone()));
     }
     assert_eq!(happened, events, "{op:?}");
-    let target = match op {
-        Op::RunReport(_) => made(Kind::Report).unwrap(),
-        _ => run_obj,
-    };
-    let source = act.source.map(|id| (world.refs[&id].0, world.refs[&id].1));
-    assert_eq!(
-        source,
-        request.source.as_ref().map(|_| (target, Role::Source))
-    );
 }
 
 // ---- 場面 ----
@@ -830,11 +842,22 @@ fn wmh_18_what_can_be_settled() {
         let mut world = world.clone();
         world.run(&by(who), &settle(run, Settled::Unknown));
         assert_eq!(run_of(&world, run).now.ended_at, None);
-        for to in [Settled::Failed, Settled::Interrupted] {
+        for (to, expected) in [
+            (Settled::Failed, RunState::Failed),
+            (Settled::Interrupted, RunState::Interrupted),
+        ] {
             let mut world = world.clone();
-            world.run(&by(who), &settle(run, to));
+            let outcome = world.run(&by(who), &settle(run, to));
             let own = run_of(&world, run).now;
-            assert_eq!((own.state, own.ended_at), (to.into(), Some(Time(1))));
+            assert_eq!((own.state, own.ended_at), (expected, Some(Time(1))));
+            // 返事と履歴も、同じ状態を示す
+            let expected = State::Run(expected);
+            assert_eq!(outcome.items[0].state, expected);
+            let told = outcome.changes.iter().filter_map(|change| match change {
+                Change::Event(own) if own.obj == run.into() => Some(own.to.clone()),
+                _ => None,
+            });
+            assert!(told.eq([Some(Value::State(expected))]));
             // 結果が決まったら、もう変えられない
             for op in [
                 settle(run, Settled::Unknown),
@@ -1194,6 +1217,50 @@ fn wmh_13_a_correction_takes_the_place_of_a_pending_report() {
     own.audience_mut().unwrap().ai = deny("codex");
     let got = hidden.decide(&by(worker), &again);
     assert_eq!(why(got), (Reason::AlreadyCorrected, vec![]));
+}
+
+/// WMH-1、13：訂正の成果物は、訂正に挙げたものになる。前の報告の分は変わらず、受入には最後の訂正の分が
+/// 残る。受け入れた後の訂正でも、受入は変わらない。
+#[test]
+fn wmh_1_13_a_correction_lists_its_own_artifacts() {
+    let (mut world, [user, _, _, worker, _]) = team_of_five();
+    let task = world.put_fixed_task(user, Some(worker), TaskState::InProgress);
+    let [a, b] = [0; 2].map(|_| (world.put_artifact(user, &[], None), Ver::new(1).unwrap()));
+    let first = RunReport {
+        artifacts: vec![a],
+        ..told(Reported::Task(task), Ending::Succeeded)
+    };
+    let outcome = world.run(&by(worker), &Op::RunReport(first));
+    let mut all = vec![ReportId(outcome.items[1].obj.id)];
+    let correct_last = |world: &mut World, all: &mut Vec<ReportId>, artifacts| {
+        let own = RunReport {
+            artifacts,
+            ..correct(world, *all.last().unwrap())
+        };
+        let outcome = world.run(&by(worker), &Op::RunReport(own));
+        all.push(ReportId(outcome.items[0].obj.id));
+    };
+    let listed = |world: &World, all: &[ReportId]| {
+        let all = all
+            .iter()
+            .map(|id| report_of(world, (*id).into()).artifacts);
+        all.collect::<Vec<_>>()
+    };
+    correct_last(&mut world, &mut all, vec![b]);
+    correct_last(&mut world, &mut all, vec![b, a]);
+    assert_eq!(listed(&world, &all), [vec![a], vec![b], vec![b, a]]);
+
+    let accept = accept::accept(&world, task);
+    assert_eq!(accept.report, all[2]);
+    world.run(&by(user), &Op::TaskAccept(accept));
+    let row = world.accepted(task).unwrap().unwrap();
+    assert_eq!((row.report, &row.artifacts), (all[2], &vec![b, a]));
+    correct_last(&mut world, &mut all, vec![a]);
+    assert_eq!(
+        listed(&world, &all),
+        [vec![a], vec![b], vec![b, a], vec![a]]
+    );
+    assert_eq!(world.accepted(task), Ok(Some(row)));
 }
 
 /// 3章「実行と報告」：受入待ちでない報告の訂正は、記録だけを足し、元の状態も受入も変えない。

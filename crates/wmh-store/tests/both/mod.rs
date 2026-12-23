@@ -429,7 +429,7 @@ impl Both {
             }
             for (id, text) in &world.texts {
                 assert_eq!(view.text(*id)?.as_ref(), Some(text));
-                assert_eq!(view.text_audience(*id)?, text.into());
+                assert_eq!(view.text_audience(*id)?, value_of_text(text));
                 assert!(view.same_text(*id, &text.body)?);
             }
             for (id, own) in &world.refs {
