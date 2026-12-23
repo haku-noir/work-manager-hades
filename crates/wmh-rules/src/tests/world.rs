@@ -107,6 +107,19 @@ impl View for World {
         Ok(users)
     }
 
+    fn sources(&self, of: Obj) -> Result<Vec<Source>, Infallible> {
+        let outside = self.refs.values().filter_map(|(from, role, to)| {
+            let foreign = *role == Role::DerivedFrom && !matches!(to, Ref::Wmh(..));
+            (*from == of && foreign).then_some(Source::Outside)
+        });
+        let users = |source: &&Obj| self.derived(**source).unwrap().contains(&of);
+        let inside = self.objects.keys().filter(users);
+        Ok(inside
+            .map(|source| Source::Wmh(*source))
+            .chain(outside)
+            .collect())
+    }
+
     fn linked(&self, of: Obj) -> Result<Vec<Obj>, Infallible> {
         let records = self.project_links.iter().map(|(up, low)| (up.0, *low));
         let tasks = self
@@ -593,6 +606,13 @@ impl World {
         id
     }
 
+    /// `from` が、ほかの製品の `to` を、内容の元にする。
+    pub fn put_outside_ref(&mut self, from: Obj, to: &str) {
+        let (id, role) = (RefId(self.ids.next()), Role::DerivedFrom);
+        let to = Ref::parse(to).unwrap().map(|_| TextId(self.ids.next()));
+        self.apply_all(&[Change::Add(Fixed::Ref { id, from, role, to })]);
+    }
+
     pub fn put_in_project(&mut self, project: ProjectId, obj: Obj) {
         self.apply_all(&[Change::Link(Edge::Project { project, obj })]);
     }
@@ -937,6 +957,22 @@ fn read_visibility(roll: Roll, world: &World) -> Op {
             0 => (obj, expect),
             _ => (objs[roll(objs.len())], None),
         });
+    }
+    // もう制限のある対象を、同じ値のまま、結んだ記録へ広げる
+    if roll(6) == 1 {
+        let value = |obj: &Obj| audience_of(world, &world.objects[obj]).unwrap().ai;
+        let whole = Ai::new(Permission::Allow, BTreeMap::new());
+        let limited: Vec<_> = objs.iter().filter(|obj| value(obj) != whole).collect();
+        if !limited.is_empty() {
+            let obj = *limited[roll(limited.len())];
+            return Op::Visibility(Visibility {
+                targets: [(obj, None)].into(),
+                ai: Some(value(&obj)),
+                external: None,
+                linked: Some(true),
+                reason: Some("理由".into()),
+            });
+        }
     }
     let shut = Ai::new(Permission::Deny, BTreeMap::new());
     let only = [(provider("claude"), Permission::Allow)].into();

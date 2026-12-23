@@ -34,7 +34,7 @@ pub use decide::{
     ProjectAdd, ProjectEdit, Request, Special, Visibility, authorize, decide, init,
 };
 pub use rights::in_force;
-pub use view::{TextAudience, View, audience_of, readable};
+pub use view::{Source, TextAudience, View, audience_of, readable};
 
 #[cfg(test)]
 mod tests;

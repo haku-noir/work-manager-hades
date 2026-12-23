@@ -93,12 +93,14 @@ fn audience(world: &World, obj: Obj) -> Option<&Audience> {
 }
 
 /// `turns` の対象を直接変えたとき、すべての対象があるはずの値になっているか。
+///
+/// `close` は、結んだ記録に新しい分を当てはめるか。`limit` は、結び付きを明記したときの、指定した値。
 pub fn check_values(
     world: &World,
     old: &World,
     turns: &[(Obj, Audience)],
     close: bool,
-    open: bool,
+    limit: Option<Bits>,
 ) {
     if turns.is_empty() {
         for obj in old.objects.keys() {
@@ -122,7 +124,7 @@ pub fn check_values(
                 if before[to] && !after[to] && closing.contains(obj) {
                     now[to] = false;
                 }
-                if open && !before[to] && after[to] && opening.contains(obj) {
+                if limit.is_some() && !before[to] && after[to] && opening.contains(obj) {
                     now[to] = true;
                 }
             }
@@ -133,6 +135,25 @@ pub fn check_values(
                 now[5] &= now[4];
             }
         }
+    }
+    for (root, _) in turns {
+        // 明記した結び付きには、もう送れなかった分も当てはめる
+        let Some(limit) = limit else { break };
+        for lower in closure(&BTreeSet::from([*root]), &pairs.linked) {
+            let Some(own) = audience(old, lower).map(bits) else {
+                continue;
+            };
+            let users = closure(&BTreeSet::from([lower]), &pairs.derived);
+            for to in (0..6).filter(|to| !limit[*to] && lower != *root) {
+                expected.get_mut(&lower).unwrap()[to] = false;
+                for user in users.iter().filter(|_| own[to]) {
+                    expected.get_mut(user).unwrap()[to] = false;
+                }
+            }
+        }
+    }
+    for now in expected.values_mut() {
+        now[5] &= now[4];
     }
     for (root, after) in turns {
         expected.insert(*root, bits(after));
@@ -245,10 +266,25 @@ pub fn check(
         }
     }
     let person = judge.kind == ActorKind::Person;
-    let (close, open) = (change.linked.unwrap_or(person), change.linked == Some(true));
-    check_values(world, old, &turns, close, open);
+    let close = change.linked.unwrap_or(person);
+    let limit = (change.linked == Some(true)).then(|| {
+        let value = Audience {
+            ai: change.ai.clone().unwrap_or(open()),
+            external: change.external.unwrap_or(External::Public),
+        };
+        bits(&value)
+    });
+    assert!(person || limit.is_none());
+    check_values(world, old, &turns, close, limit);
 
     let targets: Vec<Obj> = turns.iter().map(|(obj, _)| *obj).collect();
+    let untouched = targets
+        .iter()
+        .all(|obj| old.objects[obj] == world.objects[obj]);
+    if limit.is_some_and(|limit| limit.contains(&false)) {
+        // 下を厳しくし得るなら、相手を厳しくする権利が要る
+        assert!(targets.iter().all(|obj| narrows(old, judge.id, *obj)));
+    }
     let reason = outcome.changes.iter().find_map(|change| match change {
         Change::Text(text) if text.field == Field::Reason => Some(text),
         _ => None,
@@ -274,7 +310,7 @@ pub fn check(
         if from == to {
             continue;
         }
-        let reason = reason.filter(|_| direct).map(|text| text.id);
+        let reason = reason.filter(|_| direct || untouched).map(|text| text.id);
         events.push((*obj, version_of(after), from.clone(), to.clone(), reason));
         let [closes, opens] = [within(from, to), within(to, from)].map(|same| !same);
         (closed, opened) = (closed || closes, opened || opens);
@@ -291,6 +327,16 @@ pub fn check(
         if opens {
             // WMH-26：人が本人として、読めるものだけを緩める
             assert!(own && person && sends(from, reader), "{obj}");
+            // 一緒に緩めたものに、まだ送れないほかの元はない
+            for (source, _) in pairs(old)
+                .derived
+                .iter()
+                .filter(|(_, user)| user == obj && !direct)
+            {
+                let source = bits(audience(world, *source).unwrap());
+                let news = (0..6).filter(|at| !bits(from)[*at] && bits(to)[*at]);
+                assert!(news.into_iter().all(|at| source[at]), "{obj}");
+            }
         }
     }
     let happened = outcome.changes.iter().filter_map(|change| match change {
@@ -331,9 +377,11 @@ pub fn check(
         Change::Add(Fixed::Proxy(own)) => Some((own.obj, own.decision, own.record, own.act)),
         _ => None,
     });
-    let changed = targets
-        .iter()
-        .filter(|obj| old.objects[obj] != world.objects[obj]);
+    let noted = |obj: &&Obj| match untouched {
+        true => **obj == targets[0] && !events.is_empty(),
+        false => old.objects[*obj] != world.objects[*obj],
+    };
+    let changed = targets.iter().filter(noted);
     let expected = changed
         .filter(|_| !own)
         .map(|obj| (*obj, Decision::Audience, None, act));
@@ -363,6 +411,7 @@ pub fn check(
         ("混ざる", closed && opened),
         ("結び付きで閉じる", told[0] && close),
         ("結び付きで開く", told[1]),
+        ("下だけを閉じる", closed && untouched),
         ("代理で閉じる", closed && !own),
     ] {
         seen.extend(happened.then(|| name.into()));
@@ -770,4 +819,137 @@ fn wmh_33_a_reason_has_its_own_value() {
     });
     assert_eq!(reason.unwrap().ai, deny("claude"));
     assert_eq!(audience(&world, task.into()).unwrap().ai, deny("codex"));
+}
+
+/// エージェントが自分の判断で変えるときは、結んだ記録に当てはめられない。人の判断の代理ならできる。
+#[test]
+fn only_a_person_reaches_the_links() {
+    let (mut world, [user, _, agent, other]) = people();
+    let tree = tree(&mut world, agent);
+    let give = GrantGive {
+        on: Node::Task(tree.task),
+        expect: None,
+        power: Power::Right(Right::Manage),
+        to: user,
+        may_delegate: false,
+        on_behalf_of: None,
+    };
+    world.run(&by(agent), &Op::GrantGive(give));
+    let op = |linked| {
+        Op::Visibility(Visibility {
+            linked: Some(linked),
+            ..change(tree.task, deny("codex"))
+        })
+    };
+    let reject = refused(world.decide(&by(agent), &op(true)));
+    assert_eq!(reject.code(), Code::NeedsPerson);
+    assert!(world.decide(&by(agent), &op(false)).is_ok());
+    world.run(&proxy(other, user), &op(true));
+    assert!(is_denied(&world, tree.child, "codex"));
+}
+
+/// 人が `linked` を明記すると、もう送れなかった分も、結んだ記録に当てはめる。省けば、新しい分だけ。
+#[test]
+fn an_explicit_link_reaches_what_was_already_closed() {
+    let (mut world, [user, other, agent, _]) = people();
+    let tree = tree(&mut world, user);
+    // 下の対象を元にした記録は、下で新しく送れなくなった分だけを受け取る
+    let copy = world.put_task(user, None, &[]);
+    world.put_ref(copy.into(), Role::DerivedFrom, tree.child.into());
+    let only = |obj: Obj| Visibility {
+        linked: Some(false),
+        ..change(obj, deny("codex"))
+    };
+    for obj in [Obj::from(tree.task), tree.question.into()] {
+        world.run(&by(user), &Op::Visibility(only(obj)));
+    }
+    let quoted = world.put_task(user, None, &[]);
+    world.put_ref(quoted.into(), Role::DerivedFrom, tree.question.into());
+    let op = |linked| Visibility {
+        linked,
+        reason: Some("理由".into()),
+        ..change(tree.task, deny("codex"))
+    };
+    let mut quiet = world.clone();
+    let outcome = quiet.run(&sees_all(user), &Op::Visibility(op(None)));
+    assert_eq!(outcome.changes, []);
+
+    let mut request = proxy(agent, user);
+    request.given.reader_env = Some(Reader::Ai(provider("claude")));
+    let outcome = world.run(&request, &Op::Visibility(op(Some(true))));
+    let closed = [
+        tree.child.into(),
+        tree.report.into(),
+        tree.copy.into(),
+        copy.into(),
+    ];
+    assert_eq!(
+        closed.map(|obj: Obj| is_denied(&world, obj, "codex")),
+        [true; 4]
+    );
+    assert!(!is_denied(&world, quoted, "codex"));
+    // 相手そのものは変わらなくても、返し、代理の記録と理由を残す
+    assert_eq!(
+        (outcome.items[0].obj, outcome.items[0].rev),
+        (tree.task.into(), Rev(2))
+    );
+    let (mut proxies, mut reasons) = (Vec::new(), 0);
+    for change in &outcome.changes {
+        match change {
+            Change::Add(Fixed::Proxy(own)) => proxies.push(own.obj),
+            Change::Event(own) => reasons += usize::from(own.reason.is_some()),
+            _ => {}
+        }
+    }
+    assert_eq!(proxies, [tree.task.into()]);
+    assert!(reasons > 0);
+
+    // 対象そのものが変わらなくても、下を厳しくするには、厳しくする権利が要る
+    let theirs = world.put_task(other, None, &[]);
+    world.put_task(other, Some(theirs), &[]);
+    world.run(&by(other), &Op::Visibility(only(theirs.into())));
+    let op = Visibility {
+        linked: Some(true),
+        ..change(theirs, deny("codex"))
+    };
+    let reject = refused(world.decide(&sees_all(user), &Op::Visibility(op.clone())));
+    assert_eq!(reject.reason, Reason::NotEntrusted);
+    assert!(world.decide(&sees_all(other), &Op::Visibility(op)).is_ok());
+}
+
+/// WMH-26：一緒に緩める記録に、まだ送れないほかの元があれば、全体を断る。そのものだけなら通す。
+#[test]
+fn wmh_26_another_closed_source_stops_the_opening() {
+    let (mut world, [user, ..]) = people();
+    let [root, secret, both] = [user; 3].map(|owner| world.put_task(owner, None, &[]));
+    for source in [root, secret] {
+        world.put_ref(both.into(), Role::DerivedFrom, source.into());
+        world.run(
+            &sees_all(user),
+            &Op::Visibility(change(source, deny("codex"))),
+        );
+    }
+    let open_all = |targets: &[TaskId]| {
+        Op::Visibility(Visibility {
+            targets: targets.iter().map(|id| ((*id).into(), None)).collect(),
+            linked: Some(true),
+            ..change(root, open())
+        })
+    };
+    let reject = refused(world.decide(&sees_all(user), &open_all(&[root])));
+    assert_eq!((reject.code(), reject.rule()), (Code::Blocked, Some(26)));
+    assert_eq!(reject.refs, [(both.into(), None)]);
+    // もう片方の元も一緒に緩めるか、そのものを指定すれば、通る
+    for targets in [&[root, secret][..], &[both]] {
+        let got = world.decide(&sees_all(user), &open_all(targets));
+        assert!(got.is_ok(), "{got:?}");
+    }
+    // 元が送れるようになった後なら、通る
+    let mut later = world.clone();
+    later.run(&sees_all(user), &Op::Visibility(change(secret, open())));
+    assert!(later.decide(&sees_all(user), &open_all(&[root])).is_ok());
+    // ほかの製品の元は、今の値を確かめられない
+    later.put_outside_ref(both.into(), "kbp:source/01QAP30VM0P3WHJWZ8S2GTZJ0Y@1");
+    let reject = refused(later.decide(&sees_all(user), &open_all(&[root])));
+    assert_eq!(reject.refs, [(both.into(), None)]);
 }

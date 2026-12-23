@@ -67,6 +67,11 @@ impl View for Broken {
         self.read(users.map(|(_, user)| *user).collect())
     }
 
+    fn sources(&self, of: Obj) -> Result<Vec<Source>, Self::Error> {
+        let pairs = self.derived.iter().filter(|(_, user)| *user == of);
+        self.read(pairs.map(|(source, _)| Source::Wmh(*source)).collect())
+    }
+
     fn linked(&self, of: Obj) -> Result<Vec<Obj>, Self::Error> {
         let pairs = self.linked.iter().filter(|(upper, _)| *upper == of);
         self.read(pairs.map(|(_, lower)| *lower).collect())

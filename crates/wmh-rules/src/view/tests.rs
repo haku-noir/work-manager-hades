@@ -228,6 +228,9 @@ fn a_failed_read_is_passed_on() {
         fn derived(&self, _: Obj) -> Result<Vec<Obj>, Self::Error> {
             Err("derived")
         }
+        fn sources(&self, _: Obj) -> Result<Vec<Source>, Self::Error> {
+            Err("sources")
+        }
         fn linked(&self, _: Obj) -> Result<Vec<Obj>, Self::Error> {
             Err("linked")
         }

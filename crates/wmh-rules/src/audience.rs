@@ -102,6 +102,14 @@ pub struct Audience {
 }
 
 impl Audience {
+    /// 何も制限しない値。合わせても相手を変えない。
+    pub(crate) fn unrestricted() -> Self {
+        Self {
+            ai: Ai::open(),
+            external: External::Public,
+        }
+    }
+
     /// 何も指定しないときの値。AIにはすべて送れ、外には出せない。
     pub(crate) fn unspecified() -> Self {
         Self {

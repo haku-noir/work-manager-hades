@@ -40,6 +40,9 @@ pub trait View {
     ///   版を挙げただけなら、含まない
     fn derived(&self, of: Obj) -> Result<Vec<Obj>, Self::Error>;
 
+    /// `of` が直接、内容の元にしたもの。[`View::derived`] の逆に、ほかの製品の `derived_from` を足したもの。
+    fn sources(&self, of: Obj) -> Result<Vec<Source>, Self::Error>;
+
     /// `of` に結んだ、下の対象。
     ///
     /// - Projectなら、その記録（Goal、問い、Task、成果物、文書）。子のProjectは含まない
@@ -69,6 +72,14 @@ pub trait View {
 
     /// すぐ下にある対象。[`View::above`] の逆。
     fn below(&self, of: Node) -> Result<Vec<Node>, Self::Error>;
+}
+
+/// 内容の元。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Wmh(Obj),
+    /// ほかの製品のもの。値は、挙げたときに渡されるだけで、残していない。
+    Outside,
 }
 
 /// `texts` の行が持つ、文章だけの値。
@@ -151,7 +162,8 @@ pub fn readable<V: View>(
 ///
 /// 権利と許可の終わりのほかの [`Change::End`] と、[`Change::Link`]、[`Change::Unlink`] は、残すだけで
 /// 読み出しに反映しない。参照を外す変更を重ねても、[`View::derived`] は外す前の答えを返す。
-/// [`View::above`]、[`View::below`]、[`View::linked`]、[`View::tasks_of`] は、重ねる前の答えを返す。
+/// [`View::above`]、[`View::below`]、[`View::linked`]、[`View::sources`]、[`View::tasks_of`] は、
+/// 重ねる前の答えを返す。
 pub(crate) struct Overlay<'a, V> {
     base: &'a V,
     objects: BTreeMap<Obj, Object>,
@@ -306,6 +318,10 @@ impl<V: View> View for Overlay<'_, V> {
             }
         }
         Ok(derived)
+    }
+
+    fn sources(&self, of: Obj) -> Result<Vec<Source>, V::Error> {
+        self.base.sources(of)
     }
 
     fn linked(&self, of: Obj) -> Result<Vec<Obj>, V::Error> {

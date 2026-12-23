@@ -330,7 +330,7 @@ fn check(
         Op::ProjectEdit(edit) => vec![(edit.project.into(), after_of(world, edit.project))],
         _ => vec![],
     };
-    visibility::check_values(world, old, &edited, false, false);
+    visibility::check_values(world, old, &edited, false, None);
     let changed_obj = changed.map(Obj::from);
     let nodes = world.nodes.iter().map(|on| Obj::from(*on));
     let runs = |obj: &Obj| obj.kind != Kind::Run;
@@ -517,11 +517,14 @@ fn every_outcome_happens() {
         "Visibility",
         "NoAudience",
         "NeedsPersonToLoosen",
+        "NeedsPersonToLink",
+        "SourceStillClosed",
         "閉じる",
         "開く",
         "混ざる",
         "結び付きで閉じる",
         "結び付きで開く",
+        "下だけを閉じる",
         "代理で閉じる",
         "Warning",
         "Spread",

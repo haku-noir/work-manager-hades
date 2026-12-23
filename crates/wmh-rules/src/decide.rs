@@ -13,7 +13,7 @@ use crate::{
     refs::*,
     reject::{Input, Reason, Stop},
     rows::*,
-    view::{Overlay, View, actor, find, project, readable},
+    view::{Overlay, Source, View, actor, find, project, readable},
 };
 
 mod actors;
@@ -430,8 +430,8 @@ impl<V: View> Desk<'_, V> {
         }
     }
 
-    /// 結果にする。代理なら、変わった相手ごとに、確かめを待つ記録を足す（WMH-25）。何も
-    /// 変わらなければ、変更を残さない。
+    /// 結果にする。代理なら、変わった相手ごとに、確かめを待つ記録を足す（WMH-25）。相手が変わらず、
+    /// ほかに伝わっただけなら、最初の相手に足す。何も変わらなければ、変更を残さない。
     fn finish(mut self, targets: &[Obj], decision: Decision) -> Result<Outcome, Stop<V::Error>> {
         let changed = !self.touched.is_empty();
         // 相手は、変わらなくても返す
@@ -450,7 +450,12 @@ impl<V: View> Desk<'_, V> {
         if !changed {
             self.act.source = None;
         } else if self.act.by != self.act.decided_by {
-            for obj in targets.iter().filter(|obj| self.touched.contains(obj)) {
+            let changed = targets.iter().filter(|obj| self.touched.contains(obj));
+            let mut noted: Vec<Obj> = changed.copied().collect();
+            if noted.is_empty() {
+                noted.extend(targets.first());
+            }
+            for obj in &noted {
                 let version = find(&self.now, *obj)?.and_then(|own| own.item(false).version);
                 self.now.push(Change::Add(Fixed::Proxy(Proxy {
                     id: ProxyId(self.ids.next()),

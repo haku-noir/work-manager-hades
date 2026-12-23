@@ -68,6 +68,8 @@ pub enum Reason {
     NeedsPerson,
     /// 公開範囲を緩めるのは、人が本人として行う。
     NeedsPersonToLoosen,
+    /// 結んだ記録への当てはめを明記できるのは、人が判断したときだけ。
+    NeedsPersonToLink,
     /// 控えをほかの場所へ書くのは、人が本人として行う。
     NeedsPersonToCopy,
     /// すべての本文の書き出しと、控えから戻すことは、人が本人として行う。
@@ -92,6 +94,8 @@ pub enum Reason {
     LastAdmin,
     /// 親子が循環する。
     Cycle,
+    /// 一緒に緩める記録に、まだ送れないほかの元がある。
+    SourceStillClosed,
     /// 領域には、もう対象がある。
     NotEmpty,
     /// 活動を終えたActorには任せられない。
@@ -118,6 +122,8 @@ impl Reason {
             Self::PersonByEnvironment => (InvalidInput, None, Some(Next::AsOption)),
             Self::NoAudience => (InvalidInput, None, None),
             Self::NeedsPersonToLoosen => (NeedsPerson, Some(26), None),
+            Self::NeedsPersonToLink => (NeedsPerson, None, None),
+            Self::SourceStillClosed => (Blocked, Some(26), None),
             Self::MalformedOrigin | Self::OriginNotAllowed => (InvalidInput, Some(26), None),
             Self::OtherActor | Self::OtherReader => (NotPermitted, Some(40), None),
             Self::ReaderNotAllowed => (NotPermitted, Some(17), None),

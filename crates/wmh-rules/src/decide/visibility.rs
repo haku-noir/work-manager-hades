@@ -12,8 +12,14 @@ pub struct Visibility {
     pub targets: Vec<(Obj, Option<Rev>)>,
     pub ai: Option<Ai>,
     pub external: Option<External>,
-    /// 結んだ記録にも当てはめるか。省くと、厳しくする分は人が判断したときだけ当てはめ、緩める分は
-    /// 当てはめない。元にした記録には、これに関係なく、厳しくした分を伝える。
+    /// 結んだ記録にも当てはめるか。
+    ///
+    /// - 省くと、人が判断したときだけ、新しく送れなくなった分を当てはめる。緩めるのは、そのものだけ
+    /// - `true` は、人の判断だけ。指定した値で送れない分は、もう送れなかった分も当てはめる。緩める分は、
+    ///   結んだ記録と元にした記録の両方に当てはめる
+    /// - `false` は、当てはめない
+    ///
+    /// 元にした記録には、これに関係なく、新しく送れなくなった分を伝える。
     pub linked: Option<bool>,
     pub reason: Option<String>,
 }
@@ -51,11 +57,14 @@ impl Turn {
     }
 }
 
-/// 結んだ記録に、どの向きの変化を当てはめるか。緩める分は、元にした記録にも同じに当てはめる。
-#[derive(Clone, Copy, Default)]
-struct Along {
-    close: bool,
-    open: bool,
+/// 結んだ記録への当てはめ方。
+enum Along {
+    /// 当てはめない。
+    Nothing,
+    /// 新しく送れなくなった分だけ。
+    Closed,
+    /// 指定した値で送れない分のすべてと、緩める分。緩める分は、元にした記録にも当てはめる。
+    All { limit: Audience },
 }
 
 /// 作るものの値を決める、元と結ぶ先。
@@ -194,9 +203,23 @@ impl<V: View> Desk<'_, V> {
         if turns.iter().any(Turn::opens) && !own {
             return Err(Reason::NeedsPersonToLoosen.stop());
         }
+        let person = self.judge.kind == ActorKind::Person;
+        let along = match change.linked {
+            Some(true) if !person => return Err(Reason::NeedsPersonToLink.stop()),
+            Some(true) => Along::All {
+                limit: Audience {
+                    ai: change.ai.clone().unwrap_or_else(Ai::open),
+                    external: change.external.unwrap_or(External::Public),
+                },
+            },
+            None if person => Along::Closed,
+            _ => Along::Nothing,
+        };
+        // 相手そのものが変わらなくても、下を厳しくし得るなら、厳しくする権利が要る
+        let closes = matches!(&along, Along::All { limit } if *limit != Audience::unrestricted());
         self.needs_judgement()?;
         for turn in &turns {
-            if !self.may_turn(turn)? {
+            if !self.may_turn(turn, closes || turn.closes())? {
                 return Err(Reason::NotEntrusted.about(refs(turn.obj)));
             }
         }
@@ -204,18 +227,15 @@ impl<V: View> Desk<'_, V> {
             self.expect(*expect, object.item(false))?;
         }
 
-        let along = Along {
-            close: change
-                .linked
-                .unwrap_or(self.judge.kind == ActorKind::Person),
-            open: change.linked == Some(true),
-        };
-        let told = self.conveyed(&turns, along)?;
+        let told = self.conveyed(&turns, &along)?;
         for turn in told.iter().filter(|turn| turn.opens()) {
             let about = || [(turn.obj, None)].into();
             self.seen(turn.obj, about)?;
-            if !self.may_turn(turn)? {
+            if !self.may_turn(turn, turn.closes())? {
                 return Err(Reason::NotEntrusted.about(about()));
+            }
+            if self.has_closed_source(turn, &turns, &told)? {
+                return Err(Reason::SourceStillClosed.about(about()));
             }
         }
 
@@ -224,16 +244,43 @@ impl<V: View> Desk<'_, V> {
         let main = main.ok_or(Stop::Broken("操作の相手がない"))?;
         self.open(main)?;
         let reason = self.write_reason(main, change.reason.as_ref())?;
+        // 理由は、直接変えた対象に残す。それが変わらなければ、伝わった対象に残す
+        let direct = turns.iter().any(|turn| turn.before != turn.after);
         self.turn(turns, reason)?;
-        self.turn(told, None)?;
+        self.turn(told, reason.filter(|_| !direct))?;
         Ok((targets, Decision::Audience))
     }
 
-    /// 判断した人が、その向きに変えてよいか。緩めるのは、厳しくできる人か、管理者。
-    fn may_turn(&self, turn: &Turn) -> Result<bool, Stop<V::Error>> {
+    /// 判断した人が変えてよいか。緩めるだけなら、管理者でもよい。
+    fn may_turn(&self, turn: &Turn, closes: bool) -> Result<bool, Stop<V::Error>> {
         let object = find(&self.now, turn.obj)?.ok_or(Stop::Broken("操作の相手がない"))?;
         let narrow = may_narrow(&self.now, &self.judge, &object)?;
-        Ok(narrow || (!turn.closes() && self.judge.is_admin()))
+        Ok(narrow || (!closes && self.judge.is_admin()))
+    }
+
+    /// `turn` で緩める分を、まだ送れないほかの元があるか（WMH-26）。一緒に緩める元は、緩めた後の値で
+    /// 見る。ほかの製品の元は、今の値を確かめられないので、送れないものとして扱う。
+    fn has_closed_source(
+        &self,
+        turn: &Turn,
+        turns: &[Turn],
+        told: &[Turn],
+    ) -> Result<bool, Stop<V::Error>> {
+        let opened = Audience::newly_opened(&turn.before, &turn.after);
+        for source in self.now.sources(turn.obj)? {
+            let Source::Wmh(source) = source else {
+                return Ok(true);
+            };
+            let after = turns.iter().chain(told).find(|own| own.obj == source);
+            let after = match after {
+                Some(own) => Some(own.after.clone()),
+                None => self.value_of(source)?,
+            };
+            if after.is_none_or(|after| after.strictest(&opened) != opened) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// 書いた文章や結び付きに合わせて、対象を厳しくする。元にした記録にだけ伝える（WMH-32）。
@@ -248,7 +295,7 @@ impl<V: View> Desk<'_, V> {
         }
         self.warn(WarningCode::StricterApplied, obj);
         let turns = Vec::from([Turn { obj, before, after }]);
-        let told = self.conveyed(&turns, Along::default())?;
+        let told = self.conveyed(&turns, &Along::Nothing)?;
         self.turn(turns, None)?;
         self.turn(told, None)
     }
@@ -256,7 +303,7 @@ impl<V: View> Desk<'_, V> {
     /// `turns` から伝わって変わる、ほかの対象。
     ///
     /// 結び付きは、直接変えた対象からだけたどる。元にした記録へは、そこで届いたすべてからたどる。
-    fn conveyed(&self, turns: &[Turn], along: Along) -> Result<Vec<Turn>, Stop<V::Error>> {
+    fn conveyed(&self, turns: &[Turn], along: &Along) -> Result<Vec<Turn>, Stop<V::Error>> {
         let now = &self.now;
         let mut values: BTreeMap<Obj, Audience> = BTreeMap::new();
         for turn in turns {
@@ -264,12 +311,28 @@ impl<V: View> Desk<'_, V> {
             let here = BTreeSet::from([turn.obj]);
             let closed = Audience::newly_closed(&turn.before, &turn.after);
             let opened = Audience::newly_opened(&turn.before, &turn.after);
-            let starts = if along.close { &linked } else { &here };
+            let starts = match along {
+                Along::Nothing => &here,
+                Along::Closed | Along::All { .. } => &linked,
+            };
             let close = |own: &Audience| own.strictest(&closed);
             let told = self.told(&values, starts, close)?;
             values.extend(told);
-            if along.open {
-                let told = self.told(&values, &linked, |own| own.loosest(&opened))?;
+            let Along::All { limit } = along else {
+                continue;
+            };
+            let told = self.told(&values, &linked, |own| own.loosest(&opened))?;
+            values.extend(told);
+            for obj in linked.iter().filter(|obj| **obj != turn.obj) {
+                let own = match values.get(obj) {
+                    Some(own) => Some(own.clone()),
+                    None => self.value_of(*obj)?,
+                };
+                let Some(own) = own else { continue };
+                // その下で新しく送れなくなった分だけを、それを元にした記録に伝える
+                let closed = Audience::newly_closed(&own, &own.strictest(limit));
+                let starts = BTreeSet::from([*obj]);
+                let told = self.told(&values, &starts, |own| own.strictest(&closed))?;
                 values.extend(told);
             }
         }
