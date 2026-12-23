@@ -6,7 +6,7 @@ use wmh_rules::ids::*;
 use wmh_rules::reject::Stop;
 use wmh_rules::rows::{ActorKind, Channel, Node, Right};
 use wmh_rules::*;
-use wmh_store::{DataRoot, DbView, Done, Input, Settings, Store, StoreError};
+use wmh_store::{CosmosFile, DataRoot, DbView, Done, Input, Settings, Store, StoreError};
 
 use super::{Place, contract};
 
@@ -60,9 +60,14 @@ impl World {
         let mut ids = own.ids(Some(own.actors[0].0));
         let work = |view: &DbView| init(view, &mut ids, &first);
         let generation = Ulid::from_bits(2);
-        let made = own
-            .store
-            .init(generation, first.op, &Reader::Human, &input, work);
+        let made = own.store.init(
+            generation,
+            first.op,
+            &Reader::Human,
+            &input,
+            CosmosFile::Same,
+            work,
+        );
         made.unwrap();
         // 実装担当だけは、リードが登録した
         for (no, (by, minute)) in [(0, 1), (0, 2), (2, 3), (0, 4), (0, 6)]

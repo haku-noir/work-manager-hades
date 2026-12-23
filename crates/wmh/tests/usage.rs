@@ -250,7 +250,8 @@ fn a_missing_place_is_refused() {
         &["--admin-name", "名前", "--data", &place.path("data")],
         None,
     );
-    own.ok("actor list", &["--data", &place.path("data")], None);
+    // `cosmos.toml` が場所を決めた後は、`--data` も要らない
+    own.ok("actor list", &[], None);
 }
 
 #[test]
@@ -283,10 +284,9 @@ fn init_refuses_two_different_places_and_a_second_run() {
 
     let own = place.with(&[("WMH_DATA", &one)]);
     let first = own.ok("init", &[&args[..], &[&one]].concat(), None);
-    // WMH-10。`settings` だけは、今の様子を返す
-    let mut again = own.ok("init", &[&args[..], &[&one]].concat(), None);
-    assert_eq!(again["data"]["settings"], "same");
-    again["data"]["settings"] = "created".into();
+    // WMH-10
+    let again = own.ok("init", &[&args[..], &[&one]].concat(), None);
+    assert_eq!(again["data"]["settings"], "created");
     assert_eq!(again, first);
     own.refused("init", &["--admin-name", "名前"], None, "blocked");
     // WMH-40

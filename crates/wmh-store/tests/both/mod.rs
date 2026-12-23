@@ -14,7 +14,9 @@ use wmh_rules::refs::{Obj, Ref};
 use wmh_rules::reject::Stop;
 use wmh_rules::rows::{Act, ActorKind, Channel, Edge, End, Fixed, Node, Object, Role};
 use wmh_rules::{Ids, Op, ProjectAdd, Reader, Request, Source, View, decide, init};
-use wmh_store::{ChangeError, DataRoot, Done, Input, Position, Settings, Store, StoreError};
+use wmh_store::{
+    ChangeError, CosmosFile, DataRoot, Done, Input, Position, Settings, Store, StoreError,
+};
 
 #[path = "../common/mod.rs"]
 mod common;
@@ -261,11 +263,14 @@ impl Both {
         let input = Input::new("init", &json!({}));
         let mut own = Counter(self.world.ids.0);
         let (generation, reader) = (self.ops.next(), &Reader::Human);
-        let done = self
-            .store
-            .init(generation, first.op, reader, &input, |view| {
-                init(view, &mut own, &first)
-            });
+        let done = self.store.init(
+            generation,
+            first.op,
+            reader,
+            &input,
+            CosmosFile::Same,
+            |view| init(view, &mut own, &first),
+        );
         assert!(matches!(done, Ok(Done::Applied(_))), "{done:?}");
         self.world.ids = ids;
         self.apply(&expected);

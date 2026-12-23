@@ -9,7 +9,7 @@ use wmh_rules::reject::{Reject, Stop};
 use wmh_rules::{Reader, Request, caller};
 
 use crate::codec::{broken, read_reply};
-use crate::{DbView, StoreError};
+use crate::{CosmosFile, DbView, StoreError};
 
 /// 操作の名前と、入力の内容の照合値。送り直すときも同じでなければならない
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +86,8 @@ pub struct Reply {
     pub items: Vec<Item>,
     pub grant: Option<Ulid>,
     pub warnings: Vec<Warning>,
+    /// `init` が `cosmos.toml` にしたこと。ほかの操作では `None`
+    pub settings: Option<CosmosFile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

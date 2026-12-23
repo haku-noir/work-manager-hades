@@ -33,7 +33,11 @@ pub fn places(data: Option<&str>) -> Result<Places, Refusal> {
     let default_root = match &data {
         // 使わない
         Some(own) => own.clone(),
-        None => usual("LOCALAPPDATA", "XDG_DATA_HOME", ".local/share")?,
+        None => match usual("LOCALAPPDATA", "XDG_DATA_HOME", ".local/share") {
+            // 設定ファイルが場所を決めるので、使わない。空の場所は、もし使われても断られる
+            Err(_) if config_dir.join("cosmos.toml").exists() => PathBuf::new(),
+            found => found?,
+        },
     };
     Ok(Places {
         data,

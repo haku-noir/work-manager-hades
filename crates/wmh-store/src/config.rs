@@ -80,6 +80,22 @@ pub enum CosmosFile {
     Same,
 }
 
+impl CosmosFile {
+    /// 返事に書く名前
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Created => "created",
+            Self::Same => "same",
+        }
+    }
+
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        [Self::Created, Self::Same]
+            .into_iter()
+            .find(|own| own.name() == name)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
     Unreadable(&'static str),

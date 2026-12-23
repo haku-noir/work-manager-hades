@@ -34,16 +34,6 @@ impl DbView<'_> {
         Ok(found.into_iter().next())
     }
 
-    /// 対象を結んだProject
-    pub fn projects_of(&self, obj: Obj) -> Result<Vec<ProjectId>, StoreError> {
-        self.all(
-            "SELECT project AS id FROM project_links WHERE obj_kind = ?1 AND obj_id = ?2
-             ORDER BY project",
-            (obj.kind.name(), obj.id.to_string()),
-            |row| Ok(ProjectId(ulid(row, "id")?)),
-        )
-    }
-
     /// Taskの、すべての実行
     pub fn runs_of(&self, task: TaskId) -> Result<Vec<RunId>, StoreError> {
         self.all(
@@ -51,6 +41,12 @@ impl DbView<'_> {
             [task.0.to_string()],
             |row| Ok(RunId(ulid(row, "id")?)),
         )
+    }
+
+    /// すべてのProject。IDの順に並べる
+    pub fn all_projects(&self) -> Result<Vec<ProjectId>, StoreError> {
+        let read = |row: &Row| Ok(ProjectId(ulid(row, "id")?));
+        self.all("SELECT id FROM projects ORDER BY id", [], read)
     }
 
     /// すべてのActor。IDの順に並べる

@@ -430,7 +430,7 @@ impl Page<'_, '_> {
             .map(Obj::from);
         let children = view.below(Node::Task(own.id))?.into_iter().map(Obj::from);
         let projects = view
-            .projects_of(obj)?
+            .projects(obj)?
             .into_iter()
             .map(|id: ProjectId| id.into());
         let actor = |id| reference(Obj::from(id), None);

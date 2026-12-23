@@ -12,7 +12,7 @@ use wmh_rules::rows::{
 };
 use wmh_rules::{Ai, Audience, External, Permission, Provider};
 
-use crate::{Reply, StoreError};
+use crate::{CosmosFile, Reply, StoreError};
 
 /// 保存の値が、決まった形でない
 pub(crate) fn broken() -> StoreError {
@@ -155,12 +155,15 @@ pub(crate) fn reply_text(reply: &Reply) -> String {
                "rev": own.rev.0, "made": own.made})
     };
     let warning = |own: &Warning| json!({"code": own.code.name(), "ref": own.obj.map(|(obj, version)| about(obj, version))});
-    json!({
+    let mut text = json!({
         "items": reply.items.iter().map(item).collect::<Vec<_>>(),
         "grant": reply.grant.map(|id| id.to_string()),
         "warnings": reply.warnings.iter().map(warning).collect::<Vec<_>>(),
-    })
-    .to_string()
+    });
+    if let Some(settings) = reply.settings {
+        text["settings"] = settings.name().into();
+    }
+    text.to_string()
 }
 
 pub(crate) fn read_reply(text: &str) -> Option<Reply> {
@@ -199,5 +202,9 @@ pub(crate) fn read_reply(text: &str) -> Option<Reply> {
             .iter()
             .map(warning)
             .collect::<Option<_>>()?,
+        settings: match value.get("settings") {
+            None => None,
+            Some(own) => Some(CosmosFile::from_name(own.as_str()?)?),
+        },
     })
 }

@@ -14,14 +14,19 @@ use crate::codec::{
     ai_text, event_value, named, number, optional_ulid, read_reply, read_tagged, reply_text, ulid,
 };
 use crate::request::Key;
-use crate::{DbView, Reply, StoreError};
+use crate::{CosmosFile, DbView, Reply, StoreError};
 
 mod results;
 
 use results::Results;
 
 /// 返事と、変更のすべてを書く。一つでも当てられなければ、呼んだ側が全部を取り消す
-pub(crate) fn apply(tx: &Transaction, key: &Key, outcome: &Outcome) -> Result<Reply, StoreError> {
+pub(crate) fn apply(
+    tx: &Transaction,
+    key: &Key,
+    outcome: &Outcome,
+    settings: Option<CosmosFile>,
+) -> Result<Reply, StoreError> {
     let act = &outcome.act;
     if act.op != key.op {
         return Err(internal("違う操作IDの結果"));
@@ -30,6 +35,7 @@ pub(crate) fn apply(tx: &Transaction, key: &Key, outcome: &Outcome) -> Result<Re
         items: outcome.items.clone(),
         grant: outcome.grant,
         warnings: outcome.warnings.clone(),
+        settings,
     };
     let (op, text) = (act.op.0.to_string(), reply_text(&reply));
     if read_reply(&text).as_ref() != Some(&reply) {

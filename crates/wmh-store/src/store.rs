@@ -13,7 +13,7 @@ use wmh_rules::reject::Stop;
 use wmh_rules::{Reader, Request};
 
 use crate::apply::apply;
-use crate::config::{DataRoot, MAX_WAIT};
+use crate::config::{CosmosFile, DataRoot, MAX_WAIT};
 use crate::lock::Lock;
 use crate::request::{Key, Record};
 use crate::schema::schema;
@@ -48,6 +48,7 @@ impl Store {
 
     /// DBを作り、`decide` の結果を一緒に保存する。`generation` は、最初の世代。
     ///
+    /// `settings` は、呼ぶ側が `cosmos.toml` にしたことで、返事と一緒に残す。
     /// DBがもうあるときは、同じ操作の再送なら最初の返事を返し、ほかは `AlreadyExists` で断る
     pub fn init(
         &self,
@@ -55,6 +56,7 @@ impl Store {
         op: OpId,
         reader: &Reader,
         input: &Input,
+        settings: CosmosFile,
         decide: impl FnOnce(&DbView) -> Result<Outcome, Stop<StoreError>>,
     ) -> Result<Done, ChangeError> {
         let key = &Key::new(op, None, None, reader, input);
@@ -70,7 +72,7 @@ impl Store {
             Ok(Some(record)) => return record.replay(key),
         }
         self.remove_unfinished()?;
-        let made = self.create(&generation.to_string(), deadline, key, decide);
+        let made = self.create(&generation.to_string(), deadline, key, settings, decide);
         made.map(Done::Applied).inspect_err(|_| {
             // 残っても次の `init` が消すので、元の失敗を伝える
             let _ = self.remove_unfinished();
@@ -110,7 +112,7 @@ impl Store {
         let key = &key?;
         #[cfg(test)]
         crate::stop::at("change:decided");
-        let reply = apply(&tx, key, &outcome)?;
+        let reply = apply(&tx, key, &outcome, None)?;
         #[cfg(test)]
         crate::stop::at("change:applied");
         tx.commit().map_err(StoreError::from)?;
@@ -137,6 +139,7 @@ impl Store {
                 items: outcome.items,
                 grant: outcome.grant,
                 warnings: outcome.warnings,
+                settings: None,
             }))
         })
     }
@@ -221,13 +224,14 @@ impl Store {
         generation: &str,
         deadline: Instant,
         key: &Key,
+        settings: CosmosFile,
         decide: impl FnOnce(&DbView) -> Result<Outcome, Stop<StoreError>>,
     ) -> Result<Reply, ChangeError> {
         let unfinished = self.folder.join(format!("{UNFINISHED}{generation}"));
         File::create_new(&unfinished).map_err(StoreError::from)?;
         #[cfg(test)]
         crate::stop::at("init:created");
-        let reply = self.fill(&unfinished, generation, deadline, key, decide)?;
+        let reply = self.fill(&unfinished, generation, deadline, key, settings, decide)?;
         self.place(&unfinished, generation)?;
         Ok(reply)
     }
@@ -239,6 +243,7 @@ impl Store {
         generation: &str,
         deadline: Instant,
         key: &Key,
+        settings: CosmosFile,
         decide: impl FnOnce(&DbView) -> Result<Outcome, Stop<StoreError>>,
     ) -> Result<Reply, ChangeError> {
         let mut conn = connect(unfinished, OpenFlags::SQLITE_OPEN_READ_WRITE, deadline)?;
@@ -247,7 +252,7 @@ impl Store {
         set_journal_mode(&conn, "memory")?;
         let tx = begin_schema(&mut conn, generation)?;
         let outcome = decide(&DbView(&tx))?;
-        let reply = apply(&tx, key, &outcome)?;
+        let reply = apply(&tx, key, &outcome, Some(settings))?;
         #[cfg(test)]
         crate::stop::at("init:written");
         tx.commit().map_err(StoreError::from)?;

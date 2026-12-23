@@ -8,7 +8,7 @@ use wmh_rules::rows::{ActorKind, Life};
 use wmh_rules::{
     ActorAdd, ActorEdit, Conversation, Ids, Init, Op, TaskAdd, TaskFields, init as first_admin,
 };
-use wmh_store::{CosmosFile, Done, Input, SCHEMA_VERSION, Store, claim_data_root, settings};
+use wmh_store::{Done, Input, SCHEMA_VERSION, Store, claim_data_root, settings};
 
 use crate::call::{Call, reader_only, target, warnings};
 use crate::input::{Fields, SUMMARY, TITLE};
@@ -154,14 +154,13 @@ pub fn init(call: &Call) -> Result<Reply, Refusal> {
     let (root, file) = claim_data_root(&places)?;
     let generation = ids.next();
     let input = Input::new("init", &content);
-    let done = Store::new(&root, &settings).init(generation, op, &reader, &input, |view| {
+    let store = Store::new(&root, &settings);
+    let done = store.init(generation, op, &reader, &input, file, |view| {
         first_admin(view, &mut ids, &first)
     })?;
     let (Done::Applied(own) | Done::Replayed(own)) = done;
-    let settings = match file {
-        CosmosFile::Created => "created",
-        CosmosFile::Same => "same",
-    };
+    // 再送では、`cosmos.toml` の今の様子でなく、最初にしたことを返す（WMH-10）
+    let settings = own.settings.map(|own| own.name());
     let admin = own.items.first().map(|item| reference(item.obj, None));
     let root = root.path().to_string_lossy();
     Ok(Reply {
