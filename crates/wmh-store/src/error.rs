@@ -11,6 +11,8 @@ pub enum StoreError {
     AlreadyExists,
     /// DBの形が、この実行ファイルより新しい。何も書いていない（`unsupported`。WMH-38）
     NewerSchema { found: i64, known: u32 },
+    /// 渡された位置が、今のDBのものではない。全体を読み直す（`resync`）
+    Resync,
     /// DBかフォルダを開けない、読み書きできない（`unavailable`）
     Unavailable(String),
     /// 起こらないはずの失敗（`internal`）
@@ -27,6 +29,7 @@ impl fmt::Display for StoreError {
                 f,
                 "DBの形は第{found}版で、このWMHは第{known}版までしか扱えない"
             ),
+            Self::Resync => f.write_str("渡された位置は、今のDBのものではない"),
             Self::Unavailable(why) => write!(f, "DBを開けない（{why}）"),
             Self::Internal(why) => write!(f, "保存の中で失敗した（{why}）"),
         }
