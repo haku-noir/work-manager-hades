@@ -5,19 +5,22 @@
 
 /// 足すだけの表。行を消すのも、書き換えるのも断る。`texts` と `requests` は、消去のときだけ、
 /// 決まった列を書き換えられる
-const APPENDED: [&str; 9] = [
+const APPENDED: [&str; 12] = [
     "acts",
     "events",
-    "proxy_reviews",
     "entrustments",
     "criteria",
     "goal_requirements",
     "document_versions",
     "assignments",
     "conditions",
+    "run_artifacts",
+    "artifact_versions",
+    "artifact_made_from",
+    "integrations",
 ];
 /// 対象の表。行は消せず、IDと、作った操作は書き換えられない
-const OBJECTS: [&str; 7] = [
+const OBJECTS: [&str; 8] = [
     "actors",
     "projects",
     "goals",
@@ -25,9 +28,17 @@ const OBJECTS: [&str; 7] = [
     "documents",
     "runs",
     "reports",
+    "artifacts",
 ];
-/// 終わりの欄（`ended_op` と `end_reason`）だけを、空いているときに一度だけ埋められる表
-const ENDED: [&str; 4] = ["refs", "grants", "own_result_permits", "task_waits"];
+/// 終わりの欄（`ended_op` と、その理由や結果）だけを、空いているときに一度だけ埋められる表
+const ENDED: [&str; 6] = [
+    "refs",
+    "grants",
+    "own_result_permits",
+    "task_waits",
+    "acceptances",
+    "proxy_reviews",
+];
 /// 今の結び付きの表。外すと行を消す。前の結び付きは `events` に残る
 const LINKS: [&str; 3] = ["project_links", "task_goals", "task_dependencies"];
 /// 定義の表。版のない1行（版を0と書く）だけを、消して書き直せる
@@ -40,7 +51,7 @@ const DEFINITIONS: [&str; 5] = [
 ];
 /// 並びの表と、その持ち主の行の条件。並びを先に書き、持ち主を最後に書く。持ち主ができた後は、
 /// 並びに足せない（WMH-13）
-const LISTS: [(&str, &str); 4] = [
+const LISTS: [(&str, &str); 6] = [
     (
         "goal_version_criteria",
         "goal_versions WHERE goal = NEW.goal AND version = NEW.version AND version > 0",
@@ -56,6 +67,11 @@ const LISTS: [(&str, &str); 4] = [
     (
         "goal_requirements",
         "criteria WHERE id = NEW.criterion AND revision = NEW.revision",
+    ),
+    ("run_artifacts", "reports WHERE id = NEW.report"),
+    (
+        "artifact_made_from",
+        "artifact_versions WHERE artifact = NEW.artifact AND version = NEW.version",
     ),
 ];
 
@@ -184,8 +200,14 @@ CREATE TABLE proxy_reviews(
   version    INTEGER CHECK (version >= 1),
   record     TEXT CHECK (length(record) = 26),
   own_result INTEGER NOT NULL CHECK (own_result IN (0, 1)),
-  op_id      TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED
+  op_id      TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  ended_op   TEXT CHECK (ended_op <> op_id) REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  result     TEXT CHECK (result IN ('confirmed', 'rejected')),
+  end_reason TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  CHECK ((ended_op IS NULL) = (result IS NULL)),
+  CHECK (ended_op IS NOT NULL OR end_reason IS NULL)
 ) STRICT;
+CREATE INDEX proxy_reviews_by_record ON proxy_reviews(record);
 
 CREATE TABLE goals(
   id       TEXT PRIMARY KEY CHECK (length(id) = 26),
@@ -305,6 +327,7 @@ CREATE TABLE reports(
   CHECK ((returned_op IS NULL) = (return_kind IS NULL)
          AND (returned_op IS NULL) = (return_reason IS NULL)),
   UNIQUE (id, task),
+  UNIQUE (id, task, task_version),
   UNIQUE (id, run),
   UNIQUE (id, corrects),
   FOREIGN KEY (run, task, task_version, executor, result)
@@ -315,6 +338,38 @@ CREATE TABLE reports(
 CREATE INDEX reports_by_task ON reports(task);
 CREATE UNIQUE INDEX one_first_report ON reports(run) WHERE corrects IS NULL;
 CREATE UNIQUE INDEX one_correction ON reports(corrects);
+
+CREATE TABLE run_artifacts(
+  report   TEXT NOT NULL REFERENCES reports DEFERRABLE INITIALLY DEFERRED,
+  no       INTEGER NOT NULL,
+  artifact TEXT NOT NULL,
+  version  INTEGER NOT NULL,
+  PRIMARY KEY (report, no),
+  UNIQUE (report, artifact, version),
+  FOREIGN KEY (artifact, version) REFERENCES artifact_versions DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+CREATE INDEX run_artifacts_by_artifact ON run_artifacts(artifact, version);
+
+CREATE TABLE acceptances(
+  id             TEXT PRIMARY KEY CHECK (length(id) = 26),
+  task           TEXT NOT NULL,
+  task_version   INTEGER NOT NULL,
+  report         TEXT NOT NULL,
+  report_version INTEGER NOT NULL,
+  meets_current  INTEGER NOT NULL CHECK (meets_current IN (0, 1)),
+  own_result     INTEGER NOT NULL CHECK (own_result IN (0, 1)),
+  by_entrusted   INTEGER NOT NULL CHECK (by_entrusted IN (0, 1)),
+  note           TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  op_id          TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  ended_op       TEXT CHECK (ended_op <> op_id) REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  end_reason     TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  CHECK (report_version = task_version OR meets_current = 1),
+  CHECK (ended_op IS NOT NULL OR end_reason IS NULL),
+  FOREIGN KEY (task, task_version) REFERENCES task_versions DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (report, task, report_version) REFERENCES reports(id, task, task_version)
+    DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+CREATE UNIQUE INDEX one_acceptance ON acceptances(task) WHERE ended_op IS NULL;
 
 CREATE TABLE task_versions(
   task           TEXT NOT NULL REFERENCES tasks DEFERRABLE INITIALLY DEFERRED,
@@ -426,6 +481,54 @@ CREATE TABLE document_versions(
   PRIMARY KEY (doc, version)
 ) STRICT;
 
+CREATE TABLE artifacts(
+  id    TEXT PRIMARY KEY CHECK (length(id) = 26),
+  kind  TEXT NOT NULL REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  state TEXT NOT NULL CHECK (state IN ('available', 'unverified', 'lost')),
+  <held>
+  CHECK (version IS NOT NULL),
+  FOREIGN KEY (id, version) REFERENCES artifact_versions DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
+CREATE TABLE artifact_versions(
+  artifact     TEXT NOT NULL REFERENCES artifacts DEFERRABLE INITIALLY DEFERRED,
+  version      INTEGER NOT NULL CHECK (version >= 1),
+  place        TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  digest       TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  availability TEXT NOT NULL CHECK (availability IN ('available', 'unverified', 'lost')),
+  made_by      TEXT REFERENCES runs DEFERRABLE INITIALLY DEFERRED,
+  op_id        TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  PRIMARY KEY (artifact, version)
+) STRICT;
+
+CREATE TABLE artifact_made_from(
+  artifact  TEXT NOT NULL,
+  version   INTEGER NOT NULL,
+  no        INTEGER NOT NULL,
+  ref       TEXT NOT NULL UNIQUE,
+  from_kind TEXT NOT NULL DEFAULT 'artifact' CHECK (from_kind = 'artifact'),
+  role      TEXT NOT NULL DEFAULT 'made_from' CHECK (role = 'made_from'),
+  PRIMARY KEY (artifact, version, no),
+  FOREIGN KEY (artifact, version) REFERENCES artifact_versions DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (ref, from_kind, artifact, role) REFERENCES refs(id, from_kind, from_id, role)
+    DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
+CREATE TABLE integrations(
+  seq        INTEGER PRIMARY KEY,
+  artifact   TEXT NOT NULL,
+  version    INTEGER NOT NULL,
+  into_text  TEXT NOT NULL REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  integrated TEXT NOT NULL UNIQUE,
+  from_kind  TEXT NOT NULL DEFAULT 'artifact' CHECK (from_kind = 'artifact'),
+  role       TEXT NOT NULL DEFAULT 'integrated_as' CHECK (role = 'integrated_as'),
+  op_id      TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (artifact, version) REFERENCES artifact_versions DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (integrated, from_kind, artifact, role)
+    REFERENCES refs(id, from_kind, from_id, role) DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+CREATE INDEX integrations_by_artifact ON integrations(artifact, version);
+
 CREATE TABLE grants(
   id           TEXT PRIMARY KEY CHECK (length(id) = 26),
   on_kind      TEXT NOT NULL CHECK (on_kind IN ('goal', 'task', 'doc')),
@@ -472,6 +575,16 @@ BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
 CREATE TRIGGER requests_input BEFORE UPDATE OF input ON requests WHEN NEW.input IS NOT NULL
 BEGIN SELECT RAISE(ABORT, '消去のほかは書き換えられない'); END;
 CREATE TRIGGER actors_kind BEFORE UPDATE OF kind ON actors
+BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
+CREATE TRIGGER artifacts_kind BEFORE UPDATE OF kind ON artifacts
+BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
+CREATE TRIGGER acceptances_fixed
+BEFORE UPDATE OF id, task, task_version, report, report_version, meets_current, own_result,
+                 by_entrusted, note, op_id ON acceptances
+BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
+CREATE TRIGGER proxy_reviews_fixed
+BEFORE UPDATE OF id, decision, obj_kind, obj_id, version, record, own_result, op_id
+ON proxy_reviews
 BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
 CREATE TRIGGER grants_fixed
 BEFORE UPDATE OF id, on_kind, on_id, power, to_actor, may_delegate, on_behalf_of, op_id ON grants

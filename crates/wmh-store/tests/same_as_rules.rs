@@ -17,6 +17,7 @@ use wmh_store::{Position, StoreError};
 mod both;
 
 use both::Both;
+use both::desk::{Desk, accept, hand_in_result};
 use both::world::{add_project, by, deny, dice, fixed, from, read, read_all, read_only_visibility};
 
 /// 権利と許可を渡し、それぞれを取り消す
@@ -113,8 +114,8 @@ fn tasks_are_the_same_in_the_database() {
             scope.spawn(move || {
                 let mut seen = BTreeSet::new();
                 for (at, steps) in sequences.iter().enumerate() {
-                    let mut both = Both::with_nodes(&format!("same-tasks-{part}-{at}"));
-                    put_tasks(&mut both);
+                    let both = Both::with_nodes(&format!("same-tasks-{part}-{at}"));
+                    let mut both = put_tasks(both);
                     for (at, dice) in steps.iter().enumerate() {
                         let mut dice = dice.clone();
                         // 4回に3回は、Taskの操作にする
@@ -245,8 +246,8 @@ fn a_running_run_is_seen_by_the_rules() {
     }
 }
 
-/// `World::with_tasks` のうち、保存できるもの。受入待ちと完了は、受入の表ができるまで置けない
-fn put_tasks(both: &mut Both) {
+/// `World::with_tasks` と同じTaskを置く。受入待ちと完了のTaskには、成果物のある報告と、受入も付ける
+fn put_tasks(mut both: Both) -> Both {
     let [person, lead, automation, worker] = [0, 2, 3, 4].map(|at| both.world.actors[at]);
     let Node::Task(upper) = both.world.nodes[2] else {
         panic!()
@@ -270,6 +271,17 @@ fn put_tasks(both: &mut Both) {
             both.place(|world| world.put_running(task, worker));
         }
     }
+    for (owner, done) in [(lead, false), (person, true)] {
+        let working = TaskState::InProgress;
+        let task = both.place(|world| world.put_fixed_task(owner, Some(worker), working));
+        let mut desk = Desk::on(both, task);
+        let (own, _) = hand_in_result(&mut desk, &[]);
+        let accepted = done.then(|| accept(&mut desk, &own).row.id);
+        let read = desk.read(|view| view.accepted(task));
+        assert_eq!(read.map(|own| own.id), accepted);
+        both = desk.both;
+    }
+    both
 }
 
 /// 半分を公開範囲の操作にした列でも、答えと状態が同じになる

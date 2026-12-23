@@ -9,7 +9,7 @@ use rusqlite::Connection;
 use rusqlite::types::Value as Cell;
 use serde_json::json;
 use wmh_rules::change::{Change, Event, EventKind, Outcome, Value};
-use wmh_rules::ids::{OpId, TextId, Time, Ulid};
+use wmh_rules::ids::{ActorId, OpId, TextId, Time, Ulid};
 use wmh_rules::refs::Obj;
 use wmh_rules::reject::Stop;
 use wmh_rules::rows::{Act, ActorKind, Channel, Edge, End, Node, Object};
@@ -54,9 +54,11 @@ pub struct Both {
     pub world: World,
     pub store: Store,
     ops: Counter,
+    /// [`Both::hand`] で操作する人と、判断した人。なければ、最初の管理者
+    pub acting: Option<(ActorId, ActorId)>,
     /// 当てた履歴と、その操作の記録
     events: Vec<(Event, Act)>,
-    /// 取り消した権利と許可と、取り消した操作、理由
+    /// 終わりの欄を埋めた権利、許可、受入、代理の記録と、その操作、理由
     ended: BTreeMap<Ulid, (OpId, Option<TextId>)>,
     dir: TempDir,
 }
@@ -70,6 +72,7 @@ impl Both {
             world: World::empty(),
             store: Store::new(&root, &Settings::default()),
             ops: Counter(1 << 64),
+            acting: None,
             events: Vec::new(),
             ended: BTreeMap::new(),
             dir,
@@ -132,19 +135,27 @@ impl Both {
         placed
     }
 
-    /// 手で作った変更を、最初の管理者の操作として、DBにだけ当てる。まだ規則に操作のないものを試す
+    /// 手で作った変更を、DBに当て、通ればメモリの世界にも当てる。まだ規則に操作のないものを試す
     pub fn hand(&mut self, changes: impl FnOnce(Act) -> Vec<Change>) -> Result<Act, ChangeError> {
         let act = self.act();
-        self.put(act, changes(act))?;
+        let changes = changes(act);
+        self.put(act, changes.clone())?;
+        self.apply(&Outcome {
+            act,
+            changes,
+            items: Vec::new(),
+            grant: None,
+            warnings: Vec::new(),
+        });
         Ok(act)
     }
 
-    /// 最初の管理者の、新しい操作
     fn act(&mut self) -> Act {
         let admin = self.world.actors[0];
+        let (by, decided_by) = self.acting.unwrap_or((admin, admin));
         Act {
-            by: admin,
-            decided_by: admin,
+            by,
+            decided_by,
             channel: Channel::Cli,
             source: None,
             at: Time(1),
@@ -233,6 +244,10 @@ impl Both {
             let (id, reason, act) = match change {
                 Change::End(End::Grant { id, reason, act }) => (id.0, reason, act),
                 Change::End(End::Permit { id, reason, act }) => (id.0, reason, act),
+                Change::End(End::Acceptance { id, reason, act }) => (id.0, reason, act),
+                Change::End(End::Proxy {
+                    id, reason, act, ..
+                }) => (id.0, reason, act),
                 _ => continue,
             };
             assert_eq!(self.ended.insert(id, (act.op, *reason)), None);
@@ -308,6 +323,20 @@ impl Both {
                 };
                 let expected = world.sources(*obj).unwrap();
                 assert_eq!(sources(view.sources(*obj)?), sources(expected));
+                if let Object::Artifact(own) = object {
+                    let mut expected = world.tasks_of(own.id).unwrap();
+                    expected.sort();
+                    expected.dedup();
+                    assert_eq!(view.tasks_of(own.id)?, expected);
+                }
+            }
+            for own in &world.artifact_versions {
+                let (artifact, version) = (own.artifact, own.version);
+                assert_eq!(
+                    view.artifact_version(artifact, version)?.as_ref(),
+                    Some(own)
+                );
+                assert!(view.has_version(artifact.into(), version)?);
             }
             assert_eq!(view.admins()?, world.admins().unwrap());
             for (id, own) in &world.handed {
@@ -362,7 +391,10 @@ impl Both {
                         Object::Goal(own) => own.made,
                         Object::Task(own) => own.made,
                         Object::Doc(own) => own.made,
-                        other => panic!("{other:?}"),
+                        Object::Run(own) => own.made,
+                        Object::Report(own) => own.made,
+                        Object::Artifact(own) => own.made,
+                        Object::Question(own) => own.made,
                     };
                     let origin = made.source.map(|id| world.refs[&id].2.clone());
                     assert_eq!(own.origin, origin);
@@ -386,6 +418,10 @@ impl Both {
                  UNION ALL
                  SELECT id, ended_op, end_reason FROM own_result_permits
                  WHERE ended_op IS NOT NULL
+                 UNION ALL
+                 SELECT id, ended_op, end_reason FROM acceptances WHERE ended_op IS NOT NULL
+                 UNION ALL
+                 SELECT id, ended_op, end_reason FROM proxy_reviews WHERE ended_op IS NOT NULL
                  ORDER BY id",
             )
             .unwrap();

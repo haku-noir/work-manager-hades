@@ -10,9 +10,15 @@ use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj, Ref, Spot};
 use wmh_rules::rows::*;
 
-use crate::codec::{ai_text, event_value, number, read_reply, read_tagged, reply_text};
+use crate::codec::{
+    ai_text, event_value, named, number, optional_ulid, read_reply, read_tagged, reply_text, ulid,
+};
 use crate::request::Key;
 use crate::{DbView, Reply, StoreError};
+
+mod results;
+
+use results::Results;
 
 /// 返事と、変更のすべてを書く。一つでも当てられなければ、呼んだ側が全部を取り消す
 pub(crate) fn apply(tx: &Transaction, key: &Key, outcome: &Outcome) -> Result<Reply, StoreError> {
@@ -77,6 +83,7 @@ fn write_all(
         used: Vec::new(),
         reasons: BTreeMap::new(),
         reasoned: Vec::new(),
+        noted: Vec::new(),
         handed: Vec::new(),
         told: Vec::new(),
         before: BTreeMap::new(),
@@ -89,6 +96,7 @@ fn write_all(
         returned: BTreeMap::new(),
         ties: Vec::new(),
         told_ties: Vec::new(),
+        results: Results::default(),
     };
     for change in changes {
         #[cfg(test)]
@@ -119,9 +127,12 @@ fn turn_of(event: &Event) -> Result<Option<(Obj, Option<State>, State)>, StoreEr
         Some(Value::State(own)) => Some(*own),
         _ => None,
     };
+    // 成果物が失われたことだけは、`lost` で残す
+    let lost = state(&event.to) == Some(State::Artifact(Availability::Lost));
     let fits = match event.kind {
         EventKind::Created => event.from.is_none(),
-        EventKind::State => !matches!(event.obj.kind, Kind::Run | Kind::Report),
+        EventKind::State => !matches!(event.obj.kind, Kind::Run | Kind::Report) && !lost,
+        EventKind::Lost => lost,
         EventKind::Run => event.obj.kind == Kind::Run,
         EventKind::Acceptance => event.obj.kind == Kind::Report,
         EventKind::Replaced => matches!(event.obj.kind, Kind::Report | Kind::Doc),
@@ -155,7 +166,12 @@ fn facts(object: &Object) -> Option<(State, Option<Ver>, Rev)> {
         }
         Object::Run(own) => (State::Run(own.now.state), None, own.now.rev),
         Object::Report(own) => (State::Report(own.now.state), None, own.now.rev),
-        _ => return None,
+        Object::Artifact(own) => {
+            let now = &own.now;
+            let state = State::Artifact(now.availability);
+            (state, now.version.now, now.held.rev)
+        }
+        Object::Question(_) => return None,
     })
 }
 
@@ -200,6 +216,8 @@ struct Writer<'a> {
     /// この操作で書いた理由と、それを指す履歴の種類と対象
     reasons: BTreeMap<TextId, Obj>,
     reasoned: Vec<(TextId, EventKind, Obj)>,
+    /// 履歴のない記録に付けた理由と、その対象
+    noted: Vec<(TextId, Obj)>,
     /// 渡したか取り消した行と、履歴に残したもの
     handed: Vec<RightsChange>,
     told: Vec<RightsChange>,
@@ -220,6 +238,8 @@ struct Writer<'a> {
     /// 結んだか外した組と、履歴に残したもの
     ties: Vec<Tie>,
     told_ties: Vec<Tie>,
+    /// 成果物、取り込み、受入と、代理の記録
+    results: Results,
 }
 
 impl Writer<'_> {
@@ -324,6 +344,24 @@ impl Writer<'_> {
                 reason,
                 act,
             }) => self.returned(*id, *kind, *reason, act),
+            Change::Add(Fixed::ArtifactVersion(own)) => self.artifact_version(own),
+            Change::Add(Fixed::Integration {
+                artifact,
+                version,
+                into,
+                integrated,
+                act,
+            }) => self.integration((*artifact, *version), *into, *integrated, act),
+            Change::Add(Fixed::Acceptance(own)) => self.acceptance(own),
+            Change::End(End::Acceptance { id, reason, act }) => {
+                self.end_acceptance(*id, *reason, act)
+            }
+            Change::End(End::Proxy {
+                id,
+                result,
+                reason,
+                act,
+            }) => self.review(*id, *result, *reason, act),
             Change::Link(edge) => self.link(edge),
             Change::Unlink(edge) => self.unlink(edge),
             Change::End(End::Grant { id, reason, act }) => self.end("grants", id.0, *reason, act),
@@ -370,7 +408,8 @@ impl Writer<'_> {
             let shared = *kind == EventKind::Visibility && self.written.contains_key(on);
             self.reasons.get(id).is_some_and(|of| of == on || shared)
         };
-        if !self.reasoned.iter().all(fits) {
+        let noted = |(id, on): &(TextId, Obj)| self.reasons.get(id) == Some(on);
+        if !self.reasoned.iter().all(fits) || !self.noted.iter().all(noted) {
             return Err(internal("理由が、履歴の対象に、この操作で書いたものでない"));
         }
         self.handed.sort();
@@ -384,6 +423,8 @@ impl Writer<'_> {
         self.check_turns()?;
         self.check_dropped()?;
         self.check_reports()?;
+        self.check_artifacts()?;
+        self.check_acceptances()?;
         self.check_tasks()?;
         for obj in self.written.keys().chain(&self.pointed) {
             let assignee = match view.object(*obj)? {
@@ -540,8 +581,7 @@ impl Writer<'_> {
                 _ => ReturnKind::Returned,
             };
             let told = |(own, reason): &(ReturnKind, TextId)| {
-                let told = (*reason, EventKind::Acceptance, *obj);
-                *own == kind && self.reasoned.contains(&told)
+                *own == kind && self.accepting_reasons(*obj) == [*reason]
             };
             let record = self.returned.get(obj);
             if record.is_some() != back || !record.is_none_or(told) {
@@ -563,7 +603,7 @@ impl Writer<'_> {
     }
 
     /// 動いている実行があるのは、作業中の作業だけ（WMH-2）。受入待ちの報告は、受入待ちの作業が指す
-    /// 一つだけ
+    /// 一つだけ。完了した作業には、今の版への有効な受入が一つあり、ほかの作業にはない（WMH-1、3）
     fn check_tasks(&self) -> Result<(), StoreError> {
         let view = DbView(self.tx);
         let mut tasks = BTreeSet::new();
@@ -582,8 +622,20 @@ impl Writer<'_> {
             if view.running(id)?.is_some() && own.now.state != TaskState::InProgress {
                 return Err(internal("作業中でない作業に、動いている実行がある"));
             }
-            if view.pending(id)? != Vec::from_iter(own.now.in_review) {
+            if view.reports_in(id, ReportState::Pending)? != Vec::from_iter(own.now.in_review) {
                 return Err(internal("受入待ちの報告が、作業の指すものと違う"));
+            }
+            // 有効な受入が一つまでなのは、表の制約が守る
+            let live = view.accepted(id)?;
+            let version = live.as_ref().map(|own| own.task_version);
+            let done = own
+                .now
+                .version
+                .now
+                .filter(|_| own.now.state == TaskState::Done);
+            let report = Vec::from_iter(live.map(|own| own.report));
+            if version != done || view.reports_in(id, ReportState::Accepted)? != report {
+                return Err(internal("有効な受入が、作業か報告の状態に合わない"));
             }
         }
         Ok(())
@@ -708,6 +760,7 @@ impl Writer<'_> {
                 self.save(own.id.into(), "runs", Some(&own.made), own.now.rev, columns)
             }
             Object::Report(own) => self.report(own),
+            Object::Artifact(own) => self.artifact(own.id, Some((&own.made, own.kind)), &own.now),
             _ => Err(internal("まだ保存できない対象")),
         }
     }
@@ -730,6 +783,7 @@ impl Writer<'_> {
             Row::Report(id, now) => {
                 self.save((*id).into(), "reports", None, now.rev, report_columns(now))
             }
+            Row::Artifact(id, now) => self.artifact(*id, None, now),
             _ => Err(internal("まだ保存できない対象")),
         }
     }
@@ -1031,10 +1085,18 @@ impl Writer<'_> {
     }
 
     fn report(&mut self, own: &Report) -> Result<(), StoreError> {
-        if !own.artifacts.is_empty() {
-            return Err(internal("まだ保存できない成果物"));
-        }
         let obj = Obj::from(own.id);
+        for (no, (artifact, version)) in own.artifacts.iter().enumerate() {
+            self.write(
+                "INSERT INTO run_artifacts(report, no, artifact, version) VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    own.id.0.to_string(),
+                    no as i64,
+                    artifact.0.to_string(),
+                    version.number()
+                ],
+            )?;
+        }
         self.uses(Some(own.summary), obj, Field::Summary);
         self.uses(Some(own.body), obj, Field::Body);
         self.uses(own.checked, obj, Field::Checked);
@@ -1191,6 +1253,7 @@ impl Writer<'_> {
         to: &Ref<TextId>,
     ) -> Result<(), StoreError> {
         self.pointed.insert(from);
+        self.results.refer(id, from, role);
         if role == Role::DerivedFrom {
             let other = match to {
                 Ref::Wmh(obj, ..) => Some(*obj),
@@ -1293,6 +1356,7 @@ impl Writer<'_> {
             _ => {}
         }
         self.turns.extend(turn_of(event)?);
+        self.results.tell(event);
         if event.kind == EventKind::Rights {
             for (value, given) in [(&event.from, false), (&event.to, true)] {
                 if let Some(Value::Record(id)) = value {
@@ -1345,6 +1409,7 @@ impl Writer<'_> {
     fn proxy(&mut self, proxy: &Proxy) -> Result<(), StoreError> {
         self.same_act(&proxy.act)?;
         self.pointed.insert(proxy.obj);
+        self.results.propose(proxy);
         self.write(
             "INSERT INTO proxy_reviews(id, decision, obj_kind, obj_id, version, record,
                                        own_result, op_id)
@@ -1389,6 +1454,7 @@ fn version_of(object: Option<&Object>) -> Version {
         Some(Object::Goal(own)) => own.now.version,
         Some(Object::Task(own)) => own.now.version,
         Some(Object::Doc(own)) => own.now.version,
+        Some(Object::Artifact(own)) => own.now.version,
         _ => Version::default(),
     }
 }
