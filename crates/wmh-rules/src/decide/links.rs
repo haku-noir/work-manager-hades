@@ -78,15 +78,21 @@ pub(super) fn leads<T: Copy + Ord, E>(
     Ok(reach(&[from], next)?.contains(&to))
 }
 
-/// Taskが待つTask。親は子の完了を待ち、待つ側は先のTaskを待つ。
-pub(super) fn waits_for<V: View>(view: &V, id: TaskId) -> Result<Vec<TaskId>, V::Error> {
+/// 子のTask。
+pub(super) fn children<V: View>(view: &V, id: TaskId) -> Result<Vec<TaskId>, V::Error> {
     let below = view.below(Node::Task(id))?.into_iter();
-    let below = below.filter_map(|on| match on {
+    let tasks = below.filter_map(|on| match on {
         Node::Task(id) => Some(id),
         _ => None,
     });
-    let on = view.dependencies(id)?.into_iter().map(|(on, _)| on);
-    Ok(below.chain(on).collect())
+    Ok(tasks.collect())
+}
+
+/// Taskが待つTask。親は子の完了を待ち、待つ側は先のTaskを待つ。
+pub(super) fn waits_for<V: View>(view: &V, id: TaskId) -> Result<Vec<TaskId>, V::Error> {
+    let mut all = children(view, id)?;
+    all.extend(view.dependencies(id)?.into_iter().map(|(on, _)| on));
+    Ok(all)
 }
 
 // ---- 始められるか ----
@@ -211,18 +217,7 @@ impl<V: View> Desk<'_, V> {
         self.open(id.into())?;
         let reason = self.write_reason(id.into(), depend.reason.as_ref())?;
         let edge = Edge::Dependency { task: id, on, into };
-        let other = Some(Value::Obj(on.into()));
-        let mut event = Event::new(EventKind::Link, id.into());
-        self.now.push(match depend.remove {
-            true => {
-                event.from = other;
-                Change::Unlink(edge)
-            }
-            false => {
-                event.to = other;
-                Change::Link(edge)
-            }
-        })?;
+        let event = self.retie(id.into(), edge, on.into(), !depend.remove)?;
         self.put(Object::Task(own.clone()))?;
         self.tell(&own, [event].into(), reason)?;
         Ok(([id.into()].into(), Decision::Edit))

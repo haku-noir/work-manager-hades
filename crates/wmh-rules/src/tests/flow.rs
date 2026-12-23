@@ -518,6 +518,8 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                 | Op::TaskTake(_)
                 | Op::TaskDepend(_)
                 | Op::TaskWait(_)
+                | Op::TaskCancel(_)
+                | Op::TaskReopen(_)
         );
         if is_task {
             let allowed = tasks::allowed(&old, &request, &op);
@@ -529,6 +531,9 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                 match &op {
                     Op::Visibility(change) => {
                         visibility::check(&world, &old, &request, change, &outcome, seen);
+                    }
+                    Op::TaskCancel(_) | Op::TaskReopen(_) => {
+                        cancel::check(&world, &old, &request, &op, &outcome, seen);
                     }
                     _ if is_task => tasks::check(&world, &old, &request, &op, &outcome, seen),
                     _ => check(&world, &old, &before, &request, &op, &outcome),
@@ -576,7 +581,7 @@ proptest! {
 #[test]
 fn every_outcome_happens() {
     let mut seen = BTreeSet::new();
-    for (at, steps) in fixed(many(dice(), 40), 1_000).iter().enumerate() {
+    for (at, steps) in fixed(many(dice(), 40), 2_000).iter().enumerate() {
         let world = STARTS[at % 4]();
         run(world, steps, &mut seen);
     }
@@ -608,6 +613,20 @@ fn every_outcome_happens() {
         "TaskTake",
         "TaskDepend",
         "TaskWait",
+        "TaskCancel",
+        "TaskReopen",
+        "RunsLeft",
+        "Unfit(Keep)",
+        "実行を不明にする",
+        "報告を受入から外す",
+        "下も中止する",
+        "残して親から外す",
+        "読めない下も中止する",
+        "外して再開する",
+        "Goalを結ぶ",
+        "Goalを外す",
+        "Projectを結ぶ",
+        "Projectを外す",
         "Unmeetable",
         "AlreadyTied",
         "NotTied",

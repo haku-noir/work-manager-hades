@@ -481,6 +481,8 @@ pub fn replace_inputs(dice: &[u8], world: &World) -> (Request, Op) {
         requester: None,
         assignee: None,
         parent: None,
+        goals: None,
+        projects: None,
         derived_from: vec![],
         reason: None,
     });

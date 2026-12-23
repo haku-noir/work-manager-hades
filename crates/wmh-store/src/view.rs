@@ -504,6 +504,14 @@ impl View for DbView<'_> {
         })
     }
 
+    fn projects(&self, of: Obj) -> Result<Vec<ProjectId>, StoreError> {
+        self.all(
+            "SELECT project FROM project_links WHERE obj_kind = ?1 AND obj_id = ?2 ORDER BY project",
+            (of.kind.name(), of.id.to_string()),
+            |row| Ok(ProjectId(ulid(row, "project")?)),
+        )
+    }
+
     /// 成果物は、まだ保存できない
     fn tasks_of(&self, _: ArtifactId) -> Result<Vec<TaskId>, StoreError> {
         Ok(Vec::new())

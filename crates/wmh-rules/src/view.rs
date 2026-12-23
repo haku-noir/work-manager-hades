@@ -51,6 +51,9 @@ pub trait View {
     /// - ほかは、なし
     fn linked(&self, of: Obj) -> Result<Vec<Obj>, Self::Error>;
 
+    /// `of` を結んだProject。
+    fn projects(&self, of: Obj) -> Result<Vec<ProjectId>, Self::Error>;
+
     /// 成果物の版を作った実行の、Task。
     fn tasks_of(&self, artifact: ArtifactId) -> Result<Vec<TaskId>, Self::Error>;
 
@@ -194,7 +197,8 @@ pub fn readable<V: View>(
 ///
 /// 権利と許可の終わりのほかの [`Change::End`] と、[`Change::Link`]、[`Change::Unlink`] は、残すだけで
 /// 読み出しに反映しない。参照を外す変更を重ねても、[`View::derived`] は外す前の答えを返す。
-/// [`View::above`] と [`View::below`] は、Taskの親子だけを反映する。[`View::linked`]、[`View::sources`]、
+/// [`View::above`] と [`View::below`] は、Taskの親子と、TaskとGoalの結び付きを反映する。
+/// [`View::linked`]、[`View::sources`]、[`View::projects`]、
 /// [`View::tasks_of`]、[`View::running`]、[`View::dependencies`]、[`View::waits`]、[`View::accepted`]、
 /// [`View::integrated_into`]、[`View::used_corrected`] は、重ねる前の答えを返す。
 pub(crate) struct Overlay<'a, V> {
@@ -263,6 +267,15 @@ impl<'a, V: View> Overlay<'a, V> {
         })
     }
 
+    /// 重ねた変更で、結んだか外した、TaskとGoalの組。
+    fn task_goals(&self) -> impl Iterator<Item = (TaskId, GoalId, bool)> {
+        self.changes.iter().filter_map(|change| match change {
+            Change::Link(Edge::TaskGoal { task, goal }) => Some((*task, *goal, true)),
+            Change::Unlink(Edge::TaskGoal { task, goal }) => Some((*task, *goal, false)),
+            _ => None,
+        })
+    }
+
     /// 権利か許可を、重ねた変更で終わらせたか。
     fn ended(&self, handed: Ulid) -> bool {
         self.changes.iter().any(|change| match change {
@@ -280,6 +293,13 @@ impl<'a, V: View> Overlay<'a, V> {
     /// 重ねた変更を、順に返す。
     pub fn into_changes(self) -> Vec<Change> {
         self.changes
+    }
+}
+
+fn retie(nodes: &mut Vec<Node>, on: Node, added: bool) {
+    match added {
+        true => nodes.push(on),
+        false => nodes.retain(|own| *own != on),
     }
 }
 
@@ -359,6 +379,10 @@ impl<V: View> View for Overlay<'_, V> {
 
     fn linked(&self, of: Obj) -> Result<Vec<Obj>, V::Error> {
         self.base.linked(of)
+    }
+
+    fn projects(&self, of: Obj) -> Result<Vec<ProjectId>, V::Error> {
+        self.base.projects(of)
     }
 
     fn tasks_of(&self, artifact: ArtifactId) -> Result<Vec<TaskId>, V::Error> {
@@ -472,11 +496,21 @@ impl<V: View> View for Overlay<'_, V> {
             above.retain(|on| !matches!(on, Node::Task(_)));
             above.extend(own.now.parent.map(Node::Task));
         }
+        for (task, goal, added) in self.task_goals() {
+            if of == Node::Task(task) {
+                retie(&mut above, Node::Goal(goal), added);
+            }
+        }
         Ok(above)
     }
 
     fn below(&self, of: Node) -> Result<Vec<Node>, V::Error> {
         let mut below = self.base.below(of)?;
+        for (task, goal, added) in self.task_goals() {
+            if of == Node::Goal(goal) {
+                retie(&mut below, Node::Task(task), added);
+            }
+        }
         let Node::Task(parent) = of else {
             return Ok(below);
         };

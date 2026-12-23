@@ -21,6 +21,7 @@ struct Broken {
     /// 上と、結んだ下の組。
     linked: Vec<(Obj, Obj)>,
     tasks: Vec<TaskId>,
+    projects: Vec<ProjectId>,
     versions: BTreeMap<(TaskId, Ver), TaskDef>,
     refs: BTreeMap<RefId, (Obj, Role, Ref<TextId>)>,
     running: Option<RunId>,
@@ -84,6 +85,10 @@ impl View for Broken {
     fn linked(&self, of: Obj) -> Result<Vec<Obj>, Self::Error> {
         let pairs = self.linked.iter().filter(|(upper, _)| *upper == of);
         self.read(pairs.map(|(_, lower)| *lower).collect())
+    }
+
+    fn projects(&self, _: Obj) -> Result<Vec<ProjectId>, Self::Error> {
+        self.read(self.projects.clone())
     }
 
     fn tasks_of(&self, _: ArtifactId) -> Result<Vec<TaskId>, Self::Error> {
@@ -192,15 +197,20 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
         .chain(world.records.iter().copied())
         .collect();
     let object = |obj| world.objects[&obj].clone();
+    let above = world.nodes.iter().flat_map(|low| {
+        let above = world.above(*low).unwrap().into_iter();
+        above.map(|on| (*low, on))
+    });
     let mut broken = Broken {
         objects: objs.iter().map(|obj| (*obj, object(*obj))).collect(),
         admins: world.admins().unwrap(),
         derived: Vec::new(),
         handed: world.handed.clone(),
         entrusted: world.entrusted.clone(),
-        above: Vec::new(),
+        above: above.collect(),
         linked: Vec::new(),
         tasks: Vec::new(),
+        projects: Vec::new(),
         versions: world.task_versions.clone(),
         refs: world.refs.clone(),
         running: None,
@@ -216,13 +226,19 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
         let node = |die: usize| world.nodes[usize::from(fault[die]) % world.nodes.len()];
         let person = |die: usize| world.actors[usize::from(fault[die]) % world.actors.len()];
         let project = |die: usize| world.projects[usize::from(fault[die]) % world.projects.len()];
-        match fault[0] % 26 {
+        match fault[0] % 28 {
             14 | 25 => {
                 if let Some(Object::Project(own)) = broken.objects.get_mut(&project(1).into()) {
                     own.now.parent = Some(project(2));
                 }
             }
             19 => broken.lost = true,
+            // 指す先の、実行、報告、下のTaskがない
+            26 | 27 => broken.objects.retain(|_, own| match fault[1] % 3 {
+                0 => !matches!(own, Object::Run(_)),
+                1 => !matches!(own, Object::Report(_)),
+                _ => !matches!(own, Object::Task(own) if own.now.parent.is_some()),
+            }),
             // どこを待つ相手も、ないものか、自分へ戻るものにする
             23 | 24 => {
                 let ends = [TaskId(other.id), TaskId(one.id)];
@@ -243,7 +259,10 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
                 }
             }
             12 => broken.linked.extend([(one, other), (other, one)]),
-            13 => broken.tasks.push(TaskId(other.id)),
+            13 => {
+                broken.tasks.push(TaskId(other.id));
+                broken.projects.push(ProjectId(other.id));
+            }
             0 => drop(broken.objects.remove(&one)),
             1 => drop(broken.objects.insert(one, object(other))),
             2 => broken.admins.push(ActorId(other.id)),
@@ -303,6 +322,29 @@ fn turn_known(dice: &[u8], world: &World) -> (Request, Op) {
     (request, op)
 }
 
+/// 決定権者が、下のTaskのあるTaskを、実行も含めて中止する。
+fn cancel_known(dice: &[u8], world: &World) -> (Request, Op) {
+    let tasks = world.objects.values().filter_map(|own| match own {
+        Object::Task(own) => Some((own.id, own.now.held.owner, own.now.parent)),
+        _ => None,
+    });
+    let tasks = Vec::from_iter(tasks);
+    let is_upper = |own: &&(TaskId, _, _)| tasks.iter().any(|low| low.2 == Some(own.0));
+    let mut uppers: Vec<_> = tasks.iter().filter(is_upper).collect();
+    if uppers.is_empty() {
+        uppers.extend(&tasks);
+    }
+    let (task, owner, _) = *uppers[usize::from(dice[5]) % uppers.len()];
+    let op = Op::TaskCancel(TaskCancel {
+        task,
+        expect: None,
+        reason: "理由".into(),
+        keep: Vec::new(),
+        end_runs: true,
+    });
+    (by(owner), op)
+}
+
 /// 起きたことの名前を返す。
 fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'static str> {
     let mut world = match last[2] % 2 {
@@ -318,6 +360,7 @@ fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'stat
     let (request, op) = match last[4] % 8 {
         0 | 1 => leaks::replace_inputs(last, &world),
         2 => turn_known(last, &world),
+        3 => cancel_known(last, &world),
         _ => read_all(last, &world),
     };
     let broken = damage(&world, faults);
@@ -388,6 +431,9 @@ fn every_way_to_stop_happens() {
         "同じIDの文章がある",
         "同じIDの対象がある",
         "Taskがない",
+        "下のTaskがない",
+        "実行がない",
+        "受入待ちの報告がない",
         "Taskの定義がない",
         "先のTaskがない",
         "待っている問いがない",

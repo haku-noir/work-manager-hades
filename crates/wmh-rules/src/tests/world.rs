@@ -157,6 +157,11 @@ impl View for World {
             .collect())
     }
 
+    fn projects(&self, of: Obj) -> Result<Vec<ProjectId>, Infallible> {
+        let own = self.project_links.iter().filter(|(_, obj)| *obj == of);
+        Ok(own.map(|(project, _)| *project).collect())
+    }
+
     fn tasks_of(&self, artifact: ArtifactId) -> Result<Vec<TaskId>, Infallible> {
         let versions = self
             .artifact_versions
@@ -428,6 +433,15 @@ impl World {
                     assert!(matches!(own, Handed::Permit(_)) && core::mem::replace(live, false));
                 }
                 Change::Link(Edge::TaskGoal { task, goal }) => self.task_goals.push((task, goal)),
+                Change::Unlink(Edge::TaskGoal { task, goal }) => {
+                    let at = self.task_goals.iter().position(|own| *own == (task, goal));
+                    self.task_goals.remove(at.unwrap());
+                }
+                Change::Unlink(Edge::Project { project, obj }) => {
+                    let mut own = self.project_links.iter();
+                    let at = own.position(|own| *own == (project, obj));
+                    self.project_links.remove(at.unwrap());
+                }
                 Change::Link(Edge::Dependency { task, on, into }) => {
                     self.dependencies.push((task, on, into));
                 }
@@ -1083,6 +1097,25 @@ impl World {
                 [person, lead, lead].map(|own| world.put_fixed_task(own, None, TaskState::Ready));
             world.put_dependency(second, first, true);
             world.put_dependency(third, second, false);
+            // 終わっていない下のTaskを持つ親。実行、受入待ち、孫がある
+            let top = world.put_fixed_task(person, None, TaskState::InProgress);
+            for (owner, state) in [
+                (lead, TaskState::InProgress),
+                (worker, TaskState::InReview),
+                (lead, TaskState::Ready),
+            ] {
+                let child = world.put_fixed_task(owner, None, state);
+                world.put_under(child, top);
+                if state == TaskState::InProgress {
+                    world.put_running(child, worker);
+                    let low = world.put_task(worker, Some(child), &[]);
+                    world.put_task(lead, Some(low), &[]);
+                }
+                if state == TaskState::Ready {
+                    // 上は読めて、これだけが読めない相手がいる
+                    world.run(&by(owner), &close_only(child.into(), "codex"));
+                }
+            }
             let question = world.put_question(lead, person, &[]);
             world.put_wait(second, Some(question), true);
             world.put_wait(third, None, false);
@@ -1233,6 +1266,17 @@ pub fn add_project() -> ProjectAdd {
 pub fn from(project: ProjectId) -> Origin {
     let to = Ref::Wmh(project.into(), None, None);
     Origin { to, audience: None }
+}
+
+/// `obj` だけを、`name` に送れなくする。
+pub fn close_only(obj: Obj, name: &str) -> Op {
+    Op::Visibility(Visibility {
+        targets: [(obj, None)].into(),
+        ai: Some(deny(name)),
+        external: None,
+        linked: None,
+        reason: None,
+    })
 }
 
 pub fn deny(name: &str) -> Ai {
@@ -1670,7 +1714,69 @@ fn read_task(roll: Roll, world: &World, request: &mut Request) -> Op {
         let made = own.now.state == TaskState::Draft && Some(own.made.by) == judge;
         owned(own) || made || own.now.assignee == judge
     };
-    match roll(12) {
+    match roll(17) {
+        12 | 13 => {
+            let task = pick(roll, &|own| mine(own) && live(own));
+            let under = |own: &&Task| {
+                let (mut at, mut found) = (own.now.parent, false);
+                while let Some(id) = at {
+                    found |= id == task;
+                    at = tasks
+                        .iter()
+                        .find(|own| own.id == id)
+                        .and_then(|own| own.now.parent);
+                }
+                found && live(own)
+            };
+            let below: Vec<_> = tasks.iter().filter(under).map(|own| own.id).collect();
+            let mut keep: Vec<_> = below.into_iter().filter(|_| roll(3) == 0).collect();
+            if roll(12) == 0 {
+                keep.push(pick(roll, &|_| true));
+            }
+            return Op::TaskCancel(TaskCancel {
+                task,
+                expect,
+                reason: if roll(16) == 0 { " " } else { "理由" }.into(),
+                keep,
+                end_runs: roll(3) > 0,
+            });
+        }
+        14 | 15 => {
+            let ended = |own: &Task| own.now.state == TaskState::Cancelled;
+            let deep = roll(2) == 0;
+            let fits = |own: &Task| !deep || own.now.parent.is_some();
+            return Op::TaskReopen(TaskReopen {
+                task: pick(roll, &|own| owned(own) && ended(own) && fits(own)),
+                expect,
+                reason: if roll(16) == 0 { " " } else { "理由" }.into(),
+                detach: roll(2) > 0,
+            });
+        }
+        16 => {
+            let task = pick(roll, &owned);
+            let goals = world.nodes.iter().filter_map(|on| match on {
+                Node::Goal(id) => Some(*id),
+                _ => None,
+            });
+            let goals = goals.filter(|_| roll(3) > 0).collect();
+            let kind = roll(4);
+            let projects = world.projects.iter().copied();
+            let projects = projects.filter(|_| roll(2) > 0).collect();
+            return Op::TaskEdit(TaskEdit {
+                task,
+                expect,
+                title: None,
+                summary: None,
+                fields: TaskFields::default(),
+                requester: None,
+                assignee: None,
+                parent: None,
+                goals: (kind != 0).then_some(goals),
+                projects: (kind < 2).then_some(projects),
+                derived_from: Vec::new(),
+                reason: (roll(3) == 0).then(|| "理由".into()),
+            });
+        }
         8 => {
             let known: Vec<_> = world.dependencies.iter().collect();
             let remove = roll(3) == 0;
@@ -1753,6 +1859,8 @@ fn read_task(roll: Roll, world: &World, request: &mut Request) -> Op {
                 requester: None,
                 assignee: (roll(8) == 0).then(|| Some(person(roll))),
                 parent: Some(parent),
+                goals: None,
+                projects: None,
                 derived_from: Vec::new(),
                 reason: (roll(6) > 0).then(|| "理由".into()),
             });
@@ -1834,6 +1942,8 @@ fn read_task(roll: Roll, world: &World, request: &mut Request) -> Op {
                     _ => None,
                 },
                 parent: None,
+                goals: None,
+                projects: None,
                 derived_from: origins(roll),
                 reason: (roll(3) == 0).then(|| "理由".into()),
             })

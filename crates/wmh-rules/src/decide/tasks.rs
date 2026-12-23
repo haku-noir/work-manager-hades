@@ -58,6 +58,9 @@ pub struct TaskEdit {
     pub assignee: Option<Option<ActorId>>,
     /// `Some(None)` は、親から外す。外すときは、`reason` が要る。
     pub parent: Option<Option<TaskId>>,
+    /// 結ぶGoalとProjectのすべて。挙げなかったものは外す。
+    pub goals: Option<Vec<GoalId>>,
+    pub projects: Option<Vec<ProjectId>>,
     pub derived_from: Vec<Origin>,
     pub reason: Option<String>,
 }
@@ -108,6 +111,31 @@ impl TaskEdit {
             ),
             _ => Ok(()),
         }
+    }
+}
+
+/// 結んだ相手の、増えた分と減った分。
+#[derive(Default)]
+struct Turned<T> {
+    added: BTreeSet<T>,
+    removed: BTreeSet<T>,
+}
+
+impl<T: Copy + Ord> Turned<T> {
+    /// `given` がなければ、変えない。
+    fn new(now: impl IntoIterator<Item = T>, given: Option<&Vec<T>>) -> Self {
+        let now: BTreeSet<T> = now.into_iter().collect();
+        let given = given.map_or(now.clone(), |own| own.iter().copied().collect());
+        Self {
+            added: given.difference(&now).copied().collect(),
+            removed: now.difference(&given).copied().collect(),
+        }
+    }
+
+    /// 変わった分。結んだものなら `true`。
+    fn all(&self) -> impl Iterator<Item = (T, bool)> {
+        let added = self.added.iter().map(|own| (*own, true));
+        added.chain(self.removed.iter().map(|own| (*own, false)))
     }
 }
 
@@ -362,12 +390,30 @@ impl<V: View> Desk<'_, V> {
         for parent in edit.parent.flatten().into_iter().chain(left) {
             self.seen(parent.into(), || [(parent.into(), None)].into())?;
         }
-        let ties = moved.flatten().map(Obj::from);
+        // 外すことになる相手も確かめる。読めないまま外したり、あることを伏せて残したりしない
+        let goals = self.now.above(Node::Task(old.id))?.into_iter();
+        let goals = goals.filter_map(|on| match on {
+            Node::Goal(id) => Some(id),
+            _ => None,
+        });
+        let goals = Turned::new(goals, edit.goals.as_ref());
+        let projects = Turned::new(self.now.projects(old.id.into())?, edit.projects.as_ref());
+        let given = edit.goals.iter().flatten().chain(&goals.removed);
+        let given = given.map(|id| Obj::from(*id));
+        let others = edit.projects.iter().flatten().chain(&projects.removed);
+        for tie in given.chain(others.map(|id| (*id).into())) {
+            self.seen(tie, || [(tie, None)].into())?;
+        }
+        let ties = moved.flatten().map(Obj::from).into_iter();
+        let ties = ties.chain(goals.added.iter().map(|id| (*id).into()));
+        let ties: Vec<Obj> = ties
+            .chain(projects.added.iter().map(|id| (*id).into()))
+            .collect();
         let sources = self.sources(
             Kind::Task,
             Basis {
                 derived_from: &edit.derived_from,
-                ties: ties.as_slice(),
+                ties: &ties,
                 ..Basis::default()
             },
         )?;
@@ -376,7 +422,7 @@ impl<V: View> Desk<'_, V> {
             self.reads_inputs(&old)?;
         }
         self.needs_judgement()?;
-        let writes = self.may_edit(&old, edit)?;
+        let writes = self.may_edit(&old, edit, &goals)?;
         self.expect_task(edit.expect, &old)?;
 
         let (id, obj, state) = (old.id, Obj::from(old.id), old.now.state);
@@ -398,6 +444,12 @@ impl<V: View> Desk<'_, V> {
         }
         if let Some(to) = moved {
             self.can_move(&old, to)?;
+        }
+        for (goal, _) in goals.all() {
+            let object = find(&self.now, goal.into())?;
+            if object.as_ref().is_none_or(is_over) {
+                return Err(Reason::WrongState.about([(goal.into(), None)].into()));
+            }
         }
         if drops && let Some(run) = self.now.running(id)? {
             return Err(Reason::RunActive.about([(run.into(), None)].into()));
@@ -455,6 +507,17 @@ impl<V: View> Desk<'_, V> {
                 ..Event::new(EventKind::Link, obj)
             });
         }
+        let goals_now = goals.all().map(|(goal, added)| {
+            let edge = Edge::TaskGoal { task: id, goal };
+            (edge, Obj::from(goal), added)
+        });
+        let projects_now = projects.all().map(|(project, added)| {
+            let edge = Edge::Project { project, obj };
+            (edge, Obj::from(project), added)
+        });
+        for (edge, other, added) in goals_now.chain(projects_now) {
+            events.push(self.retie(obj, edge, other, added)?);
+        }
         events.extend(self.derive(obj, &edit.derived_from)?);
         if own != old || !events.is_empty() {
             self.put(Object::Task(own.clone()))?;
@@ -462,8 +525,8 @@ impl<V: View> Desk<'_, V> {
         for parent in left.into_iter().chain(moved.flatten()) {
             self.bump(parent.into())?;
         }
-        if requested.is_some() || moved.flatten().is_some() {
-            // 決定権者か親が替わったので、上の決定権者と、下の決定権者の間を残す
+        if requested.is_some() || moved.flatten().is_some() || !goals.added.is_empty() {
+            // 決定権者か、上の対象が替わったので、上の決定権者と、下の決定権者の間を残す
             let below = owners_below(&self.now, Node::Task(id))?;
             let pairs = placing(&self.now, Node::Task(id), &below)?;
             self.entrust(pairs, EntrustedBy::Below)?;
@@ -497,21 +560,37 @@ impl<V: View> Desk<'_, V> {
     ///
     /// 下書きの間は、起票者も、内容と担当を直せる。担当は、自分から外れられる。依頼者を初めて決めるのは、
     /// 今の決定権者だけ。親に結ぶには、そのTaskの `manage` と、親の `plan` が、外すには、親の `plan` が要る。
-    fn may_edit(&self, old: &Task, edit: &TaskEdit) -> Result<bool, Stop<V::Error>> {
+    /// Goalを結ぶ、外すには、両方の `plan` が要る。Projectは、内容と同じに扱う。
+    fn may_edit(
+        &self,
+        old: &Task,
+        edit: &TaskEdit,
+        goals: &Turned<GoalId>,
+    ) -> Result<bool, Stop<V::Error>> {
         let (who, on) = (self.judge.id, Node::Task(old.id));
         let makes = old.now.state == TaskState::Draft && old.made.by == who;
         let texts = edit.title.is_some() || edit.summary.is_some();
         let others = edit.requester.is_some() || !edit.derived_from.is_empty();
+        let others = others || edit.projects.is_some();
         let writes = texts || others || edit.fields != TaskFields::default();
         let manages = may(&self.now, who, Right::Manage, on)?;
         let (joins, left) = (edit.parent.flatten(), old.now.parent);
-        let ties = joins.is_some() || (edit.parent.is_some() && left.is_some());
+        let moves = joins.is_some() || (edit.parent.is_some() && left.is_some());
+        let ties = moves || edit.goals.is_some();
         if (joins.is_some() && !manages)
             || ((writes || (edit.assignee.is_none() && !ties)) && !makes && !manages)
         {
             return Err(Reason::NotEntrusted.stop());
         }
-        if ties {
+        if edit.goals.is_some() && !may(&self.now, who, Right::Plan, on)? {
+            return Err(Reason::NotEntrusted.stop());
+        }
+        for (goal, _) in goals.all() {
+            if !may(&self.now, who, Right::Plan, Node::Goal(goal))? {
+                return Err(Reason::NotEntrusted.about([(goal.into(), None)].into()));
+            }
+        }
+        if moves {
             let left = left.filter(|_| joins != left);
             for parent in joins.into_iter().chain(left) {
                 if !may(&self.now, who, Right::Plan, Node::Task(parent))? {
@@ -789,6 +868,27 @@ impl<V: View> Desk<'_, V> {
         Ok(events)
     }
 
+    /// 結び付きを足すか外す。
+    pub(super) fn retie(
+        &mut self,
+        obj: Obj,
+        edge: Edge,
+        other: Obj,
+        added: bool,
+    ) -> Result<Event, Stop<V::Error>> {
+        self.now.push(match added {
+            true => Change::Link(edge),
+            false => Change::Unlink(edge),
+        })?;
+        let other = Some(Value::Obj(other));
+        let (from, to) = if added { (None, other) } else { (other, None) };
+        Ok(Event {
+            from,
+            to,
+            ..Event::new(EventKind::Link, obj)
+        })
+    }
+
     /// 担当の記録を足す。
     fn assign(
         &mut self,
@@ -853,7 +953,7 @@ impl<V: View> Desk<'_, V> {
     }
 }
 
-fn turn(own: &mut Task, to: TaskState) -> Event {
+pub(super) fn turn(own: &mut Task, to: TaskState) -> Event {
     let from = core::mem::replace(&mut own.now.state, to);
     let [from, to] = [from, to].map(|own| Some(Value::State(State::Task(own))));
     Event {

@@ -54,7 +54,7 @@ fn definition(world: &World, own: &Task) -> TaskDef {
     own.now.draft.clone().unwrap_or_else(fixed)
 }
 
-fn filled(text: &str) -> Option<String> {
+pub fn filled(text: &str) -> Option<String> {
     (!text.trim().is_empty()).then(|| text.into())
 }
 
@@ -85,14 +85,14 @@ fn complete(requester: Option<ActorId>, own: &Content) -> bool {
     requester.is_some() && own.texts[0].is_some() && !own.conditions.is_empty()
 }
 
-fn reader_of(request: &Request) -> &Reader {
+pub fn reader_of(request: &Request) -> &Reader {
     let given = &request.given;
     let reader = given.reader_arg.as_ref().or(given.reader_env.as_ref());
     reader.unwrap_or(&Reader::AnyAi)
 }
 
 /// あって、読む相手に送れるか。Actorは名前の値で見る。
-fn shown(world: &World, obj: Obj, reader: &Reader) -> bool {
+pub fn shown(world: &World, obj: Obj, reader: &Reader) -> bool {
     let value = match world.objects.get(&obj) {
         None => return false,
         Some(Object::Actor(own)) => world.texts[&own.now.name].audience.as_ref(),
@@ -181,11 +181,11 @@ fn hides_input(world: &World, own: &Task, reader: &Reader) -> bool {
     })
 }
 
-fn holds(world: &World, who: ActorId, right: Right, on: Node) -> bool {
+pub fn holds(world: &World, who: ActorId, right: Right, on: Node) -> bool {
     rights::holds(world, &world.handed, who, (on, right, None), false)
 }
 
-fn is_over(world: &World, obj: Obj) -> bool {
+pub fn is_over(world: &World, obj: Obj) -> bool {
     match &world.objects[&obj] {
         Object::Goal(own) => [GoalState::Achieved, GoalState::Abandoned].contains(&own.now.state),
         Object::Task(own) => [TaskState::Done, TaskState::Cancelled].contains(&own.now.state),
@@ -250,8 +250,43 @@ fn circles(world: &World, waiter: TaskId, on: TaskId) -> bool {
     all.contains(&waiter)
 }
 
-/// 親に結ぶか、今の親から外す指定か。
+/// 上の対象との結び付きを変える指定か。
 fn ties(edit: &TaskEdit, own: &Task) -> bool {
+    edit.goals.is_some() || moves(edit, own)
+}
+
+fn goals_of(world: &World, id: TaskId) -> BTreeSet<GoalId> {
+    let own = world.task_goals.iter().filter(|own| own.0 == id);
+    own.map(|own| own.1).collect()
+}
+
+fn projects_of(world: &World, id: TaskId) -> BTreeSet<ProjectId> {
+    let own = world.project_links.iter().filter(|own| own.1 == id.into());
+    own.map(|own| own.0).collect()
+}
+
+/// GoalとProjectの指定が、5章に合うか。
+fn can_retie(world: &World, id: TaskId, edit: &TaskEdit, judge: ActorId, reader: &Reader) -> bool {
+    let shows = |obj: Obj| shown(world, obj, reader);
+    let (goals, projects) = (goals_of(world, id), projects_of(world, id));
+    let plans = |on: Node| holds(world, judge, Right::Plan, on);
+    edit.goals.as_ref().is_none_or(|given| {
+        let given: BTreeSet<_> = given.iter().copied().collect();
+        plans(Node::Task(id))
+            && given.union(&goals).all(|own| shows((*own).into()))
+            && given
+                .symmetric_difference(&goals)
+                .all(|own| plans(Node::Goal(*own)) && !is_over(world, (*own).into()))
+    }) && edit.projects.as_ref().is_none_or(|given| {
+        given
+            .iter()
+            .chain(&projects)
+            .all(|own| shows((*own).into()))
+    })
+}
+
+/// 親に結ぶか、今の親から外す指定か。
+fn moves(edit: &TaskEdit, own: &Task) -> bool {
     edit.parent.is_some() && (edit.parent.flatten().is_some() || own.now.parent.is_some())
 }
 
@@ -260,6 +295,7 @@ fn writes(edit: &TaskEdit) -> bool {
         || edit.summary.is_some()
         || edit.requester.is_some()
         || !edit.derived_from.is_empty()
+        || edit.projects.is_some()
         || edit.fields != TaskFields::default()
 }
 
@@ -357,6 +393,7 @@ pub fn allowed(world: &World, request: &Request, op: &Op) -> bool {
                 && people_shown([edit.requester, edit.assignee.flatten()])
                 && (manages || (!writes(edit) && (edit.assignee.is_some() || ties(edit, &own))))
                 && can_move(world, &own, edit, judge.id, reader)
+                && can_retie(world, own.id, edit, judge.id, reader)
                 && (plans || edit.assignee.is_none())
                 && (!is_over(world, own.id.into())
                     || (!turns && edit.fields == TaskFields::default()))
@@ -371,6 +408,10 @@ pub fn allowed(world: &World, request: &Request, op: &Op) -> bool {
                 && (!turns || edit.assignee.flatten().is_none_or(active))
                 && (draft || new == old || complete(now.held.requester, &new))
         }),
+        Op::TaskCancel(TaskCancel { task, expect, .. })
+        | Op::TaskReopen(TaskReopen { task, expect, .. }) => {
+            step(*task, *expect).is_some_and(|own| cancel::allowed(world, op, &own, &judge, reader))
+        }
         Op::TaskDepend(own) => step(own.task, own.expect).is_some_and(|task| {
             let known = world
                 .dependencies
@@ -581,6 +622,7 @@ pub fn check(
         now.state = to;
     };
     let mut becomes = None;
+    let mut joins: Vec<Obj> = Vec::new();
     match op {
         Op::TaskAdd(add) if add.ready => {
             fix(&mut now, &mut expected);
@@ -653,6 +695,32 @@ pub fn check(
                 });
                 expected.push((EventKind::Link, None, from, to));
                 now.parent = edit.parent.unwrap();
+            }
+            let obj_of = |obj: Obj| Some(Value::Obj(obj));
+            let goals = [old, world].map(|world| goals_of(world, id));
+            let projects = [old, world].map(|world| projects_of(world, id));
+            let given = |own: &Vec<GoalId>| own.iter().copied().collect();
+            assert_eq!(
+                goals[1],
+                edit.goals.as_ref().map_or(goals[0].clone(), given)
+            );
+            let given = |own: &Vec<ProjectId>| own.iter().copied().collect();
+            assert_eq!(
+                projects[1],
+                edit.projects.as_ref().map_or(projects[0].clone(), given)
+            );
+            let all = goals.map(|own| own.into_iter().map(Obj::from).collect::<BTreeSet<_>>());
+            let more = projects.map(|own| own.into_iter().map(Obj::from).collect::<BTreeSet<_>>());
+            for ([was, is], what) in [(all, "Goal"), (more, "Project")] {
+                for obj in is.difference(&was) {
+                    expected.push((EventKind::Link, None, None, obj_of(*obj)));
+                    joins.push(*obj);
+                    seen.insert(format!("{what}を結ぶ"));
+                }
+                for obj in was.difference(&is) {
+                    expected.push((EventKind::Link, None, obj_of(*obj), None));
+                    seen.insert(format!("{what}を外す"));
+                }
             }
             for origin in &edit.derived_from {
                 let to = match origin.to {
@@ -810,6 +878,7 @@ pub fn check(
         .parent
         .filter(|to| before.is_some() && left != Some(*to));
     value = joined.map_or(value, |to| both(value, own(to.into())));
+    value = joins.iter().fold(value, |now, tie| both(now, own(*tie)));
     let mut turns = Vec::new();
     if let Op::TaskAdd(add) = op {
         let ties = add.goals.iter().map(|id| Obj::from(*id));
@@ -823,8 +892,15 @@ pub fn check(
         let linked = &world.project_links[old.project_links.len()..];
         assert!(linked.iter().copied().eq(projects));
     } else {
-        assert_eq!(world.task_goals, old.task_goals);
-        assert_eq!(world.project_links, old.project_links);
+        let others = |world: &World| {
+            let goals = world.task_goals.iter().filter(|own| own.0 != id);
+            let projects = world.project_links.iter().filter(|own| own.1 != obj);
+            (
+                goals.copied().collect::<Vec<_>>(),
+                projects.copied().collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(others(world), others(old));
         turns.push((obj, new.now.held.audience.clone()));
     }
     assert_eq!(bits(&new.now.held.audience), value, "{op:?}");
@@ -851,7 +927,8 @@ pub fn check(
         workers.insert(owner);
     }
     entrusts.extend(pairs(world, workers, new.now.assignee));
-    if before.is_none() || requested || joined.is_some() {
+    let joins = joins.iter().any(|own| own.kind == Kind::Goal);
+    if before.is_none() || requested || joined.is_some() || joins {
         let uppers = above(world, on);
         let lowers = world
             .nodes
@@ -1058,6 +1135,8 @@ pub fn edit(task: TaskId) -> TaskEdit {
         requester: None,
         assignee: None,
         parent: None,
+        goals: None,
+        projects: None,
         derived_from: vec![],
         reason: None,
     }
@@ -1131,7 +1210,7 @@ fn answers_look_like_the_examples() {
     assert_eq!((reject.code(), reject.rule()), (Code::Blocked, Some(18)));
     assert_eq!(
         (reject.missing(), reject.next()),
-        (vec![Input::Conditions], Some(Next::TaskEdit))
+        (vec![Input::Conditions], &[Next::TaskEdit][..])
     );
     assert_eq!(reject.refs, []);
 

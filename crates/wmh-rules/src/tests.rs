@@ -9,6 +9,7 @@ use crate::{change::*, ids::*, refs::*, reject::*, rows::*, *};
 use world::*;
 
 mod broken;
+mod cancel;
 mod examples;
 mod flow;
 mod leaks;
