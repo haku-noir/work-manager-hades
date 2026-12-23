@@ -561,13 +561,19 @@ impl World {
         id
     }
 
-    /// 第1版が決まったTaskを、`state` の状態で置く。下書きなら、中止から再開したもの。
+    /// 第1版が決まったTaskを、`state` の状態で置く。下書きなら、中止から再開したもの。完了なら、
+    /// 受入待ちで置いてから、別の操作で受け入れる。
     pub fn put_fixed_task(
         &mut self,
         owner: ActorId,
         assignee: Option<ActorId>,
         state: TaskState,
     ) -> TaskId {
+        if state == TaskState::Done {
+            let id = self.put_fixed_task(owner, assignee, TaskState::InReview);
+            self.finish_task(id);
+            return id;
+        }
         let id = TaskId(self.ids.next());
         let obj = Obj::from(id);
         let [title, purpose, condition, into] = [
@@ -580,19 +586,10 @@ impl World {
         let (condition, version) = ((ConditionId(self.ids.next()), condition), Ver::new(1));
         let act = self.act(owner);
         let executor = assignee.unwrap_or(owner);
-        let report = match state {
-            TaskState::InReview => Some(ReportState::Pending),
-            TaskState::Done => Some(ReportState::Accepted),
-            _ => None,
-        };
-        let report = report.map(|state| {
+        let in_review = (state == TaskState::InReview).then(|| {
             let run = self.make_run((id, executor), act, RunState::Succeeded);
-            self.make_report((id, executor), run, act, state, Vec::new())
+            self.make_report((id, executor), run, act, ReportState::Pending, Vec::new())
         });
-        if let Some(report) = report.filter(|_| state == TaskState::Done) {
-            let id = AcceptanceId(self.ids.next());
-            self.accept(id, (TaskId(obj.id), report), Vec::new(), act);
-        }
         let now = TaskNow {
             held: held(owner),
             title,
@@ -605,7 +602,7 @@ impl World {
             draft: None,
             assignee,
             parent: None,
-            in_review: report.filter(|_| state == TaskState::InReview),
+            in_review,
         };
         let input = "git:9f1c2d3@1111aaaa:docs/list.md";
         let input = self.put_outside_ref(obj, Role::Input, input);
@@ -632,6 +629,50 @@ impl World {
             self.apply_all(&[Change::Add(Fixed::Assignment { on, to, act })]);
         }
         id
+    }
+
+    /// 受入待ちのTaskを、決定権者が受け入れる。
+    fn finish_task(&mut self, id: TaskId) {
+        let Object::Task(mut task) = self.objects[&id.into()].clone() else {
+            panic!()
+        };
+        let report = task.now.in_review.take().unwrap();
+        let Object::Report(mut report) = self.objects[&report.into()].clone() else {
+            panic!()
+        };
+        let act = self.act(task.now.held.owner);
+        let accepted = AcceptanceId(self.ids.next());
+        self.accept(accepted, (id, report.id), report.artifacts.clone(), act);
+        (task.now.state, task.now.held.rev.0) = (TaskState::Done, task.now.held.rev.0 + 1);
+        (report.now.state, report.now.rev.0) = (ReportState::Accepted, report.now.rev.0 + 1);
+        let turn = |kind, obj, from, to| {
+            let [from, to] = [from, to].map(|own| Some(Value::State(own)));
+            Change::Event(Event {
+                kind,
+                obj,
+                version: None,
+                field: None,
+                from,
+                to,
+                reason: None,
+            })
+        };
+        self.apply_all(&[
+            turn(
+                EventKind::Acceptance,
+                report.id.into(),
+                State::Report(ReportState::Pending),
+                State::Report(ReportState::Accepted),
+            ),
+            turn(
+                EventKind::State,
+                id.into(),
+                State::Task(TaskState::InReview),
+                State::Task(TaskState::Done),
+            ),
+            Change::Put(Row::Report(report.id, report.now)),
+            Change::Put(Row::Task(id, task.now)),
+        ]);
     }
 
     /// 動いている実行を置く。
@@ -706,6 +747,10 @@ impl World {
         artifacts: Vec<(ArtifactId, Ver)>,
         act: Act,
     ) {
+        let Object::Report(own) = &self.objects[&report.into()] else {
+            panic!()
+        };
+        let own_result = [own.executor, own.made.by].contains(&act.decided_by);
         self.apply_all(&[Change::Add(Fixed::Acceptance(Acceptance {
             id,
             task,
@@ -713,7 +758,7 @@ impl World {
             report,
             artifacts,
             meets_current: false,
-            own_result: false,
+            own_result,
             by_entrusted: false,
             note: None,
             act,

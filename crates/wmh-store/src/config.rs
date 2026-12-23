@@ -4,6 +4,7 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use toml::{Table, Value};
@@ -251,14 +252,18 @@ fn create_cosmos(config_dir: &Path, root: &DataRoot) -> Result<bool, ConfigError
     }
 }
 
-/// まだない名前で、`cosmos.toml` の隣にファイルを作る。今あるファイルは変えない
+/// まだない名前で、`cosmos.toml` の隣にファイルを作る。今あるファイルは変えない。
+///
+/// 番号は、プロセスの中で使い回さない。Windowsでは、ほかのスレッドが消している途中の名前で作ろうと
+/// すると、「もうある」ではなく「書けない」と返り、本当に書けないフォルダと見分けられない
 fn create_beside(config_dir: &Path) -> std::io::Result<(File, PathBuf)> {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
     let id = std::process::id();
-    let mut number = 0;
     loop {
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let path = config_dir.join(format!("{COSMOS}.{id}-{number}.new"));
         match File::create_new(&path) {
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => number += 1,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
             made => return Ok((made?, path)),
         }
     }

@@ -9,10 +9,10 @@ use rusqlite::Connection;
 use rusqlite::types::Value as Cell;
 use serde_json::json;
 use wmh_rules::change::{Change, Event, EventKind, Outcome, Value};
-use wmh_rules::ids::{OpId, TextId, Time, Ulid};
-use wmh_rules::refs::Obj;
+use wmh_rules::ids::{ActorId, OpId, RefId, TextId, Time, Ulid};
+use wmh_rules::refs::{Obj, Ref};
 use wmh_rules::reject::Stop;
-use wmh_rules::rows::{Act, ActorKind, Channel, Edge, End, Node, Object};
+use wmh_rules::rows::{Act, ActorKind, Channel, Edge, End, Fixed, Node, Object, Role};
 use wmh_rules::{Ids, Op, ProjectAdd, Reader, Request, Source, View, decide, init};
 use wmh_store::{ChangeError, DataRoot, Done, Input, Position, Settings, Store, StoreError};
 
@@ -54,9 +54,11 @@ pub struct Both {
     pub world: World,
     pub store: Store,
     ops: Counter,
+    /// [`Both::hand`] で操作する人と、判断した人。なければ、最初の管理者
+    pub acting: Option<(ActorId, ActorId)>,
     /// 当てた履歴と、その操作の記録
     events: Vec<(Event, Act)>,
-    /// 取り消した権利と許可と、取り消した操作、理由
+    /// 終わりの欄を埋めた権利、許可、受入、代理の記録、待つ理由と、その操作、理由
     ended: BTreeMap<Ulid, (OpId, Option<TextId>)>,
     dir: TempDir,
 }
@@ -70,6 +72,7 @@ impl Both {
             world: World::empty(),
             store: Store::new(&root, &Settings::default()),
             ops: Counter(1 << 64),
+            acting: None,
             events: Vec::new(),
             ended: BTreeMap::new(),
             dir,
@@ -108,43 +111,89 @@ impl Both {
         own
     }
 
-    /// 作る操作のない対象を世界に直接置き、同じ変更を、同じ順でDBにも当てる
+    /// 作る操作のない対象を世界に直接置き、同じ変更を、同じ順でDBにも当てる。世界が二つの操作で
+    /// 置いたものは、DBにも二つの操作で当てる
     pub fn place<T>(&mut self, put: impl FnOnce(&mut World) -> T) -> T {
         let before = self.world.changes.len();
         let placed = put(&mut self.world);
-        let mut changes = self.world.changes[before..].to_vec();
-        let act = changes.iter().find_map(|change| match change {
-            Change::Make(Object::Goal(own)) => Some(own.made),
-            Change::Make(Object::Task(own)) => Some(own.made),
-            Change::Make(Object::Doc(own)) => Some(own.made),
-            Change::Make(Object::Run(own)) => Some(own.made),
-            _ => None,
-        });
-        // 今ある対象を結ぶだけなら、最初の管理者の操作とし、履歴も付ける
-        let act = act.unwrap_or_else(|| {
-            let events = changes.iter().filter_map(tied).collect::<Vec<_>>();
-            changes.extend(events.iter().cloned().map(Change::Event));
-            let act = self.act();
-            self.events.extend(events.into_iter().map(|own| (own, act)));
-            act
-        });
-        self.put(act, changes).unwrap();
+        let mut steps: Vec<(Option<Act>, Vec<Change>)> = vec![(None, Vec::new())];
+        let placing = self.world.changes[before..].iter().cloned();
+        for change in placing {
+            let act = match &change {
+                Change::Make(Object::Goal(own)) => Some(own.made),
+                Change::Make(Object::Task(own)) => Some(own.made),
+                Change::Make(Object::Doc(own)) => Some(own.made),
+                Change::Make(Object::Run(own)) => Some(own.made),
+                Change::Add(Fixed::Acceptance(own)) => Some(own.act),
+                _ => None,
+            };
+            let (now, changes) = steps.last_mut().unwrap();
+            if now.is_some() && act.is_some() && *now != act {
+                steps.push((act, vec![change]));
+            } else {
+                *now = now.or(act);
+                changes.push(change);
+            }
+        }
+        for (act, mut changes) in steps {
+            // 今ある対象を結ぶだけなら、最初の管理者の操作とし、履歴も付ける
+            let act = act.unwrap_or_else(|| {
+                let events = changes.iter().filter_map(tied).collect::<Vec<_>>();
+                changes.extend(events.into_iter().map(Change::Event));
+                self.act()
+            });
+            self.told(act, &changes);
+            self.put(act, changes).unwrap();
+        }
         placed
     }
 
-    /// 手で作った変更を、最初の管理者の操作として、DBにだけ当てる。まだ規則に操作のないものを試す
+    /// 当てた履歴を覚える
+    fn told(&mut self, act: Act, changes: &[Change]) {
+        let events = changes.iter().filter_map(|change| match change {
+            Change::Event(event) => Some((event.clone(), act)),
+            _ => None,
+        });
+        self.events.extend(events);
+    }
+
+    /// 手で作った変更を、DBに当て、通ればメモリの世界にも当てる。まだ規則に操作のないものを試す
     pub fn hand(&mut self, changes: impl FnOnce(Act) -> Vec<Change>) -> Result<Act, ChangeError> {
-        let act = self.act();
-        self.put(act, changes(act))?;
+        let mut act = self.act();
+        let mut source = None;
+        if act.by != act.decided_by {
+            // 代理の操作には、発端が要る
+            let (id, turn) = (
+                RefId(self.id()),
+                "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=3",
+            );
+            act.source = Some(id);
+            source = Some(Change::Add(Fixed::Ref {
+                id,
+                from: self.world.nodes[4].into(),
+                role: Role::Source,
+                to: Ref::parse(turn).unwrap().map(|own| panic!("{own}")),
+            }));
+        }
+        let mut changes = changes(act);
+        changes.extend(source);
+        self.put(act, changes.clone())?;
+        self.apply(&Outcome {
+            act,
+            changes,
+            items: Vec::new(),
+            grant: None,
+            warnings: Vec::new(),
+        });
         Ok(act)
     }
 
-    /// 最初の管理者の、新しい操作
     fn act(&mut self) -> Act {
         let admin = self.world.actors[0];
+        let (by, decided_by) = self.acting.unwrap_or((admin, admin));
         Act {
-            by: admin,
-            decided_by: admin,
+            by,
+            decided_by,
             channel: Channel::Cli,
             source: None,
             at: Time(1),
@@ -224,15 +273,16 @@ impl Both {
 
     fn apply(&mut self, outcome: &Outcome) {
         self.world.apply(outcome);
-        let events = outcome.changes.iter().filter_map(|change| match change {
-            Change::Event(event) => Some((event.clone(), outcome.act)),
-            _ => None,
-        });
-        self.events.extend(events);
+        self.told(outcome.act, &outcome.changes);
         for change in &outcome.changes {
             let (id, reason, act) = match change {
                 Change::End(End::Grant { id, reason, act }) => (id.0, reason, act),
                 Change::End(End::Permit { id, reason, act }) => (id.0, reason, act),
+                Change::End(End::Acceptance { id, reason, act }) => (id.0, reason, act),
+                Change::End(End::Wait { id, act }) => (id.0, &None, act),
+                Change::End(End::Proxy {
+                    id, reason, act, ..
+                }) => (id.0, reason, act),
                 _ => continue,
             };
             assert_eq!(self.ended.insert(id, (act.op, *reason)), None);
@@ -308,6 +358,22 @@ impl Both {
                 };
                 let expected = world.sources(*obj).unwrap();
                 assert_eq!(sources(view.sources(*obj)?), sources(expected));
+                if let Object::Artifact(own) = object {
+                    let mut expected = world.tasks_of(own.id).unwrap();
+                    expected.sort();
+                    expected.dedup();
+                    assert_eq!(view.tasks_of(own.id)?, expected);
+                }
+            }
+            for own in &world.artifact_versions {
+                let (artifact, version) = (own.artifact, own.version);
+                assert_eq!(
+                    view.artifact_version(artifact, version)?.as_ref(),
+                    Some(own)
+                );
+                assert!(view.has_version(artifact.into(), version)?);
+                let expected = world.integrated_into(artifact, version).unwrap();
+                assert_eq!(view.integrated_into(artifact, version)?, expected);
             }
             assert_eq!(view.admins()?, world.admins().unwrap());
             for (id, own) in &world.handed {
@@ -324,6 +390,12 @@ impl Both {
                     // 規則が使う入口で比べる。同じ名前の、保存の側の関数もあるため
                     let running = View::running(view, *task)?;
                     assert_eq!(running, world.running(*task).unwrap());
+                    assert_eq!(view.accepted(*task)?, world.accepted(*task).unwrap());
+                    assert_eq!(view.waits(*task)?, world.waits(*task).unwrap());
+                    for (on, _) in world.dependencies(*task).unwrap() {
+                        let expected = world.used_corrected(*task, on).unwrap();
+                        assert_eq!(view.used_corrected(*task, on)?, expected);
+                    }
                     assert_eq!(view.permits(*task)?, world.permits(*task).unwrap());
                 }
                 let nodes = |mut all: Vec<Node>| {
@@ -364,7 +436,8 @@ impl Both {
                         Object::Doc(own) => own.made,
                         Object::Run(own) => own.made,
                         Object::Report(own) => own.made,
-                        other => panic!("{other:?}"),
+                        Object::Artifact(own) => own.made,
+                        Object::Question(own) => own.made,
                     };
                     let origin = made.source.map(|id| world.refs[&id].2.clone());
                     assert_eq!(own.origin, origin);
@@ -388,6 +461,12 @@ impl Both {
                  UNION ALL
                  SELECT id, ended_op, end_reason FROM own_result_permits
                  WHERE ended_op IS NOT NULL
+                 UNION ALL
+                 SELECT id, ended_op, end_reason FROM acceptances WHERE ended_op IS NOT NULL
+                 UNION ALL
+                 SELECT id, ended_op, end_reason FROM proxy_reviews WHERE ended_op IS NOT NULL
+                 UNION ALL
+                 SELECT id, ended_op, NULL FROM task_waits WHERE ended_op IS NOT NULL
                  ORDER BY id",
             )
             .unwrap();

@@ -10,177 +10,6 @@ mod both;
 
 use both::desk::*;
 
-/// 第1版が決まった、作業中の作業にする。返すのは、最初の版の定義
-fn begin(desk: &mut Desk) -> TaskDef {
-    let condition = ConditionId(desk.both.id());
-    let (def, texts) = desk.task_def(condition);
-    let id = desk.task.id;
-    let task = desk.put_task(|now| {
-        make_ready(now, 1);
-        now.state = TaskState::InProgress;
-    });
-    let put = Change::Put(Row::Task(id, task.now.clone()));
-    // 一つの操作で二度移った状態も、履歴がつながればよい
-    let [draft, ready, working] = [TaskState::Draft, TaskState::Ready, TaskState::InProgress];
-    let turns = [(draft, ready), (ready, working)]
-        .map(|(from, to)| turned(EventKind::State, id, State::Task(from), State::Task(to)));
-    desk.both
-        .hand(|act| {
-            [
-                texts,
-                vec![task_version(id, 1, &def, act), put],
-                turns.to_vec(),
-            ]
-            .concat()
-        })
-        .unwrap();
-    desk.task = task;
-    def
-}
-
-fn run(desk: &mut Desk) -> Run {
-    let id = RunId(desk.both.id());
-    let admin = desk.both.world.actors[0];
-    Run {
-        id,
-        task: desk.task.id,
-        task_version: ver(1),
-        executor: admin,
-        made: desk.goal.made,
-        now: RunNow {
-            state: RunState::Running,
-            ended_at: None,
-            rev: Rev(1),
-        },
-    }
-}
-
-fn make_run(run: &mut Run, act: Act) -> Change {
-    run.made = act;
-    Change::Make(Object::Run(run.clone()))
-}
-
-/// 実行を始める
-fn start(desk: &mut Desk) -> Run {
-    let mut own = run(desk);
-    desk.both.hand(|act| vec![make_run(&mut own, act)]).unwrap();
-    own
-}
-
-/// 実行の結果を決める変更
-fn settle(run: &mut Run, to: RunState) -> Vec<Change> {
-    let from = run.now.state;
-    run.now = RunNow {
-        state: to,
-        ended_at: Some(Time(9)),
-        rev: Rev(run.now.rev.0 + 1),
-    };
-    vec![
-        Change::Put(Row::Run(run.id, run.now.clone())),
-        turned(EventKind::Run, run.id, State::Run(from), State::Run(to)),
-    ]
-}
-
-fn report(desk: &mut Desk, run: &Run, result: RunState) -> (Report, Vec<Change>) {
-    let id = ReportId(desk.both.id());
-    let [summary, body, checked] =
-        [Field::Summary, Field::Body, Field::Checked].map(|field| desk.text(id, field));
-    let state = match result {
-        RunState::Succeeded => ReportState::Pending,
-        _ => ReportState::Recorded,
-    };
-    let own = Report {
-        id,
-        task: run.task,
-        task_version: run.task_version,
-        run: run.id,
-        executor: run.executor,
-        result,
-        summary: summary.0,
-        body: body.0,
-        checked: Some(checked.0),
-        unchecked: None,
-        artifacts: Vec::new(),
-        corrects: None,
-        made: run.made,
-        now: ReportNow {
-            state,
-            corrected_by: None,
-            rev: Rev(1),
-            audience: desk.task.now.held.audience.clone(),
-        },
-    };
-    (own, vec![summary.1, body.1, checked.1])
-}
-
-fn make_report(report: &mut Report, act: Act) -> Change {
-    report.made = act;
-    Change::Make(Object::Report(report.clone()))
-}
-
-fn move_report(report: &Report, to: ReportState) -> (Report, Vec<Change>) {
-    let mut own = report.clone();
-    (own.now.state, own.now.rev.0) = (to, own.now.rev.0 + 1);
-    let from = State::Report(report.now.state);
-    let told = turned(EventKind::Acceptance, own.id, from, State::Report(to));
-    let put = Change::Put(Row::Report(own.id, own.now.clone()));
-    (own, vec![put, told])
-}
-
-/// 最後の履歴に、理由を付ける
-fn because(changes: &mut [Change], reason: Option<TextId>) {
-    let Some(Change::Event(told)) = changes.last_mut() else {
-        panic!("履歴ではない")
-    };
-    told.reason = reason;
-}
-
-/// 受入待ちにする変更
-fn to_review(desk: &Desk, report: ReportId) -> (Task, Vec<Change>) {
-    let task = desk.put_task(|now| {
-        (now.state, now.in_review) = (TaskState::InReview, Some(report));
-    });
-    let changes = desk.move_task(&task);
-    (task, changes)
-}
-
-/// 成功した実行と、受入待ちの報告を置く
-fn hand_in(desk: &mut Desk) -> (Run, Report) {
-    let mut run = start(desk);
-    let (mut own, texts) = report(desk, &run, RunState::Succeeded);
-    let ended = settle(&mut run, RunState::Succeeded);
-    let (task, review) = to_review(desk, own.id);
-    desk.both
-        .hand(|act| [texts, ended, vec![make_report(&mut own, act)], review].concat())
-        .unwrap();
-    desk.task = task;
-    (run, own)
-}
-
-fn replaced(report: ReportId) -> Change {
-    Change::Event(Event {
-        kind: EventKind::Replaced,
-        obj: report.into(),
-        version: None,
-        field: None,
-        from: None,
-        to: None,
-        reason: None,
-    })
-}
-
-/// `of` を訂正する、受入待ちの報告
-fn new_pending(desk: &mut Desk, run: &Run, of: ReportId) -> (Report, Vec<Change>) {
-    let (mut own, texts) = report(desk, run, RunState::Succeeded);
-    own.corrects = Some(of);
-    (own, texts)
-}
-
-fn object(desk: &Desk, obj: impl Into<Obj>) -> Option<Object> {
-    let obj = obj.into();
-    desk.read(|view| view.object(obj))
-}
-
 /// 始めてから、報告、差し戻し、やり直しまで。どの段でも、決めたとおりに読み戻せる
 #[test]
 fn runs_and_reports_are_read_back() {
@@ -641,16 +470,6 @@ fn turns_of_many_kinds_fit_their_objects() {
         .unwrap();
 }
 
-/// 受入を記録した状態にする。受入の表はまだない
-fn accept(desk: &mut Desk, own: &Report) -> Report {
-    let (own, changes) = move_report(own, ReportState::Accepted);
-    let task = desk.put_task(|now| (now.state, now.in_review) = (TaskState::Done, None));
-    let moved = desk.move_task(&task);
-    desk.both.hand(|_| [changes, moved].concat()).unwrap();
-    desk.task = task;
-    own
-}
-
 /// 受け入れた後の訂正では、元の報告は変わらず、訂正は記録だけになる。その後でも、代理の受入を
 /// 取り消して受入待ちに戻せる
 #[test]
@@ -658,7 +477,11 @@ fn a_correction_after_acceptance_keeps_the_accepted_report() {
     let mut desk = Desk::new("late-correction");
     begin(&mut desk);
     let (run, own) = hand_in(&mut desk);
-    let own = accept(&mut desk, &own);
+    let [admin, agent] = [0, 2].map(|at| desk.both.world.actors[at]);
+    desk.both.acting = Some((agent, admin));
+    let mut proxied = accept(&mut desk, &own);
+    desk.both.acting = None;
+    let own = proxied.report.clone();
     let marked = |by, state: ReportState| {
         let mut old = own.clone();
         (old.now.corrected_by, old.now.state) = (Some(by), state);
@@ -700,10 +523,9 @@ fn a_correction_after_acceptance_keeps_the_accepted_report() {
     }
 
     // 代理の受入を取り消す
-    let (back, changes) = move_report(&kept, ReportState::Pending);
-    let (task, review) = to_review(&desk, own.id);
-    desk.both.hand(|_| [changes, review].concat()).unwrap();
-    desk.task = task;
+    proxied.report = kept;
+    let (back, _, changes) = undoing(&mut desk, &proxied, true);
+    desk.hand(&changes);
     assert_eq!(object(&desk, own.id), Some(Object::Report(back)));
 }
 
@@ -752,8 +574,9 @@ fn a_return_tells_its_kind_and_reason() {
         let mut desk = Desk::new("return-kind");
         begin(&mut desk);
         let (_, mut own) = hand_in(&mut desk);
-        if accepted {
-            own = accept(&mut desk, &own);
+        let acceptance = accepted.then(|| accept(&mut desk, &own));
+        if let Some(accepted) = &acceptance {
+            own = accepted.report.clone();
         }
         let (right, wrong) = match accepted {
             false => (ReturnKind::Returned, ReturnKind::Withdrawn),
@@ -762,12 +585,19 @@ fn a_return_tells_its_kind_and_reason() {
         let (reason, text) = desk.text(own.id, Field::Reason);
         let (another, other) = desk.text(own.id, Field::Reason);
         let end = |kind, reason, act| {
-            Change::End(End::Report {
-                id: own.id,
+            let ended = acceptance.iter().map(|own| End::Acceptance {
+                id: own.row.id,
+                reason: Some(reason),
+                act,
+            });
+            let id = own.id;
+            let report = End::Report {
+                id,
                 kind,
                 reason,
                 act,
-            })
+            };
+            ended.chain([report]).map(Change::End).collect::<Vec<_>>()
         };
         let (_, mut back) = move_report(&own, ReportState::Returned);
         because(&mut back, Some(reason));
@@ -777,15 +607,15 @@ fn a_return_tells_its_kind_and_reason() {
         let back = [back, desk.move_task(&working)].concat();
         let texts = vec![text, other];
         desk.refuse("違う種類", |act| {
-            [texts.clone(), vec![end(wrong, reason, act)], back.clone()].concat()
+            [texts.clone(), end(wrong, reason, act), back.clone()].concat()
         });
         desk.refuse("履歴と違う理由", |act| {
-            [texts.clone(), vec![end(right, another, act)], back.clone()].concat()
+            [texts.clone(), end(right, another, act), back.clone()].concat()
         });
         let mut silent = back.clone();
         because(&mut silent[..2], None);
         desk.refuse("履歴にない理由", |act| {
-            [texts.clone(), vec![end(right, reason, act)], silent].concat()
+            [texts.clone(), end(right, reason, act), silent].concat()
         });
         // 前の操作で書いた理由
         let task = desk.put_task(|_| ());
@@ -798,10 +628,10 @@ fn a_return_tells_its_kind_and_reason() {
         });
         let back = [back[..2].to_vec(), desk.move_task(&working)].concat();
         desk.refuse("前の操作の理由", |act| {
-            [texts.clone(), vec![end(right, older, act)], back.clone()].concat()
+            [texts.clone(), end(right, older, act), back.clone()].concat()
         });
         desk.both
-            .hand(|act| [texts, vec![end(right, reason, act)], back].concat())
+            .hand(|act| [texts, end(right, reason, act), back].concat())
             .unwrap();
     }
 
@@ -952,46 +782,7 @@ fn wmh_13_reports_cannot_be_rewritten() {
     let mut desk = Desk::new("kept-reports");
     begin(&mut desk);
     hand_in(&mut desk);
-    let before = desk.both.dump();
-    let conn = desk.both.raw();
-    conn.pragma_update(None, "recursive_triggers", 1).unwrap();
-    conn.pragma_update(None, "foreign_keys", 0).unwrap();
-    let columns = |table: &str| -> Vec<String> {
-        let mut all = conn
-            .prepare("SELECT name FROM pragma_table_info(?1)")
-            .unwrap();
-        let rows = all.query_map([table], |row| row.get(0)).unwrap();
-        rows.map(Result::unwrap).collect()
-    };
-    let moving = [
-        "state",
-        "rev",
-        "updated_op",
-        "ended_at",
-        "corrected_by",
-        "ai",
-        "external",
-        "returned_op",
-        "return_kind",
-        "return_reason",
-        "ended_op",
-    ];
-    for table in ["runs", "reports", "refs"] {
-        let fixed: Vec<_> = columns(table)
-            .into_iter()
-            .filter(|name| !moving.contains(&&**name))
-            .collect();
-        assert!(fixed.len() >= 5, "{table}: {fixed:?}");
-        let updates = fixed
-            .iter()
-            .map(|name| format!("UPDATE {table} SET {name} = {name}"));
-        let others = [
-            format!("DELETE FROM {table}"),
-            format!("REPLACE INTO {table} SELECT * FROM {table} LIMIT 1"),
-        ];
-        for sql in updates.chain(others) {
-            assert!(conn.execute(&sql, []).is_err(), "{sql}");
-        }
-    }
-    assert!(desk.both.dump() == before);
+    let mut own = MOVING.to_vec();
+    own.push("ended_op");
+    desk.assert_kept(&["runs", "reports", "refs"], &own);
 }
