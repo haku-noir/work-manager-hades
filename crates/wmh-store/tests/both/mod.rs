@@ -9,10 +9,10 @@ use rusqlite::Connection;
 use rusqlite::types::Value as Cell;
 use serde_json::json;
 use wmh_rules::change::{Change, Event, EventKind, Outcome, Value};
-use wmh_rules::ids::{ActorId, OpId, RefId, TextId, Time, Ulid};
+use wmh_rules::ids::{ActorId, OpId, RefId, Rev, TextId, Time, Ulid};
 use wmh_rules::refs::{Obj, Ref};
 use wmh_rules::reject::Stop;
-use wmh_rules::rows::{Act, ActorKind, Channel, Edge, End, Fixed, Node, Object, Role};
+use wmh_rules::rows::{Act, ActorKind, Channel, Edge, End, Fixed, Node, Object, Role, Row};
 use wmh_rules::{
     Ids, Op, ProjectAdd, Reader, Request, Source, View, criteria_standing, decide, init,
 };
@@ -52,6 +52,17 @@ pub fn tied(change: &Change) -> Option<Event> {
         to,
         reason: None,
     })
+}
+
+/// 返事のない、変更だけの結果
+fn outcome(act: Act, changes: Vec<Change>) -> Outcome {
+    Outcome {
+        act,
+        changes,
+        items: Vec::new(),
+        grant: None,
+        warnings: Vec::new(),
+    }
 }
 
 pub struct Both {
@@ -128,6 +139,7 @@ impl Both {
                 Change::Make(Object::Task(own)) => Some(own.made),
                 Change::Make(Object::Doc(own)) => Some(own.made),
                 Change::Make(Object::Run(own)) => Some(own.made),
+                Change::Make(Object::Question(own)) => Some(own.made),
                 Change::Make(Object::Artifact(own)) => Some(own.made),
                 Change::Add(Fixed::Acceptance(own)) => Some(own.act),
                 _ => None,
@@ -141,16 +153,45 @@ impl Both {
             }
         }
         for (act, mut changes) in steps {
-            // 今ある対象を結ぶだけなら、最初の管理者の操作とし、履歴も付ける
+            // 今ある対象を結ぶだけなら、最初の管理者の操作とし、更新番号を増やして、履歴も付ける
             let act = act.unwrap_or_else(|| {
+                let act = self.act();
                 let events = changes.iter().filter_map(tied).collect::<Vec<_>>();
+                let objs: BTreeSet<Obj> = events.iter().map(|own| own.obj).collect();
+                let puts: Vec<_> = objs.into_iter().map(|obj| self.touched(obj)).collect();
+                self.world.apply(&outcome(act, puts.clone()));
+                changes.extend(puts);
                 changes.extend(events.into_iter().map(Change::Event));
-                self.act()
+                act
             });
             self.told(act, &changes);
             self.put(act, changes).unwrap();
         }
         placed
+    }
+
+    /// 今の内容のまま、更新番号だけを増やす変更
+    pub fn touched(&self, obj: impl Into<Obj>) -> Change {
+        let next = |rev: Rev| Rev(rev.0 + 1);
+        Change::Put(match self.world.objects[&obj.into()].clone() {
+            Object::Goal(mut own) => {
+                own.now.held.rev = next(own.now.held.rev);
+                Row::Goal(own.id, own.now)
+            }
+            Object::Task(mut own) => {
+                own.now.held.rev = next(own.now.held.rev);
+                Row::Task(own.id, own.now)
+            }
+            Object::Question(mut own) => {
+                own.now.held.rev = next(own.now.held.rev);
+                Row::Question(own.id, own.now)
+            }
+            Object::Doc(mut own) => {
+                own.now.held.rev = next(own.now.held.rev);
+                Row::Doc(own.id, own.now)
+            }
+            other => panic!("{other:?}"),
+        })
     }
 
     /// 当てた履歴を覚える
@@ -183,13 +224,7 @@ impl Both {
         let mut changes = changes(act);
         changes.extend(source);
         self.put(act, changes.clone())?;
-        self.apply(&Outcome {
-            act,
-            changes,
-            items: Vec::new(),
-            grant: None,
-            warnings: Vec::new(),
-        });
+        self.apply(&outcome(act, changes));
         Ok(act)
     }
 
@@ -212,15 +247,9 @@ impl Both {
             ..by(act.by)
         };
         let input = Input::new("test", &json!("put"));
-        let done = self.store.change(&request, &input, |_| {
-            Ok(Outcome {
-                act,
-                changes,
-                items: Vec::new(),
-                grant: None,
-                warnings: Vec::new(),
-            })
-        });
+        let done = self
+            .store
+            .change(&request, &input, |_| Ok(outcome(act, changes)));
         done.map(|done| assert!(matches!(done, Done::Applied(_))))
     }
 

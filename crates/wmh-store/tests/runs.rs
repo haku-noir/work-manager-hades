@@ -1,4 +1,5 @@
-//! 実行と報告、下書きから外した資料。規則にまだ操作がないので、手で作った変更を当てる。
+//! 実行と報告、下書きから外した資料。
+//! 規則が出さない形も断るかを見るので、手で作った変更を当てる。
 
 use wmh_rules::change::{Change, Event, EventKind, Field, State, Value};
 use wmh_rules::ids::*;
@@ -544,6 +545,14 @@ fn a_correction_after_acceptance_keeps_the_accepted_report() {
     desk.refuse("履歴のない訂正", |act| {
         [made(act), vec![change.clone()]].concat()
     });
+    let flagged = Change::Event(Event {
+        from: Some(Value::Flag(false)),
+        to: Some(Value::Flag(true)),
+        ..both::desk::told(EventKind::Replaced, own.id, None)
+    });
+    let wrong = [made(desk.goal.made), vec![change.clone(), flagged]].concat();
+    let why = "置き換えの履歴が、対象に合わない";
+    desk.refuse_because("状態でない値を持つ訂正の履歴", why, &wrong);
     desk.both
         .hand(|act| [made(act), vec![change, replaced(own.id)]].concat())
         .unwrap();
@@ -749,7 +758,16 @@ fn inputs_are_dropped_only_when_unused() {
         to: Some(Value::Obj(child.into())),
         reason: None,
     });
-    desk.both.hand(|_| vec![change, linked]).unwrap();
+    let next = desk.put_task(|_| ());
+    let put_first = desk.move_task(&next);
+    let right = [vec![change, linked], put_first].concat();
+    let why = "結び付きの対象の更新番号が、増えていない";
+    desk.refuse_because("更新しない対象の内容の元", why, &right[..2]);
+    desk.both.hand(|_| right).unwrap();
+    desk.task = next;
+    let task = desk.put_task(|now| now.draft = Some(def(vec![kept])));
+    let put = desk.move_task(&task);
+    let all = |act, id| [vec![end(id, act), told.clone()], put.clone()].concat();
     desk.both.hand(|act| all(act, dropped)).unwrap();
     // 同じ対象を内容の元にもしていれば、資料だけが外れる
     assert_eq!(

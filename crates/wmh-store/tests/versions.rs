@@ -1,5 +1,5 @@
-//! 目標と作業の決まった版、条件、資料、担当、結び付き、待つ理由。規則にまだ操作がないので、試験の
-//! 世界に置いた対象に、手で作った変更を当てる。
+//! 目標と作業の決まった版、条件、資料、担当、結び付き、待つ理由。
+//! 規則が出さない形も断るかを見るので、試験の世界に置いた対象に、手で作った変更を当てる。
 
 use wmh_rules::View;
 use wmh_rules::change::{Change, Event, EventKind, Field, Value};
@@ -95,9 +95,10 @@ fn goals_are_above_only_by_their_present_version() {
     assert_eq!(read, Some(first));
 }
 
-/// 結び付きは、結ぶ・外すがそのまま `above`、`below`、`linked` に出る
+/// WMH-11。結び付きは、結ぶ・外すがそのまま `above`、`below`、`linked` に出る。結んだ・外した対象の更新
+/// 番号も増える
 #[test]
-fn links_can_be_made_and_removed() {
+fn wmh_11_links_can_be_made_and_removed() {
     let mut desk = Desk::new("links");
     let (task, on, goal) = (desk.task.id, desk.other_task(), desk.child());
     let project = desk.both.world.projects[0];
@@ -133,9 +134,15 @@ fn links_can_be_made_and_removed() {
     let links = edges.clone().map(Change::Link);
     let told = |changes: &[Change]| changes.iter().filter_map(tied).map(Change::Event).collect();
     let mut events: Vec<Change> = told(&links);
-    desk.both
-        .hand(|_| [vec![text], links.to_vec(), events.clone()].concat())
-        .unwrap();
+    let owners = [Obj::from(task), goal.into(), task.into(), task.into()];
+    let puts = |desk: &Desk| [task.into(), goal.into()].map(|obj: Obj| desk.both.touched(obj));
+    let untouched = "結び付きの対象の更新番号が、増えていない";
+    for (link, event) in links.iter().zip(&events) {
+        let own = [&text, link, event].map(Clone::clone);
+        desk.refuse_because("更新しない対象を結ぶ", untouched, &own);
+    }
+    let put = puts(&desk);
+    desk.hand(&[vec![text], links.to_vec(), events.clone(), put.to_vec()].concat());
     let (records, linked, above, below) = view(&desk);
     assert_eq!(records.len(), 2);
     assert!(records.contains(&task.into()) && records.contains(&goal.into()));
@@ -143,7 +150,8 @@ fn links_can_be_made_and_removed() {
     for edge in edges.clone() {
         let link = Change::Link(edge);
         let event = told(std::slice::from_ref(&link));
-        desk.refuse("二度結ぶ", |_| [vec![link], event].concat());
+        let put = puts(&desk).to_vec();
+        desk.refuse("二度結ぶ", |_| [vec![link], event, put].concat());
     }
     let other = Edge::Dependency {
         task,
@@ -152,42 +160,48 @@ fn links_can_be_made_and_removed() {
     };
     let unlink = Change::Unlink(other);
     let event = told(std::slice::from_ref(&unlink));
+    let put = puts(&desk).to_vec();
     desk.refuse("違う取り込み先で外す", |_| {
-        [vec![unlink], event].concat()
+        [vec![unlink], event, put].concat()
     });
 
     // 結んだ・外した組と、履歴は、一つずつ合う
     let unlinks = edges.clone().map(Change::Unlink);
     events = told(&unlinks);
+    let (untold, stray) = (
+        "結び付きの変更が、履歴にない",
+        "履歴の結び付きを、変えていない",
+    );
     for at in 0..unlinks.len() {
-        let one = vec![unlinks[at].clone()];
-        desk.refuse("履歴のない結び付き", |_| one.clone());
-        let other = events[(at + 1) % events.len()].clone();
-        desk.refuse("違う組の履歴", |_| {
-            [one.clone(), vec![other]].concat()
-        });
+        let put = desk.both.touched(owners[at]);
+        let one = vec![unlinks[at].clone(), put.clone()];
+        desk.refuse_because("履歴のない結び付き", untold, &one);
         let own = events[at].clone();
-        desk.refuse("外していない履歴", |_| vec![own.clone()]);
-        desk.refuse("二つある履歴", |_| {
-            [one.clone(), vec![own.clone(), own.clone()]].concat()
-        });
+        let only = [one[0].clone(), own.clone()];
+        desk.refuse_because("更新しない対象を外す", untouched, &only);
+        let with = |more: &[Change]| [&one[..], more].concat();
+        let other = events[(at + 1) % events.len()].clone();
+        desk.refuse_because("違う組の履歴", untold, &with(&[other]));
+        desk.refuse_because("外していない履歴", stray, &[own.clone(), put]);
+        desk.refuse_because("二つある履歴", stray, &with(&[own.clone(), own.clone()]));
         let Change::Event(mut turned) = own else {
             panic!("{own:?}")
         };
         (turned.from, turned.to) = (turned.to, turned.from);
-        desk.refuse("結んだことにした履歴", |_| {
-            [one, vec![Change::Event(turned)]].concat()
-        });
+        let turned = Change::Event(turned);
+        desk.refuse_because("結んだことにした履歴", untold, &with(&[turned]));
     }
+    let put = puts(&desk).to_vec();
     desk.both
-        .hand(|_| [unlinks.to_vec(), events].concat())
+        .hand(|_| [unlinks.to_vec(), events, put].concat())
         .unwrap();
     assert_eq!(view(&desk), nothing);
     for edge in edges {
         let unlink = Change::Unlink(edge);
         let event = told(std::slice::from_ref(&unlink));
+        let put = puts(&desk).to_vec();
         desk.refuse("ない結び付きを外す", |_| {
-            [vec![unlink], event].concat()
+            [vec![unlink], event, put].concat()
         });
     }
     // 子の作業も、下の対象になる

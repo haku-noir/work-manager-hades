@@ -856,7 +856,7 @@ fn wmh_12_an_outcome_that_does_not_fit_leaves_nothing() {
             Box::new(move |own| own.items[0].obj = nobody),
         ),
         (
-            "まだ保存できない変更",
+            "ない対象の結び付き",
             Box::new(move |own| {
                 own.changes
                     .push(Change::Link(Edge::Project { project, obj: goal }))
