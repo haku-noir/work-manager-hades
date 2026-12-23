@@ -1165,6 +1165,30 @@ fn wmh_25_a_proxied_visibility_is_noted_for_each_target() {
     let noted = noted.filter(|own| matches!(own, Change::Add(Fixed::Proxy(_))));
     assert_eq!(noted.count(), 2);
     both.compare();
+
+    // 前から厳しい目標を指定し、結んだ作業だけが変わったら、変わらない目標に付ける
+    let goal = both.place(|world| world.put_goal(admin, &[]));
+    both.step(&by(admin), &close_only(goal.into(), "codex"))
+        .unwrap();
+    both.place(|world| world.put_task(admin, None, &[goal]));
+    let close = Op::Visibility(Visibility {
+        targets: vec![(goal.into(), None)],
+        ai: Some(deny("codex")),
+        external: None,
+        linked: None,
+        reason: None,
+    });
+    let before = both.world.changes.len();
+    let mut claude = proxy(agent, admin);
+    claude.given.reader_arg = Some(Reader::Ai(provider("claude")));
+    both.step(&claude, &close).unwrap();
+    let after = &both.world.changes[before..];
+    let moved = |own: &&Change| matches!(own, Change::Put(own) if own.obj() == goal.into());
+    assert_eq!(after.iter().find(moved), None);
+    let noted =
+        |own: &&Change| matches!(own, Change::Add(Fixed::Proxy(own)) if own.obj == goal.into());
+    assert_eq!(after.iter().filter(noted).count(), 1);
+    both.compare();
 }
 
 /// 同じものを二度、内容の元に挙げても、元としては一度だけ答える

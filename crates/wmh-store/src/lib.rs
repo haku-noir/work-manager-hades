@@ -30,7 +30,7 @@ pub use config::{
 };
 pub use error::StoreError;
 pub use request::{ChangeError, Done, Input, Reply};
-pub use show::Integrated;
+pub use show::{Achieved, DocText, Integrated};
 pub use store::Store;
 pub use view::DbView;
 

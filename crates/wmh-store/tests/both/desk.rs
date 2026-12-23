@@ -138,7 +138,7 @@ impl Desk {
         vec![change, Change::Add(own)]
     }
 
-    /// 今の作業を `to` に置き換える変更。状態が変わるなら、履歴も付ける
+    /// 今の作業を `to` に置き換える変更。状態か版が変わるなら、履歴も付ける
     pub fn move_task(&self, to: &Task) -> Vec<Change> {
         let (from, state) = (self.task.now.state, to.now.state);
         let put = Change::Put(Row::Task(to.id, to.now.clone()));
@@ -148,11 +148,9 @@ impl Desk {
             State::Task(from),
             State::Task(state),
         );
-        if from == state {
-            vec![put]
-        } else {
-            vec![put, told]
-        }
+        let told = (from != state).then_some(told);
+        let version = new_version(to.id, self.task.now.version.now, to.now.version.now);
+        [Some(put), told, version].into_iter().flatten().collect()
     }
 
     /// 今の目標を置き換える変更。同じ
@@ -165,11 +163,9 @@ impl Desk {
             State::Goal(from),
             State::Goal(state),
         );
-        if from == state {
-            vec![put]
-        } else {
-            vec![put, told]
-        }
+        let told = (from != state).then_some(told);
+        let version = new_version(to.id, self.goal.now.version.now, to.now.version.now);
+        [Some(put), told, version].into_iter().flatten().collect()
     }
 
     pub fn refuse(&mut self, name: &str, changes: impl FnOnce(Act) -> Vec<Change>) {
@@ -184,7 +180,12 @@ impl Desk {
     pub fn hand(&mut self, changes: &[Change]) {
         let done = self.both.hand(|act| stamp(changes, act));
         done.unwrap_or_else(|stop| panic!("{stop:?}"));
-        self.both.compare();
+        // この世界は、版の決まったGoalの定義を、まだ読めない
+        let fixed =
+            |own: &Object| matches!(own, Object::Goal(own) if own.now.version.now.is_some());
+        if !self.both.world.objects.values().any(fixed) {
+            self.both.compare();
+        }
     }
 
     pub fn refuse_all(&mut self, name: &str, changes: &[Change]) {
@@ -275,6 +276,17 @@ pub fn goal_version(goal: GoalId, number: u32, def: &GoalDef, act: Act) -> Chang
     })
 }
 
+/// 版が変わったなら、その履歴
+pub fn new_version(obj: impl Into<Obj>, from: Option<Ver>, to: Option<Ver>) -> Option<Change> {
+    (from != to).then(|| {
+        Change::Event(Event {
+            from: from.map(Value::Version),
+            to: to.map(Value::Version),
+            ..told(EventKind::Version, obj, None)
+        })
+    })
+}
+
 /// 状態が移った履歴
 pub fn turned(kind: EventKind, obj: impl Into<Obj>, from: State, to: State) -> Change {
     Change::Event(Event {
@@ -286,6 +298,21 @@ pub fn turned(kind: EventKind, obj: impl Into<Obj>, from: State, to: State) -> C
         to: Some(Value::State(to)),
         reason: None,
     })
+}
+
+/// 成果物の状態が移った履歴。今の版を付ける
+pub fn turned_at(version: u32, id: ArtifactId, from: Availability, to: Availability) -> Change {
+    let kind = match to {
+        Availability::Lost => EventKind::Lost,
+        _ => EventKind::State,
+    };
+    match turned(kind, id, State::Artifact(from), State::Artifact(to)) {
+        Change::Event(own) => Change::Event(Event {
+            version: Some(ver(version)),
+            ..own
+        }),
+        other => other,
+    }
 }
 
 pub fn make_ready(now: &mut TaskNow, number: u32) {
@@ -318,6 +345,7 @@ pub fn begin(desk: &mut Desk) -> TaskDef {
                 texts,
                 vec![task_version(id, 1, &def, act), put],
                 turns.to_vec(),
+                Vec::from_iter(new_version(id, None, Some(ver(1)))),
             ]
             .concat()
         })
@@ -701,11 +729,19 @@ fn stamp(changes: &[Change], act: Act) -> Vec<Change> {
             Change::Make(Object::Run(own)) => &mut own.made,
             Change::Make(Object::Report(own)) => &mut own.made,
             Change::Make(Object::Artifact(own)) => &mut own.made,
+            Change::Make(Object::Doc(own)) => &mut own.made,
             Change::Add(Fixed::ArtifactVersion(own)) => &mut own.act,
             Change::Add(Fixed::Integration { act: own, .. }) => own,
             Change::Add(Fixed::Acceptance(own)) => &mut own.act,
             Change::Add(Fixed::Proxy(own)) => &mut own.act,
             Change::Add(Fixed::Wait(own)) => &mut own.act,
+            Change::Add(Fixed::Assessment(own)) => &mut own.act,
+            Change::Add(
+                Fixed::Achievement { act: own, .. }
+                | Fixed::GoalVersion { act: own, .. }
+                | Fixed::DocVersion { act: own, .. },
+            ) => own,
+            Change::End(End::Achievement { act: own, .. }) => own,
             Change::End(End::Wait { act: own, .. }) => own,
             Change::End(
                 End::Acceptance { act: own, .. }
