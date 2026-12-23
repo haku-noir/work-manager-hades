@@ -8,7 +8,6 @@ use crate::refusal::Refusal;
 pub const OPERATIONS: &[&str] = &[
     "list",
     "find",
-    "history",
     "diff",
     "brief",
     "inbox",
@@ -16,7 +15,6 @@ pub const OPERATIONS: &[&str] = &[
     "links",
     "backup list",
     "backup verify",
-    "changes",
     "grant list",
     "visibility",
     "backup create",

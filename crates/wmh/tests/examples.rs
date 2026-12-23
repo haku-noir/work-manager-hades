@@ -488,3 +488,115 @@ fn errors_match_the_examples() {
     fs::write(place.db(), "架空の、DBではないもの").unwrap();
     same(&place, &example("resolve.unavailable"));
 }
+
+/// 例の通し番号は作れないので、位置だけをそろえる
+fn position(place: &Place) -> u64 {
+    let own = play(place, &example("changes.start"));
+    let own = own["data"]["position"].as_str().unwrap();
+    let (generation, seq) = own.split_once(':').unwrap();
+    assert_eq!(generation, common::world::GENERATION);
+    seq.parse().unwrap()
+}
+
+#[test]
+fn positions_match_the_examples() {
+    let place = Place::new();
+    World::new(&place).tasks();
+    let now = position(&place).to_string();
+    let at = |name: &str, more: &[(&str, &str)]| {
+        replaced(
+            &example(name),
+            &[&[(":412", &*format!(":{now}"))][..], more].concat(),
+        )
+    };
+    same(&place, &at("changes.start", &[]));
+    // 待つ秒数だけを、短くする
+    same(
+        &place,
+        &at("changes.wait-timeout", &[(r#""30""#, r#""1""#)]),
+    );
+    same(&place, &example("changes.resync"));
+}
+
+/// 報告した操作の変化を、例の3件と比べる。例の成果物とGoalの分は、ほかの操作で作るか、まだ作れない。
+/// 操作IDは選べず、例の発端は、同じ例の実行と報告の発端と食い違うので、比べない
+#[test]
+fn changes_match_the_examples() {
+    let place = Place::new();
+    World::new(&place).tasks();
+    let index = place.with(&[("WMH_FOR", "index")]);
+    let me = ["--as", "wmh:actor/01QAP386009DMAPE27ZVD7TV32"];
+    let from = |seq: u64| format!("{}:{seq}", common::world::GENERATION);
+    let all = index.ok(
+        "changes",
+        &[&me[..], &["--after", &from(0), "--limit", "200"]].concat(),
+        None,
+    );
+    let all = all["data"]["items"].as_array().unwrap();
+    let wanted = example("changes.ok")["stdout"]["data"]["items"].take();
+    let wanted: Vec<Value> = [0, 1, 3].iter().map(|at| wanted[*at].clone()).collect();
+    let part = |own: &Value| json!([own["ref"], own["type"], own["actor"], own["at"]]);
+    let first = all
+        .iter()
+        .position(|own| part(own) == part(&wanted[0]))
+        .unwrap();
+    let got: Vec<Value> = all[first..first + 3].iter().map(part).collect();
+    assert_eq!(got, wanted.iter().map(part).collect::<Vec<_>>());
+
+    // 上限で切った返事の、残りと位置（`changes.more`）
+    let after = first as u64;
+    let left = all.len() as u64 - after - 2;
+    let args = ["--after", &from(after), "--limit", "2"];
+    let own = index.ok("changes", &[&me[..], &args].concat(), None);
+    let next = from(after + 2);
+    assert_eq!(own["data"]["position"], next);
+    assert_eq!(
+        own["more"],
+        json!({"limited": left, "withheld": 0, "next": next})
+    );
+
+    // 受入では、Taskの状態と報告の受入を、別々に返す（`changes.acceptance`）
+    let args = [
+        "--after",
+        &from(0),
+        "--type",
+        "state,acceptance",
+        "--limit",
+        "200",
+    ];
+    let own = index.ok("changes", &[&me[..], &args].concat(), None);
+    let own = own["data"]["items"].as_array().unwrap();
+    let wanted = example("changes.acceptance")["stdout"]["data"]["items"].take();
+    for wanted in wanted.as_array().unwrap() {
+        let mut found = own.iter().filter(|own| own["ref"] == wanted["ref"]);
+        let last = found.next_back().unwrap();
+        assert_eq!(
+            (&last["type"], &last["actor"]),
+            (&wanted["type"], &wanted["actor"])
+        );
+    }
+    assert!(
+        own.iter()
+            .all(|own| ["state", "acceptance"].contains(&own["type"].as_str().unwrap()))
+    );
+}
+
+/// 例は、版が決まったことと状態の変化を1件にまとめ、差し戻しをTaskの側に示す。規則は別々に残し、
+/// 差し戻しは報告の側に残すので、作ったことと、最後の状態の変化だけを比べる
+#[test]
+fn history_matches_the_example() {
+    let place = Place::new();
+    World::new(&place).tasks();
+    let example = example("history.ok");
+    let got = play(&place, &example);
+    let part = |own: &Value| {
+        let keys = ["at", "type", "ref", "actor", "from", "to"];
+        keys.map(|key| own[key].clone())
+    };
+    let ends = |own: &Value| {
+        let all = own["data"]["events"].as_array().unwrap();
+        [part(&all[0]), part(all.last().unwrap())]
+    };
+    assert_eq!(ends(&got), ends(&example["stdout"]));
+    assert_eq!(got["data"]["ref"], example["stdout"]["data"]["ref"]);
+}

@@ -9,7 +9,7 @@ use wmh_rules::refs::{Kind, Ref};
 use wmh_rules::reject::Reason;
 use wmh_rules::rows::Channel;
 use wmh_rules::{Given, Provider, Reader, Request, View, decide};
-use wmh_store::{DataRoot, DbView, Done, Input, Store, data_root, settings};
+use wmh_store::{DataRoot, DbView, Done, Input, Settings, Store, data_root, settings};
 
 use crate::args::Args;
 use crate::input::Fields;
@@ -129,9 +129,14 @@ impl Call {
 
     /// 今ある領域
     pub fn store(&self) -> Result<Store, Refusal> {
+        Ok(self.store_and_settings()?.0)
+    }
+
+    pub fn store_and_settings(&self) -> Result<(Store, Settings), Refusal> {
         let places = places(self.args.value("data"))?;
         let root: DataRoot = data_root(&places)?;
-        Ok(Store::new(&root, &settings(&places.config_dir)?))
+        let settings = settings(&places.config_dir)?;
+        Ok((Store::new(&root, &settings), settings))
     }
 
     /// 変更の操作。`--dry-run` でも、同じ規則で判断する
