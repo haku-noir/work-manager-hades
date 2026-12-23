@@ -7,7 +7,7 @@ use proptest::collection::vec as many;
 use wmh_rules::change::Change;
 use wmh_rules::ids::{TaskId, TextId, Ulid, Ver};
 use wmh_rules::refs::{Obj, Ref};
-use wmh_rules::rows::{End, Handed, Node, Right, Role, TaskState};
+use wmh_rules::rows::{End, Handed, Node, Object, Right, Role, TaskState};
 use wmh_rules::{
     Ai, DependKind, GrantGive, GrantRevoke, GrantTakeOver, Op, Permission, Power, ProjectAdd,
     Reader, TaskAdd, TaskCancel, TaskDepend, TaskEdit, TaskFields, TaskReopen, TaskStep, View,
@@ -352,11 +352,25 @@ fn wmh_20_cancelling_is_the_same_in_the_database() {
         (reopen(two, true), None),
         (reopen(top, false), None),
         (reopen(one, false), None),
+        (reopen(one, true), Some("WrongState")),
     ] {
         let got = both.step(&codex, &op);
         assert_eq!(got, refused.map_or(Ok(()), |own| Err(own.into())), "{op:?}");
         both.compare();
     }
+    // 残したTaskの下の、読めないTaskは残る
+    let worker = both.world.actors[4];
+    let hidden = both.place(|world| world.put_task(worker, Some(one), &[]));
+    both.step(&by(worker), &close_only(hidden.into(), "codex"))
+        .unwrap();
+    both.step(&codex, &cancel(top, &[one], true)).unwrap();
+    both.compare();
+    let states = [top, one, hidden].map(|id| match &both.world.objects[&id.into()] {
+        Object::Task(own) => own.now.state,
+        other => panic!("{other:?}"),
+    });
+    let kept = TaskState::Draft;
+    assert_eq!(states, [TaskState::Cancelled, kept, kept]);
 }
 
 /// WMH-26。GoalとProjectを結び、外しても、答えと状態が同じになる
