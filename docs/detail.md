@@ -446,7 +446,7 @@ ACZは、会話の値を書いたファイルを `WMH_AI` で渡す（約束4章
 | 共通 | `projects`、`project_links`、`actors`、`assignments`、`grants`、`entrustments`（一度でも任せた相手。追記だけ）、`own_result_permits`、`proxy_reviews` |
 | 目標 | `goals`、`goal_versions`、`goal_version_criteria`（版ごとの条件の並び）、`criteria`、`goal_requirements`、`assessments`、`achievements` |
 | 問い | `question_groups`、`questions`、`question_versions`、`question_options`、`question_links`、`answers`、`conclusions` |
-| 作業 | `tasks`、`task_versions`、`acceptance_conditions`、`task_inputs`（参照する資料の並び）、`task_goals`、`task_dependencies`、`task_waits`、`acceptances` |
+| 作業 | `tasks`、`task_versions`、`conditions`、`acceptance_conditions`、`task_inputs`（参照する資料の並び）、`task_goals`、`task_dependencies`、`task_waits`、`acceptances` |
 | 実行 | `runs`、`reports`、`run_artifacts` |
 | 成果物と文書 | `artifacts`、`artifact_versions`、`integrations`、`documents`、`document_versions` |
 | 仕組み | `acts`、`events`、`requests`、`redactions`、`meta` |
@@ -457,10 +457,12 @@ ACZは、会話の値を書いたファイルを `WMH_AI` で渡す（約束4章
 - 定義の版の表では、まだ版になっていない定義を、版を0とした1行に置く。置き換えられるのは、この行だけ。
 - 決まった版は、並びを先に、版の行を最後に書く。版の行ができた後は、並びに足すこともできない（WMH-13）。
 - 担当の記録（`assignments`）の最後の行は、いつも今の担当と同じにする。
-- 結び付き（Project、Goal、依存）の表は、今あるものだけを持つ。外すと行を消し、前の結び付きは履歴に残す。
+- 結び付き（Project、Goal、依存）の表は、今あるものだけを持つ。外すと行を消す。前の結び付きを追えるよう、結んだ・外した組は、`link` の履歴と一つずつ合わせる。履歴は下の対象に付け、結んだ相手を `to`、外した相手を `from` に入れる。親の変更と、後から足した内容の元も同じ。作ったときの結び付きは `created` に含まれるので、履歴を分けない。
+- 使った版の番号の上限は減らさない。新しい版は、操作の前の上限より大きい番号にし、今の版にする。
+- 受入条件のIDは、下書きから消えた後も、ほかの作業では使えない。初めて使った作業を `conditions` に残す。
 - 版ごとの並びの表では、並べるものが同じ対象のものであることも、外部キーで守る。
 - 権利と許可は、二つの表を通して、同じIDを使わない。
-- 一つの操作で書いた理由は1行だけ置き、その操作で変わった対象の履歴から指す。履歴を見せるときは、理由を、それを書いた対象（`texts` の行が指す対象）の公開範囲に従って伏せる。
+- 理由は、履歴の対象に書いたものを指す。公開範囲の履歴だけは、理由を1行だけ置き、その操作で変わったほかの対象の履歴からも指す。履歴を見せるときは、理由を、それを書いた対象（`texts` の行が指す対象）の公開範囲に従って伏せる。
 - 今の状態は各表に持つ。`events` は、誰が何をしたかの追記だけの記録で、今の状態をここから計算しない。両方を一度に保存する。
 - Goal、Question、Task、報告、成果物、文書の表には、共通して、起票者、起票日時、依頼者、決定権者、発端、更新番号、公開範囲を持つ。ただし、報告の依頼者と決定権者は、Taskから求める。実行と報告の題は、Taskの題から作る。
 - `texts` の行は、公開範囲の値も持つ。対象の定義では、対象の値に従う。

@@ -1,5 +1,7 @@
 //! DBの上の、今の状態の読み出し。
 
+use std::collections::BTreeSet;
+
 use rusqlite::{Connection, OptionalExtension, Row};
 use wmh_rules::change::{Field, NewText};
 use wmh_rules::ids::*;
@@ -400,11 +402,19 @@ impl View for DbView<'_> {
             (of.kind.name(), of.id.to_string()),
             |row| Ok((named(row, "role", Role::from_name)?, target(row)?)),
         )?;
-        let sources = all.into_iter().filter_map(|(role, to)| match to {
-            Ref::Wmh(obj, ..) => Some(Source::Wmh(obj)),
-            _ => (role == Role::DerivedFrom).then_some(Source::Outside),
-        });
-        Ok(sources.collect())
+        let outside = |(role, to): &&(Role, Ref<TextId>)| {
+            *role == Role::DerivedFrom && !matches!(to, Ref::Wmh(..))
+        };
+        let outside = all.iter().filter(outside).map(|_| Source::Outside);
+        // 同じ対象を何度挙げても、元としては一つ
+        let inside: BTreeSet<Obj> = all
+            .iter()
+            .filter_map(|(_, to)| match to {
+                Ref::Wmh(obj, ..) => Some(*obj),
+                _ => None,
+            })
+            .collect();
+        Ok(inside.into_iter().map(Source::Wmh).chain(outside).collect())
     }
 
     /// 問いは、まだ保存できない

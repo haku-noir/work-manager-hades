@@ -5,7 +5,7 @@
 
 /// 足すだけの表。行を消すのも、書き換えるのも断る。`texts` と `requests` は、消去のときだけ、
 /// 決まった列を書き換えられる
-const APPENDED: [&str; 9] = [
+const APPENDED: [&str; 10] = [
     "acts",
     "refs",
     "events",
@@ -15,6 +15,7 @@ const APPENDED: [&str; 9] = [
     "goal_requirements",
     "document_versions",
     "assignments",
+    "conditions",
 ];
 /// 対象の表。行は消せず、IDと、作った操作は書き換えられない
 const OBJECTS: [&str; 5] = ["actors", "projects", "goals", "tasks", "documents"];
@@ -98,7 +99,8 @@ CREATE TABLE texts(
   external TEXT CHECK (external IN ('none', 'limited', 'public')),
   erasures INTEGER NOT NULL DEFAULT 0 CHECK (erasures >= 0),
   op_id    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
-  CHECK ((ai IS NULL) = (external IS NULL))
+  CHECK ((ai IS NULL) = (external IS NULL)),
+  UNIQUE (id, of_kind, of_id, field)
 ) STRICT;
 CREATE INDEX texts_by_of ON texts(of_kind, of_id);
 
@@ -212,10 +214,14 @@ CREATE TABLE criteria(
   id       TEXT NOT NULL CHECK (length(id) = 26),
   revision INTEGER NOT NULL CHECK (revision >= 1),
   goal     TEXT NOT NULL REFERENCES goals DEFERRABLE INITIALLY DEFERRED,
-  text     TEXT NOT NULL REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  text     TEXT NOT NULL,
+  of_kind  TEXT NOT NULL DEFAULT 'goal' CHECK (of_kind = 'goal'),
+  field    TEXT NOT NULL DEFAULT 'criterion' CHECK (field = 'criterion'),
   op_id    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
   PRIMARY KEY (id, revision),
-  UNIQUE (goal, id, revision)
+  UNIQUE (goal, id, revision),
+  FOREIGN KEY (text, of_kind, goal, field) REFERENCES texts(id, of_kind, of_id, field)
+    DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 
 CREATE TABLE goal_requirements(
@@ -253,17 +259,27 @@ CREATE TABLE task_versions(
   PRIMARY KEY (task, version)
 ) STRICT;
 
+CREATE TABLE conditions(
+  id   TEXT PRIMARY KEY CHECK (length(id) = 26),
+  task TEXT NOT NULL REFERENCES tasks DEFERRABLE INITIALLY DEFERRED,
+  UNIQUE (id, task)
+) STRICT;
+
 CREATE TABLE acceptance_conditions(
   task    TEXT NOT NULL,
   version INTEGER NOT NULL,
   no      INTEGER NOT NULL,
-  id      TEXT NOT NULL CHECK (length(id) = 26),
-  text    TEXT NOT NULL REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  id      TEXT NOT NULL,
+  text    TEXT NOT NULL,
+  of_kind TEXT NOT NULL DEFAULT 'task' CHECK (of_kind = 'task'),
+  field   TEXT NOT NULL DEFAULT 'condition' CHECK (field = 'condition'),
   PRIMARY KEY (task, version, no),
   UNIQUE (task, version, id),
-  FOREIGN KEY (task, version) REFERENCES task_versions DEFERRABLE INITIALLY DEFERRED
+  FOREIGN KEY (task, version) REFERENCES task_versions DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (id, task) REFERENCES conditions(id, task) DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (text, of_kind, task, field) REFERENCES texts(id, of_kind, of_id, field)
+    DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
-CREATE INDEX acceptance_conditions_by_id ON acceptance_conditions(id);
 
 CREATE TABLE task_inputs(
   task      TEXT NOT NULL,
@@ -399,9 +415,6 @@ BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
 CREATE TRIGGER criteria_goal BEFORE INSERT ON criteria
 WHEN EXISTS (SELECT 1 FROM criteria WHERE id = NEW.id AND goal <> NEW.goal)
 BEGIN SELECT RAISE(ABORT, 'ほかの目標の条件のID'); END;
-CREATE TRIGGER acceptance_conditions_task BEFORE INSERT ON acceptance_conditions
-WHEN EXISTS (SELECT 1 FROM acceptance_conditions WHERE id = NEW.id AND task <> NEW.task)
-BEGIN SELECT RAISE(ABORT, 'ほかの作業の条件のID'); END;
 CREATE TRIGGER grants_id BEFORE INSERT ON grants
 WHEN EXISTS (SELECT 1 FROM own_result_permits WHERE id = NEW.id)
 BEGIN SELECT RAISE(ABORT, '許可と同じID'); END;

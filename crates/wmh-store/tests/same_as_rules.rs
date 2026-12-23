@@ -9,14 +9,14 @@ use wmh_rules::ids::Ulid;
 use wmh_rules::refs::Obj;
 use wmh_rules::rows::{Handed, Right, Role};
 use wmh_rules::{
-    Ai, GrantGive, GrantRevoke, Op, Permission, Power, Reader, Visibility, audience_of,
+    Ai, GrantGive, GrantRevoke, Op, Permission, Power, ProjectAdd, Reader, Visibility, audience_of,
 };
 use wmh_store::Position;
 
 mod both;
 
 use both::Both;
-use both::world::{by, deny, dice, fixed, read, read_only_visibility};
+use both::world::{add_project, by, deny, dice, fixed, from, read, read_only_visibility};
 
 /// 権利と許可を渡し、それぞれを取り消す
 fn hand_and_end(both: &mut Both) {
@@ -228,6 +228,20 @@ fn wmh_26_32_visibility_follows_the_stored_rows() {
     let refused = both.step(&admin, &turn(goal.into(), open(), Some(true)));
     assert_eq!(refused, Err("SourceStillClosed".into()));
     assert_eq!(closed(&both), [true; 4]);
+}
+
+/// 同じものを二度、内容の元に挙げても、元としては一度だけ答える
+#[test]
+fn a_source_named_twice_is_answered_once() {
+    let mut both = Both::team("twice");
+    let admin = by(both.world.actors[0]);
+    let source = both.world.projects[0];
+    let add = ProjectAdd {
+        derived_from: [from(source), from(source)].into(),
+        ..add_project()
+    };
+    both.step(&admin, &Op::ProjectAdd(add)).unwrap();
+    both.compare();
 }
 
 #[test]

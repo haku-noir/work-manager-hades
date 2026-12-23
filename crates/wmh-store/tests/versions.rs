@@ -10,7 +10,7 @@ use wmh_store::{ChangeError, StoreError};
 
 mod both;
 
-use both::Both;
+use both::{Both, tied};
 
 struct Desk {
     both: Both,
@@ -282,36 +282,161 @@ fn links_can_be_made_and_removed() {
     let nothing = (vec![], false, vec![], false);
     assert_eq!(view(&desk), nothing);
     let links = edges.clone().map(Change::Link);
+    let told = |changes: &[Change]| changes.iter().filter_map(tied).map(Change::Event).collect();
+    let mut events: Vec<Change> = told(&links);
     desk.both
-        .hand(|_| [vec![text], links.to_vec()].concat())
+        .hand(|_| [vec![text], links.to_vec(), events.clone()].concat())
         .unwrap();
     let (records, linked, above, below) = view(&desk);
     assert_eq!(records.len(), 2);
     assert!(records.contains(&task.into()) && records.contains(&goal.into()));
     assert_eq!((linked, above, below), (true, vec![Node::Goal(goal)], true));
     for edge in edges.clone() {
-        desk.refuse("二度結ぶ", |_| vec![Change::Link(edge)]);
+        let link = Change::Link(edge);
+        let event = told(std::slice::from_ref(&link));
+        desk.refuse("二度結ぶ", |_| [vec![link], event].concat());
     }
     let other = Edge::Dependency {
         task,
         on,
         into: None,
     };
+    let unlink = Change::Unlink(other);
+    let event = told(std::slice::from_ref(&unlink));
     desk.refuse("違う取り込み先で外す", |_| {
-        vec![Change::Unlink(other)]
+        [vec![unlink], event].concat()
     });
+
+    // 結んだ・外した組と、履歴は、一つずつ合う
     let unlinks = edges.clone().map(Change::Unlink);
-    desk.both.hand(|_| unlinks.to_vec()).unwrap();
+    events = told(&unlinks);
+    for at in 0..unlinks.len() {
+        let one = vec![unlinks[at].clone()];
+        desk.refuse("履歴のない結び付き", |_| one.clone());
+        let other = events[(at + 1) % events.len()].clone();
+        desk.refuse("違う組の履歴", |_| {
+            [one.clone(), vec![other]].concat()
+        });
+        let own = events[at].clone();
+        desk.refuse("外していない履歴", |_| vec![own.clone()]);
+        desk.refuse("二つある履歴", |_| {
+            [one.clone(), vec![own.clone(), own.clone()]].concat()
+        });
+        let Change::Event(mut turned) = own else {
+            panic!("{own:?}")
+        };
+        (turned.from, turned.to) = (turned.to, turned.from);
+        desk.refuse("結んだことにした履歴", |_| {
+            [one, vec![Change::Event(turned)]].concat()
+        });
+    }
+    desk.both
+        .hand(|_| [unlinks.to_vec(), events].concat())
+        .unwrap();
     assert_eq!(view(&desk), nothing);
     for edge in edges {
+        let unlink = Change::Unlink(edge);
+        let event = told(std::slice::from_ref(&unlink));
         desk.refuse("ない結び付きを外す", |_| {
-            vec![Change::Unlink(edge)]
+            [vec![unlink], event].concat()
         });
     }
     // 子の作業も、下の対象になる
     let parent = desk.both.world.nodes[2];
     let children = desk.read(|view| view.linked(parent.into()));
     assert_eq!(children, [on.into()]);
+}
+
+/// WMH-13、36。使った番号の上限は減らず、新しい版は、それより大きい番号で、今の版になる
+#[test]
+fn wmh_36_version_numbers_are_never_used_again() {
+    let mut desk = Desk::new("numbers");
+    let (id, condition) = (desk.task.id, ConditionId(desk.both.id()));
+    let (def, texts) = desk.task_def(condition);
+    // 控えから戻した後は、番号が飛ぶ
+    for number in [1, 3] {
+        let task = desk.put_task(|now| make_ready(now, number));
+        let put = Change::Put(Row::Task(id, task.now.clone()));
+        let texts = if number == 1 {
+            texts.clone()
+        } else {
+            Vec::new()
+        };
+        desk.both
+            .hand(|act| [texts, vec![task_version(id, number, &def, act), put]].concat())
+            .unwrap();
+        desk.task = task;
+    }
+    let version = |now, used| Version {
+        now: Some(ver(now)),
+        used,
+    };
+    for (name, added, now) in [
+        ("欠番の版", Some(2), version(2, 3)),
+        ("欠番の版と、進めた上限", Some(2), version(2, 4)),
+        ("今の版にならない版", Some(4), version(3, 4)),
+        ("今の版と違う版", Some(4), version(5, 5)),
+        ("減った上限", None, version(1, 1)),
+        ("前の版に戻す", None, version(1, 3)),
+        ("消えた今の版", None, Version { now: None, used: 3 }),
+    ] {
+        let task = desk.put_task(|own| own.version = now);
+        desk.refuse(name, |act| {
+            let added = added.map(|number| task_version(id, number, &def, act));
+            let put = Change::Put(Row::Task(id, task.now));
+            added.into_iter().chain([put]).collect()
+        });
+    }
+    desk.refuse("更新しない対象の版", |act| {
+        vec![task_version(id, 4, &def, act)]
+    });
+
+    // 版を足さずに、上限だけを進めることはできる
+    let task = desk.put_task(|own| own.version = version(3, 9));
+    let put = Change::Put(Row::Task(id, task.now.clone()));
+    desk.both.hand(|_| vec![put]).unwrap();
+    desk.task = task;
+    let task = desk.put_task(|own| own.version = version(3, 8));
+    desk.refuse("上限だけを減らす", |_| {
+        vec![Change::Put(Row::Task(id, task.now))]
+    });
+    let task = desk.put_task(|own| own.version = version(7, 9));
+    desk.refuse("飛ばした番号の版", |act| {
+        vec![
+            task_version(id, 7, &def, act),
+            Change::Put(Row::Task(id, task.now)),
+        ]
+    });
+}
+
+/// 条件のIDは、下書きから消えた後も、ほかの作業では使えない。元の作業では、また使える
+#[test]
+fn a_condition_keeps_its_task_after_it_is_dropped() {
+    let mut desk = Desk::new("dropped-condition");
+    let (id, other) = (desk.task.id, desk.other_task());
+    let condition = ConditionId(desk.both.id());
+    let set = |desk: &mut Desk, used: bool| {
+        let (text, change) = desk.text(id, Field::Condition);
+        let task = desk.put_task(|now| {
+            let own = used.then_some((condition, text));
+            now.draft.as_mut().unwrap().conditions = own.into_iter().collect();
+        });
+        let put = Change::Put(Row::Task(id, task.now.clone()));
+        desk.both.hand(|_| vec![change, put]).unwrap();
+        desk.task = task;
+    };
+    set(&mut desk, true);
+    set(&mut desk, false);
+    let Object::Task(mut own) = desk.both.world.objects[&other.into()].clone() else {
+        panic!("作業ではない")
+    };
+    let (text, change) = desk.text(other, Field::Condition);
+    own.now.held.rev.0 += 1;
+    own.now.draft.as_mut().unwrap().conditions = vec![(condition, text)];
+    desk.refuse("ほかの作業で使っていた条件のID", |_| {
+        vec![change, Change::Put(Row::Task(other, own.now))]
+    });
+    set(&mut desk, true);
 }
 
 /// 一つの操作で書いた理由は、その操作で変わったほかの対象の履歴からも指せる
@@ -359,6 +484,12 @@ fn a_reason_is_shared_only_within_its_operation() {
         told(task.into(), reason),
         told(goal.into(), reason),
     ];
+    // 共有できるのは、公開範囲の履歴だけ
+    let mut wrong = shared.clone();
+    if let Some(Change::Event(own)) = wrong.last_mut() {
+        own.kind = EventKind::State;
+    }
+    desk.refuse("公開範囲でない履歴の、ほかの対象の理由", |_| wrong);
     desk.both.hand(|_| shared).unwrap();
     (desk.task, desk.goal, _) = puts(&desk);
     let (_, _, puts) = puts(&desk);
@@ -661,4 +792,41 @@ fn wmh_13_versions_cannot_be_rewritten() {
         assert_eq!(conn.execute(&sql, []).is_err(), rows > 0, "{sql}");
     }
     assert!(desk.both.dump() == before);
+
+    // 条件の文章が、その対象の、条件の項目のものであることも、DBが守る
+    for (table, sql) in [
+        (
+            "acceptance_conditions",
+            "INSERT INTO acceptance_conditions(task, version, no, id, text)
+             SELECT task, 0, 9, id, ?1 FROM acceptance_conditions LIMIT 1",
+        ),
+        (
+            "criteria",
+            "INSERT INTO criteria(id, revision, goal, text, op_id)
+             SELECT id, 9, goal, ?1, op_id FROM criteria LIMIT 1",
+        ),
+    ] {
+        for field in ["condition", "criterion", "title"] {
+            conn.execute_batch("BEGIN").unwrap();
+            let text: String = conn
+                .query_row(
+                    "SELECT id FROM texts WHERE field = ?1 ORDER BY id DESC LIMIT 1",
+                    [field],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            conn.execute(sql, [text]).unwrap();
+            let broken: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM pragma_foreign_key_check(?1) WHERE parent = 'texts'",
+                    [table],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            conn.execute_batch("ROLLBACK").unwrap();
+            let own = (table, field) == ("acceptance_conditions", "condition");
+            // 目標の条件の文章は、選んだ1件が違う目標のものなので、どの項目でも合わない
+            assert_eq!(broken == 0, own, "{table} {field}");
+        }
+    }
 }

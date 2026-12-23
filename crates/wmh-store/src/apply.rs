@@ -80,6 +80,9 @@ fn write_all(
         handed: Vec::new(),
         told: Vec::new(),
         versions: Vec::new(),
+        before: BTreeMap::new(),
+        ties: Vec::new(),
+        told_ties: Vec::new(),
     };
     for change in changes {
         #[cfg(test)]
@@ -133,6 +136,16 @@ struct RightsChange {
     reason: Option<TextId>,
 }
 
+/// 結んだか外したこと。表に書いたものと、履歴に残したものを、一つずつ照らす。
+///
+/// `other` は、結んだ相手。ほかの製品のものを元にしたときは `None`
+#[derive(PartialEq, Eq)]
+struct Tie {
+    obj: Obj,
+    other: Option<Obj>,
+    added: bool,
+}
+
 struct Writer<'a> {
     tx: &'a Transaction<'a>,
     act: &'a Act,
@@ -142,14 +155,18 @@ struct Writer<'a> {
     pointed: BTreeSet<Obj>,
     /// 使った文章と、その文章があるはずの対象と項目。同じく、後で確かめる
     used: Vec<(TextId, Obj, Field)>,
-    /// この操作で書いた理由と、それを指す履歴の対象
+    /// この操作で書いた理由と、それを指す履歴の種類と対象
     reasons: BTreeMap<TextId, Obj>,
-    reasoned: Vec<(TextId, Obj)>,
+    reasoned: Vec<(TextId, EventKind, Obj)>,
     /// 渡したか取り消した行と、履歴に残したもの
     handed: Vec<RightsChange>,
     told: Vec<RightsChange>,
-    /// 決まった版の番号
+    /// 決まった版の番号と、操作の前の版
     versions: Vec<(Obj, Ver)>,
+    before: BTreeMap<Obj, Version>,
+    /// 結んだか外した組と、履歴に残したもの
+    ties: Vec<Tie>,
+    told_ties: Vec<Tie>,
 }
 
 impl Writer<'_> {
@@ -186,6 +203,7 @@ impl Writer<'_> {
                 act,
             }) => {
                 self.same_act(act)?;
+                self.remember((*doc).into())?;
                 self.versions.push(((*doc).into(), *version));
                 self.uses(Some(*body), (*doc).into(), Field::Body);
                 self.uses(*note, (*doc).into(), Field::Note);
@@ -208,6 +226,7 @@ impl Writer<'_> {
                 act,
             }) => {
                 self.same_act(act)?;
+                self.remember((*goal).into())?;
                 self.versions.push(((*goal).into(), *version));
                 self.goal_def(*goal, version.number(), def)
             }
@@ -218,6 +237,7 @@ impl Writer<'_> {
                 act,
             }) => {
                 self.same_act(act)?;
+                self.remember((*task).into())?;
                 self.versions.push(((*task).into(), *version));
                 self.task_def(*task, version.number(), def)
             }
@@ -284,15 +304,14 @@ impl Writer<'_> {
                 return Err(internal("文章が、指す側の対象か項目に合わない"));
             }
         }
-        // 一つの理由は、その操作で変わったどの対象の履歴からも指せる
-        let shared = |(id, on): &(TextId, Obj)| {
-            let of = self.reasons.get(id);
-            of.is_some_and(|of| of == on || self.written.contains_key(on))
+        // 理由は、履歴の対象に書いたもの。公開範囲の履歴だけは、その操作で変わったほかの対象の
+        // 理由も指せる
+        let fits = |(id, kind, on): &(TextId, EventKind, Obj)| {
+            let shared = *kind == EventKind::Visibility && self.written.contains_key(on);
+            self.reasons.get(id).is_some_and(|of| of == on || shared)
         };
-        if !self.reasoned.iter().all(shared) {
-            return Err(internal(
-                "理由が、この操作で書いたものでないか、対象が変わっていない",
-            ));
+        if !self.reasoned.iter().all(fits) {
+            return Err(internal("理由が、履歴の対象に、この操作で書いたものでない"));
         }
         self.handed.sort();
         self.told.sort();
@@ -300,18 +319,8 @@ impl Writer<'_> {
         if self.handed != self.told || !self.handed.iter().all(updated) {
             return Err(internal("権利の変更が、履歴か更新した対象に合わない"));
         }
-        for (obj, version) in &self.versions {
-            let used = match view.object(*obj)? {
-                Some(Object::Goal(own)) => own.now.version.used,
-                Some(Object::Task(own)) => own.now.version.used,
-                Some(Object::Doc(own)) => own.now.version.used,
-                _ => 0,
-            };
-            // 使った番号に数えないと、後で同じ番号を使ってしまう
-            if version.number() > used {
-                return Err(internal("版の番号が、使った番号に入っていない"));
-            }
-        }
+        self.check_versions()?;
+        self.check_ties()?;
         for obj in self.written.keys().chain(&self.pointed) {
             let assignee = match view.object(*obj)? {
                 Some(Object::Goal(own)) => own.now.assignee,
@@ -320,6 +329,74 @@ impl Writer<'_> {
             };
             if view.assigned(*obj)? != assignee {
                 return Err(internal("今の担当が、担当の記録と違う"));
+            }
+        }
+        Ok(())
+    }
+
+    /// 版の番号は使い回さない（WMH-13、36）。使った番号の上限は減らず、新しい版は、操作の前の上限より
+    /// 大きい番号で、今の版になる。版を足さなければ、今の版は変わらない
+    fn check_versions(&self) -> Result<(), StoreError> {
+        let view = DbView(self.tx);
+        for (obj, before) in &self.before {
+            let after = version_of(view.object(*obj)?.as_ref());
+            let added = self.versions.iter().filter(|(own, _)| own == obj);
+            let added: Vec<Ver> = added.map(|(_, version)| *version).collect();
+            let fresh = added.iter().all(|own| own.number() > before.used);
+            let now = added.iter().max().copied().or(before.now);
+            // 今の版が使った番号に入っていることは、表の制約が守る
+            if !fresh || after.used < before.used || after.now != now {
+                return Err(internal("版の番号が、使った番号か今の版に合わない"));
+            }
+        }
+        Ok(())
+    }
+
+    /// 作ったときの結び付きは `created` に含まれるので、履歴がなくてよい
+    fn check_ties(&mut self) -> Result<(), StoreError> {
+        for tie in &self.ties {
+            let made = self.written.get(&tie.obj).is_some_and(|own| own.made);
+            match self.told_ties.iter().position(|told| told == tie) {
+                Some(at) => drop(self.told_ties.swap_remove(at)),
+                None if made => {}
+                None => return Err(internal("結び付きの変更が、履歴にない")),
+            }
+        }
+        match self.told_ties.is_empty() {
+            true => Ok(()),
+            false => Err(internal("履歴の結び付きを、変えていない")),
+        }
+    }
+
+    /// 操作の前の版を覚える。対象か版を初めて書く前に呼ぶ
+    fn remember(&mut self, obj: Obj) -> Result<(), StoreError> {
+        if !self.before.contains_key(&obj) {
+            let version = version_of(DbView(self.tx).object(obj)?.as_ref());
+            self.before.insert(obj, version);
+        }
+        Ok(())
+    }
+
+    fn tie(&mut self, obj: impl Into<Obj>, other: impl Into<Obj>, added: bool) {
+        self.ties.push(Tie {
+            obj: obj.into(),
+            other: Some(other.into()),
+            added,
+        });
+    }
+
+    /// 親を変えたら、外した親と結んだ親を覚える。書く前に呼ぶ
+    fn new_parent(&mut self, obj: Obj, new: Option<Obj>) -> Result<(), StoreError> {
+        let old = match DbView(self.tx).object(obj)? {
+            Some(Object::Project(own)) => own.now.parent.map(Obj::from),
+            Some(Object::Task(own)) => own.now.parent.map(Obj::from),
+            _ => None,
+        };
+        if old != new {
+            for (parent, added) in [(old, false), (new, true)] {
+                if let Some(parent) = parent {
+                    self.tie(obj, parent, added);
+                }
             }
         }
         Ok(())
@@ -386,6 +463,7 @@ impl Writer<'_> {
                 )
             }
             Object::Project(own) => {
+                self.new_parent(own.id.into(), own.now.parent.map(Obj::from))?;
                 let columns = self.project(own.id, &own.now);
                 self.save(
                     own.id.into(),
@@ -409,6 +487,7 @@ impl Writer<'_> {
                 self.save((*id).into(), "actors", None, now.rev, columns)
             }
             Row::Project(id, now) => {
+                self.new_parent((*id).into(), now.parent.map(Obj::from))?;
                 let columns = self.project(*id, now);
                 self.save((*id).into(), "projects", None, now.rev, columns)
             }
@@ -505,6 +584,7 @@ impl Writer<'_> {
 
     fn goal(&mut self, id: GoalId, made: Option<&Act>, now: &GoalNow) -> Result<(), StoreError> {
         let (obj, texts) = (Obj::from(id), (now.title, now.summary));
+        self.remember(obj)?;
         let state = (now.state.name(), now.version);
         let mut columns = self.held(obj, &now.held, texts, state);
         columns.push(("assignee", optional(now.assignee.map(|id| id.0)).into()));
@@ -553,10 +633,12 @@ impl Writer<'_> {
             return Err(internal("まだ保存できない報告"));
         }
         let (obj, texts) = (Obj::from(id), (now.title, now.summary));
+        self.remember(obj)?;
         let state = (now.state.name(), now.version);
         let mut columns = self.held(obj, &now.held, texts, state);
         columns.push(("assignee", optional(now.assignee.map(|id| id.0)).into()));
         columns.push(("parent", optional(now.parent.map(|id| id.0)).into()));
+        self.new_parent(obj, now.parent.map(Obj::from))?;
         self.save(obj, "tasks", made, now.held.rev, columns)?;
 
         let task = id.0.to_string();
@@ -575,6 +657,11 @@ impl Writer<'_> {
         let (obj, task) = (Obj::from(id), id.0.to_string());
         for (no, (condition, text)) in def.conditions.iter().enumerate() {
             self.uses(Some(*text), obj, Field::Condition);
+            // 初めて使った作業を残す。下書きから消えた後も、ほかの作業では使えない
+            self.tx.execute(
+                "INSERT OR IGNORE INTO conditions(id, task) VALUES (?1, ?2)",
+                params![condition.0.to_string(), task],
+            )?;
             self.write(
                 "INSERT INTO acceptance_conditions(task, version, no, id, text)
                  VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -632,6 +719,7 @@ impl Writer<'_> {
     }
 
     fn link(&mut self, edge: &Edge) -> Result<(), StoreError> {
+        self.tie_edge(edge, true);
         match edge {
             Edge::Project { project, obj } => {
                 self.pointed.insert(*obj);
@@ -667,8 +755,19 @@ impl Writer<'_> {
         }
     }
 
+    /// 履歴は、下の対象に付ける
+    fn tie_edge(&mut self, edge: &Edge, added: bool) {
+        match edge {
+            Edge::Project { project, obj } => self.tie(*obj, *project, added),
+            Edge::Question { question, on } => self.tie(*question, *on, added),
+            Edge::TaskGoal { task, goal } => self.tie(*task, *goal, added),
+            Edge::Dependency { task, on, .. } => self.tie(*task, *on, added),
+        }
+    }
+
     /// 結び付きを外す。同じ内容の行がなければ、続けない
     fn unlink(&mut self, edge: &Edge) -> Result<(), StoreError> {
+        self.tie_edge(edge, false);
         match edge {
             Edge::Project { project, obj } => self.write(
                 "DELETE FROM project_links WHERE project = ?1 AND obj_kind = ?2 AND obj_id = ?3",
@@ -689,6 +788,7 @@ impl Writer<'_> {
 
     fn doc(&mut self, id: DocId, made: Option<&Act>, now: &DocNow) -> Result<(), StoreError> {
         let (obj, texts) = (Obj::from(id), (now.title, now.summary));
+        self.remember(obj)?;
         let state = (now.state.name(), now.version);
         let mut columns = self.held(obj, &now.held, texts, state);
         columns.push((
@@ -801,6 +901,17 @@ impl Writer<'_> {
         to: &Ref<TextId>,
     ) -> Result<(), StoreError> {
         self.pointed.insert(from);
+        if role == Role::DerivedFrom {
+            let other = match to {
+                Ref::Wmh(obj, ..) => Some(*obj),
+                _ => None,
+            };
+            self.ties.push(Tie {
+                obj: from,
+                other,
+                added: true,
+            });
+        }
         let (mut path, mut whole) = (None, None);
         let (target, version, spot) = match to {
             Ref::Wmh(obj, version, spot) => (Some(obj.to_string()), *version, spot.as_ref()),
@@ -855,9 +966,35 @@ impl Writer<'_> {
         )
     }
 
+    /// 結び付きの履歴。外した相手を `from`、結んだ相手を `to` に持つ。どちらもなければ、ほかの製品の
+    /// ものを元にした
+    fn tell_ties(&mut self, event: &Event) -> Result<(), StoreError> {
+        let mut told = Vec::new();
+        for (value, added) in [(&event.from, false), (&event.to, true)] {
+            match value {
+                Some(Value::Obj(other)) => told.push((Some(*other), added)),
+                None => {}
+                Some(_) => return Err(internal("結び付きの履歴に、対象でない値がある")),
+            }
+        }
+        if told.is_empty() {
+            told.push((None, true));
+        }
+        let obj = event.obj;
+        let ties = told
+            .into_iter()
+            .map(|(other, added)| Tie { obj, other, added });
+        self.told_ties.extend(ties);
+        Ok(())
+    }
+
     fn event(&mut self, event: &Event) -> Result<(), StoreError> {
         self.pointed.insert(event.obj);
-        self.reasoned.extend(event.reason.map(|id| (id, event.obj)));
+        self.reasoned
+            .extend(event.reason.map(|id| (id, event.kind, event.obj)));
+        if event.kind == EventKind::Link {
+            self.tell_ties(event)?;
+        }
         if event.kind == EventKind::Rights {
             for (value, given) in [(&event.from, false), (&event.to, true)] {
                 if let Some(Value::Record(id)) = value {
@@ -925,6 +1062,16 @@ impl Writer<'_> {
                 self.op,
             ],
         )
+    }
+}
+
+/// 対象の版。版を持たないか、対象がなければ、何もない
+fn version_of(object: Option<&Object>) -> Version {
+    match object {
+        Some(Object::Goal(own)) => own.now.version,
+        Some(Object::Task(own)) => own.now.version,
+        Some(Object::Doc(own)) => own.now.version,
+        _ => Version::default(),
     }
 }
 
