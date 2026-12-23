@@ -5,12 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::collection::vec as many;
 use wmh_rules::change::Change;
-use wmh_rules::ids::{Ulid, Ver};
+use wmh_rules::ids::{TaskId, TextId, Ulid, Ver};
 use wmh_rules::refs::Obj;
 use wmh_rules::rows::{End, Handed, Node, Right, Role, TaskState};
 use wmh_rules::{
-    Ai, GrantGive, GrantRevoke, GrantTakeOver, Op, Permission, Power, ProjectAdd, Reader, View,
-    Visibility, audience_of,
+    Ai, DependKind, GrantGive, GrantRevoke, GrantTakeOver, Op, Permission, Power, ProjectAdd,
+    Reader, TaskDepend, TaskEdit, TaskFields, View, Visibility, audience_of,
 };
 use wmh_store::{Position, StoreError};
 
@@ -120,6 +120,10 @@ fn tasks_are_the_same_in_the_database() {
                         // 4回に3回は、Taskの操作にする
                         *dice.last_mut().unwrap() = if at % 4 == 0 { 0 } else { 3 };
                         let (request, op) = read_all(&dice, &both.world);
+                        // 待つ理由の履歴は、まだ保存できない
+                        if matches!(op, Op::TaskWait(_)) {
+                            continue;
+                        }
                         // 下書きから資料を外した変更は、まだ保存できない
                         let expected = both.world.clone().decide(&request, &op);
                         if expected.is_ok_and(|own| own.changes.iter().any(ends_ref)) {
@@ -139,6 +143,14 @@ fn tasks_are_the_same_in_the_database() {
                             assert_eq!(view.task_def(*task, *version)?.as_ref(), Some(def));
                         }
                         for on in &world.nodes {
+                            if let Node::Task(task) = on {
+                                let sorted = |mut own: Vec<(TaskId, Option<TextId>)>| {
+                                    own.sort();
+                                    own
+                                };
+                                let expected = world.dependencies(*task).unwrap();
+                                assert_eq!(view.dependencies(*task)?, sorted(expected));
+                            }
                             for number in 1..5 {
                                 let (of, version) = ((*on).into(), Ver::new(number).unwrap());
                                 let expected = world.has_version(of, version).unwrap();
@@ -161,12 +173,69 @@ fn tasks_are_the_same_in_the_database() {
         "TaskEdit",
         "TaskReady",
         "TaskTake",
+        "TaskDepend",
+        "NotTied",
         "WrongState",
         "NotReady(Lack",
         "NotFound",
         "Withheld",
     ] {
         assert!(seen.contains(name), "{name} {seen:?}");
+    }
+}
+
+/// WMH-5、16。親子と依存を、結び、替え、外しても、答えと状態が同じになる
+#[test]
+fn wmh_5_16_task_ties_are_the_same_in_the_database() {
+    let mut both = Both::with_nodes("ties");
+    let user = both.world.actors[0];
+    let admin = by(user);
+    let ready = TaskState::Ready;
+    let [a, b, c] = [ready; 3].map(|state| both.place(|own| own.put_fixed_task(user, None, state)));
+    let bare = both.place(|world| world.put_task(user, None, &[]));
+    let gone = both.place(|world| world.put_fixed_task(user, None, TaskState::Cancelled));
+    let under = |task, parent| {
+        Op::TaskEdit(TaskEdit {
+            task,
+            expect: None,
+            title: None,
+            summary: None,
+            fields: TaskFields::default(),
+            requester: None,
+            assignee: None,
+            parent: Some(parent),
+            derived_from: vec![],
+            reason: Some("架空の理由".into()),
+        })
+    };
+    let depend = |task, on, kind, remove| {
+        Op::TaskDepend(TaskDepend {
+            task,
+            expect: None,
+            on,
+            kind,
+            remove,
+            reason: Some("架空の理由".into()),
+        })
+    };
+    let (done, integrated) = (DependKind::Done, DependKind::Integrated);
+    for (op, refused) in [
+        (under(b, Some(a)), None),
+        (depend(b, c, integrated, false), None),
+        (under(a, Some(c)), Some("Cycle")),
+        (depend(c, a, done, false), Some("Cycle")),
+        (depend(c, bare, done, false), None),
+        (depend(a, bare, integrated, false), Some("Unmeetable")),
+        (depend(a, gone, done, false), Some("Unmeetable")),
+        (depend(b, c, done, true), Some("NotTied")),
+        (depend(b, c, integrated, true), None),
+        (under(b, Some(bare)), None),
+        (under(a, Some(c)), None),
+        (under(b, None), None),
+    ] {
+        let got = both.step(&admin, &op);
+        assert_eq!(got, refused.map_or(Ok(()), |own| Err(own.into())), "{op:?}");
+        both.compare();
     }
 }
 
