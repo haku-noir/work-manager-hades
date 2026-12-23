@@ -6,11 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use proptest::collection::vec as many;
 use wmh_rules::change::Change;
 use wmh_rules::ids::{TaskId, TextId, Ulid, Ver};
-use wmh_rules::refs::Obj;
+use wmh_rules::refs::{Obj, Ref};
 use wmh_rules::rows::{End, Handed, Node, Right, Role, TaskState};
 use wmh_rules::{
     Ai, DependKind, GrantGive, GrantRevoke, GrantTakeOver, Op, Permission, Power, ProjectAdd,
-    Reader, TaskDepend, TaskEdit, TaskFields, View, Visibility, audience_of,
+    Reader, TaskAdd, TaskDepend, TaskEdit, TaskFields, View, Visibility, audience_of,
 };
 use wmh_store::{Position, StoreError};
 
@@ -124,12 +124,6 @@ fn tasks_are_the_same_in_the_database() {
                         if matches!(op, Op::TaskWait(_)) {
                             continue;
                         }
-                        // 下書きから資料を外した変更は、まだ保存できない
-                        let expected = both.world.clone().decide(&request, &op);
-                        if expected.is_ok_and(|own| own.changes.iter().any(ends_ref)) {
-                            seen.insert("EndedRef".into());
-                            continue;
-                        }
                         let name = match both.step(&request, &op) {
                             Ok(()) => format!("{op:?}").split('(').next().unwrap().into(),
                             Err(reason) => reason,
@@ -184,6 +178,88 @@ fn tasks_are_the_same_in_the_database() {
     }
 }
 
+/// 下書きの資料を替えると、使わなくなった資料だけが外れる。無作為の列ではまれなので、決まった
+/// 手順で確かめる
+#[test]
+fn dropped_inputs_are_the_same_in_the_database() {
+    let mut both = Both::with_nodes("same-inputs");
+    let person = both.world.actors[0];
+    let admin = by(person);
+    let fields = |turns: &[u32]| {
+        let input = |turn| format!("acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn={turn}");
+        let inputs = turns.iter().map(|turn| Ref::parse(&input(turn)).unwrap());
+        TaskFields {
+            inputs: Some(inputs.collect()),
+            ..TaskFields::default()
+        }
+    };
+    let add = TaskAdd {
+        title: "題".into(),
+        fields: fields(&[11, 12]),
+        ..TaskAdd::default()
+    };
+    both.step(&admin, &Op::TaskAdd(add)).unwrap();
+    let Some(Node::Task(draft)) = both.world.nodes.last().copied() else {
+        panic!("Taskではない")
+    };
+    // 第1版が決まった後に、下書きへ戻ったTask。決まった版の資料は、外れずに残る
+    let fixed = both.place(|world| world.put_fixed_task(person, None, TaskState::Draft));
+    for (task, inputs, dropped) in [
+        (draft, &[12, 13][..], 1),
+        (draft, &[], 2),
+        (fixed, &[14], 0),
+        (fixed, &[15], 1),
+        (fixed, &[], 1),
+    ] {
+        let edit = TaskEdit {
+            fields: fields(inputs),
+            ..no_edit(task)
+        };
+        let before = both.world.changes.len();
+        both.step(&admin, &Op::TaskEdit(edit)).unwrap();
+        let ended = both.world.changes[before..].iter();
+        let ended = ended.filter(|own| matches!(own, Change::End(End::Ref { .. })));
+        assert_eq!(ended.count(), dropped, "{inputs:?}");
+        both.compare();
+    }
+}
+
+/// 何も変えない編集
+fn no_edit(task: TaskId) -> TaskEdit {
+    TaskEdit {
+        task,
+        expect: None,
+        title: None,
+        summary: None,
+        fields: TaskFields::default(),
+        requester: None,
+        assignee: None,
+        parent: None,
+        derived_from: Vec::new(),
+        reason: None,
+    }
+}
+
+/// 動いている実行がある間は、担当を外せない。実行のないTaskなら外せる
+#[test]
+fn a_running_run_is_seen_by_the_rules() {
+    let mut both = Both::with_nodes("same-running");
+    let [person, worker] = [0, 4].map(|at| both.world.actors[at]);
+    let working = TaskState::InProgress;
+    for (running, expected) in [(true, Err("RunActive".into())), (false, Ok(()))] {
+        let task = both.place(|world| world.put_fixed_task(person, Some(worker), working));
+        if running {
+            both.place(|world| world.put_running(task, worker));
+        }
+        let edit = TaskEdit {
+            assignee: Some(None),
+            ..no_edit(task)
+        };
+        assert_eq!(both.step(&by(person), &Op::TaskEdit(edit)), expected);
+        both.compare();
+    }
+}
+
 /// WMH-5、16。親子と依存を、結び、替え、外しても、答えと状態が同じになる
 #[test]
 fn wmh_5_16_task_ties_are_the_same_in_the_database() {
@@ -196,16 +272,9 @@ fn wmh_5_16_task_ties_are_the_same_in_the_database() {
     let gone = both.place(|world| world.put_fixed_task(user, None, TaskState::Cancelled));
     let under = |task, parent| {
         Op::TaskEdit(TaskEdit {
-            task,
-            expect: None,
-            title: None,
-            summary: None,
-            fields: TaskFields::default(),
-            requester: None,
-            assignee: None,
             parent: Some(parent),
-            derived_from: vec![],
             reason: Some("架空の理由".into()),
+            ..no_edit(task)
         })
     };
     let depend = |task, on, kind, remove| {
@@ -239,11 +308,7 @@ fn wmh_5_16_task_ties_are_the_same_in_the_database() {
     }
 }
 
-fn ends_ref(change: &Change) -> bool {
-    matches!(change, Change::End(End::Ref { .. }))
-}
-
-/// `World::with_tasks` のうち、保存できるもの。動いている実行は、まだ保存できない
+/// `World::with_tasks` のうち、保存できるもの。受入待ちと完了は、受入の表ができるまで置けない
 fn put_tasks(both: &mut Both) {
     let [person, lead, automation, worker] = [0, 2, 3, 4].map(|at| both.world.actors[at]);
     let Node::Task(upper) = both.world.nodes[2] else {
@@ -260,8 +325,13 @@ fn put_tasks(both: &mut Both) {
         (person, None, TaskState::Ready),
         (person, Some(automation), TaskState::Ready),
         (lead, Some(worker), TaskState::InProgress),
+        (person, Some(worker), TaskState::InProgress),
+        (lead, None, TaskState::Cancelled),
     ] {
-        both.place(|world| world.put_fixed_task(owner, assignee, state));
+        let task = both.place(|world| world.put_fixed_task(owner, assignee, state));
+        if (owner, state) == (person, TaskState::InProgress) {
+            both.place(|world| world.put_running(task, worker));
+        }
     }
 }
 

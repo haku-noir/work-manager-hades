@@ -2,166 +2,15 @@
 //! 世界に置いた対象に、手で作った変更を当てる。
 
 use wmh_rules::View;
-use wmh_rules::change::{Change, Event, EventKind, Field, NewText};
+use wmh_rules::change::{Change, Event, EventKind, Field};
 use wmh_rules::ids::*;
-use wmh_rules::refs::{Obj, Ref};
+use wmh_rules::refs::Obj;
 use wmh_rules::rows::*;
-use wmh_store::{ChangeError, StoreError};
 
 mod both;
 
-use both::{Both, tied};
-
-struct Desk {
-    both: Both,
-    /// 今の状態。当てた変更に合わせて進める
-    task: Task,
-    goal: Goal,
-}
-
-impl Desk {
-    fn new(name: &str) -> Self {
-        let both = Both::with_nodes(name);
-        let object = |at: usize| both.world.objects[&both.world.nodes[at].into()].clone();
-        // 子のない作業と、子の目標を必要とする目標
-        let (Object::Goal(goal), Object::Task(task)) = (object(1), object(4)) else {
-            panic!("置いた順が違う")
-        };
-        Self { both, task, goal }
-    }
-
-    fn other_task(&self) -> TaskId {
-        match self.both.world.nodes[3] {
-            Node::Task(id) => id,
-            other => panic!("{other:?}"),
-        }
-    }
-
-    fn child(&self) -> GoalId {
-        match self.both.world.nodes[0] {
-            Node::Goal(id) => id,
-            other => panic!("{other:?}"),
-        }
-    }
-
-    fn text(&mut self, of: impl Into<Obj>, field: Field) -> (TextId, Change) {
-        let id = TextId(self.both.id());
-        let own = NewText {
-            id,
-            of: of.into(),
-            field,
-            body: format!("架空の{}", field.name()),
-            audience: None,
-        };
-        (id, Change::Text(own))
-    }
-
-    fn input(&mut self, from: impl Into<Obj>, role: Role) -> (RefId, Change) {
-        let id = RefId(self.both.id());
-        let to = Ref::Wmh(self.child().into(), None, None);
-        let from = from.into();
-        (id, Change::Add(Fixed::Ref { id, from, role, to }))
-    }
-
-    fn put_task(&self, edit: impl FnOnce(&mut TaskNow)) -> Task {
-        let mut task = self.task.clone();
-        task.now.held.rev.0 += 1;
-        edit(&mut task.now);
-        task
-    }
-
-    fn put_goal(&self, edit: impl FnOnce(&mut GoalNow)) -> Goal {
-        let mut goal = self.goal.clone();
-        goal.now.held.rev.0 += 1;
-        edit(&mut goal.now);
-        goal
-    }
-
-    /// 目的、条件、資料のある定義と、それが指す文章と参照
-    fn task_def(&mut self, condition: ConditionId) -> (TaskDef, Vec<Change>) {
-        let id = self.task.id;
-        let [purpose, scope, into, first] = [
-            Field::Purpose,
-            Field::Scope,
-            Field::IntegrateInto,
-            Field::Condition,
-        ]
-        .map(|field| self.text(id, field));
-        let second = self.text(id, Field::Condition);
-        let inputs = [0, 1].map(|_| self.input(id, Role::Input));
-        let def = TaskDef {
-            purpose: Some(purpose.0),
-            scope: Some(scope.0),
-            out_of_scope: None,
-            conditions: vec![
-                (ConditionId(self.both.id()), first.0),
-                (condition, second.0),
-            ],
-            // 並びの順は、IDの順と違ってよい
-            inputs: vec![inputs[1].0, inputs[0].0],
-            integrate_into: Some(into.0),
-        };
-        let mut changes = vec![purpose.1, scope.1, into.1, first.1, second.1];
-        changes.extend(inputs.map(|(_, change)| change));
-        (def, changes)
-    }
-
-    fn criterion(&mut self, id: CriterionId, revision: u32, requires: &[GoalId]) -> Vec<Change> {
-        let goal = self.goal.id;
-        let (text, change) = self.text(goal, Field::Criterion);
-        let requires = requires.into();
-        let own = Fixed::Criterion {
-            id,
-            revision,
-            goal,
-            text,
-            requires,
-        };
-        vec![change, Change::Add(own)]
-    }
-
-    fn refuse(&mut self, name: &str, changes: impl FnOnce(Act) -> Vec<Change>) {
-        let before = self.both.dump();
-        let done = self.both.hand(changes);
-        let internal = matches!(done, Err(ChangeError::Store(StoreError::Internal(_))));
-        assert!(internal, "{name}: {done:?}");
-        assert!(self.both.dump() == before, "{name}: 残った");
-    }
-
-    fn read<T>(&self, read: impl FnOnce(&wmh_store::DbView) -> Result<T, StoreError>) -> T {
-        self.both.store.read(read).unwrap()
-    }
-}
-
-fn ver(number: u32) -> Ver {
-    Ver::new(number).unwrap()
-}
-
-fn task_version(task: TaskId, number: u32, def: &TaskDef, act: Act) -> Change {
-    Change::Add(Fixed::TaskVersion {
-        task,
-        version: ver(number),
-        def: def.clone(),
-        act,
-    })
-}
-
-fn goal_version(goal: GoalId, number: u32, def: &GoalDef, act: Act) -> Change {
-    Change::Add(Fixed::GoalVersion {
-        goal,
-        version: ver(number),
-        def: def.clone(),
-        act,
-    })
-}
-
-fn make_ready(now: &mut TaskNow, number: u32) {
-    (now.state, now.draft) = (TaskState::Ready, None);
-    now.version = Version {
-        now: Some(ver(number)),
-        used: number,
-    };
-}
+use both::desk::*;
+use both::tied;
 
 /// 下書きの定義も、決まった版も、並びの順のまま読み戻せる。新しい版は、前の版を変えない
 #[test]
@@ -186,13 +35,13 @@ fn task_definitions_become_versions() {
     let (next, mut changes) = desk.task_def(condition);
     for (number, def) in [(1, &draft), (2, &next)] {
         let task = desk.put_task(|now| make_ready(now, number));
-        let put = Change::Put(Row::Task(id, task.now.clone()));
+        let put = desk.move_task(&task);
         let texts = if number == 2 {
             std::mem::take(&mut changes)
         } else {
             Vec::new()
         };
-        let made = |act| [texts, vec![task_version(id, number, def, act), put]].concat();
+        let made = |act| [texts, vec![task_version(id, number, def, act)], put].concat();
         desk.both.hand(made).unwrap();
         desk.task = task;
         let now = desk.read(|view| view.object(id.into()));
@@ -230,8 +79,8 @@ fn goals_are_above_only_by_their_present_version() {
                 used: number,
             };
         });
-        let put = Change::Put(Row::Goal(id, goal.now.clone()));
-        let made = |act| [extra, vec![goal_version(id, number, def, act), put]].concat();
+        let put = desk.move_goal(&goal);
+        let made = |act| [extra, vec![goal_version(id, number, def, act)], put].concat();
         desk.both.hand(made).unwrap();
         desk.goal = goal;
         let now = desk.read(|view| view.object(id.into()));
@@ -356,14 +205,14 @@ fn wmh_36_version_numbers_are_never_used_again() {
     // 控えから戻した後は、番号が飛ぶ
     for number in [1, 3] {
         let task = desk.put_task(|now| make_ready(now, number));
-        let put = Change::Put(Row::Task(id, task.now.clone()));
+        let put = desk.move_task(&task);
         let texts = if number == 1 {
             texts.clone()
         } else {
             Vec::new()
         };
         desk.both
-            .hand(|act| [texts, vec![task_version(id, number, &def, act), put]].concat())
+            .hand(|act| [texts, vec![task_version(id, number, &def, act)], put].concat())
             .unwrap();
         desk.task = task;
     }
@@ -545,7 +394,7 @@ fn wmh_12_definitions_that_do_not_fit_leave_nothing() {
     let (def, texts) = desk.task_def(condition);
     let ready = |desk: &Desk, number| {
         let task = desk.put_task(|now| make_ready(now, number));
-        Change::Put(Row::Task(desk.task.id, task.now))
+        desk.move_task(&task)
     };
 
     // ほかの作業のもの
@@ -606,14 +455,14 @@ fn wmh_12_definitions_that_do_not_fit_leave_nothing() {
         let put = ready(&desk, 1);
         let texts = texts.clone();
         desk.refuse(name, |act| {
-            let own = vec![first, second, task_version(id, 1, &wrong, act), put];
-            [texts, own].concat()
+            let own = vec![first, second, task_version(id, 1, &wrong, act)];
+            [texts, own, put].concat()
         });
     }
 
     // 版の番号
     let put = ready(&desk, 1);
-    desk.refuse("定義のない版", |_| vec![put]);
+    desk.refuse("定義のない版", |_| put);
     let own = texts.clone();
     desk.refuse("使った番号にない版", |act| {
         [own, vec![task_version(id, 1, &def, act)]].concat()
@@ -676,7 +525,7 @@ fn wmh_12_definitions_that_do_not_fit_leave_nothing() {
     let put = ready(&desk, 1);
     let own = texts.clone();
     desk.both
-        .hand(|act| [own, vec![task_version(id, 1, &def, act), put]].concat())
+        .hand(|act| [own, vec![task_version(id, 1, &def, act)], put].concat())
         .unwrap();
     let Object::Task(mut second) = desk.both.world.objects[&other.into()].clone() else {
         panic!("作業ではない")
@@ -708,17 +557,16 @@ fn wmh_13_versions_cannot_be_rewritten() {
     });
     let goal_def = desk.goal.now.draft.clone().unwrap();
     let on = Node::Task(id);
+    let puts = [desk.move_task(&task), desk.move_goal(&owner)].concat();
     let made = |act| {
         let own = vec![
             reason,
             task_version(id, 1, &def, act),
-            Change::Put(Row::Task(id, task.now)),
             goal_version(goal, 1, &goal_def, act),
-            Change::Put(Row::Goal(goal, owner.now)),
             Change::Add(Fixed::Assignment { on, to, act }),
             Change::Add(Fixed::Wait(wait_for(wait, id, text, act))),
         ];
-        [texts, own].concat()
+        [texts, own, puts].concat()
     };
     desk.both.hand(made).unwrap();
     let ended = desk
