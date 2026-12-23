@@ -73,7 +73,6 @@ pub(crate) fn owner<V: View>(view: &V, on: Node) -> Result<Option<ActorId>, Stop
 }
 
 /// `who` が、`on` の権利を持つか（WMH-8、9）。`answer` は宛先ごとに違うので、いつも `false`。
-#[cfg_attr(not(test), expect(dead_code, reason = "使う操作がまだない"))]
 pub(crate) fn may<V: View>(
     view: &V,
     who: ActorId,
@@ -129,7 +128,7 @@ pub(crate) fn answer_reaches<V: View>(
 }
 
 /// `from` と、そこから `next` でたどれるもの。
-fn reach<T: Copy + Ord, E>(
+pub(crate) fn reach<T: Copy + Ord, E>(
     from: &[T],
     mut next: impl FnMut(T) -> Result<Vec<T>, E>,
 ) -> Result<BTreeSet<T>, E> {
@@ -176,6 +175,41 @@ pub(crate) fn may_permit<V: View>(
         return Ok(false);
     }
     Ok(giver.kind != ActorKind::Agent || !entrusted(view, worker)?.contains(&giver.id))
+}
+
+/// `who` が、対象の公開範囲を厳しくできるか。
+pub(crate) fn may_narrow<V: View>(
+    view: &V,
+    who: &Actor,
+    object: &Object,
+) -> Result<bool, Stop<V::Error>> {
+    let manages = |on| may(view, who.id, Right::Manage, on);
+    // 担当と決定権者
+    let of_task = |id: TaskId| match find(view, id.into())? {
+        Some(Object::Task(own)) => {
+            Ok(own.now.assignee == Some(who.id) || own.now.held.owner == who.id)
+        }
+        _ => Err(Stop::Broken("Taskがない")),
+    };
+    match object {
+        Object::Project(_) => Ok(who.is_admin()),
+        Object::Goal(own) => manages(Node::Goal(own.id)),
+        Object::Task(own) => manages(Node::Task(own.id)),
+        Object::Doc(own) => manages(Node::Doc(own.id)),
+        Object::Question(own) => {
+            let asker = own.now.held.requester.unwrap_or(own.made.by);
+            Ok(who.id == asker || own.to == Some(who.id))
+        }
+        Object::Report(own) => Ok(own.made.by == who.id || of_task(own.task)?),
+        Object::Artifact(own) => {
+            let mut allowed = own.made.by == who.id;
+            for task in view.tasks_of(own.id)? {
+                allowed |= of_task(task)?;
+            }
+            Ok(allowed)
+        }
+        Object::Actor(_) | Object::Run(_) => Ok(false),
+    }
 }
 
 /// IDの権利か許可が、今も効くか。取り消したものと、ないものは、効かない。

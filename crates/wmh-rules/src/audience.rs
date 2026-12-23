@@ -102,26 +102,10 @@ pub struct Audience {
 }
 
 impl Audience {
-    /// 何も制限しない値。合わせても相手を変えない。
-    fn unrestricted() -> Self {
-        Self {
-            ai: Ai::open(),
-            external: External::Public,
-        }
-    }
-
     /// 何も指定しないときの値。AIにはすべて送れ、外には出せない。
     pub(crate) fn unspecified() -> Self {
         Self {
             ai: Ai::open(),
-            external: External::None,
-        }
-    }
-
-    /// どこにも送れない値。何を合わせても変わらない。
-    pub(crate) fn closed() -> Self {
-        Self {
-            ai: Ai::new(Permission::Deny, BTreeMap::new()),
             external: External::None,
         }
     }
@@ -136,12 +120,46 @@ impl Audience {
 
     /// `before` から `after` への変化で、新しく送れなくなった分だけを禁じる値。
     /// 元から送れなかった分と、緩んだ分は含まない。
-    fn newly_closed(before: &Self, after: &Self) -> Self {
+    pub(crate) fn newly_closed(before: &Self, after: &Self) -> Self {
         Self {
             ai: before.ai.merge(&after.ai, |before, after| {
                 closed(before, after, Permission::Allow)
             }),
             external: closed(before.external, after.external, External::Public),
+        }
+    }
+
+    /// 二つのどちらかが許すものを、すべて許す値。人が緩めるときだけに使う。
+    pub(crate) fn loosest(&self, other: &Self) -> Self {
+        Self {
+            ai: self.ai.merge(&other.ai, Ord::max),
+            external: self.external.max(other.external),
+        }
+    }
+
+    /// `before` から `after` への変化で、新しく送れるようになった分だけを許す値。
+    pub(crate) fn newly_opened(before: &Self, after: &Self) -> Self {
+        Self {
+            ai: before.ai.merge(&after.ai, |before, after| {
+                opened(before, after, Permission::Deny)
+            }),
+            external: opened(before.external, after.external, External::None),
+        }
+    }
+
+    /// 一覧と検索で、題を出さずに `restricted` に分けるか（WMH-39）。返すと、会話の今の値より
+    /// 厳しくなるものを分ける。
+    ///
+    /// - 会話の値を使うのは、AIが読むときだけ。`human` と `index` では分けない。
+    /// - ファイルが読めなければ、制限のあるものをすべて分ける。指定がなければ分けない。
+    pub fn set_apart(&self, reader: &Reader, conversation: &Conversation) -> bool {
+        if matches!(reader, Reader::Human | Reader::Index) {
+            return false;
+        }
+        match conversation {
+            Conversation::NotGiven => false,
+            Conversation::Value(now) => now.merge(&self.ai, Ord::min) != *now,
+            Conversation::Unreadable => self.ai != Ai::open(),
         }
     }
 
@@ -160,6 +178,11 @@ impl Audience {
 /// 厳しくなったなら、変わった後の値。そうでなければ、何も禁じない `open`。
 fn closed<T: Ord>(before: T, after: T, open: T) -> T {
     if after < before { after } else { open }
+}
+
+/// 緩んだなら、変わった後の値。そうでなければ、何も許さない `shut`。
+fn opened<T: Ord>(before: T, after: T, shut: T) -> T {
+    if after > before { after } else { shut }
 }
 
 /// 読む相手。
@@ -212,35 +235,28 @@ pub(crate) fn written<'a>(
     Some(sources.fold(value, |value, source| value.strictest(source)))
 }
 
-/// `root` を `before` から `after` に変えたときの、それを直接か間接に元にした記録の新しい値（WMH-32）。
+/// `starts` と、そこから `next` で直接か間接にたどれる記録に `shift` を当てた値（WMH-32）。
 ///
-/// 変わった記録だけを返す。間の記録が先に厳しくなっていても、その先まで伝える。
-/// `derived` は直接元にした記録を、`value` は今の値を返す。
+/// 値が変わった記録だけを返す。間の記録の値が変わらなくても、その先まで当てる。`next` は、元に
+/// した記録を返す。`value` は今の値で、値を持たない記録なら `None`。
 pub(crate) fn spread<K: Ord + Clone, E>(
-    root: &K,
-    before: &Audience,
-    after: &Audience,
-    mut derived: impl FnMut(&K) -> Result<Vec<K>, E>,
-    mut value: impl FnMut(&K) -> Result<Audience, E>,
+    starts: impl IntoIterator<Item = K>,
+    shift: impl Fn(&Audience) -> Audience,
+    mut next: impl FnMut(&K) -> Result<Vec<K>, E>,
+    mut value: impl FnMut(&K) -> Result<Option<Audience>, E>,
 ) -> Result<BTreeMap<K, Audience>, E> {
-    let mut changed = BTreeMap::new();
-    let closed = Audience::newly_closed(before, after);
-    if closed == Audience::unrestricted() {
-        return Ok(changed);
-    }
-    let mut seen = BTreeSet::from([root.clone()]);
-    let mut todo = Vec::from([root.clone()]);
-    while let Some(source) = todo.pop() {
-        for user in derived(&source)? {
-            if !seen.insert(user.clone()) {
-                continue;
-            }
-            let old = value(&user)?;
-            let new = old.strictest(&closed);
+    let (mut changed, mut seen) = (BTreeMap::new(), BTreeSet::new());
+    let mut todo = Vec::from_iter(starts);
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at.clone()) {
+            continue;
+        }
+        todo.extend(next(&at)?);
+        if let Some(old) = value(&at)? {
+            let new = shift(&old);
             if new != old {
-                changed.insert(user.clone(), new);
+                changed.insert(at, new);
             }
-            todo.push(user);
         }
     }
     Ok(changed)

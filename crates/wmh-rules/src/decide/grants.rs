@@ -5,8 +5,6 @@ use alloc::collections::BTreeSet;
 use super::*;
 use crate::rights::*;
 
-type Done<V> = Result<(Obj, Decision), Stop<<V as View>::Error>>;
-
 /// 任せるもの。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Power {
@@ -147,7 +145,7 @@ impl<V: View> Desk<'_, V> {
         self.entrust(pairs, EntrustedBy::Grant)?;
         (self.grant, self.record) = (Some(id.0), Some(id.0));
         self.rights_changed(on, None, Some(Value::Record(id.0)), None)?;
-        Ok((on.into(), Decision::Grant))
+        Ok(([on.into()].into(), Decision::Grant))
     }
 
     /// 自分の結果を受け入れてよいと許す（WMH-22）。
@@ -186,7 +184,7 @@ impl<V: View> Desk<'_, V> {
         self.now.push(Change::Add(Fixed::Permit(permit)))?;
         (self.grant, self.record) = (Some(id.0), Some(id.0));
         self.rights_changed(give.on, None, Some(Value::Record(id.0)), None)?;
-        Ok((give.on.into(), Decision::Permit))
+        Ok(([give.on.into()].into(), Decision::Permit))
     }
 
     /// 任せた人と、元の持ち主（決定権者。`answer` では宛先）が取り消せる。受け取った人は返せる。
@@ -214,17 +212,7 @@ impl<V: View> Desk<'_, V> {
         self.record = Some(revoke.grant);
 
         self.open(on.into())?;
-        let reason = revoke
-            .reason
-            .as_ref()
-            .filter(|text| !text.trim().is_empty());
-        let reason = match reason {
-            Some(text) => {
-                let audience = self.own_audience()?;
-                Some(self.write(on.into(), Field::Reason, text, audience)?)
-            }
-            None => None,
-        };
+        let reason = self.write_reason(on.into(), revoke.reason.as_ref())?;
         let act = self.act;
         self.now.push(Change::End(match handed {
             Handed::Grant(own) => End::Grant {
@@ -239,7 +227,7 @@ impl<V: View> Desk<'_, V> {
             },
         }))?;
         self.rights_changed(on, Some(Value::Record(revoke.grant)), None, reason)?;
-        Ok((on.into(), Decision::Revoke))
+        Ok(([on.into()].into(), Decision::Revoke))
     }
 
     /// 管理者が、本人として決定権者になる。前の決定権者が任せた分は、たどれなくなって止まる。
@@ -257,7 +245,7 @@ impl<V: View> Desk<'_, V> {
             let [from, to] = [old, new].map(|id| Some(Value::Obj(id.into())));
             self.rights_changed(take.on, from, to, None)?;
         }
-        Ok((obj, Decision::Grant))
+        Ok(([obj].into(), Decision::Grant))
     }
 
     // ---- 部品 ----
@@ -278,14 +266,6 @@ impl<V: View> Desk<'_, V> {
         match readable(&self.now, &Object::Actor(found.clone()), &self.reader)? {
             true => Ok(found),
             false => Err(Reason::Withheld.about(refs())),
-        }
-    }
-
-    /// 自動処理の判断は、記録しない（WMH-23）。
-    fn needs_judgement(&self) -> Result<(), Stop<V::Error>> {
-        match self.judge.kind {
-            ActorKind::Automation => Err(Reason::AutomationCannotDecide.stop()),
-            _ => Ok(()),
         }
     }
 

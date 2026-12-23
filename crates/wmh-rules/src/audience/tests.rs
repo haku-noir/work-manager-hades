@@ -79,6 +79,21 @@ static EVERY: LazyLock<Vec<Audience>> = LazyLock::new(|| {
     (0..48).map(one).collect()
 });
 
+/// `root` を `before` から `after` に変えたとき、それを元にした記録の、変わった値。
+fn spread_from<K: Ord + Clone, E>(
+    root: &K,
+    before: &Audience,
+    after: &Audience,
+    derived: impl FnMut(&K) -> Result<Vec<K>, E>,
+    value: impl FnMut(&K) -> Result<Audience, E>,
+) -> Result<BTreeMap<K, Audience>, E> {
+    let closed = Audience::newly_closed(before, after);
+    let (close, mut value) = (|own: &Audience| own.strictest(&closed), value);
+    let mut changed = spread([root.clone()], close, derived, |of| value(of).map(Some))?;
+    changed.remove(root);
+    Ok(changed)
+}
+
 // ---- 共通の試験データ ----
 
 fn cases(group: &str, count: usize) -> Vec<Value> {
@@ -172,7 +187,7 @@ fn shared_propagate() {
                     .filter(|(_, sources)| sources.as_array().unwrap().contains(&of));
                 Ok::<_, ()>(users.map(|(name, _)| name.clone()).collect())
             };
-            let changed = spread(&root, &now[&root], &to, derived, |k| Ok(now[k].clone()));
+            let changed = spread_from(&root, &now[&root], &to, derived, |k| Ok(now[k].clone()));
             now.extend(changed.unwrap());
             now.insert(root, to);
             assert_eq!(now, read(after), "{step} {case}");
@@ -246,6 +261,50 @@ fn every_change_closes_only_what_is_new() {
                 assert_eq!(got, expected, "{a:?} {b:?} {target:?}");
             }
         }
+    }
+}
+
+/// WMH-26：新しく送れるようになった相手だけを足し、ほかの相手は変えない。
+#[test]
+fn every_change_opens_only_what_is_new() {
+    let values: Vec<_> = EVERY.iter().map(|v| (bits(v), v)).collect();
+    for (before, a) in &values {
+        for (after, b) in &values {
+            let opened = Audience::newly_opened(a, b);
+            let new = zip(*before, *after, |before, after| !before && after);
+            for (now, target) in &values {
+                let mut expected = zip(*now, new, |now, new| now || new);
+                // すべての相手に出せるなら、限られた相手にも出せる
+                expected[4] |= expected[5];
+                let got = bits(&target.loosest(&opened));
+                assert_eq!(got, expected, "{a:?} {b:?} {target:?}");
+            }
+        }
+    }
+}
+
+/// WMH-39：分けたものを返さなければ、会話の値は厳しくならず、分けなかったものを返しても
+/// 厳しくならない。
+#[test]
+fn wmh_39_lists_do_not_narrow_the_conversation() {
+    let all = |bits: Bits| [bits[0], bits[1], bits[2], bits[3]];
+    let ai = Reader::Ai(provider("claude"));
+    for own in EVERY.iter() {
+        for told in EVERY.iter().filter(|v| v.external == External::Public) {
+            let (now, conversation) = (all(bits(told)), Conversation::Value(told.ai.clone()));
+            let after = all(both(bits(told), bits(own)));
+            for reader in [&ai, &Reader::AnyAi] {
+                assert_eq!(own.set_apart(reader, &conversation), after != now);
+            }
+            for reader in [Reader::Human, Reader::Index] {
+                assert!(!own.set_apart(&reader, &conversation));
+            }
+        }
+        // 読めなければ制限のあるものをすべて分け、指定がなければ分けない
+        let limited = all(bits(own)).contains(&false);
+        assert_eq!(own.set_apart(&ai, &Conversation::Unreadable), limited);
+        assert!(!own.set_apart(&ai, &Conversation::NotGiven));
+        assert!(!own.set_apart(&Reader::Human, &Conversation::Unreadable));
     }
 }
 
@@ -371,7 +430,7 @@ fn changed_by_closing(from: &[(usize, usize)], now: &[Bits]) -> BTreeMap<usize, 
         Ok::<_, ()>(users.map(|(user, _)| *user).collect())
     };
     let (open, shut) = (value([true; 6]), value([false; 6]));
-    spread(&0, &open, &shut, derived, |at| Ok(value(now[*at]))).unwrap()
+    spread_from(&0, &open, &shut, derived, |at| Ok(value(now[*at]))).unwrap()
 }
 
 /// WMH-32：先に厳しくなっていた記録の先まで伝え、値が変わった記録だけを返す。
@@ -397,10 +456,10 @@ fn a_failed_read_stops_the_spread() {
         0 => Ok(std::vec![1, 2]),
         _ => Err(format!("derived {of}")),
     };
-    assert!(spread(&0, &open, &shut, derived, |_| Ok(open.clone())).is_err());
+    assert!(spread_from(&0, &open, &shut, derived, |_| Ok(open.clone())).is_err());
     let one = |of: &i32| Ok(if *of == 0 { std::vec![1] } else { Vec::new() });
     assert_eq!(
-        spread(&0, &open, &shut, one, |_| Err("value")),
+        spread_from(&0, &open, &shut, one, |_| Err("value")),
         Err("value")
     );
 }

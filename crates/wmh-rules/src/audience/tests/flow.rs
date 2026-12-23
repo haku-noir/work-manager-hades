@@ -63,7 +63,7 @@ const DESIGN: Rules = Rules {
     spread: |world, root, after| {
         let derived = |of: &usize| Ok::<_, ()>(world.users(*of));
         let value = |of: &usize| Ok(world.values[*of].clone());
-        spread(&root, &world.values[root], after, derived, value).unwrap()
+        spread_from(&root, &world.values[root], after, derived, value).unwrap()
     },
 };
 

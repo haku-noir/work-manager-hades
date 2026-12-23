@@ -163,6 +163,47 @@ fn derived_objects_come_from_both_layers() {
     assert_eq!(base.derived(a).unwrap(), [b]);
 }
 
+/// 報告はTaskを、一緒に登録した成果物は報告を、内容の元にする。前からある版は、挙げても含まない。
+#[test]
+fn reports_and_their_artifacts_are_derived() {
+    let mut whole = World::with_records();
+    // 同じ実行が作っても、報告に挙げていない版は、一緒に登録したものではない
+    let run = whole
+        .records
+        .iter()
+        .find(|obj| obj.kind == Kind::Run)
+        .unwrap();
+    let (run, owner) = (RunId(run.id), whole.actors[0]);
+    whole.put_artifact(owner, &[], Some(run));
+    let empty = World::empty();
+    let mut over = Overlay::new(&empty);
+    for change in whole.changes.clone() {
+        // 権利の行は、ここでは要らない
+        if !matches!(change, Change::Add(Fixed::Grant(_)) | Change::End(_)) {
+            over.push(change).unwrap();
+        }
+    }
+    let (mut reports, mut artifacts) = (0, 0);
+    for obj in whole.objects.keys() {
+        let sorted = |mut all: Vec<Obj>| {
+            all.sort();
+            all
+        };
+        let expected = sorted(whole.derived(*obj).unwrap());
+        assert_eq!(sorted(over.derived(*obj).unwrap()), expected, "{obj}");
+        reports += expected
+            .iter()
+            .filter(|user| user.kind == Kind::Report)
+            .count();
+        let of_report = obj.kind == Kind::Report;
+        artifacts += expected
+            .iter()
+            .filter(|user| of_report && user.kind == Kind::Artifact)
+            .count();
+    }
+    assert_eq!((reports, artifacts), (1, 1));
+}
+
 /// 読み出しの失敗は、そのまま返る。
 #[test]
 fn a_failed_read_is_passed_on() {
@@ -186,6 +227,12 @@ fn a_failed_read_is_passed_on() {
         }
         fn derived(&self, _: Obj) -> Result<Vec<Obj>, Self::Error> {
             Err("derived")
+        }
+        fn linked(&self, _: Obj) -> Result<Vec<Obj>, Self::Error> {
+            Err("linked")
+        }
+        fn tasks_of(&self, _: ArtifactId) -> Result<Vec<TaskId>, Self::Error> {
+            Err("tasks_of")
         }
         fn grants(&self, _: Node) -> Result<Vec<Grant>, Self::Error> {
             Err("grants")

@@ -21,10 +21,12 @@ mod grants;
 mod init;
 mod projects;
 mod special;
+mod visibility;
 
 pub use grants::{GrantGive, GrantRevoke, GrantTakeOver, Power};
 pub use init::{Init, init};
 pub use special::{Special, authorize};
+pub use visibility::Visibility;
 
 /// 新しいID。使ったことのないものを返す。
 pub trait Ids {
@@ -55,6 +57,7 @@ pub enum Op {
     GrantGive(GrantGive),
     GrantRevoke(GrantRevoke),
     GrantTakeOver(GrantTakeOver),
+    Visibility(Visibility),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,7 +124,30 @@ pub fn decide<V: View>(
         Op::ProjectEdit(edit) => filled(edit.title.as_ref(), Input::Title)?,
         Op::GrantGive(give) => give.check()?,
         Op::GrantRevoke(_) | Op::GrantTakeOver(_) => {}
+        Op::Visibility(change) => change.check()?,
     }
+    at_desk(view, ids, request, |desk| match op {
+        Op::ActorAdd(add) => desk.add_actor(add),
+        Op::ActorEdit(edit) => desk.edit_actor(edit),
+        Op::ProjectAdd(add) => desk.add_project(add),
+        Op::ProjectEdit(edit) => desk.edit_project(edit),
+        Op::GrantGive(give) => desk.give(give),
+        Op::GrantRevoke(revoke) => desk.revoke(revoke),
+        Op::GrantTakeOver(take) => desk.take_over(take),
+        Op::Visibility(change) => desk.change_visibility(change),
+    })
+}
+
+/// 操作の相手と、判断の種類。相手は、最初のものに発端を結ぶ。
+type Done<V> = Result<(Vec<Obj>, Decision), Stop<<V as View>::Error>>;
+
+/// 誰の操作かを確かめてから `work` を行い、結果にする。
+fn at_desk<V: View>(
+    view: &V,
+    ids: &mut dyn Ids,
+    request: &Request,
+    work: impl FnOnce(&mut Desk<V>) -> Done<V>,
+) -> Result<Outcome, Stop<V::Error>> {
     let caller = caller(view, &request.given)?;
     let by = caller
         .actor
@@ -151,16 +177,8 @@ pub fn decide<V: View>(
         record: None,
         warnings: Vec::new(),
     };
-    let (obj, decision) = match op {
-        Op::ActorAdd(add) => desk.add_actor(add)?,
-        Op::ActorEdit(edit) => desk.edit_actor(edit)?,
-        Op::ProjectAdd(add) => desk.add_project(add)?,
-        Op::ProjectEdit(edit) => desk.edit_project(edit)?,
-        Op::GrantGive(give) => desk.give(give)?,
-        Op::GrantRevoke(revoke) => desk.revoke(revoke)?,
-        Op::GrantTakeOver(take) => desk.take_over(take)?,
-    };
-    desk.finish(obj, decision)
+    let (targets, decision) = work(&mut desk)?;
+    desk.finish(&targets, decision)
 }
 
 fn filled<E>(text: Option<&String>, input: Input) -> Result<(), Stop<E>> {
@@ -384,50 +402,6 @@ impl<V: View> Desk<'_, V> {
         written(own, sources, conversation).ok_or_else(|| Reason::ConversationUnreadable.stop())
     }
 
-    /// 書いた文章に合わせて、対象を厳しくする。元にした記録にも伝える（WMH-32）。
-    fn tighten(
-        &mut self,
-        obj: Obj,
-        before: &Audience,
-        after: Audience,
-    ) -> Result<(), Stop<V::Error>> {
-        if after == *before {
-            return Ok(());
-        }
-        self.warn(WarningCode::StricterApplied, obj);
-        let now = &self.now;
-        let changed = spread(
-            &obj,
-            before,
-            &after,
-            |of| Ok(now.derived(*of)?),
-            |of| {
-                let object = find(now, *of)?;
-                let own = object.as_ref().and_then(Object::audience).cloned();
-                // 値を持たないものは、何も変わらない値として扱う
-                Ok::<_, Stop<V::Error>>(own.unwrap_or_else(Audience::closed))
-            },
-        )?;
-        for (obj, after) in core::iter::once((obj, after)).chain(changed) {
-            let Some(mut object) = find(&self.now, obj)? else {
-                continue;
-            };
-            let Some(own) = object.audience_mut() else {
-                continue;
-            };
-            let before = core::mem::replace(own, after.clone());
-            let version = object.item(false).version;
-            self.put(object)?;
-            self.event(Event {
-                version,
-                from: Some(Value::Audience(before)),
-                to: Some(Value::Audience(after)),
-                ..Event::new(EventKind::Visibility, obj)
-            })?;
-        }
-        Ok(())
-    }
-
     fn warn(&mut self, code: WarningCode, obj: Obj) {
         self.warnings.push(Warning {
             code,
@@ -435,26 +409,37 @@ impl<V: View> Desk<'_, V> {
         });
     }
 
-    /// 結果にする。代理なら、確かめを待つ記録を足す（WMH-25）。何も変わらなければ、変更を残さない。
-    fn finish(mut self, obj: Obj, decision: Decision) -> Result<Outcome, Stop<V::Error>> {
-        if self.touched.is_empty() {
-            self.act.source = None;
-            let object = find(&self.now, obj)?.ok_or(Stop::Broken("操作の相手がない"))?;
+    /// 理由を書く。空なら、書かない。
+    fn write_reason(
+        &mut self,
+        of: Obj,
+        reason: Option<&String>,
+    ) -> Result<Option<TextId>, Stop<V::Error>> {
+        let Some(text) = reason.filter(|text| !text.trim().is_empty()) else {
+            return Ok(None);
+        };
+        let audience = self.own_audience()?;
+        self.write(of, Field::Reason, text, audience).map(Some)
+    }
 
-            let items = [object.item(false)].into();
-            let (act, warnings) = (self.act, self.warnings);
-            return Ok(Outcome {
-                act,
-                changes: Vec::new(),
-                items,
-                grant: None,
-                warnings,
-            });
+    /// 自動処理の判断は、記録しない（WMH-23）。
+    fn needs_judgement(&self) -> Result<(), Stop<V::Error>> {
+        match self.judge.kind {
+            ActorKind::Automation => Err(Reason::AutomationCannotDecide.stop()),
+            _ => Ok(()),
         }
-        // 前から読めなかった対象が変わったことは、返事に示さない（WMH-17）
+    }
+
+    /// 結果にする。代理なら、変わった相手ごとに、確かめを待つ記録を足す（WMH-25）。何も
+    /// 変わらなければ、変更を残さない。
+    fn finish(mut self, targets: &[Obj], decision: Decision) -> Result<Outcome, Stop<V::Error>> {
+        let changed = !self.touched.is_empty();
+        // 相手は、変わらなくても返す
+        let others = self.touched.iter().filter(|obj| !targets.contains(obj));
         let mut items = Vec::new();
-        for obj in &self.touched {
+        for obj in targets.iter().chain(others) {
             let old = find(self.now.base(), *obj)?;
+            // 前から読めなかった対象が変わったことは、返事に示さない（WMH-17）
             let shown = match &old {
                 Some(old) => readable(self.now.base(), old, &self.reader)?,
                 None => true,
@@ -462,21 +447,28 @@ impl<V: View> Desk<'_, V> {
             let new = find(&self.now, *obj)?.ok_or(Stop::Broken("変えた対象がない"))?;
             items.extend(shown.then(|| new.item(old.is_none())));
         }
-        if self.act.by != self.act.decided_by {
-            let version = find(&self.now, obj)?.and_then(|own| own.item(false).version);
-            self.now.push(Change::Add(Fixed::Proxy(Proxy {
-                id: ProxyId(self.ids.next()),
-                decision,
-                obj,
-                version,
-                record: self.record,
-                own_result: false,
-                act: self.act,
-            })))?;
+        if !changed {
+            self.act.source = None;
+        } else if self.act.by != self.act.decided_by {
+            for obj in targets.iter().filter(|obj| self.touched.contains(obj)) {
+                let version = find(&self.now, *obj)?.and_then(|own| own.item(false).version);
+                self.now.push(Change::Add(Fixed::Proxy(Proxy {
+                    id: ProxyId(self.ids.next()),
+                    decision,
+                    obj: *obj,
+                    version,
+                    record: self.record,
+                    own_result: false,
+                    act: self.act,
+                })))?;
+            }
         }
         Ok(Outcome {
             act: self.act,
-            changes: self.now.into_changes(),
+            changes: match changed {
+                true => self.now.into_changes(),
+                false => Vec::new(),
+            },
             items,
             grant: self.grant,
             warnings: self.warnings,

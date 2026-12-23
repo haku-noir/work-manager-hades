@@ -18,6 +18,9 @@ struct Broken {
     entrusted: Vec<(ActorId, ActorId)>,
     /// 下と上の組。
     above: Vec<(Node, Node)>,
+    /// 上と、結んだ下の組。
+    linked: Vec<(Obj, Obj)>,
+    tasks: Vec<TaskId>,
     /// あと何回で読み出しに失敗するか。
     left: Cell<usize>,
 }
@@ -46,7 +49,7 @@ impl View for Broken {
     fn text_audience(&self, id: TextId) -> Result<TextAudience, Self::Error> {
         self.read(match id.0.bits() % 16 {
             0 => TextAudience::Missing,
-            1 => TextAudience::Own(Audience::closed()),
+            1 => TextAudience::Own(closed()),
             _ => TextAudience::Follows,
         })
     }
@@ -62,6 +65,15 @@ impl View for Broken {
     fn derived(&self, of: Obj) -> Result<Vec<Obj>, Self::Error> {
         let users = self.derived.iter().filter(|(source, _)| *source == of);
         self.read(users.map(|(_, user)| *user).collect())
+    }
+
+    fn linked(&self, of: Obj) -> Result<Vec<Obj>, Self::Error> {
+        let pairs = self.linked.iter().filter(|(upper, _)| *upper == of);
+        self.read(pairs.map(|(_, lower)| *lower).collect())
+    }
+
+    fn tasks_of(&self, _: ArtifactId) -> Result<Vec<TaskId>, Self::Error> {
+        self.read(self.tasks.clone())
     }
 
     fn grants(&self, on: Node) -> Result<Vec<Grant>, Self::Error> {
@@ -100,6 +112,12 @@ impl View for Broken {
     }
 }
 
+/// どこにも送れない値。
+fn closed() -> Audience {
+    let (ai, external) = (Ai::new(Permission::Deny, BTreeMap::new()), External::None);
+    Audience { ai, external }
+}
+
 /// 同じIDを何度も返す。
 struct Repeating(Vec<Ulid>, usize);
 
@@ -115,6 +133,7 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
     let objs: Vec<_> = actors
         .chain(world.projects.iter().map(|id| Obj::from(*id)))
         .chain(world.nodes.iter().map(|on| Obj::from(*on)))
+        .chain(world.records.iter().copied())
         .collect();
     let object = |obj| world.objects[&obj].clone();
     let mut broken = Broken {
@@ -124,6 +143,8 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
         handed: world.handed.clone(),
         entrusted: world.entrusted.clone(),
         above: Vec::new(),
+        linked: Vec::new(),
+        tasks: Vec::new(),
         left: Cell::new(0),
     };
     for fault in faults {
@@ -131,7 +152,15 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
         let (one, other) = (at(1), at(2));
         let node = |die: usize| world.nodes[usize::from(fault[die]) % world.nodes.len()];
         let person = |die: usize| world.actors[usize::from(fault[die]) % world.actors.len()];
-        match fault[0] % 12 {
+        let project = |die: usize| world.projects[usize::from(fault[die]) % world.projects.len()];
+        match fault[0] % 15 {
+            14 => {
+                if let Some(Object::Project(own)) = broken.objects.get_mut(&project(1).into()) {
+                    own.now.parent = Some(project(2));
+                }
+            }
+            12 => broken.linked.extend([(one, other), (other, one)]),
+            13 => broken.tasks.push(TaskId(other.id)),
             0 => drop(broken.objects.remove(&one)),
             1 => drop(broken.objects.insert(one, object(other))),
             2 => broken.admins.push(ActorId(other.id)),
@@ -168,7 +197,10 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
 
 /// 起きたことの名前を返す。
 fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> &'static str {
-    let mut world = World::with_nodes();
+    let mut world = match last[2] % 2 {
+        0 => World::with_nodes(),
+        _ => World::with_records(),
+    };
     for dice in steps {
         let (request, op) = read(dice, &world);
         if let Ok(outcome) = world.decide(&request, &op) {
@@ -218,7 +250,7 @@ proptest! {
 #[test]
 fn every_way_to_stop_happens() {
     let cases = (many(dice(), 12), many(dice(), 3), dice(), any::<bool>());
-    let cases = fixed(cases, 6_000).into_iter();
+    let cases = fixed(cases, 8_000).into_iter();
     let seen: BTreeSet<_> = cases
         .map(|(steps, faults, last, repeat)| run(&steps, &faults, &last, repeat))
         .collect();
@@ -232,6 +264,7 @@ fn every_way_to_stop_happens() {
         "更新番号が尽きた",
         "同じIDの文章がある",
         "同じIDの対象がある",
+        "Taskがない",
     ];
     assert_eq!(seen, expected.into());
 }

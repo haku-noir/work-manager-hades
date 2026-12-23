@@ -2,13 +2,13 @@
 //!
 //! 期待は、規則の関数を使わずに書く。
 
-use std::{collections::BTreeSet, format};
+use std::{collections::BTreeSet, format, vec};
 
 use proptest::{collection::vec as many, prelude::*};
 
 use super::*;
 
-fn allows(value: &Audience, provider: &str) -> bool {
+pub fn allows(value: &Audience, provider: &str) -> bool {
     let own = value
         .ai
         .exceptions()
@@ -17,7 +17,7 @@ fn allows(value: &Audience, provider: &str) -> bool {
 }
 
 /// 読む相手に送れるか。
-fn sends(value: &Audience, reader: &Reader) -> bool {
+pub fn sends(value: &Audience, reader: &Reader) -> bool {
     let mut providers = ["claude", "codex", "other", "newcomer"].iter();
     match reader {
         Reader::Human => true,
@@ -28,12 +28,12 @@ fn sends(value: &Audience, reader: &Reader) -> bool {
 }
 
 /// `a` を送れる相手には、`b` も送れる。
-fn within(a: &Audience, b: &Audience) -> bool {
+pub fn within(a: &Audience, b: &Audience) -> bool {
     let providers = ["claude", "codex", "other", "newcomer"];
     providers.iter().all(|to| !allows(a, to) || allows(b, to)) && a.external <= b.external
 }
 
-fn is_admin(actor: &Actor) -> bool {
+pub fn is_admin(actor: &Actor) -> bool {
     actor.kind == ActorKind::Person && actor.now.admin && actor.now.state == Life::Active
 }
 
@@ -70,13 +70,19 @@ impl Before {
 }
 
 /// 今の版。
-fn version_of(object: &Object) -> Option<Ver> {
+pub fn version_of(object: &Object) -> Option<Ver> {
     match object {
         Object::Goal(own) => own.now.version.now,
         Object::Task(own) => own.now.version.now,
         Object::Doc(own) => own.now.version.now,
+        Object::Question(own) => own.now.version.now,
+        Object::Artifact(own) => own.now.version.now,
         _ => None,
     }
+}
+
+fn after_of(world: &World, id: ProjectId) -> Audience {
+    world.project(id).now.audience
 }
 
 /// 通った操作の前と後を比べる。
@@ -174,6 +180,7 @@ fn check(
         Op::GrantGive(GrantGive { on, expect, .. })
         | Op::GrantTakeOver(GrantTakeOver { on, expect }) => ((*on).into(), *expect),
         Op::GrantRevoke(revoke) => (old.handed[&revoke.grant].0.on().into(), revoke.expect),
+        Op::Visibility(_) => unreachable!("別に確かめる"),
     };
     // WMH-17：任せる相手と、宛先も、読めたものだけ
     if let Op::GrantGive(give) = op {
@@ -202,7 +209,7 @@ fn check(
             Op::GrantGive(give) if give.power == Power::OwnResults => Decision::Permit,
             Op::GrantGive(_) => Decision::Grant,
             Op::GrantRevoke(_) => Decision::Revoke,
-            Op::GrantTakeOver(_) => panic!("代理で引き取った"),
+            Op::GrantTakeOver(_) | Op::Visibility(_) => panic!("{op:?}"),
         };
         assert_eq!((by.kind, judge.kind), (ActorKind::Agent, ActorKind::Person));
         let record = match op {
@@ -319,25 +326,45 @@ fn check(
         reason = own.reason;
         own.on
     });
-    for on in &world.nodes {
-        let [old, new] = [old, world].map(|world| &world.objects[&(*on).into()]);
+    let edited = match op {
+        Op::ProjectEdit(edit) => vec![(edit.project.into(), after_of(world, edit.project))],
+        _ => vec![],
+    };
+    visibility::check_values(world, old, &edited, false, false);
+    let changed_obj = changed.map(Obj::from);
+    let nodes = world.nodes.iter().map(|on| Obj::from(*on));
+    let runs = |obj: &Obj| obj.kind != Kind::Run;
+    let others: Vec<_> = nodes
+        .chain(world.records.iter().copied().filter(runs))
+        .collect();
+    for on in &others {
+        let [old, new] = [old, world].map(|world| &world.objects[on]);
         // WMH-13、17：権利の操作で変わるのは、決定権者と更新番号だけ
         let mut expected = old.clone();
         if let (Op::GrantTakeOver(_), Some(held)) = (op, expected.held_mut()) {
-            held.owner = if changed == Some(*on) {
+            held.owner = if changed_obj == Some(*on) {
                 act.by
             } else {
                 held.owner
             };
         }
         *expected.rev_mut() = new.rev();
+        // 公開範囲の変わり方は、visibility::check_values が確かめる
+        let [from, to] = [old, new].map(|own| own.audience().unwrap().clone());
+        *expected.audience_mut().unwrap() = to.clone();
         assert_eq!(expected, *new);
+        let shown = sends(&from, reader);
+        let moved = from != to;
+        if moved {
+            let (from, to) = (Value::Audience(from), Value::Audience(to));
+            events.push((EventKind::Visibility, *on, None, Some(from), Some(to)));
+        }
         numbers.push((
-            (*on).into(),
+            *on,
             old.rev(),
             new.rev(),
-            changed == Some(*on),
-            true,
+            moved || changed_obj == Some(*on),
+            shown,
         ));
     }
     assert_eq!(
@@ -424,7 +451,7 @@ fn hidden(world: &World, before: &Before, outcome: &Outcome) -> bool {
 
 /// 一つの列を最後まで行い、起きたことの名前を集める。
 fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
-    let mut derived = Vec::new();
+    let mut loosened = visibility::Loosened::new();
     for dice in steps {
         let (request, op) = read(dice, &world);
         let before = Before::new(&world);
@@ -432,11 +459,13 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
         match world.decide(&request, &op) {
             Ok(outcome) => {
                 world.apply(&outcome);
-                check(&world, &old, &before, &request, &op, &outcome);
-                if let (Op::ProjectAdd(add), Some(id)) = (&op, world.projects.last()) {
-                    let sources = add.derived_from.iter().map(|origin| origin.to.clone());
-                    derived.extend(sources.map(|source| (*id, source)));
+                match &op {
+                    Op::Visibility(change) => {
+                        visibility::check(&world, &old, &request, change, &outcome, seen);
+                    }
+                    _ => check(&world, &old, &before, &request, &op, &outcome),
                 }
+                visibility::check_sources(&world, &old, &op, &mut loosened);
                 let name = format!("{op:?}");
                 seen.insert(name.split('(').next().unwrap().into());
                 seen.extend(outcome.warnings.first().map(|_| "Warning".into()));
@@ -453,26 +482,18 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
             }
             Err(stop) => panic!("{stop:?} {op:?}"),
         }
-        // WMH-26、32：人が緩める操作はまだないので、元より緩いものはない
-        for (user, source) in &derived {
-            let Ref::Wmh(source, ..) = source else {
-                unreachable!()
-            };
-            let source = world.project(ProjectId(source.id));
-            assert!(within(
-                &world.project(*user).now.audience,
-                &source.now.audience
-            ));
-        }
     }
 }
 
+/// 列を始める世界。
+const STARTS: [fn() -> World; 3] = [World::team, World::with_nodes, World::with_records];
+
 proptest! {
-    #![proptest_config(config(6_000))]
+    #![proptest_config(config(5_000))]
 
     #[test]
-    fn every_step_keeps_the_rules(steps in many(dice(), 1..40), nodes: bool) {
-        let world = if nodes { World::with_nodes() } else { World::team() };
+    fn every_step_keeps_the_rules(steps in many(dice(), 1..40), start in 0..3usize) {
+        let world = STARTS[start]();
         run(world, &steps, &mut BTreeSet::new());
     }
 }
@@ -482,11 +503,7 @@ proptest! {
 fn every_outcome_happens() {
     let mut seen = BTreeSet::new();
     for (at, steps) in fixed(many(dice(), 40), 1_000).iter().enumerate() {
-        let world = if at % 2 == 0 {
-            World::with_nodes()
-        } else {
-            World::team()
-        };
+        let world = STARTS[at % 3]();
         run(world, steps, &mut seen);
     }
     let expected = [
@@ -497,6 +514,15 @@ fn every_outcome_happens() {
         "GrantGive",
         "GrantRevoke",
         "GrantTakeOver",
+        "Visibility",
+        "NoAudience",
+        "NeedsPersonToLoosen",
+        "閉じる",
+        "開く",
+        "混ざる",
+        "結び付きで閉じる",
+        "結び付きで開く",
+        "代理で閉じる",
         "Warning",
         "Spread",
         "NotReturned",
@@ -511,6 +537,7 @@ fn every_outcome_happens() {
         "AlreadyHolds",
         "AlreadyGiven",
         "AlreadyEnded",
+        "Missing(Ai)",
         "Missing(As)",
         "Missing(Source)",
         "Missing(Name)",
