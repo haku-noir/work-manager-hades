@@ -77,37 +77,14 @@ fn write_all(
         used: Vec::new(),
         handed: Vec::new(),
         told: Vec::new(),
+        versions: Vec::new(),
     };
     for change in changes {
         #[cfg(test)]
         crate::stop::each("change:part");
         writer.change(change)?;
     }
-    for obj in &writer.pointed {
-        if DbView(tx).object(*obj)?.is_none() {
-            return Err(internal("指す先の対象がない"));
-        }
-    }
-    for (id, of, field) in &writer.used {
-        let sql = "SELECT EXISTS (SELECT 1 FROM texts
-                   WHERE id = ?1 AND of_kind = ?2 AND of_id = ?3 AND field = ?4)";
-        let of = (
-            id.0.to_string(),
-            of.kind.name(),
-            of.id.to_string(),
-            field.name(),
-        );
-        if !tx.query_row(sql, of, |row| row.get(0))? {
-            return Err(internal("文章が、指す側の対象か項目に合わない"));
-        }
-    }
-    let (handed, told) = (&mut writer.handed, &mut writer.told);
-    handed.sort();
-    told.sort();
-    let updated = |own: &RightsChange| writer.written.contains_key(&own.on);
-    if handed != told || !handed.iter().all(updated) {
-        return Err(internal("権利の変更が、履歴か更新した対象に合わない"));
-    }
+    writer.check()?;
     let given = writer.handed.iter().filter(|own| own.given);
     let given = given.map(|own| own.id).collect();
     Ok((writer.written, given))
@@ -166,6 +143,8 @@ struct Writer<'a> {
     /// 渡したか取り消した行と、履歴に残したもの
     handed: Vec<RightsChange>,
     told: Vec<RightsChange>,
+    /// 決まった版の番号
+    versions: Vec<(Obj, Ver)>,
 }
 
 impl Writer<'_> {
@@ -202,6 +181,7 @@ impl Writer<'_> {
                 act,
             }) => {
                 self.same_act(act)?;
+                self.versions.push(((*doc).into(), *version));
                 self.uses(Some(*body), (*doc).into(), Field::Body);
                 self.uses(*note, (*doc).into(), Field::Note);
                 self.write(
@@ -216,17 +196,56 @@ impl Writer<'_> {
                     ],
                 )
             }
-            Change::Link(Edge::TaskGoal { task, goal }) => self.write(
-                "INSERT INTO task_goals(task, goal, op_id) VALUES (?1, ?2, ?3)",
-                params![task.0.to_string(), goal.0.to_string(), self.op],
-            ),
+            Change::Add(Fixed::GoalVersion {
+                goal,
+                version,
+                def,
+                act,
+            }) => {
+                self.same_act(act)?;
+                self.versions.push(((*goal).into(), *version));
+                self.goal_def(*goal, version.number(), def)
+            }
+            Change::Add(Fixed::TaskVersion {
+                task,
+                version,
+                def,
+                act,
+            }) => {
+                self.same_act(act)?;
+                self.versions.push(((*task).into(), *version));
+                self.task_def(*task, version.number(), def)
+            }
+            Change::Add(Fixed::Assignment { on, to, act }) => {
+                self.same_act(act)?;
+                let on = Obj::from(*on);
+                self.pointed.insert(on);
+                self.write(
+                    "INSERT INTO assignments(on_kind, on_id, to_actor, op_id)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![
+                        on.kind.name(),
+                        on.id.to_string(),
+                        optional(to.map(|id| id.0)),
+                        self.op
+                    ],
+                )
+            }
+            Change::Add(Fixed::Wait(wait)) => self.wait(wait),
+            Change::End(End::Wait { id, act }) => {
+                self.same_act(act)?;
+                self.write(
+                    "UPDATE task_waits SET ended_op = ?2 WHERE id = ?1 AND ended_op IS NULL",
+                    params![id.0.to_string(), self.op],
+                )
+            }
+            Change::Link(edge) => self.link(edge),
+            Change::Unlink(edge) => self.unlink(edge),
             Change::End(End::Grant { id, reason, act }) => self.end("grants", id.0, *reason, act),
             Change::End(End::Permit { id, reason, act }) => {
                 self.end("own_result_permits", id.0, *reason, act)
             }
-            Change::Add(_) | Change::End(_) | Change::Link(_) | Change::Unlink(_) => {
-                Err(internal("まだ保存できない変更"))
-            }
+            Change::Add(_) | Change::End(_) => Err(internal("まだ保存できない変更")),
         }
     }
 
@@ -244,6 +263,51 @@ impl Writer<'_> {
             true => Ok(()),
             false => Err(internal("一つの操作に、違う記録がある")),
         }
+    }
+
+    /// 全部を当てた後に、行どうしが合うかを確かめる
+    fn check(&mut self) -> Result<(), StoreError> {
+        let view = DbView(self.tx);
+        for obj in &self.pointed {
+            if view.object(*obj)?.is_none() {
+                return Err(internal("指す先の対象がない"));
+            }
+        }
+        for (id, of, field) in &self.used {
+            let text = view.text(*id)?;
+            if text.is_none_or(|text| (text.of, text.field) != (*of, *field)) {
+                return Err(internal("文章が、指す側の対象か項目に合わない"));
+            }
+        }
+        self.handed.sort();
+        self.told.sort();
+        let updated = |own: &RightsChange| self.written.contains_key(&own.on);
+        if self.handed != self.told || !self.handed.iter().all(updated) {
+            return Err(internal("権利の変更が、履歴か更新した対象に合わない"));
+        }
+        for (obj, version) in &self.versions {
+            let used = match view.object(*obj)? {
+                Some(Object::Goal(own)) => own.now.version.used,
+                Some(Object::Task(own)) => own.now.version.used,
+                Some(Object::Doc(own)) => own.now.version.used,
+                _ => 0,
+            };
+            // 使った番号に数えないと、後で同じ番号を使ってしまう
+            if version.number() > used {
+                return Err(internal("版の番号が、使った番号に入っていない"));
+            }
+        }
+        for obj in self.written.keys().chain(&self.pointed) {
+            let assignee = match view.object(*obj)? {
+                Some(Object::Goal(own)) => own.now.assignee,
+                Some(Object::Task(own)) => own.now.assignee,
+                _ => continue,
+            };
+            if view.assigned(*obj)? != assignee {
+                return Err(internal("今の担当が、担当の記録と違う"));
+            }
+        }
+        Ok(())
     }
 
     fn uses(&mut self, id: Option<TextId>, of: Obj, field: Field) {
@@ -433,29 +497,37 @@ impl Writer<'_> {
             let sql = format!("DELETE FROM {table} WHERE goal = ?1 AND version = 0");
             self.tx.execute(&sql, [&goal])?;
         }
-        let Some(def) = &now.draft else { return Ok(()) };
+        match &now.draft {
+            Some(def) => self.goal_def(id, 0, def),
+            None => Ok(()),
+        }
+    }
+
+    /// 定義を書く。`version` の0は、まだ版になっていないもの。並びを先に、版の行を最後に書く
+    fn goal_def(&mut self, id: GoalId, version: u32, def: &GoalDef) -> Result<(), StoreError> {
+        let (obj, goal) = (Obj::from(id), id.0.to_string());
+        for (no, (criterion, revision)) in def.criteria.iter().enumerate() {
+            self.write(
+                "INSERT INTO goal_version_criteria(goal, version, no, criterion, revision)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![goal, version, no as i64, criterion.0.to_string(), revision],
+            )?;
+        }
         self.uses(def.outcome, obj, Field::Outcome);
         self.uses(def.scope, obj, Field::Scope);
         self.uses(def.out_of_scope, obj, Field::OutOfScope);
         self.write(
             "INSERT INTO goal_versions(goal, version, outcome, scope, out_of_scope, op_id)
-             VALUES (?1, 0, ?2, ?3, ?4, ?5)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 goal,
+                version,
                 text_id(def.outcome),
                 text_id(def.scope),
                 text_id(def.out_of_scope),
                 self.op
             ],
-        )?;
-        for (no, (criterion, revision)) in def.criteria.iter().enumerate() {
-            self.write(
-                "INSERT INTO goal_version_criteria(goal, version, no, criterion, revision)
-                 VALUES (?1, 0, ?2, ?3, ?4)",
-                params![goal, no as i64, criterion.0.to_string(), revision],
-            )?;
-        }
-        Ok(())
+        )
     }
 
     fn task(&mut self, id: TaskId, made: Option<&Act>, now: &TaskNow) -> Result<(), StoreError> {
@@ -470,11 +542,38 @@ impl Writer<'_> {
         self.save(obj, "tasks", made, now.held.rev, columns)?;
 
         let task = id.0.to_string();
-        let sql = "DELETE FROM task_versions WHERE task = ?1 AND version = 0";
-        self.tx.execute(sql, [&task])?;
-        let Some(def) = &now.draft else { return Ok(()) };
-        if !def.conditions.is_empty() || !def.inputs.is_empty() {
-            return Err(internal("まだ保存できない受入条件か資料"));
+        for table in ["acceptance_conditions", "task_inputs", "task_versions"] {
+            let sql = format!("DELETE FROM {table} WHERE task = ?1 AND version = 0");
+            self.tx.execute(&sql, [&task])?;
+        }
+        match &now.draft {
+            Some(def) => self.task_def(id, 0, def),
+            None => Ok(()),
+        }
+    }
+
+    /// `goal_def` と同じ
+    fn task_def(&mut self, id: TaskId, version: u32, def: &TaskDef) -> Result<(), StoreError> {
+        let (obj, task) = (Obj::from(id), id.0.to_string());
+        for (no, (condition, text)) in def.conditions.iter().enumerate() {
+            self.uses(Some(*text), obj, Field::Condition);
+            self.write(
+                "INSERT INTO acceptance_conditions(task, version, no, id, text)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    task,
+                    version,
+                    no as i64,
+                    condition.0.to_string(),
+                    text.0.to_string()
+                ],
+            )?;
+        }
+        for (no, input) in def.inputs.iter().enumerate() {
+            self.write(
+                "INSERT INTO task_inputs(task, version, no, ref) VALUES (?1, ?2, ?3, ?4)",
+                params![task, version, no as i64, input.0.to_string()],
+            )?;
         }
         self.uses(def.purpose, obj, Field::Purpose);
         self.uses(def.scope, obj, Field::Scope);
@@ -483,9 +582,10 @@ impl Writer<'_> {
         self.write(
             "INSERT INTO task_versions(task, version, purpose, scope, out_of_scope,
                                        integrate_into, op_id)
-             VALUES (?1, 0, ?2, ?3, ?4, ?5, ?6)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 task,
+                version,
                 text_id(def.purpose),
                 text_id(def.scope),
                 text_id(def.out_of_scope),
@@ -493,6 +593,80 @@ impl Writer<'_> {
                 self.op
             ],
         )
+    }
+
+    fn wait(&mut self, wait: &Wait) -> Result<(), StoreError> {
+        self.same_act(&wait.act)?;
+        if wait.on.is_some() {
+            return Err(internal("まだ保存できない問い"));
+        }
+        self.uses(wait.text, wait.task.into(), Field::Wait);
+        self.write(
+            "INSERT INTO task_waits(id, task, text, blocks, op_id) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                wait.id.0.to_string(),
+                wait.task.0.to_string(),
+                text_id(wait.text),
+                wait.blocks,
+                self.op
+            ],
+        )
+    }
+
+    fn link(&mut self, edge: &Edge) -> Result<(), StoreError> {
+        match edge {
+            Edge::Project { project, obj } => {
+                self.pointed.insert(*obj);
+                self.write(
+                    "INSERT INTO project_links(project, obj_kind, obj_id, op_id)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![
+                        project.0.to_string(),
+                        obj.kind.name(),
+                        obj.id.to_string(),
+                        self.op
+                    ],
+                )
+            }
+            Edge::TaskGoal { task, goal } => self.write(
+                "INSERT INTO task_goals(task, goal, op_id) VALUES (?1, ?2, ?3)",
+                params![task.0.to_string(), goal.0.to_string(), self.op],
+            ),
+            Edge::Dependency { task, on, into } => {
+                self.uses(*into, (*on).into(), Field::IntegrateInto);
+                self.write(
+                    "INSERT INTO task_dependencies(task, on_task, into_text, op_id)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![
+                        task.0.to_string(),
+                        on.0.to_string(),
+                        text_id(*into),
+                        self.op
+                    ],
+                )
+            }
+            Edge::Question { .. } => Err(internal("まだ保存できない問い")),
+        }
+    }
+
+    /// 結び付きを外す。同じ内容の行がなければ、続けない
+    fn unlink(&mut self, edge: &Edge) -> Result<(), StoreError> {
+        match edge {
+            Edge::Project { project, obj } => self.write(
+                "DELETE FROM project_links WHERE project = ?1 AND obj_kind = ?2 AND obj_id = ?3",
+                params![project.0.to_string(), obj.kind.name(), obj.id.to_string()],
+            ),
+            Edge::TaskGoal { task, goal } => self.write(
+                "DELETE FROM task_goals WHERE task = ?1 AND goal = ?2",
+                params![task.0.to_string(), goal.0.to_string()],
+            ),
+            Edge::Dependency { task, on, into } => self.write(
+                "DELETE FROM task_dependencies
+                 WHERE task = ?1 AND on_task = ?2 AND into_text IS ?3",
+                params![task.0.to_string(), on.0.to_string(), text_id(*into)],
+            ),
+            Edge::Question { .. } => Err(internal("まだ保存できない問い")),
+        }
     }
 
     fn doc(&mut self, id: DocId, made: Option<&Act>, now: &DocNow) -> Result<(), StoreError> {
@@ -514,25 +688,18 @@ impl Writer<'_> {
         requires: &[GoalId],
     ) -> Result<(), StoreError> {
         self.uses(Some(text), goal.into(), Field::Criterion);
-        let id = id.0.to_string();
-        self.write(
-            "INSERT INTO criteria(id, revision, goal, text, op_id) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![
-                id,
-                revision,
-                goal.0.to_string(),
-                text.0.to_string(),
-                self.op
-            ],
-        )?;
+        let (id, goal) = (id.0.to_string(), goal.0.to_string());
         for (no, child) in requires.iter().enumerate() {
             self.write(
-                "INSERT INTO goal_requirements(criterion, revision, no, child)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![id, revision, no as i64, child.0.to_string()],
+                "INSERT INTO goal_requirements(goal, criterion, revision, no, child)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![goal, id, revision, no as i64, child.0.to_string()],
             )?;
         }
-        Ok(())
+        self.write(
+            "INSERT INTO criteria(id, revision, goal, text, op_id) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, revision, goal, text.0.to_string(), self.op],
+        )
     }
 
     fn grant(&mut self, grant: &Grant) -> Result<(), StoreError> {

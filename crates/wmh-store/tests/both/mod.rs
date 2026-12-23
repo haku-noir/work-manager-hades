@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::Connection;
+use rusqlite::types::Value as Cell;
 use serde_json::json;
 use wmh_rules::change::{Change, Event, Outcome};
 use wmh_rules::ids::{OpId, TextId, Time, Ulid};
@@ -109,6 +110,65 @@ impl Both {
         });
         assert!(matches!(done, Ok(Done::Applied(_))), "{done:?}");
         placed
+    }
+
+    /// 手で作った変更を、最初の管理者の操作として、DBにだけ当てる。まだ規則に操作のないものを試す
+    pub fn hand(&mut self, changes: impl FnOnce(Act) -> Vec<Change>) -> Result<Act, ChangeError> {
+        let admin = self.world.actors[0];
+        let number = self.ops.next();
+        let act = Act {
+            by: admin,
+            decided_by: admin,
+            channel: Channel::Cli,
+            source: None,
+            at: Time(1),
+            op: OpId(number),
+        };
+        let request = Request {
+            op: act.op,
+            ..by(admin)
+        };
+        let done = self
+            .store
+            .change(&request, &Input::new("test", &json!("hand")), |_| {
+                Ok(Outcome {
+                    act,
+                    changes: changes(act),
+                    items: Vec::new(),
+                    grant: None,
+                    warnings: Vec::new(),
+                })
+            });
+        done.map(|_| act)
+    }
+
+    /// 試験で新しく使うID
+    pub fn id(&mut self) -> Ulid {
+        self.ops.next()
+    }
+
+    /// 表の行のすべて
+    pub fn dump(&self) -> Vec<String> {
+        let conn = self.raw();
+        let mut names = conn
+            .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")
+            .unwrap();
+        let names = names.query_map([], |row| row.get(0)).unwrap();
+        let names: Vec<String> = names.map(Result::unwrap).collect();
+        let mut all = Vec::new();
+        for name in names {
+            let mut rows = conn.prepare(&format!("SELECT * FROM {name}")).unwrap();
+            let count = rows.column_count();
+            let rows = rows.query_map([], |row| {
+                let cells = (0..count).map(|at| row.get::<_, Cell>(at));
+                cells.collect::<Result<Vec<_>, _>>()
+            });
+            all.extend(
+                rows.unwrap()
+                    .map(|row| format!("{name} {:?}", row.unwrap())),
+            );
+        }
+        all
     }
 
     /// DBを直に開く

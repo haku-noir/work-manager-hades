@@ -69,27 +69,97 @@ impl DbView<'_> {
     }
 }
 
-/// 権利を任せられる対象
+/// 権利を任せられる対象と、その定義、結び付き
 impl DbView<'_> {
-    fn goal(&self, id: GoalId) -> Result<Option<Object>, StoreError> {
-        let key = id.0.to_string();
-        let sql = "SELECT * FROM goal_versions WHERE goal = ?1 AND version = 0";
-        let mut draft = self.one(sql, key.clone(), |row| {
+    /// 目標の定義。`version` がなければ、まだ版になっていないもの
+    pub fn goal_definition(
+        &self,
+        id: GoalId,
+        version: Option<Ver>,
+    ) -> Result<Option<GoalDef>, StoreError> {
+        let (own, number) = (id.0.to_string(), version.map_or(0, Ver::number));
+        let criteria = self.all(
+            "SELECT criterion, revision FROM goal_version_criteria
+             WHERE goal = ?1 AND version = ?2 ORDER BY no",
+            (&own, number),
+            |row| Ok((CriterionId(ulid(row, "criterion")?), row.get("revision")?)),
+        )?;
+        let sql = "SELECT * FROM goal_versions WHERE goal = ?1 AND version = ?2";
+        let mut found = self.all(sql, (&own, number), |row| {
             Ok(GoalDef {
                 outcome: text_id(row, "outcome")?,
                 scope: text_id(row, "scope")?,
                 out_of_scope: text_id(row, "out_of_scope")?,
-                criteria: Vec::new(),
+                criteria: criteria.clone(),
             })
         })?;
-        if let Some(def) = &mut draft {
-            def.criteria = self.all(
-                "SELECT criterion, revision FROM goal_version_criteria
-                 WHERE goal = ?1 AND version = 0 ORDER BY no",
-                [&key],
-                |row| Ok((CriterionId(ulid(row, "criterion")?), row.get("revision")?)),
-            )?;
-        }
+        Ok(found.pop())
+    }
+
+    /// 作業の定義。`version` がなければ、まだ版になっていないもの
+    pub fn task_definition(
+        &self,
+        id: TaskId,
+        version: Option<Ver>,
+    ) -> Result<Option<TaskDef>, StoreError> {
+        let (own, number) = (id.0.to_string(), version.map_or(0, Ver::number));
+        let conditions = self.all(
+            "SELECT id, text FROM acceptance_conditions
+             WHERE task = ?1 AND version = ?2 ORDER BY no",
+            (&own, number),
+            |row| Ok((ConditionId(ulid(row, "id")?), TextId(ulid(row, "text")?))),
+        )?;
+        let inputs = self.all(
+            "SELECT ref FROM task_inputs WHERE task = ?1 AND version = ?2 ORDER BY no",
+            (&own, number),
+            |row| Ok(RefId(ulid(row, "ref")?)),
+        )?;
+        let sql = "SELECT * FROM task_versions WHERE task = ?1 AND version = ?2";
+        let mut found = self.all(sql, (&own, number), |row| {
+            Ok(TaskDef {
+                purpose: text_id(row, "purpose")?,
+                scope: text_id(row, "scope")?,
+                out_of_scope: text_id(row, "out_of_scope")?,
+                conditions: conditions.clone(),
+                inputs: inputs.clone(),
+                integrate_into: text_id(row, "integrate_into")?,
+            })
+        })?;
+        Ok(found.pop())
+    }
+
+    /// 担当の記録の、最後の人。記録がないか、外したままなら `None`
+    pub(crate) fn assigned(&self, on: Obj) -> Result<Option<ActorId>, StoreError> {
+        let last = self.all(
+            "SELECT to_actor FROM assignments WHERE on_kind = ?1 AND on_id = ?2
+             ORDER BY seq DESC LIMIT 1",
+            (on.kind.name(), on.id.to_string()),
+            |row| Ok(optional_ulid(row, "to_actor")?.map(ActorId)),
+        )?;
+        Ok(last.into_iter().next().flatten())
+    }
+
+    /// `of` に結んだ、下の対象。Projectなら、その記録。Goalなら、結んだTask。Taskなら、子のTask。
+    /// 子のProjectとGoalは含まない
+    pub fn linked(&self, of: Obj) -> Result<Vec<Obj>, StoreError> {
+        let sql = match of.kind {
+            Kind::Project => {
+                "SELECT obj_kind AS kind, obj_id AS id FROM project_links WHERE project = ?1"
+            }
+            Kind::Goal => "SELECT 'task' AS kind, task AS id FROM task_goals WHERE goal = ?1",
+            Kind::Task => "SELECT 'task' AS kind, id FROM tasks WHERE parent = ?1",
+            _ => return Ok(Vec::new()),
+        };
+        self.all(sql, [of.id.to_string()], |row| {
+            Ok(Obj {
+                kind: named(row, "kind", Kind::from_name)?,
+                id: ulid(row, "id")?,
+            })
+        })
+    }
+
+    fn goal(&self, id: GoalId) -> Result<Option<Object>, StoreError> {
+        let (key, draft) = (id.0.to_string(), self.goal_definition(id, None)?);
         let sql = "SELECT * FROM goals LEFT JOIN acts ON op_id = made_op WHERE id = ?1";
         self.one(sql, key, |row| {
             Ok(Object::Goal(Goal {
@@ -109,18 +179,7 @@ impl DbView<'_> {
     }
 
     fn task(&self, id: TaskId) -> Result<Option<Object>, StoreError> {
-        let key = id.0.to_string();
-        let sql = "SELECT * FROM task_versions WHERE task = ?1 AND version = 0";
-        let draft = self.one(sql, key.clone(), |row| {
-            Ok(TaskDef {
-                purpose: text_id(row, "purpose")?,
-                scope: text_id(row, "scope")?,
-                out_of_scope: text_id(row, "out_of_scope")?,
-                conditions: Vec::new(),
-                inputs: Vec::new(),
-                integrate_into: text_id(row, "integrate_into")?,
-            })
-        })?;
+        let (key, draft) = (id.0.to_string(), self.task_definition(id, None)?);
         let sql = "SELECT * FROM tasks LEFT JOIN acts ON op_id = made_op WHERE id = ?1";
         self.one(sql, key, |row| {
             Ok(Object::Task(Task {

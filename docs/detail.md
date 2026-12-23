@@ -439,7 +439,7 @@ ACZは、会話の値を書いたファイルを `WMH_AI` で渡す（約束4章
 | 共通 | `projects`、`project_links`、`actors`、`assignments`、`grants`、`entrustments`（一度でも任せた相手。追記だけ）、`own_result_permits`、`proxy_reviews` |
 | 目標 | `goals`、`goal_versions`、`goal_version_criteria`（版ごとの条件の並び）、`criteria`、`goal_requirements`、`assessments`、`achievements` |
 | 問い | `question_groups`、`questions`、`question_versions`、`question_options`、`question_links`、`answers`、`conclusions` |
-| 作業 | `tasks`、`task_versions`、`acceptance_conditions`、`task_goals`、`task_dependencies`、`task_waits`、`acceptances` |
+| 作業 | `tasks`、`task_versions`、`acceptance_conditions`、`task_inputs`（参照する資料の並び）、`task_goals`、`task_dependencies`、`task_waits`、`acceptances` |
 | 実行 | `runs`、`reports`、`run_artifacts` |
 | 成果物と文書 | `artifacts`、`artifact_versions`、`integrations`、`documents`、`document_versions` |
 | 仕組み | `acts`、`events`、`requests`、`redactions`、`meta` |
@@ -448,6 +448,9 @@ ACZは、会話の値を書いたファイルを `WMH_AI` で渡す（約束4章
 - 参照は `refs` に集め、役割（発端、根拠、入力、対象、関係、反映先、内容の元）を付ける。`links` はこの表を逆に引く。`refs` に直に置くのは、製品、種類、ID、版と、数だけの箇所（`turn`、`t`、`line`、`page`）まで。見出し、パス、形の分からない参照は人が書いた文字なので、`texts` に置いて指す。
 - 誰の操作か（操作した人、判断した人、経路、発端、時刻）は、`acts` に一つの操作につき1行だけ置く。ほかの行は、操作IDで指す。
 - 定義の版の表では、まだ版になっていない定義を、版を0とした1行に置く。置き換えられるのは、この行だけ。
+- 決まった版は、並びを先に、版の行を最後に書く。版の行ができた後は、並びに足すこともできない（WMH-13）。
+- 担当の記録（`assignments`）の最後の行は、いつも今の担当と同じにする。
+- 結び付き（Project、Goal、依存）の表は、今あるものだけを持つ。外すと行を消し、前の結び付きは履歴に残す。
 - 版ごとの並びの表では、並べるものが同じ対象のものであることも、外部キーで守る。
 - 権利と許可は、二つの表を通して、同じIDを使わない。
 - 今の状態は各表に持つ。`events` は、誰が何をしたかの追記だけの記録で、今の状態をここから計算しない。両方を一度に保存する。
