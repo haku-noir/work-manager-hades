@@ -176,11 +176,11 @@ fn find(path: &Path, memory: Option<&Memory>) -> io::Result<End> {
     file.seek(SeekFrom::Start(start))?;
     file.read_to_end(&mut bytes)?;
     let all = lines(&bytes, start);
-    let known = match (memory, all.first()) {
-        (Some(own), Some(first)) => (own.at, &*own.sum) == (first.at, first.sum),
-        (Some(_), None) => false,
-        (None, _) => true,
-    };
+    // 1行も読めなければ、覚えている行がなくても、続けられない
+    let known = memory.is_none_or(|own| {
+        all.first()
+            .is_none_or(|first| (own.at, &*own.sum) == (first.at, first.sum))
+    });
     Ok(End {
         sum: all.last().filter(|_| known).map(|own| own.sum.to_owned()),
         len: start + bytes.len() as u64,
