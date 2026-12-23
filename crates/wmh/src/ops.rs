@@ -6,6 +6,7 @@ use wmh_rules::reject::{Input as Item, Reason};
 use wmh_rules::{Conversation, Ids, Init, Op, init as first_admin};
 use wmh_store::{Done, Input, SCHEMA_VERSION, Store, claim_data_root, settings};
 
+use crate::backup;
 use crate::call::{Call, reader_only, warnings};
 use crate::input::{Fields, TITLE};
 use crate::place::{agree, places};
@@ -32,6 +33,8 @@ pub enum Run {
     Version,
     Init,
     Read(fn(&Call) -> Result<Reply, Refusal>),
+    /// 操作IDはあるが、対象を変えない操作
+    Act(fn(&Call) -> Result<Reply, Refusal>),
     Change(Make),
     /// 対象をいくつでも取る変更
     ChangeEach(MakeEach),
@@ -70,6 +73,27 @@ pub const OPERATIONS: &[Operation] = &[
         run: Run::Init,
         refs: Refs::None,
         texts: &["admin_name"],
+        flags: &[],
+    },
+    Operation {
+        name: "backup create",
+        run: Run::Act(backup::create),
+        refs: Refs::None,
+        texts: &["to"],
+        flags: &[],
+    },
+    Operation {
+        name: "backup list",
+        run: Run::Read(backup::list),
+        refs: Refs::None,
+        texts: &[],
+        flags: &[],
+    },
+    Operation {
+        name: "backup verify",
+        run: Run::Read(backup::verify),
+        refs: Refs::One,
+        texts: &[],
         flags: &[],
     },
     Operation {

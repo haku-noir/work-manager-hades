@@ -37,7 +37,7 @@ impl Call {
             .and_then(|own| check_space(own.as_deref().unwrap_or(SPACE)))?;
         let op = match args.operation.run {
             Run::Version | Run::Read(_) => None,
-            Run::Init | Run::Change(_) | Run::ChangeEach(_) => {
+            Run::Init | Run::Act(_) | Run::Change(_) | Run::ChangeEach(_) => {
                 Some(match args.read("op", Ulid::parse)? {
                     Some(own) => OpId(own),
                     None => OpId(wmh_rules::Ids::next(&mut NewIds::new(now())?)),
@@ -51,7 +51,7 @@ impl Call {
         match self.args.operation.run {
             Run::Version => Ok(ops::version()),
             Run::Init => ops::init(self),
-            Run::Read(read) => read(self),
+            Run::Read(run) | Run::Act(run) => run(self),
             Run::Change(make) => self.change(|fields, targets| match targets {
                 [(own, expect), ..] => make(fields, own, *expect),
                 [] => make(fields, "", self.expect()?),
@@ -102,7 +102,7 @@ impl Call {
             .ok_or_else(|| Refusal::invalid("発端が、参照の形ではない"))
     }
 
-    fn request(&self) -> Result<Request, Refusal> {
+    pub fn request(&self) -> Result<Request, Refusal> {
         Ok(Request {
             given: self.given()?,
             decided_by: self.args.read("decided-by", actor)?,

@@ -150,11 +150,16 @@ impl Record {
 
     /// 同じ操作の再送なら、最初の返事
     pub fn replay(&self, key: &Key) -> Result<Done, ChangeError> {
+        let reply = read_reply(self.reply(key)?).ok_or_else(broken)?;
+        Ok(Done::Replayed(reply))
+    }
+
+    /// 同じ操作の再送なら、残した返事の文
+    pub fn reply(&self, key: &Key) -> Result<&str, ChangeError> {
         // 入力の照合値を消した操作は、同じ内容かを確かめられない。何も書かないので、最初の返事を返す
         if self.who != key.who || self.input.is_some_and(|own| own != key.input) {
             return Err(ChangeError::OpMismatch);
         }
-        let reply = read_reply(&self.reply).ok_or_else(broken)?;
-        Ok(Done::Replayed(reply))
+        Ok(&self.reply)
     }
 }

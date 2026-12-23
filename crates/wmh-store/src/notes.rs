@@ -6,23 +6,25 @@
 //! そこにその行がなければ、記録が失われたか、別に進んだ写しに替わったとみなし、前の行のない行から
 //! 続ける。前からある行は、消さず、書き換えない。
 
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
-use rusqlite::{OptionalExtension, Transaction};
-use serde_json::json;
+use rusqlite::{Connection, OptionalExtension, Transaction};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use wmh_rules::Audience;
 use wmh_rules::ids::{Time, Ulid};
 use wmh_rules::refs::Obj;
-use wmh_rules::{Ai, Audience, External, Permission};
 
 use crate::StoreError;
+use crate::backup::Trouble;
 use crate::codec::{ai_value, broken, number};
 use crate::store::sync_folder;
 
 /// 控えと、控えの後の記録を置くフォルダ。DBの隣に作る
-const FOLDER: &str = "backups";
+pub(crate) const FOLDER: &str = "backups";
 const FILE: &str = "notes.jsonl";
 /// 使ってよい番号の上限を、一度に伸ばす幅
 const STEP: u64 = 1000;
@@ -74,7 +76,7 @@ pub(crate) fn note(
     at: Time,
     effect: &Effect,
 ) -> Result<bool, StoreError> {
-    let (memory, at) = (Memory::read(tx)?, number(at.0)?);
+    let time = number(at.0)?;
     let mut told: Vec<String> = tx
         .prepare("SELECT body FROM unsaid ORDER BY no")?
         .query_map([], |row| row.get(0))?
@@ -82,58 +84,140 @@ pub(crate) fn note(
     let new = effect.shut.iter().map(|(obj, own)| {
         let external = own.external.name();
         json!({"kind": "shut", "obj": obj.to_string(), "ai": ai_value(&own.ai),
-               "external": external, "at": at})
+               "external": external, "at": time})
     });
     let known = told.len();
     told.extend(new.map(|own| own.to_string()));
+    if write(tx, folder, at, effect.top, &told)? {
+        tx.execute("DELETE FROM unsaid", [])?;
+        return Ok(false);
+    }
+    for body in &told[known..] {
+        tx.execute("INSERT INTO unsaid(body) VALUES (?1)", [body])?;
+    }
+    Ok(!told.is_empty())
+}
 
-    let path = folder.join(FOLDER).join(FILE);
-    let end = find(&path, memory.as_ref());
+/// `told` を書き足し、書けたら真を返す。`top` が上限を超えるか、続きにする行がないか、場所が変わって
+/// いれば、先に上限を書く。書けないまま `top` が上限を超えるなら断る
+pub(crate) fn write(
+    tx: &Transaction,
+    folder: &Path,
+    at: Time,
+    top: u32,
+    told: &[String],
+) -> Result<bool, StoreError> {
+    let memory = Memory::read(tx)?;
+    let end = find(&folder.join(FOLDER).join(FILE), memory.as_ref());
     let here = place(folder)?;
-    let old = memory.as_ref().map_or(0, |own| own.top);
-    let kept = memory.is_some_and(|own| own.place == here)
-        && !end.as_ref().is_ok_and(|end| end.sum.is_none());
-    let beyond = u64::from(effect.top) > old;
-    let mut top = old;
-    while top < u64::from(effect.top) {
-        top += STEP;
+    let lost = end.as_ref().is_ok_and(|end| end.sum.is_none());
+    let (known, old) = (memory.is_some(), memory.as_ref().map_or(0, |own| own.top));
+    let kept = memory.is_some_and(|own| own.place == here) && !lost;
+    let beyond = u64::from(top) > old;
+    let mut limit = old;
+    while limit < u64::from(top) {
+        limit += STEP;
     }
     let mut bodies = Vec::new();
     if beyond || !kept {
-        let mut limit = json!({"kind": "limit", "top": top, "place": here, "at": at});
-        if end.as_ref().is_ok_and(|end| end.sum.is_none()) {
+        let time = number(at.0)?;
+        let mut own = json!({"kind": "limit", "top": limit, "place": here, "at": time});
+        if lost {
             // 失われた記録と同じ行を、もう一度作らない
-            limit["id"] = random_id()?.to_string().into();
+            own["id"] = random_id()?.to_string().into();
         }
-        bodies.push(limit.to_string());
+        bodies.push(own.to_string());
     }
     bodies.extend(told.iter().cloned());
     if bodies.is_empty() {
-        return Ok(false);
+        return Ok(true);
     }
     match end.and_then(|end| append(folder, end, &bodies)) {
         Ok((at, sum)) => {
-            tx.execute(
-                "INSERT INTO notes(one, at, sum, top, place) VALUES (1, ?1, ?2, ?3, ?4)
-                 ON CONFLICT(one) DO UPDATE SET at = ?1, sum = ?2, top = ?3, place = ?4",
-                (number(at)?, sum, number(top)?, here),
-            )?;
-            tx.execute("DELETE FROM unsaid", [])?;
-            Ok(false)
-        }
-        Err(_) if beyond => Err(StoreError::Unavailable(
-            "使ってよい番号の上限を、控えの場所に書けない".into(),
-        )),
-        Err(_) => {
-            for body in &told[known..] {
-                tx.execute("INSERT INTO unsaid(body) VALUES (?1)", [body])?;
+            let (top, place) = (limit, here);
+            Memory {
+                at,
+                sum,
+                top,
+                place,
             }
-            Ok(!told.is_empty())
+            .keep(tx)?;
         }
+        Err(_) if beyond => {
+            return Err(StoreError::Unavailable(
+                "使ってよい番号の上限を、控えの場所に書けない".into(),
+            ));
+        }
+        Err(_) => return Ok(false),
+    }
+    if known && lost {
+        Trouble::NotesRestarted.told(tx, at)?;
+    }
+    Ok(true)
+}
+
+/// 読んだ記録の全体
+#[derive(Default)]
+pub(crate) struct Record(Vec<u8>);
+
+pub(crate) fn read(folder: &Path) -> io::Result<Record> {
+    fs::read(folder.join(FOLDER).join(FILE)).map(Record)
+}
+
+impl Record {
+    /// 読める行の中身
+    pub fn bodies(&self) -> Vec<Value> {
+        let all = lines(&self.0, 0).into_iter();
+        all.filter_map(|own| serde_json::from_str(own.body).ok())
+            .collect()
+    }
+
+    /// 照合値が `seen` の行があり、その後に、前の行の失われた行がないか。書いた後に確定しなかった行が
+    /// 間にあってもよい
+    pub fn whole_since(&self, seen: &str) -> bool {
+        let (mut known, mut found) = (BTreeSet::new(), false);
+        for own in lines(&self.0, 0) {
+            if found && !known.contains(own.prev) {
+                return false;
+            }
+            known.insert(own.sum);
+            found |= own.sum == seen;
+        }
+        found
     }
 }
 
+/// 記録の全体を、もう作ってある `to` に写す。最後に、写したものだと示す行を足す
+pub(crate) fn copy(folder: &Path, at: Time, to: &Path) -> Result<(), StoreError> {
+    let mut own = read(folder)?.0;
+    let last = lines(&own, 0).last().map(|own| own.sum.to_owned());
+    if own.last().is_some_and(|own| *own != b'\n') {
+        own.push(b'\n');
+    }
+    let body = json!({"kind": "carried", "at": number(at.0)?}).to_string();
+    let rest = format!("{} {body}", last.unwrap_or_else(none));
+    own.extend(format!("{} {rest}\n", digest(rest.as_bytes())).bytes());
+    let mut file = File::options().write(true).open(to)?;
+    file.write_all(&own)?;
+    file.sync_all()?;
+    Ok(())
+}
+
+/// 控えに、今の記録の最後の行を覚えさせる。写した後に始め直した記録でも、その後をたどれる
+pub(crate) fn remember(tx: &Transaction, copy: &Connection) -> Result<(), StoreError> {
+    Memory::read(tx)?.ok_or_else(broken)?.keep(copy)
+}
+
 impl Memory {
+    fn keep(&self, conn: &Connection) -> Result<(), StoreError> {
+        conn.execute(
+            "INSERT INTO notes(one, at, sum, top, place) VALUES (1, ?1, ?2, ?3, ?4)
+             ON CONFLICT(one) DO UPDATE SET at = ?1, sum = ?2, top = ?3, place = ?4",
+            (number(self.at)?, &self.sum, number(self.top)?, &self.place),
+        )?;
+        Ok(())
+    }
+
     /// まだ何も書いていなければ `None`
     fn read(tx: &Transaction) -> Result<Option<Self>, StoreError> {
         let sql = "SELECT at, sum, top, place FROM notes";
@@ -253,37 +337,10 @@ fn place(folder: &Path) -> Result<String, StoreError> {
     Ok(digest(own.as_os_str().as_encoded_bytes()))
 }
 
-fn random_id() -> Result<Ulid, StoreError> {
+pub(crate) fn random_id() -> Result<Ulid, StoreError> {
     let mut random = [0; 16];
     getrandom::fill(&mut random)
         .map_err(|_| StoreError::Internal("OSから乱数を得られない".into()))?;
     // ULIDは、一番上の桁が7まで
     Ok(Ulid::from_bits(u128::from_be_bytes(random)))
-}
-
-/// `before` から `after` への変化で、新しく送れなくなった分だけの値。なければ `None`。緩んだ分と、
-/// 前から送れなかった分は含めない。含めると、戻すときに、人が緩めたものまで厳しくなる
-pub(crate) fn newly_shut(before: &Audience, after: &Audience) -> Option<Audience> {
-    fn shut<T: Ord>(before: T, after: T, open: T) -> T {
-        if after < before { after } else { open }
-    }
-    let of = |ai: &Ai, name| {
-        let mut own = ai.exceptions().filter(|own| own.0 == name);
-        own.next().map_or(ai.all(), |own| own.1)
-    };
-    let both = before.ai.exceptions().chain(after.ai.exceptions());
-    let except = both.map(|(name, _)| {
-        let [before, after] = [before, after].map(|own| of(&own.ai, name));
-        (name.clone(), shut(before, after, Permission::Allow))
-    });
-    let all = shut(before.ai.all(), after.ai.all(), Permission::Allow);
-    let own = Audience {
-        ai: Ai::new(all, except.collect()),
-        external: shut(before.external, after.external, External::Public),
-    };
-    let nothing = Audience {
-        ai: Ai::new(Permission::Allow, [].into()),
-        external: External::Public,
-    };
-    (own != nothing).then_some(own)
 }

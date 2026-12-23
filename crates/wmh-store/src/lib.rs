@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod apply;
+mod backup;
 mod changes;
 mod codec;
 mod config;
@@ -25,6 +26,7 @@ mod stop;
 #[cfg(test)]
 mod tests;
 
+pub use backup::{Backup, Backups, Trouble};
 pub use changes::{Changes, Position, Recorded};
 pub use config::{
     ConfigError, CosmosFile, DataRoot, Places, Settings, claim_data_root, data_root, settings,

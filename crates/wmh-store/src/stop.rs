@@ -33,6 +33,22 @@ pub const CHANGE: [&str; 7] = [
 ];
 /// 控えの後の記録を書くとき。`change:applied` と `init:written` より前に着く
 pub const NOTE: [&str; 3] = ["note:opened", "note:written", "note:synced"];
+/// 決まった場所に控えを作るとき
+pub const BACKUP: [&str; 5] = [
+    "backup:created",
+    "backup:copied",
+    "backup:checked",
+    "backup:placed",
+    "backup:pruned",
+];
+/// 控えをほかの場所へ書くとき
+pub const COPY: [&str; 5] = [
+    "copy:told",
+    "copy:created",
+    "copy:checked",
+    "copy:half",
+    "copy:placed",
+];
 pub const CLAIM: [&str; 2] = ["claim:written", "claim:placed"];
 /// 止める試験はなく、割り込みだけに使う
 pub const READ: [&str; 1] = ["read:files"];
@@ -50,7 +66,7 @@ pub fn interrupt(point: &'static str, action: impl FnOnce() + 'static) {
 /// 頼まれた割り込みを行う。`point` で止めるように頼まれていれば、合図を出し、
 /// 強制終了されるまで待つ
 pub fn at(point: &str) {
-    let known = [&INIT[..], &CHANGE, &NOTE, &CLAIM, &READ].concat();
+    let known = [&INIT[..], &CHANGE, &NOTE, &BACKUP, &COPY, &CLAIM, &READ].concat();
     assert!(known.contains(&point), "一覧にない所: {point}");
     reach(point);
 }
