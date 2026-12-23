@@ -18,6 +18,7 @@ use crate::{
 };
 
 mod actors;
+mod cancel;
 mod grants;
 mod init;
 pub(crate) mod links;
@@ -26,6 +27,7 @@ mod special;
 mod tasks;
 mod visibility;
 
+pub use cancel::{TaskCancel, TaskReopen};
 pub use grants::{GrantGive, GrantRevoke, GrantTakeOver, Power};
 pub use init::{Init, init};
 pub use links::{DependKind, TaskDepend, TaskWait, WaitKind, WaitStep};
@@ -69,6 +71,8 @@ pub enum Op {
     TaskTake(TaskStep),
     TaskDepend(TaskDepend),
     TaskWait(TaskWait),
+    TaskCancel(TaskCancel),
+    TaskReopen(TaskReopen),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -143,6 +147,8 @@ pub fn decide<V: View>(
         }
         Op::TaskReady(_) | Op::TaskTake(_) | Op::TaskDepend(_) => {}
         Op::TaskWait(wait) => wait.check()?,
+        Op::TaskCancel(cancel) => filled(Some(&cancel.reason), Input::Reason)?,
+        Op::TaskReopen(reopen) => filled(Some(&reopen.reason), Input::Reason)?,
     }
     at_desk(view, ids, request, |desk| match op {
         Op::ActorAdd(add) => desk.add_actor(add),
@@ -159,6 +165,8 @@ pub fn decide<V: View>(
         Op::TaskTake(step) => desk.take_task(step),
         Op::TaskDepend(depend) => desk.depend_task(depend),
         Op::TaskWait(wait) => desk.wait_task(wait),
+        Op::TaskCancel(cancel) => desk.cancel_task(cancel),
+        Op::TaskReopen(reopen) => desk.reopen_task(reopen),
     })
 }
 

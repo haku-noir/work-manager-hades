@@ -7,11 +7,11 @@ use proptest::collection::vec as many;
 use wmh_rules::change::Change;
 use wmh_rules::ids::{TaskId, TextId, Ulid, Ver};
 use wmh_rules::refs::{Obj, Ref};
-use wmh_rules::rows::{End, Fixed, Handed, Node, Right, Role, TaskState};
+use wmh_rules::rows::{End, Fixed, Handed, Node, Object, Right, Role, TaskState};
 use wmh_rules::{
     Ai, DependKind, GrantGive, GrantRevoke, GrantTakeOver, Op, Permission, Power, ProjectAdd,
-    Reader, TaskAdd, TaskDepend, TaskEdit, TaskFields, TaskWait, View, Visibility, WaitKind,
-    WaitStep, audience_of,
+    Reader, TaskAdd, TaskCancel, TaskDepend, TaskEdit, TaskFields, TaskReopen, TaskStep, TaskWait,
+    View, Visibility, WaitKind, WaitStep, audience_of,
 };
 use wmh_store::{Position, StoreError};
 
@@ -20,7 +20,8 @@ mod both;
 use both::Both;
 use both::desk::{Desk, accept, hand_in_result};
 use both::world::{
-    add_project, by, deny, dice, fixed, from, proxy, read, read_all, read_only_visibility,
+    add_project, by, close_only, deny, dice, fixed, from, provider, proxy, read, read_all,
+    read_only_visibility,
 };
 
 /// 権利と許可を渡し、それぞれを取り消す
@@ -119,6 +120,8 @@ fn tasks_are_the_same_in_the_database() {
                 for (at, steps) in sequences.iter().enumerate() {
                     let both = Both::with_nodes(&format!("same-tasks-{part}-{at}"));
                     let mut both = put_tasks(both);
+                    pass_rare_steps(&mut both);
+                    seen.extend(["TaskReady", "TaskReopen"].map(String::from));
                     for (at, dice) in steps.iter().enumerate() {
                         let mut dice = dice.clone();
                         // 4回に3回は、Taskの操作にする
@@ -170,6 +173,9 @@ fn tasks_are_the_same_in_the_database() {
         "TaskReady",
         "TaskTake",
         "TaskDepend",
+        "TaskCancel",
+        "TaskReopen",
+        "RunsLeft",
         "TaskWait",
         "EndedWait",
         "NotTied",
@@ -239,6 +245,8 @@ fn no_edit(task: TaskId) -> TaskEdit {
         requester: None,
         assignee: None,
         parent: None,
+        goals: None,
+        projects: None,
         derived_from: Vec::new(),
         reason: None,
     }
@@ -312,6 +320,91 @@ fn wmh_5_16_task_ties_are_the_same_in_the_database() {
     }
 }
 
+/// WMH-2、18、20。下のTask、実行、報告を含めて中止し、再開しても、答えと状態が同じになる
+#[test]
+fn wmh_20_cancelling_is_the_same_in_the_database() {
+    let mut both = Both::with_nodes("cancel");
+    let [top, one, two, three, low] = put_family(&mut both);
+    let mut codex = by(both.world.actors[0]);
+    codex.given.reader_arg = Some(Reader::Ai(provider("codex")));
+    let cancel = |task, keep: &[TaskId], end_runs| {
+        Op::TaskCancel(TaskCancel {
+            task,
+            expect: None,
+            reason: "架空の理由".into(),
+            keep: keep.into(),
+            end_runs,
+        })
+    };
+    let reopen = |task, detach| {
+        Op::TaskReopen(TaskReopen {
+            task,
+            expect: None,
+            reason: "架空の理由".into(),
+            detach,
+        })
+    };
+    for (op, refused) in [
+        (cancel(top, &[], false), Some("RunsLeft")),
+        (cancel(top, &[three], true), Some("Withheld")),
+        (cancel(top, &[low], true), None),
+        (cancel(two, &[], true), Some("WrongState")),
+        (reopen(two, false), Some("WrongState")),
+        (reopen(two, true), None),
+        (reopen(top, false), None),
+        (reopen(one, false), None),
+        (reopen(one, true), Some("WrongState")),
+    ] {
+        let got = both.step(&codex, &op);
+        assert_eq!(got, refused.map_or(Ok(()), |own| Err(own.into())), "{op:?}");
+        both.compare();
+    }
+    // 残したTaskの下の、読めないTaskは残る
+    let worker = both.world.actors[4];
+    let hidden = both.place(|world| world.put_task(worker, Some(one), &[]));
+    both.step(&by(worker), &close_only(hidden.into(), "codex"))
+        .unwrap();
+    both.step(&codex, &cancel(top, &[one], true)).unwrap();
+    both.compare();
+    let states = [top, one, hidden].map(|id| match &both.world.objects[&id.into()] {
+        Object::Task(own) => own.now.state,
+        other => panic!("{other:?}"),
+    });
+    let kept = TaskState::Draft;
+    assert_eq!(states, [TaskState::Cancelled, kept, kept]);
+}
+
+/// WMH-26。GoalとProjectを結び、外しても、答えと状態が同じになる
+#[test]
+fn wmh_26_goal_and_project_ties_are_the_same_in_the_database() {
+    let mut both = Both::with_nodes("retie");
+    let person = both.world.actors[0];
+    let mut human = by(person);
+    human.given.reader_arg = Some(Reader::Human);
+    let [one, other] = [0; 2].map(|_| both.place(|world| world.put_goal(person, &[])));
+    let task = both.place(|world| world.put_task(person, None, &[one]));
+    let projects = [0, 1].map(|at| both.world.projects[at]);
+    both.step(&human, &close_only(projects[1].into(), "codex"))
+        .unwrap();
+    for (goals, projects) in [
+        (Some(vec![other]), Some(vec![projects[0]])),
+        (None, Some(vec![projects[1]])),
+        (Some(vec![one, other]), None),
+        (Some(vec![]), Some(vec![])),
+    ] {
+        let edit = TaskEdit {
+            goals,
+            projects,
+            ..no_edit(task)
+        };
+        both.step(&human, &Op::TaskEdit(edit)).unwrap();
+        both.compare();
+        let expected = both.world.projects(task.into()).unwrap();
+        let read = both.store.read(|view| view.projects(task.into())).unwrap();
+        assert_eq!(read, expected);
+    }
+}
+
 /// `World::with_tasks` と同じTaskと、成果物のある報告を持つ、受入待ちと完了のTaskを置く
 fn put_tasks(mut both: Both) -> Both {
     let [person, lead, automation, worker] = [0, 2, 3, 4].map(|at| both.world.actors[at]);
@@ -373,7 +466,78 @@ fn put_tasks(mut both: Both) -> Both {
         assert_eq!(read.map(|own| own.id), accepted);
         both = desk.both;
     }
+    put_family(&mut both);
     both
+}
+
+/// 起票してから、依頼し、中止し、再開する。無作為の列ではまれなので、必ず通る列を混ぜる
+fn pass_rare_steps(both: &mut Both) {
+    let admin = by(both.world.actors[0]);
+    let add = TaskAdd {
+        title: "題".into(),
+        fields: TaskFields {
+            purpose: Some("目的".into()),
+            conditions: Some(vec!["条件".into()]),
+            ..TaskFields::default()
+        },
+        ..TaskAdd::default()
+    };
+    both.step(&admin, &Op::TaskAdd(add)).unwrap();
+    let Some(Node::Task(task)) = both.world.nodes.last().copied() else {
+        panic!("Taskではない")
+    };
+    let (expect, reason) = (None, String::from("架空の理由"));
+    let cancel = TaskCancel {
+        task,
+        expect,
+        reason: reason.clone(),
+        keep: vec![],
+        end_runs: false,
+    };
+    let reopen = TaskReopen {
+        task,
+        expect,
+        reason,
+        detach: false,
+    };
+    for op in [
+        Op::TaskReady(TaskStep { task, expect }),
+        Op::TaskCancel(cancel),
+        Op::TaskReopen(reopen),
+    ] {
+        both.step(&admin, &op).unwrap();
+    }
+}
+
+/// 終わっていない下のTaskを持つ親。実行、受入待ち、読めない相手のいる子、孫がある
+fn put_family(both: &mut Both) -> [TaskId; 5] {
+    let [person, lead, worker] = [0, 2, 4].map(|at| both.world.actors[at]);
+    let working = TaskState::InProgress;
+    let top = both.place(|world| world.put_fixed_task(person, None, working));
+    let states = [working, TaskState::InReview, TaskState::Ready];
+    let [one, two, three] = states.map(|state| {
+        let child = both.place(|world| world.put_fixed_task(lead, None, state));
+        let manage = GrantGive {
+            on: Node::Task(child),
+            expect: None,
+            power: Power::Right(Right::Manage),
+            to: person,
+            may_delegate: false,
+            on_behalf_of: None,
+        };
+        both.step(&by(lead), &Op::GrantGive(manage)).unwrap();
+        let under = TaskEdit {
+            parent: Some(Some(top)),
+            ..no_edit(child)
+        };
+        both.step(&by(person), &Op::TaskEdit(under)).unwrap();
+        child
+    });
+    both.place(|world| world.put_running(one, worker));
+    let low = both.place(|world| world.put_task(worker, Some(one), &[]));
+    let close = close_only(three.into(), "codex");
+    both.step(&by(lead), &close).unwrap();
+    [top, one, two, three, low]
 }
 
 /// 半分を公開範囲の操作にした列でも、答えと状態が同じになる

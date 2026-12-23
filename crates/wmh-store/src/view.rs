@@ -576,6 +576,14 @@ impl View for DbView<'_> {
         })
     }
 
+    fn projects(&self, of: Obj) -> Result<Vec<ProjectId>, StoreError> {
+        self.all(
+            "SELECT project FROM project_links WHERE obj_kind = ?1 AND obj_id = ?2 ORDER BY project",
+            (of.kind.name(), of.id.to_string()),
+            |row| Ok(ProjectId(ulid(row, "project")?)),
+        )
+    }
+
     fn tasks_of(&self, artifact: ArtifactId) -> Result<Vec<TaskId>, StoreError> {
         self.all(
             "SELECT DISTINCT task FROM artifact_versions JOIN runs ON id = made_by

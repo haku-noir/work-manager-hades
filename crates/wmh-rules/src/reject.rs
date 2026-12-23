@@ -35,6 +35,7 @@ names! {
         Inputs = "inputs",
         Reason = "reason",
         On = "on",
+        Keep = "keep",
     }
     /// 次にできること。
     Next {
@@ -42,6 +43,8 @@ names! {
         Show = "show",
         BackupCreate = "backup create",
         TaskEdit = "task edit",
+        RunSettle = "run settle",
+        CancelEndRuns = "task cancel --end-runs",
     }
 }
 
@@ -137,11 +140,13 @@ pub enum Reason {
     RequesterFixed,
     /// 動いている実行がある。
     RunActive,
+    /// 中止するTaskに、動いている実行が残っている。
+    RunsLeft,
     /// 満たしようのない依存。先のTaskが中止されているか、取り込み先の予定がない。
     Unmeetable,
     /// もう結んである。
     AlreadyTied,
-    /// 外そうとした依存か待つ理由がない。
+    /// 外そうとした、依存、待つ理由、親がない。
     NotTied,
     /// 一緒に緩める記録に、まだ送れないほかの元がある。
     SourceStillClosed,
@@ -162,43 +167,44 @@ pub enum Reason {
 }
 
 impl Reason {
-    fn facts(self) -> (Code, Option<u8>, Option<Next>) {
+    fn facts(self) -> (Code, Option<u8>, &'static [Next]) {
         use Code::*;
         match self {
             // 発端は、代理の記録のときにだけ必ず要る
-            Self::Missing(Input::Source) => (InvalidInput, Some(25), None),
-            Self::Missing(_) | Self::Unfit(_) => (InvalidInput, None, None),
-            Self::PersonByEnvironment => (InvalidInput, None, Some(Next::AsOption)),
-            Self::NoAudience => (InvalidInput, None, None),
-            Self::NeedsPersonToLoosen => (NeedsPerson, Some(26), None),
-            Self::NeedsPersonToLink => (NeedsPerson, None, None),
-            Self::SourceStillClosed => (Blocked, Some(26), None),
-            Self::MalformedOrigin | Self::OriginNotAllowed => (InvalidInput, Some(26), None),
-            Self::OtherActor | Self::OtherReader => (NotPermitted, Some(40), None),
-            Self::ReaderNotAllowed => (NotPermitted, Some(17), None),
+            Self::Missing(Input::Source) => (InvalidInput, Some(25), &[]),
+            Self::Missing(_) | Self::Unfit(_) => (InvalidInput, None, &[]),
+            Self::PersonByEnvironment => (InvalidInput, None, &[Next::AsOption]),
+            Self::NoAudience => (InvalidInput, None, &[]),
+            Self::NeedsPersonToLoosen => (NeedsPerson, Some(26), &[]),
+            Self::NeedsPersonToLink => (NeedsPerson, None, &[]),
+            Self::SourceStillClosed => (Blocked, Some(26), &[]),
+            Self::MalformedOrigin | Self::OriginNotAllowed => (InvalidInput, Some(26), &[]),
+            Self::OtherActor | Self::OtherReader => (NotPermitted, Some(40), &[]),
+            Self::ReaderNotAllowed => (NotPermitted, Some(17), &[]),
             Self::Retired
             | Self::NotAdmin
             | Self::NotEntrusted
             | Self::NotOwner
-            | Self::NotAssignee => (NotPermitted, Some(8), None),
-            Self::ProxyNotAllowed => (NotPermitted, Some(25), None),
-            Self::ConversationUnreadable => (Unavailable, Some(33), None),
-            Self::NotFound => (NotFound, None, None),
-            Self::Withheld => (Withheld, Some(17), None),
-            Self::NeedsPerson => (NeedsPerson, Some(25), None),
-            Self::NeedsPersonToCopy => (NeedsPerson, Some(41), Some(Next::BackupCreate)),
-            Self::NeedsPersonForAll => (NeedsPerson, Some(41), None),
-            Self::PermitRecorder => (NeedsPerson, Some(22), None),
-            Self::PermitNotAllowed => (NotPermitted, Some(22), None),
-            Self::PermitNotNeeded => (Blocked, Some(22), None),
-            Self::AutomationCannotDecide => (NotPermitted, Some(23), None),
-            Self::Changed { .. } => (Conflict, Some(11), Some(Next::Show)),
-            Self::AdminNotPerson | Self::LastAdmin => (Blocked, Some(24), None),
-            Self::Cycle => (Blocked, Some(5), None),
-            Self::NotReady(_) => (Blocked, Some(18), Some(Next::TaskEdit)),
-            Self::WrongState => (Blocked, Some(18), None),
-            Self::RunActive => (Blocked, Some(2), None),
-            Self::Unmeetable => (Blocked, Some(16), None),
+            | Self::NotAssignee => (NotPermitted, Some(8), &[]),
+            Self::ProxyNotAllowed => (NotPermitted, Some(25), &[]),
+            Self::ConversationUnreadable => (Unavailable, Some(33), &[]),
+            Self::NotFound => (NotFound, None, &[]),
+            Self::Withheld => (Withheld, Some(17), &[]),
+            Self::NeedsPerson => (NeedsPerson, Some(25), &[]),
+            Self::NeedsPersonToCopy => (NeedsPerson, Some(41), &[Next::BackupCreate]),
+            Self::NeedsPersonForAll => (NeedsPerson, Some(41), &[]),
+            Self::PermitRecorder => (NeedsPerson, Some(22), &[]),
+            Self::PermitNotAllowed => (NotPermitted, Some(22), &[]),
+            Self::PermitNotNeeded => (Blocked, Some(22), &[]),
+            Self::AutomationCannotDecide => (NotPermitted, Some(23), &[]),
+            Self::Changed { .. } => (Conflict, Some(11), &[Next::Show]),
+            Self::AdminNotPerson | Self::LastAdmin => (Blocked, Some(24), &[]),
+            Self::Cycle => (Blocked, Some(5), &[]),
+            Self::NotReady(_) => (Blocked, Some(18), &[Next::TaskEdit]),
+            Self::WrongState => (Blocked, Some(18), &[]),
+            Self::RunActive => (Blocked, Some(2), &[Next::RunSettle]),
+            Self::RunsLeft => (Blocked, Some(2), &[Next::RunSettle, Next::CancelEndRuns]),
+            Self::Unmeetable => (Blocked, Some(16), &[]),
             Self::RequesterFixed
             | Self::AlreadyTied
             | Self::NotTied
@@ -207,7 +213,7 @@ impl Reason {
             | Self::AlreadyHolds
             | Self::AlreadyGiven
             | Self::AlreadyEnded
-            | Self::NothingToErase => (Blocked, None, None),
+            | Self::NothingToErase => (Blocked, None, &[]),
         }
     }
 }
@@ -238,7 +244,7 @@ impl Reject {
         }
     }
 
-    pub fn next(&self) -> Option<Next> {
+    pub fn next(&self) -> &'static [Next] {
         self.reason.facts().2
     }
 }

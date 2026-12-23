@@ -31,9 +31,9 @@ pub use audience::{Ai, Audience, Conversation, External, Permission, Provider, R
 pub use caller::{Caller, Given, caller};
 pub use decide::{
     ActorAdd, ActorEdit, DependKind, GrantGive, GrantRevoke, GrantTakeOver, Ids, Init, Op, Origin,
-    Power, ProjectAdd, ProjectEdit, Request, Special, TaskAdd, TaskCheck, TaskDepend, TaskEdit,
-    TaskFields, TaskNote, TaskStep, TaskWait, Visibility, WaitKind, WaitStep, authorize,
-    check_task, decide, init,
+    Power, ProjectAdd, ProjectEdit, Request, Special, TaskAdd, TaskCancel, TaskCheck, TaskDepend,
+    TaskEdit, TaskFields, TaskNote, TaskReopen, TaskStep, TaskWait, Visibility, WaitKind, WaitStep,
+    authorize, check_task, decide, init,
 };
 pub use rights::in_force;
 pub use view::{Source, TextAudience, View, audience_of, readable};

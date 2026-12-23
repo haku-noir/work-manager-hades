@@ -234,6 +234,9 @@ fn a_failed_read_is_passed_on() {
         fn linked(&self, _: Obj) -> Result<Vec<Obj>, Self::Error> {
             Err("linked")
         }
+        fn projects(&self, _: Obj) -> Result<Vec<ProjectId>, Self::Error> {
+            Err("projects")
+        }
         fn tasks_of(&self, _: ArtifactId) -> Result<Vec<TaskId>, Self::Error> {
             Err("tasks_of")
         }
@@ -304,6 +307,7 @@ fn a_failed_read_is_passed_on() {
     assert_eq!(over.reference(RefId(id(1))), Err("reference"));
     let (own, text) = (TaskId(id(1)), TextId(id(1)));
     assert_eq!(over.running(own), Err("running"));
+    assert_eq!(over.projects(own.into()), Err("projects"));
     assert_eq!(over.dependencies(own), Err("dependencies"));
     assert_eq!(over.waits(own), Err("waits"));
     assert_eq!(over.accepted(own), Err("accepted"));
