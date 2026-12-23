@@ -202,7 +202,7 @@
 - `backup restore` の返事の `numbers` は、すべての対象で番号を引き継げたら `carried`、一つでも飛ばしたら `skipped`。`previous_place` は、戻す前の内容の控え。読めなかったときは、移したファイルのフォルダ。
 - `redact` の返事の `outside` の `kind` は、`backup_copy`（ほかの場所の控え）、`export`（書き出したファイル）、`broken`（壊れて移したDB）。
 - 「公開範囲」は `ai`、`external`、`derived_from`。後から変えるときは `visibility` を使う。`derived_from` には内容の元を並べ、ほかの製品の参照には、その値も一緒に渡す。
-- `visibility` の `linked` は、結んだ記録にも当てはめるか。省くと、人が厳しくするときは真、ほかは偽。元にした記録には、`linked` に関係なく、厳しくなった分が伝わる。
+- `visibility` の `linked` は、結んだ記録にも当てはめるか。省くと、人の判断で厳しくするときは真、ほかは偽。エージェントが自分の判断で真にすると、`needs_person` で断る。省いたときは、新しく送れなくなった分だけを当てはめ、真と書いたときは、指定した値で送れない分のすべてを当てはめる。緩めるときに真と書くと、緩められない対象が一つでもあれば、全体を断る。元にした記録には、`linked` に関係なく、新しく送れなくなった分が伝わる。
 - `evidence`、`targets`、`inputs` に使う参照は、約束の2章のとおり版が要る。報告はIDだけでよい。
 - `right` の `own-results` は、「自分の結果を受け入れてよい」という許可。ほかの権利と違い、さらに任せることはできない。
 
@@ -210,11 +210,11 @@
 
 | 記号 | 例 | 触れる決まり |
 |---|---|---|
-| `invalid_input` | `task-add.no-title`、`task-add.person-by-env`、`task-add.no-actor` | — |
+| `invalid_input` | `grant-give.on-behalf-misplaced`、`task-add.no-title`、`task-add.person-by-env`、`task-add.no-actor` | — |
 | `not_found` | `task-take.unknown` | — |
 | `withheld` | `task-take.withheld`、`task-depend.withheld` | WMH-17 |
 | `not_permitted` | `task-accept.not-permitted`、`task-accept.own-result`、`grant-give.own-results-refused`、`goal-achieve.automation`、`question-conclude.asker`、`task-add.other-actor`、`show.other-reader` | WMH-8、21、22、23、40 |
-| `needs_person` | `question-conclude.person-only`、`visibility.agent-loosens`、`export.by-agent`、`backup-create.to-by-agent`、`backup-restore.by-agent` | WMH-25、26、41 |
+| `needs_person` | `grant-take-over.by-agent`、`visibility.agent-reaches-links`、`question-conclude.person-only`、`visibility.agent-loosens`、`export.by-agent`、`backup-create.to-by-agent`、`backup-restore.by-agent` | WMH-25、26、41 |
 | `blocked` | `task-ready.missing`、`task-accept.old-version`、`task-accept.children`、`task-cancel.running`、`run-start.waiting`、`task-depend.cancelled`、`task-edit.cycle`、`goal-achieve.unmet`、`doc-add.secret`、`actor-edit.last-admin`、`backup-restore.cannot-reapply`、`init.other-place` | WMH-1、2、4、5、6、15、16、18、24、28、37 |
 | `conflict` | `task-accept.conflict`、`question-conclude.target-changed` | WMH-1、11 |
 | `op_mismatch` | `run-start.op-mismatch` | WMH-10 |

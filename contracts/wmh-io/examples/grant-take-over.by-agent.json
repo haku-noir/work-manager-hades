@@ -1,0 +1,39 @@
+{
+ "name": "grant-take-over.by-agent",
+ "op": "grant take-over",
+ "about": "エージェントが、権利を引き取ろうとした",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "grant",
+  "take-over",
+  "wmh:task/01QAP4GF20BQB7YZXSRMMWPA14",
+  "--as",
+  "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00BR53GMNPA25E02JZ",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {},
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00BR53GMNPA25E02JZ",
+  "error": {
+   "code": "needs_person",
+   "message": "権利を引き取れるのは、管理者が本人として行うときだけ",
+   "rule": "WMH-25",
+   "missing": [],
+   "next": [],
+   "refs": []
+  }
+ }
+}

@@ -397,5 +397,24 @@
   {"name": "戻った後の値のほうが厳しい", "known": {"all": "allow", "except": {}}, "now": {"all": "allow", "except": {"agy": "deny"}}, "keep": {"all": "allow", "except": {"agy": "deny"}}, "derived_before": {"all": "allow", "except": {}}, "derived_after": {"all": "allow", "except": {"agy": "deny"}}},
   {"name": "両方が違う向きに変わった", "known": {"all": "allow", "except": {"codex": "deny"}}, "now": {"all": "allow", "except": {"agy": "deny"}}, "keep": {"all": "allow", "except": {"agy": "deny", "codex": "deny"}}, "derived_before": {"all": "allow", "except": {"codex": "deny"}}, "derived_after": {"all": "allow", "except": {"agy": "deny", "codex": "deny"}}},
   {"name": "変わっていない", "known": {"all": "deny", "except": {"claude": "allow"}}, "now": {"all": "deny", "except": {"claude": "allow"}}, "keep": {"all": "deny", "except": {"claude": "allow"}}, "derived_before": {"all": "deny", "except": {"claude": "allow"}}, "derived_after": {"all": "deny", "except": {"claude": "allow"}}}
+ ],
+ "parse": [
+  {"name": "一括だけ", "text": "{\"all\":\"allow\"}", "ok": true, "value": {"all": "allow", "except": {}}},
+  {"name": "個別の指定がある", "text": "{\"all\":\"allow\",\"except\":{\"codex\":\"deny\"}}", "ok": true, "value": {"all": "allow", "except": {"codex": "deny"}}},
+  {"name": "後から増えたプロバイダの名前", "text": "{\"all\":\"deny\",\"except\":{\"new-ai_2\":\"allow\"}}", "ok": true, "value": {"all": "deny", "except": {"new-ai_2": "allow"}}},
+  {"name": "名前が32文字", "text": "{\"all\":\"allow\",\"except\":{\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\":\"deny\"}}", "ok": true, "value": {"all": "allow", "except": {"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": "deny"}}},
+  {"name": "名前が33文字", "text": "{\"all\":\"allow\",\"except\":{\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\":\"deny\"}}", "ok": false},
+  {"name": "大文字の名前", "text": "{\"all\":\"allow\",\"except\":{\"CODEX\":\"deny\"}}", "ok": false},
+  {"name": "名前に空白", "text": "{\"all\":\"allow\",\"except\":{\"codex \":\"deny\"}}", "ok": false},
+  {"name": "全角の名前", "text": "{\"all\":\"allow\",\"except\":{\"ｃｏｄｅｘ\":\"deny\"}}", "ok": false},
+  {"name": "all が二度ある", "text": "{\"all\":\"deny\",\"all\":\"allow\"}", "ok": false},
+  {"name": "書き方を変えて、all が二度ある", "text": "{\"all\":\"deny\",\"\\u0061ll\":\"allow\"}", "ok": false},
+  {"name": "同じプロバイダが二度ある", "text": "{\"all\":\"allow\",\"except\":{\"codex\":\"deny\",\"codex\":\"allow\"}}", "ok": false},
+  {"name": "except が二度ある", "text": "{\"all\":\"allow\",\"except\":{\"codex\":\"deny\"},\"except\":{}}", "ok": false},
+  {"name": "知らない項目", "text": "{\"all\":\"allow\",\"codex\":\"deny\"}", "ok": false},
+  {"name": "allow と deny のほかの値", "text": "{\"all\":\"allow\",\"except\":{\"codex\":\"Deny\"}}", "ok": false},
+  {"name": "値が真偽値", "text": "{\"all\":true}", "ok": false},
+  {"name": "all がない", "text": "{\"except\":{\"codex\":\"deny\"}}", "ok": false},
+  {"name": "except がオブジェクトでない", "text": "{\"all\":\"allow\",\"except\":[\"codex\"]}", "ok": false}
  ]
 }
