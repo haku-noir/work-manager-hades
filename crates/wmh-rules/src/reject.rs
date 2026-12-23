@@ -36,6 +36,8 @@ names! {
         Reason = "reason",
         On = "on",
         Keep = "keep",
+        Summary = "summary",
+        Body = "body",
     }
     /// 次にできること。
     Next {
@@ -43,6 +45,7 @@ names! {
         Show = "show",
         BackupCreate = "backup create",
         TaskEdit = "task edit",
+        RunReport = "run report",
         RunSettle = "run settle",
         CancelEndRuns = "task cancel --end-runs",
     }
@@ -120,6 +123,8 @@ pub enum Reason {
     NotOwner,
     /// 担当ではない。
     NotAssignee,
+    /// 実行した本人でも、担当でもない。
+    NotExecutor,
     /// 自分の結果への許可を出せる人ではない。
     PermitNotAllowed,
     /// 読んだ後に変わった。
@@ -140,6 +145,12 @@ pub enum Reason {
     RequesterFixed,
     /// 動いている実行がある。
     RunActive,
+    /// 動いている実行があるので、次の実行を始められない。
+    AlreadyRunning,
+    /// 先のTask、問いの答え、外部の都合を待っていて、実行を始められない。
+    StillWaiting,
+    /// 取り込みを待つ先のTaskの、受け入れた報告に、成果物がない。待っても、始められない。
+    NothingToIntegrate,
     /// 中止するTaskに、動いている実行が残っている。
     RunsLeft,
     /// 満たしようのない依存。先のTaskが中止されているか、取り込み先の予定がない。
@@ -185,7 +196,8 @@ impl Reason {
             | Self::NotAdmin
             | Self::NotEntrusted
             | Self::NotOwner
-            | Self::NotAssignee => (NotPermitted, Some(8), &[]),
+            | Self::NotAssignee
+            | Self::NotExecutor => (NotPermitted, Some(8), &[]),
             Self::ProxyNotAllowed => (NotPermitted, Some(25), &[]),
             Self::ConversationUnreadable => (Unavailable, Some(33), &[]),
             Self::NotFound => (NotFound, None, &[]),
@@ -203,6 +215,8 @@ impl Reason {
             Self::NotReady(_) => (Blocked, Some(18), &[Next::TaskEdit]),
             Self::WrongState => (Blocked, Some(18), &[]),
             Self::RunActive => (Blocked, Some(2), &[Next::RunSettle]),
+            Self::AlreadyRunning => (Blocked, Some(19), &[Next::RunReport, Next::RunSettle]),
+            Self::StillWaiting | Self::NothingToIntegrate => (Blocked, Some(15), &[]),
             Self::RunsLeft => (Blocked, Some(2), &[Next::RunSettle, Next::CancelEndRuns]),
             Self::Unmeetable => (Blocked, Some(16), &[]),
             Self::RequesterFixed

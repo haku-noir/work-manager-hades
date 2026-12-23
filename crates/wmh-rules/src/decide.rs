@@ -23,6 +23,7 @@ mod grants;
 mod init;
 pub(crate) mod links;
 mod projects;
+mod runs;
 mod special;
 mod tasks;
 mod visibility;
@@ -33,6 +34,7 @@ pub use init::{Init, init};
 pub use links::{
     DependKind, Review, Standing, TaskDepend, TaskWait, WaitKind, WaitStep, Waiting, standing,
 };
+pub use runs::{Ending, Reported, RunReport, RunSettle, Settled};
 pub use special::{Special, authorize};
 pub use tasks::{TaskAdd, TaskCheck, TaskEdit, TaskFields, TaskNote, TaskStep, check_task};
 pub use visibility::Visibility;
@@ -75,6 +77,9 @@ pub enum Op {
     TaskWait(TaskWait),
     TaskCancel(TaskCancel),
     TaskReopen(TaskReopen),
+    RunStart(TaskStep),
+    RunReport(RunReport),
+    RunSettle(RunSettle),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,10 +152,12 @@ pub fn decide<V: View>(
             filled(edit.title.as_ref(), Input::Title)?;
             edit.check()?;
         }
-        Op::TaskReady(_) | Op::TaskTake(_) | Op::TaskDepend(_) => {}
+        Op::TaskReady(_) | Op::TaskTake(_) | Op::TaskDepend(_) | Op::RunStart(_) => {}
         Op::TaskWait(wait) => wait.check()?,
         Op::TaskCancel(cancel) => filled(Some(&cancel.reason), Input::Reason)?,
         Op::TaskReopen(reopen) => filled(Some(&reopen.reason), Input::Reason)?,
+        Op::RunReport(report) => report.check()?,
+        Op::RunSettle(settle) => filled(Some(&settle.reason), Input::Reason)?,
     }
     at_desk(view, ids, request, |desk| match op {
         Op::ActorAdd(add) => desk.add_actor(add),
@@ -169,6 +176,9 @@ pub fn decide<V: View>(
         Op::TaskWait(wait) => desk.wait_task(wait),
         Op::TaskCancel(cancel) => desk.cancel_task(cancel),
         Op::TaskReopen(reopen) => desk.reopen_task(reopen),
+        Op::RunStart(step) => desk.start_run(step),
+        Op::RunReport(report) => desk.report_run(report),
+        Op::RunSettle(settle) => desk.settle_run(settle),
     })
 }
 

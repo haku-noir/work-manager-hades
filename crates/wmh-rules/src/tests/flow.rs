@@ -521,8 +521,13 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                 | Op::TaskCancel(_)
                 | Op::TaskReopen(_)
         );
-        if is_task {
-            let allowed = tasks::allowed(&old, &request, &op);
+        let is_run = matches!(op, Op::RunStart(_) | Op::RunReport(_) | Op::RunSettle(_));
+        if is_task || is_run {
+            let allowed = match is_run {
+                true => tasks::people(&old, &request)
+                    .is_some_and(|own| runs::allowed(&old, &request, &op, own.0.id)),
+                false => tasks::allowed(&old, &request, &op),
+            };
             assert_eq!(decided.is_ok(), allowed, "{decided:?} {request:?} {op:?}");
         }
         match decided {
@@ -535,6 +540,7 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                     Op::TaskCancel(_) | Op::TaskReopen(_) => {
                         cancel::check(&world, &old, &request, &op, &outcome, seen);
                     }
+                    _ if is_run => runs::check(&world, &old, &request, &op, &outcome, seen),
                     _ if is_task => tasks::check(&world, &old, &request, &op, &outcome, seen),
                     _ => check(&world, &old, &before, &request, &op, &outcome),
                 }
@@ -615,6 +621,26 @@ fn every_outcome_happens() {
         "TaskWait",
         "TaskCancel",
         "TaskReopen",
+        "RunStart",
+        "RunReport",
+        "RunSettle",
+        "一度に始める",
+        "始めて報告する",
+        "受入待ちに進む",
+        "遅れて受入待ちに進む",
+        "中止の後に報告する",
+        "ほかの実行の間に報告する",
+        "前の担当が報告する",
+        "替わった担当が報告する",
+        "古い版で報告する",
+        "不明にする",
+        "不明を確定する",
+        "AlreadyRunning",
+        "StillWaiting",
+        "NothingToIntegrate",
+        "NotExecutor",
+        "Missing(Summary)",
+        "Missing(Body)",
         "RunsLeft",
         "Unfit(Keep)",
         "実行を不明にする",
@@ -697,5 +723,8 @@ fn every_outcome_happens() {
         "LastAdmin",
         "Cycle",
     ];
-    assert_eq!(seen, expected.map(String::from).into());
+    let expected: BTreeSet<_> = expected.map(String::from).into();
+    let missing: Vec<_> = expected.difference(&seen).collect();
+    let unknown: Vec<_> = seen.difference(&expected).collect();
+    assert_eq!((missing, unknown), (vec![], vec![]));
 }

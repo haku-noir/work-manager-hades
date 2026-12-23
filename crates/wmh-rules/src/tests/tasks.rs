@@ -20,7 +20,7 @@ pub fn task(world: &World, id: TaskId) -> Task {
     }
 }
 
-fn body(world: &World, id: TextId) -> String {
+pub fn body(world: &World, id: TextId) -> String {
     world.texts[&id].body.clone()
 }
 
@@ -49,7 +49,7 @@ fn content(world: &World, def: &TaskDef) -> Content {
     }
 }
 
-fn definition(world: &World, own: &Task) -> TaskDef {
+pub fn definition(world: &World, own: &Task) -> TaskDef {
     let fixed = || world.task_versions[&(own.id, own.now.version.now.unwrap())].clone();
     own.now.draft.clone().unwrap_or_else(fixed)
 }
@@ -103,7 +103,7 @@ pub fn shown(world: &World, obj: Obj, reader: &Reader) -> bool {
 }
 
 /// 操作する人、判断した人、読む相手が、渡し方の決まりに合うか。合えば、操作した人と判断した人。
-fn people(world: &World, request: &Request) -> Option<(Actor, Actor)> {
+pub fn people(world: &World, request: &Request) -> Option<(Actor, Actor)> {
     let given = &request.given;
     let find = |id: ActorId| match world.objects.get(&id.into()) {
         Some(Object::Actor(own)) => Some(own.clone()),
@@ -355,7 +355,9 @@ pub fn allowed(world: &World, request: &Request, op: &Op) -> bool {
                     .requester
                     .is_none_or(|id| active(id) && kind(id) != ActorKind::Automation)
                 && add.assignee.is_none_or(active)
-                && (!add.ready || (complete(requester, &new) && requester == Some(judge.id)))
+                && (!(add.ready || add.start)
+                    || (complete(requester, &new) && requester == Some(judge.id)))
+                && (!add.start || add.assignee.is_none_or(|id| id == by.id))
         }
         Op::TaskReady(own) => step(own.task, own.expect).is_some_and(|own| {
             own.now.state == TaskState::Draft
@@ -552,7 +554,7 @@ pub fn check(
                     rev: Rev(1),
                     audience: new.now.held.audience.clone(),
                 },
-                assignee: add.assignee,
+                assignee: add.assignee.or(add.start.then_some(by.id)),
                 parent: add.parent,
                 ..TaskNow {
                     state: TaskState::Draft,
@@ -624,9 +626,12 @@ pub fn check(
     let mut becomes = None;
     let mut joins: Vec<Obj> = Vec::new();
     match op {
-        Op::TaskAdd(add) if add.ready => {
+        Op::TaskAdd(add) if add.ready || add.start => {
             fix(&mut now, &mut expected);
             turn(&mut now, TaskState::Ready, &mut expected);
+            if add.start {
+                turn(&mut now, TaskState::InProgress, &mut expected);
+            }
         }
         Op::TaskAdd(_) => {}
         Op::TaskReady(_) => {
@@ -979,6 +984,18 @@ pub fn check(
             items.push((*other, is.rev(), false));
         }
     }
+    // 一度に始めたときだけ、実行が一つ増える
+    let starts = matches!(op, Op::TaskAdd(add) if add.start);
+    let added = world.objects.iter().filter(|own| *own.0 != obj);
+    let added = added.filter(|own| !old.objects.contains_key(own.0));
+    let added: Vec<_> = added.collect();
+    assert_eq!(added.len(), usize::from(starts));
+    for (other, own) in added {
+        let run = runs::begun(world, RunId(other.id), id, act);
+        assert_eq!(*own, Object::Run(run));
+        items.push((*other, Rev(1), true));
+        seen.insert("一度に始める".into());
+    }
     let returned = outcome.items.iter().map(|own| (own.obj, own.rev, own.made));
     let returned: Vec<_> = returned.collect();
     assert_eq!(returned[0], items[0]);
@@ -1006,6 +1023,12 @@ pub fn check(
     let reason = reasons.first().map(|own| own.id);
     let mut happened = Vec::new();
     for event in events {
+        if starts && event.obj.kind == Kind::Run {
+            let made = Event::new(EventKind::Created, event.obj);
+            let to = Some(Value::State(State::Run(RunState::Running)));
+            assert_eq!(*event, Event { to, ..made });
+            continue;
+        }
         if event.obj != obj {
             let values = (event.from.clone().unwrap(), event.to.clone().unwrap());
             let own = (event.obj, values.0, values.1);
@@ -1033,7 +1056,7 @@ pub fn check(
         _ => None,
     });
     let decision = match op {
-        Op::TaskAdd(add) if !add.ready => Decision::Register,
+        Op::TaskAdd(add) if !add.ready && !add.start => Decision::Register,
         Op::TaskAdd(_) | Op::TaskReady(_) => Decision::Ready,
         Op::TaskDepend(_) | Op::TaskWait(_) => Decision::Edit,
         Op::TaskEdit(edit) if writes(edit) || edit.assignee.is_none() => Decision::Edit,
@@ -1163,11 +1186,11 @@ pub fn request_by(task: TaskId, requester: ActorId) -> Op {
     })
 }
 
-fn ready(task: TaskId) -> Op {
+pub fn ready(task: TaskId) -> Op {
     Op::TaskReady(TaskStep { task, expect: None })
 }
 
-fn take(task: TaskId) -> Op {
+pub fn take(task: TaskId) -> Op {
     Op::TaskTake(TaskStep { task, expect: None })
 }
 

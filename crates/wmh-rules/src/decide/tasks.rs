@@ -39,6 +39,8 @@ pub struct TaskAdd {
     pub projects: Vec<ProjectId>,
     /// すぐ依頼できる状態にするか。
     pub ready: bool,
+    /// 依頼し、引き受け、実行を始めるところまで行うか。担当を省けば、操作した人が引き受ける。
+    pub start: bool,
     pub ai: Option<Ai>,
     pub external: Option<External>,
     pub derived_from: Vec<Origin>,
@@ -65,7 +67,7 @@ pub struct TaskEdit {
     pub reason: Option<String>,
 }
 
-/// `task ready` と `task take`。
+/// `task ready`、`task take`、`run start`。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskStep {
     pub task: TaskId,
@@ -255,8 +257,14 @@ impl<V: View> Desk<'_, V> {
         let own = (self.by.kind == ActorKind::Person).then_some(self.by.id);
         let requested = add.requester.or(own);
         let owner = requested.unwrap_or(self.by.id);
-        if add.ready && requested.is_some() && owner != self.judge.id {
+        let ready = add.ready || add.start;
+        if ready && requested.is_some() && owner != self.judge.id {
             return Err(Reason::NotEntrusted.stop());
+        }
+        // 判断は判断した人、引き受けと実行は操作した人について確かめる
+        let worker = add.assignee.or(add.start.then_some(self.by.id));
+        if add.start && worker != Some(self.by.id) {
+            return Err(Reason::NotAssignee.stop());
         }
         for on in &uppers {
             let object = find(&self.now, (*on).into())?;
@@ -296,7 +304,7 @@ impl<V: View> Desk<'_, V> {
             state: TaskState::Draft,
             version: Version::default(),
             draft: Some(def),
-            assignee: add.assignee,
+            assignee: worker,
             parent: add.parent,
             in_review: None,
         };
@@ -319,16 +327,21 @@ impl<V: View> Desk<'_, V> {
             self.bump(parent.into())?;
         }
         let mut events = Vec::new();
-        if let Some(worker) = add.assignee {
+        if let Some(worker) = worker {
             events.push(self.assign(id, None, Some(worker))?);
             self.entrust_worker(id, self.judge.id, worker)?;
         }
-        if add.ready {
+        if ready {
             events.extend(self.make_ready(&mut own)?);
+            events.extend(add.start.then(|| turn(&mut own, TaskState::InProgress)));
             self.put(Object::Task(own.clone()))?;
         }
         self.tell(&own, events, None)?;
-        let decision = match add.ready {
+        if add.start {
+            let id = RunId(self.ids.next());
+            self.begin_run(id, &own)?;
+        }
+        let decision = match ready {
             true => Decision::Ready,
             false => Decision::Register,
         };
@@ -353,13 +366,10 @@ impl<V: View> Desk<'_, V> {
         Ok(([obj].into(), Decision::Ready))
     }
 
-    /// 引き受ける。判断ではなく作業なので、操作した人について確かめ、代理では記録できない。
+    /// 引き受ける。
     pub(super) fn take_task(&mut self, step: &TaskStep) -> Done<V> {
         let mut own = self.task(step.task)?;
-        let by = self.by.id;
-        if by != self.judge.id {
-            return Err(Reason::ProxyNotAllowed.stop());
-        }
+        let by = self.works()?;
         match own.now.assignee {
             Some(worker) if worker != by => return Err(Reason::NotAssignee.stop()),
             // 担当に決められていないTaskを選んで引き受けるのは、判断に当たる（WMH-23）
@@ -924,7 +934,11 @@ impl<V: View> Desk<'_, V> {
     }
 
     /// 内容の元を残す。
-    fn derive(&mut self, obj: Obj, origins: &[Origin]) -> Result<Vec<Event>, Stop<V::Error>> {
+    pub(super) fn derive(
+        &mut self,
+        obj: Obj,
+        origins: &[Origin],
+    ) -> Result<Vec<Event>, Stop<V::Error>> {
         let mut events = Vec::new();
         for origin in origins {
             self.refer(obj, Role::DerivedFrom, &origin.to)?;

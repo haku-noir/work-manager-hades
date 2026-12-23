@@ -111,6 +111,7 @@ pub fn task_add(fields: &mut Fields, _: &str, _: Option<Rev>) -> Made {
         goals: ids(goals.unwrap_or_default(), GoalId),
         projects: ids(projects.unwrap_or_default(), ProjectId),
         ready: fields.flag("ready")?.unwrap_or(false),
+        start: false,
         ai: fields.ai()?,
         external: fields.external()?,
         derived_from: fields.derived_from()?,

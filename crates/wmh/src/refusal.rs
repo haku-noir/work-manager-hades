@@ -174,6 +174,8 @@ pub fn label(input: Input) -> &'static str {
         Input::Reason => "理由",
         Input::On => "待つ相手",
         Input::Keep => "残すTask",
+        Input::Summary => "要点",
+        Input::Body => "本文",
     }
 }
 
@@ -218,6 +220,7 @@ fn sentence(reason: Reason) -> String {
         Reason::NotEntrusted => "その権利を任されていない",
         Reason::NotOwner => "今の決定権者だけができる",
         Reason::NotAssignee => "担当ではない",
+        Reason::NotExecutor => "実行した本人でも、担当でもない",
         Reason::PermitNotAllowed => "自分の結果への許可を出せる人ではない",
         Reason::Changed { .. } => "読んだ後に、ほかの操作で変わった。読み直してください",
         Reason::AdminNotPerson => "管理者は人に限る",
@@ -226,6 +229,13 @@ fn sentence(reason: Reason) -> String {
         Reason::WrongState => "今の状態では、その操作ができない",
         Reason::RequesterFixed => "依頼者は、一度決めたら変えられない",
         Reason::RunActive => "動いている実行がある",
+        Reason::AlreadyRunning => "動いている実行があるので、次の実行を始められない",
+        Reason::StillWaiting => {
+            "先のTask、問いの答え、外部の都合のどれかを待っていて、実行を始められない"
+        }
+        Reason::NothingToIntegrate => {
+            "取り込みを待つ先のTaskの、受け入れた報告に、成果物がない。待っても解けない"
+        }
         Reason::RunsLeft => {
             "動いている実行がある。先に終わらせるか、分からなければ end_runs を付けてください"
         }

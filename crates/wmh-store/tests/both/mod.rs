@@ -126,6 +126,7 @@ impl Both {
                 Change::Make(Object::Task(own)) => Some(own.made),
                 Change::Make(Object::Doc(own)) => Some(own.made),
                 Change::Make(Object::Run(own)) => Some(own.made),
+                Change::Make(Object::Artifact(own)) => Some(own.made),
                 Change::Add(Fixed::Acceptance(own)) => Some(own.act),
                 _ => None,
             };

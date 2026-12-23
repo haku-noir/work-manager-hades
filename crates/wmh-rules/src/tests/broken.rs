@@ -255,6 +255,9 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
                 for own in broken.objects.values_mut() {
                     if let Object::Task(own) = own {
                         own.now.version.used = u32::MAX;
+                        if fault[0].is_multiple_of(2) {
+                            own.now.version.now = None;
+                        }
                     }
                 }
             }
@@ -345,6 +348,21 @@ fn cancel_known(dice: &[u8], world: &World) -> (Request, Op) {
     (by(owner), op)
 }
 
+/// 担当が、作業中のTaskの実行を始める。
+fn start_known(dice: &[u8], world: &World) -> (Request, Op) {
+    let tasks = world.objects.values().filter_map(|own| match own {
+        Object::Task(own) if own.now.state == TaskState::InProgress => {
+            own.now.assignee.map(|worker| (own.id, worker))
+        }
+        _ => None,
+    });
+    let tasks = Vec::from_iter(tasks);
+    match tasks.get(usize::from(dice[5]) % tasks.len().max(1)) {
+        Some((task, worker)) => (by(*worker), runs::start(*task)),
+        None => read_all(dice, world),
+    }
+}
+
 /// 起きたことの名前を返す。
 fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'static str> {
     let mut world = match last[2] % 2 {
@@ -360,7 +378,8 @@ fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'stat
     let (request, op) = match last[4] % 8 {
         0 | 1 => leaks::replace_inputs(last, &world),
         2 => turn_known(last, &world),
-        3 => cancel_known(last, &world),
+        3 | 5 => cancel_known(last, &world),
+        4 => start_known(last, &world),
         _ => read_all(last, &world),
     };
     let broken = damage(&world, faults);
@@ -433,6 +452,8 @@ fn every_way_to_stop_happens() {
         "Taskがない",
         "下のTaskがない",
         "実行がない",
+        "実行のTaskがない",
+        "Taskの版がない",
         "受入待ちの報告がない",
         "Taskの定義がない",
         "先のTaskがない",
