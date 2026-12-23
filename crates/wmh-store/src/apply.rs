@@ -15,7 +15,7 @@ use wmh_rules::{Audience, View};
 use crate::codec::{
     ai_text, event_value, named, number, optional_ulid, read_reply, read_tagged, reply_text, ulid,
 };
-use crate::notes::{Effect, newly_shut};
+use crate::notes::Effect;
 use crate::request::Key;
 use crate::{CosmosFile, DbView, Reply, StoreError};
 
@@ -546,9 +546,10 @@ impl Writer<'_> {
             effect.top = effect.top.max(rev).max(used);
             let [old, now] = [before, &now].map(|own| own.as_ref().and_then(own_audience));
             if let (Some(old), Some(now)) = (old, now) {
-                effect
-                    .shut
-                    .extend(newly_shut(old, now).map(|own| (*obj, own)));
+                let shut = Audience::newly_closed(old, now);
+                if old.strictest(&shut) != *old {
+                    effect.shut.push((*obj, shut));
+                }
             }
         }
         Ok(effect)

@@ -32,8 +32,8 @@ const UNFINISHED: &str = "wmh.sqlite3.init-";
 /// 一つの領域の保存先。作っただけでは、何も開かない
 #[derive(Debug, Clone)]
 pub struct Store {
-    folder: PathBuf,
-    db: PathBuf,
+    pub(crate) folder: PathBuf,
+    pub(crate) db: PathBuf,
     wait: Duration,
 }
 
@@ -113,6 +113,9 @@ impl Store {
         let key = &key?;
         #[cfg(test)]
         crate::stop::at("change:decided");
+        if !outcome.changes.is_empty() {
+            self.back_up_daily(&tx, outcome.act.at, deadline)?;
+        }
         let reply = apply(&tx, key, &outcome, None, |effect| {
             note(&tx, &self.folder, outcome.act.at, effect)
         })?;
@@ -162,7 +165,7 @@ impl Store {
         })
     }
 
-    fn deadline(&self) -> Instant {
+    pub(crate) fn deadline(&self) -> Instant {
         Instant::now() + self.wait
     }
 
@@ -337,7 +340,7 @@ fn exists(path: &Path) -> Result<bool, StoreError> {
 }
 
 /// SQLiteのファイルの先頭の100バイト。ファイルがなければ空
-fn read_header(path: &Path) -> Result<Vec<u8>, StoreError> {
+pub(crate) fn read_header(path: &Path) -> Result<Vec<u8>, StoreError> {
     let mut header = Vec::new();
     match File::open(path) {
         Ok(file) => file.take(100).read_to_end(&mut header)?,
@@ -347,8 +350,18 @@ fn read_header(path: &Path) -> Result<Vec<u8>, StoreError> {
     Ok(header)
 }
 
-/// 先頭だけを見て、WMHの、扱える形のDBかを確かめる
+/// 先頭だけを見て、WMHの、扱える形の、WALを使うDBかを確かめる
 fn check_header(header: &[u8]) -> Result<(), StoreError> {
+    check_mark(header)?;
+    // 読み方と書き方の版。2がWAL
+    match header[18..20] == [2, 2] {
+        true => Ok(()),
+        false => Err(unavailable("DBがWALを使っていない")),
+    }
+}
+
+/// 先頭だけを見て、WMHの、扱える形のDBかを確かめる。控えは、WALを使わない
+pub(crate) fn check_mark(header: &[u8]) -> Result<(), StoreError> {
     let number = |at: usize| {
         let bytes = header.get(at..at + 4)?.try_into().ok()?;
         Some(i32::from_be_bytes(bytes))
@@ -359,12 +372,7 @@ fn check_header(header: &[u8]) -> Result<(), StoreError> {
     {
         return Err(unavailable("WMHのDBではない"));
     }
-    check_version(number(60).unwrap_or_default().into())?;
-    // 読み方と書き方の版。2がWAL
-    match header[18..20] == [2, 2] {
-        true => Ok(()),
-        false => Err(unavailable("DBがWALを使っていない")),
-    }
+    check_version(number(60).unwrap_or_default().into())
 }
 
 fn check_version(found: i64) -> Result<(), StoreError> {
@@ -434,7 +442,7 @@ pub(crate) fn configure(conn: &Connection) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn set_journal_mode(conn: &Connection, mode: &str) -> Result<(), StoreError> {
+pub(crate) fn set_journal_mode(conn: &Connection, mode: &str) -> Result<(), StoreError> {
     let now: String = conn.pragma_update_and_check(None, "journal_mode", mode, |r| r.get(0))?;
     if now == mode {
         return Ok(());

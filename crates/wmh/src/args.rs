@@ -157,6 +157,7 @@ fn leaf(name: &'static str, operation: &Operation) -> Command {
         Run::Version => (&[], &[]),
         Run::Init => (&INIT, &SWITCHES),
         Run::Read(_) => (&READ, &[]),
+        Run::Act(_) => (&CHANGE[..CHANGE.len() - 1], &SWITCHES),
         Run::Change(_) | Run::ChangeEach(_) if operation.refs == Refs::None => {
             (&CHANGE[..CHANGE.len() - 1], &SWITCHES)
         }

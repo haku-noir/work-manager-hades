@@ -31,7 +31,7 @@ const APPENDED: [&str; 23] = [
     "conclusion_evidence",
 ];
 /// 対象の表。行は消せず、IDと、作った操作は書き換えられない
-const OBJECTS: [&str; 9] = [
+pub(crate) const OBJECTS: [&str; 9] = [
     "actors",
     "projects",
     "goals",
@@ -141,6 +141,19 @@ CREATE TABLE notes(
   sum   TEXT NOT NULL CHECK (length(sum) = 64),
   top   INTEGER NOT NULL CHECK (top >= 0),
   place TEXT NOT NULL CHECK (length(place) = 64)
+) STRICT;
+
+CREATE TABLE troubles(
+  code TEXT PRIMARY KEY,
+  at   INTEGER NOT NULL CHECK (at >= 0)
+) STRICT;
+
+CREATE TABLE backup_info(
+  one      INTEGER PRIMARY KEY CHECK (one = 1),
+  id       TEXT NOT NULL CHECK (length(id) = 26),
+  at       INTEGER NOT NULL CHECK (at >= 0),
+  by_actor TEXT CHECK (length(by_actor) = 26),
+  objects  INTEGER NOT NULL CHECK (objects >= 0)
 ) STRICT;
 
 CREATE TABLE unsaid(

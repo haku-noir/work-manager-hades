@@ -4,16 +4,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use wmh_rules::ids::{ProjectId, Rev, Ulid};
-use wmh_rules::{
-    Ai, Audience, External, Op, Permission, ProjectAdd, Provider, Request, View, Visibility,
-};
+use wmh_rules::{Ai, Audience, Op, Permission, ProjectAdd, Provider, Request, View, Visibility};
 
 use super::change::{
     add_agent, add_project, admin, applied, dump, edit_title, input, project_of, request, resend,
     run, view,
 };
 use super::*;
-use crate::notes::{lines, newly_shut};
+use crate::notes::lines;
 use crate::{Done, Reply};
 use wmh_rules::change::WarningCode;
 use wmh_rules::rows::Object;
@@ -41,7 +39,7 @@ fn notes(root: &Path) -> Vec<Own> {
     read(&fs::read(file(root)).unwrap())
 }
 
-/// 種類と、上限か対象と禁じたプロバイダ
+/// 種類と、上限か、禁じたプロバイダ。その日の初めの変更の前に作った控えの行は除く
 fn told(root: &Path) -> Vec<String> {
     let short = |(.., own): Own| match own["kind"].as_str().unwrap() {
         "limit" => format!("limit {}", own["top"]),
@@ -54,7 +52,10 @@ fn told(root: &Path) -> Vec<String> {
         }
         other => panic!("{other}"),
     };
-    notes(root).into_iter().map(short).collect()
+    let all = notes(root).into_iter();
+    all.filter(|own| own.2["kind"] != "backup")
+        .map(short)
+        .collect()
 }
 
 /// 前の行が、もうない。初めの行のほかにあれば、間の記録が失われている
@@ -172,8 +173,8 @@ fn notes_are_written_only_when_needed() {
     let text = fs::read(file(&root)).unwrap();
     assert!(text.is_ascii() && text.ends_with(b"\n"));
     let all = notes(&root);
-    assert_eq!((all.len(), breaks(&all)), (2, 1));
-    assert_eq!(all[1].2["obj"], format!("wmh:project/{}", project.0));
+    assert_eq!((all.len(), breaks(&all)), (3, 1));
+    assert_eq!(all[2].2["obj"], format!("wmh:project/{}", project.0));
     // 断られた操作は、何も書かない
     let mut edit = edit_title(project, "次");
     edit.expect = Some(Rev(99));
@@ -214,45 +215,6 @@ fn wmh_37_only_what_was_newly_shut_is_noted() {
     // 元の対象と、伝わった対象。最後は、緩めなかった方では、前から送れない
     let expected = ["limit 1000", &codex, &codex, &claude, &claude, &claude];
     assert_eq!(told(&root), expected);
-}
-
-/// WMH-37。新しく送れなくなった分は、どの値の組でも、変わる前に送れて、変わった後に送れないもの
-#[test]
-fn wmh_37_newly_shut_is_exact_for_every_pair() {
-    let mut all = Vec::new();
-    for bits in 0..8 {
-        let own = |at: usize| match bits >> at & 1 {
-            0 => Permission::Allow,
-            _ => Permission::Deny,
-        };
-        // 三つ目は、名前を挙げないプロバイダ
-        let named = [0, 1].map(|at| (Provider::parse(NAMES[at]).unwrap(), own(at)));
-        for external in External::ALL {
-            let ai = Ai::new(own(2), named.clone().into());
-            let external = *external;
-            all.push(Audience { ai, external });
-        }
-    }
-    let open = |own: &Audience| {
-        NAMES.map(|name| own.readable(&wmh_rules::Reader::Ai(Provider::parse(name).unwrap())))
-    };
-    for before in &all {
-        for after in &all {
-            let own = newly_shut(before, after);
-            let (was, is) = (open(before), open(after));
-            let expected = [0, 1, 2].map(|at| !(was[at] && !is[at]));
-            let external = match after.external < before.external {
-                true => after.external,
-                false => External::Public,
-            };
-            let nothing = expected == [true; 3] && external == External::Public;
-            assert_eq!(own.is_none(), nothing, "{before:?} {after:?}");
-            if let Some(own) = own {
-                let found = (open(&own), own.external);
-                assert_eq!(found, (expected, external), "{before:?} {after:?}");
-            }
-        }
-    }
 }
 
 /// WMH-36。上限を超える番号を使う前に、1000ずつ先の上限を書く。書けなければ、使わずに断る
@@ -401,7 +363,7 @@ fn a_torn_line_hides_no_other_line() {
         fs::write(db(&root), &database).unwrap();
         turn(&store, project, &["codex", "other"]).unwrap();
         let all = notes(&root);
-        assert_eq!(all[..2], kept, "{end}");
+        assert_eq!(all[..kept.len()], kept, "{end}");
         assert_eq!(all.last().unwrap().2["ai"]["except"]["other"], "deny");
         assert_eq!(
             (breaks(&all), memory(&root).0),
@@ -515,7 +477,8 @@ fn wmh_36_the_limit_names_its_place() {
             (told(&moved), breaks(&all)),
             (vec!["limit 1000".into(); 2], 1)
         );
-        assert_ne!(all[0].2["place"], all[1].2["place"]);
+        let limits: Vec<_> = all.iter().filter(|own| own.2["kind"] == "limit").collect();
+        assert_ne!(limits[0].2["place"], limits[1].2["place"]);
     }
     let text = fs::read_to_string(file(&moved)).unwrap();
     assert!(!text.contains("moved") && !text.contains("underworld"));
@@ -534,7 +497,7 @@ fn a_new_database_goes_on_with_the_record() {
     init(&store, OTHER_GENERATION).unwrap();
     assert!(fs::read(file(&root)).unwrap().starts_with(&before));
     let all = notes(&root);
-    assert_eq!((all.len(), breaks(&all)), (3, 1));
+    assert_eq!((all.len(), breaks(&all)), (4, 1));
 }
 
 /// WMH-36、37。どの時点のDBの写しからでも、それが覚えている行より後の記録で、使った番号の上限と、

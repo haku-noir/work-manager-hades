@@ -118,8 +118,8 @@ impl Audience {
         }
     }
 
-    /// 二つを合わせた、最も厳しい値（WMH-26）。
-    pub(crate) fn strictest(&self, other: &Self) -> Self {
+    /// 二つを合わせた、最も厳しい値（WMH-26）。保存の側は、控えの後の記録を当てるときに使う（WMH-37）。
+    pub fn strictest(&self, other: &Self) -> Self {
         Self {
             ai: self.ai.merge(&other.ai, Ord::min),
             external: self.external.min(other.external),
@@ -127,8 +127,8 @@ impl Audience {
     }
 
     /// `before` から `after` への変化で、新しく送れなくなった分だけを禁じる値。
-    /// 元から送れなかった分と、緩んだ分は含まない。
-    pub(crate) fn newly_closed(before: &Self, after: &Self) -> Self {
+    /// 元から送れなかった分と、緩んだ分は含まない。保存の側は、この値を控えの後の記録に書く（WMH-37）。
+    pub fn newly_closed(before: &Self, after: &Self) -> Self {
         Self {
             ai: before.ai.merge(&after.ai, |before, after| {
                 closed(before, after, Permission::Allow)

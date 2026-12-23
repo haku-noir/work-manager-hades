@@ -18,6 +18,7 @@ use crate::{
 };
 use crate::{claim_data_root, data_root};
 
+mod backup;
 mod change;
 mod changes;
 mod notes;
@@ -137,6 +138,7 @@ fn child_process() {
     match std::env::var(TASK).unwrap().as_str() {
         "init" => println!("result={:?}", init(&patient(root), GENERATION)),
         "claim" => println!("result={:?}", claim_data_root(&places(root))),
+        task if task.starts_with("back ") => backup::child(&patient(root), &task[5..]),
         task if task.starts_with("shut ") => notes::child(&patient(root), &task[5..]),
         task => change::child(&patient(root), task),
     }
