@@ -21,6 +21,11 @@ struct Broken {
     /// 上と、結んだ下の組。
     linked: Vec<(Obj, Obj)>,
     tasks: Vec<TaskId>,
+    versions: BTreeMap<(TaskId, Ver), TaskDef>,
+    refs: BTreeMap<RefId, (Obj, Role, Ref<TextId>)>,
+    running: Option<RunId>,
+    /// 文章の行が、すべて失われたか。
+    lost: bool,
     /// あと何回で読み出しに失敗するか。
     left: Cell<usize>,
 }
@@ -48,6 +53,7 @@ impl View for Broken {
 
     fn text_audience(&self, id: TextId) -> Result<TextAudience, Self::Error> {
         self.read(match id.0.bits() % 16 {
+            _ if self.lost => TextAudience::Missing,
             0 => TextAudience::Missing,
             1 => TextAudience::Own(closed()),
             _ => TextAudience::Follows,
@@ -79,6 +85,22 @@ impl View for Broken {
 
     fn tasks_of(&self, _: ArtifactId) -> Result<Vec<TaskId>, Self::Error> {
         self.read(self.tasks.clone())
+    }
+
+    fn task_def(&self, task: TaskId, version: Ver) -> Result<Option<TaskDef>, Self::Error> {
+        self.read(self.versions.get(&(task, version)).cloned())
+    }
+
+    fn has_version(&self, of: Obj, _: Ver) -> Result<bool, Self::Error> {
+        self.read(of.id.bits().is_multiple_of(2))
+    }
+
+    fn reference(&self, id: RefId) -> Result<Option<Ref<TextId>>, Self::Error> {
+        self.read(self.refs.get(&id).map(|(_, _, to)| to.clone()))
+    }
+
+    fn running(&self, task: TaskId) -> Result<Option<RunId>, Self::Error> {
+        self.read(self.running.filter(|_| task.0.bits().is_multiple_of(2)))
     }
 
     fn grants(&self, on: Node) -> Result<Vec<Grant>, Self::Error> {
@@ -150,6 +172,10 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
         above: Vec::new(),
         linked: Vec::new(),
         tasks: Vec::new(),
+        versions: world.task_versions.clone(),
+        refs: world.refs.clone(),
+        running: None,
+        lost: false,
         left: Cell::new(0),
     };
     for fault in faults {
@@ -158,10 +184,21 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
         let node = |die: usize| world.nodes[usize::from(fault[die]) % world.nodes.len()];
         let person = |die: usize| world.actors[usize::from(fault[die]) % world.actors.len()];
         let project = |die: usize| world.projects[usize::from(fault[die]) % world.projects.len()];
-        match fault[0] % 15 {
+        match fault[0] % 23 {
             14 => {
                 if let Some(Object::Project(own)) = broken.objects.get_mut(&project(1).into()) {
                     own.now.parent = Some(project(2));
+                }
+            }
+            19 => broken.lost = true,
+            15 => broken.versions.clear(),
+            16 => broken.refs.clear(),
+            17 => broken.running = Some(RunId(other.id)),
+            18 | 20..23 => {
+                for own in broken.objects.values_mut() {
+                    if let Object::Task(own) = own {
+                        own.now.version.used = u32::MAX;
+                    }
                 }
             }
             12 => broken.linked.extend([(one, other), (other, one)]),
@@ -201,18 +238,21 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
 }
 
 /// 起きたことの名前を返す。
-fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> &'static str {
+fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'static str> {
     let mut world = match last[2] % 2 {
-        0 => World::with_nodes(),
+        0 => World::with_tasks(),
         _ => World::with_records(),
     };
     for dice in steps {
-        let (request, op) = read(dice, &world);
+        let (request, op) = read_all(dice, &world);
         if let Ok(outcome) = world.decide(&request, &op) {
             world.apply(&outcome);
         }
     }
-    let (request, op) = read(last, &world);
+    let (request, op) = match last[4] % 4 {
+        0 => leaks::replace_inputs(last, &world),
+        _ => read_all(last, &world),
+    };
     let broken = damage(&world, faults);
     // 今ある対象のIDか、二つだけの新しいID
     let used = match last[1] % 2 {
@@ -223,7 +263,17 @@ fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> &'static s
         true => decide(&broken, &mut Repeating(used, last[0].into()), &request, &op),
         false => decide(&broken, &mut world.ids, &request, &op),
     };
-    match result {
+    // 読むだけの確かめも、同じように止まる
+    let tasks = world.nodes.iter().filter_map(|on| match on {
+        Node::Task(id) => Some(check_task(&broken, &Reader::AnyAi, *id)),
+        _ => None,
+    });
+    let stops = tasks.filter_map(|got| match got {
+        Err(Stop::Read(error) | Stop::Broken(error)) => Some(error),
+        _ => None,
+    });
+    let mut seen: Vec<_> = stops.collect();
+    seen.push(match result {
         Ok(outcome) => {
             // 取り違えた行の対象では、通らない
             for item in &outcome.items {
@@ -234,7 +284,8 @@ fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> &'static s
         }
         Err(Stop::Reject(_)) => "断った",
         Err(Stop::Read(error) | Stop::Broken(error)) => error,
-    }
+    });
+    seen
 }
 
 proptest! {
@@ -257,7 +308,7 @@ fn every_way_to_stop_happens() {
     let cases = (many(dice(), 12), many(dice(), 3), dice(), any::<bool>());
     let cases = fixed(cases, 8_000).into_iter();
     let seen: BTreeSet<_> = cases
-        .map(|(steps, faults, last, repeat)| run(&steps, &faults, &last, repeat))
+        .flat_map(|(steps, faults, last, repeat)| run(&steps, &faults, &last, repeat))
         .collect();
     let expected = [
         "通った",
@@ -270,6 +321,10 @@ fn every_way_to_stop_happens() {
         "同じIDの文章がある",
         "同じIDの対象がある",
         "Taskがない",
+        "Taskの定義がない",
+        "参照がない",
+        "参照の文章がない",
+        "版の番号が尽きた",
     ];
     assert_eq!(seen, expected.into());
 }

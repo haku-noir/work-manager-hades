@@ -501,7 +501,7 @@ fn missing_inputs_are_named() {
         let reject = refused(world.decide(&by(admin), &op));
         assert_eq!(
             (reject.code(), reject.missing()),
-            (Code::InvalidInput, Some(input))
+            (Code::InvalidInput, vec![input])
         );
     }
 }

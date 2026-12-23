@@ -515,6 +515,37 @@ impl View for DbView<'_> {
         Ok(Vec::new())
     }
 
+    fn task_def(&self, task: TaskId, version: Ver) -> Result<Option<TaskDef>, StoreError> {
+        self.task_definition(task, Some(version))
+    }
+
+    /// 問いと成果物は、まだ保存できない
+    fn has_version(&self, of: Obj, version: Ver) -> Result<bool, StoreError> {
+        let sql = match of.kind {
+            Kind::Goal => {
+                "SELECT EXISTS (SELECT 1 FROM goal_versions WHERE goal = ?1 AND version = ?2)"
+            }
+            Kind::Task => {
+                "SELECT EXISTS (SELECT 1 FROM task_versions WHERE task = ?1 AND version = ?2)"
+            }
+            Kind::Doc => {
+                "SELECT EXISTS (SELECT 1 FROM document_versions WHERE doc = ?1 AND version = ?2)"
+            }
+            _ => return Ok(false),
+        };
+        let own = (of.id.to_string(), version.number());
+        Ok(self.0.query_row(sql, own, |row| row.get(0))?)
+    }
+
+    fn reference(&self, id: RefId) -> Result<Option<Ref<TextId>>, StoreError> {
+        Ok(DbView::reference(self, id)?.map(|(_, _, to)| to))
+    }
+
+    /// 実行は、まだ保存できない
+    fn running(&self, _: TaskId) -> Result<Option<RunId>, StoreError> {
+        Ok(None)
+    }
+
     fn grants(&self, on: Node) -> Result<Vec<Grant>, StoreError> {
         let on = Obj::from(on);
         self.all(

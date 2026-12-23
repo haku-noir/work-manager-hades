@@ -5,18 +5,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::collection::vec as many;
 use wmh_rules::change::Change;
-use wmh_rules::ids::Ulid;
+use wmh_rules::ids::{Ulid, Ver};
 use wmh_rules::refs::Obj;
-use wmh_rules::rows::{Handed, Right, Role};
+use wmh_rules::rows::{End, Handed, Node, Right, Role, TaskState};
 use wmh_rules::{
-    Ai, GrantGive, GrantRevoke, Op, Permission, Power, ProjectAdd, Reader, Visibility, audience_of,
+    Ai, GrantGive, GrantRevoke, GrantTakeOver, Op, Permission, Power, ProjectAdd, Reader, View,
+    Visibility, audience_of,
 };
-use wmh_store::Position;
+use wmh_store::{Position, StoreError};
 
 mod both;
 
 use both::Both;
-use both::world::{add_project, by, deny, dice, fixed, from, read, read_only_visibility};
+use both::world::{add_project, by, deny, dice, fixed, from, read, read_all, read_only_visibility};
 
 /// 権利と許可を渡し、それぞれを取り消す
 fn hand_and_end(both: &mut Both) {
@@ -101,6 +102,98 @@ fn the_database_answers_like_the_world_in_memory() {
         assert!(seen.contains(op), "{op}");
     }
     assert!(seen.len() >= 30, "{seen:?}");
+}
+
+/// いろいろな状態のTaskを置き、Taskの操作を多くした列でも、答えと状態が同じになる
+#[test]
+fn tasks_are_the_same_in_the_database() {
+    let all = fixed(many(dice(), 32), 16);
+    let seen: Vec<BTreeSet<String>> = std::thread::scope(|scope| {
+        let parts = all.chunks(2).enumerate().map(|(part, sequences)| {
+            scope.spawn(move || {
+                let mut seen = BTreeSet::new();
+                for (at, steps) in sequences.iter().enumerate() {
+                    let mut both = Both::with_nodes(&format!("same-tasks-{part}-{at}"));
+                    put_tasks(&mut both);
+                    for (at, dice) in steps.iter().enumerate() {
+                        let mut dice = dice.clone();
+                        // 4回に3回は、Taskの操作にする
+                        *dice.last_mut().unwrap() = if at % 4 == 0 { 0 } else { 3 };
+                        let (request, op) = read_all(&dice, &both.world);
+                        // 下書きから資料を外した変更は、まだ保存できない
+                        let expected = both.world.clone().decide(&request, &op);
+                        if expected.is_ok_and(|own| own.changes.iter().any(ends_ref)) {
+                            seen.insert("EndedRef".into());
+                            continue;
+                        }
+                        let name = match both.step(&request, &op) {
+                            Ok(()) => format!("{op:?}").split('(').next().unwrap().into(),
+                            Err(reason) => reason,
+                        };
+                        seen.insert(name);
+                    }
+                    both.compare();
+                    let world = &both.world;
+                    let compared = both.store.read(|view| {
+                        for ((task, version), def) in &world.task_versions {
+                            assert_eq!(view.task_def(*task, *version)?.as_ref(), Some(def));
+                        }
+                        for on in &world.nodes {
+                            for number in 1..5 {
+                                let (of, version) = ((*on).into(), Ver::new(number).unwrap());
+                                let expected = world.has_version(of, version).unwrap();
+                                assert_eq!(view.has_version(of, version)?, expected);
+                            }
+                        }
+                        Ok::<_, StoreError>(())
+                    });
+                    compared.unwrap();
+                }
+                seen
+            })
+        });
+        let parts: Vec<_> = parts.collect();
+        parts.into_iter().map(|own| own.join().unwrap()).collect()
+    });
+    let seen: BTreeSet<String> = seen.into_iter().flatten().collect();
+    for name in [
+        "TaskAdd",
+        "TaskEdit",
+        "TaskReady",
+        "TaskTake",
+        "WrongState",
+        "NotReady(Lack",
+        "NotFound",
+        "Withheld",
+    ] {
+        assert!(seen.contains(name), "{name} {seen:?}");
+    }
+}
+
+fn ends_ref(change: &Change) -> bool {
+    matches!(change, Change::End(End::Ref { .. }))
+}
+
+/// `World::with_tasks` のうち、保存できるもの。動いている実行は、まだ保存できない
+fn put_tasks(both: &mut Both) {
+    let [person, lead, automation, worker] = [0, 2, 3, 4].map(|at| both.world.actors[at]);
+    let Node::Task(upper) = both.world.nodes[2] else {
+        panic!()
+    };
+    let task = both.place(|world| world.put_unrequested(worker, Some(upper)));
+    both.place(|world| world.put_task(lead, Some(task), &[]));
+    let on = Node::Task(both.place(|world| world.put_unrequested(lead, None)));
+    let take_over = GrantTakeOver { on, expect: None };
+    both.step(&by(person), &Op::GrantTakeOver(take_over))
+        .unwrap();
+    for (owner, assignee, state) in [
+        (lead, None, TaskState::Draft),
+        (person, None, TaskState::Ready),
+        (person, Some(automation), TaskState::Ready),
+        (lead, Some(worker), TaskState::InProgress),
+    ] {
+        both.place(|world| world.put_fixed_task(owner, assignee, state));
+    }
 }
 
 /// 半分を公開範囲の操作にした列でも、答えと状態が同じになる

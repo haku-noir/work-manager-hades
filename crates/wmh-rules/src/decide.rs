@@ -22,11 +22,13 @@ mod grants;
 mod init;
 mod projects;
 mod special;
+mod tasks;
 mod visibility;
 
 pub use grants::{GrantGive, GrantRevoke, GrantTakeOver, Power};
 pub use init::{Init, init};
 pub use special::{Special, authorize};
+pub use tasks::{TaskAdd, TaskCheck, TaskEdit, TaskFields, TaskNote, TaskStep, check_task};
 pub use visibility::Visibility;
 
 /// 新しいID。使ったことのないものを返す。
@@ -59,6 +61,10 @@ pub enum Op {
     GrantRevoke(GrantRevoke),
     GrantTakeOver(GrantTakeOver),
     Visibility(Visibility),
+    TaskAdd(TaskAdd),
+    TaskEdit(TaskEdit),
+    TaskReady(TaskStep),
+    TaskTake(TaskStep),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -123,6 +129,15 @@ pub fn decide<V: View>(
         Op::GrantGive(give) => give.check()?,
         Op::GrantRevoke(_) | Op::GrantTakeOver(_) => {}
         Op::Visibility(change) => change.check()?,
+        Op::TaskAdd(add) => {
+            filled(Some(&add.title), Input::Title)?;
+            add.fields.check()?;
+        }
+        Op::TaskEdit(edit) => {
+            filled(edit.title.as_ref(), Input::Title)?;
+            edit.fields.check()?;
+        }
+        Op::TaskReady(_) | Op::TaskTake(_) => {}
     }
     at_desk(view, ids, request, |desk| match op {
         Op::ActorAdd(add) => desk.add_actor(add),
@@ -133,6 +148,10 @@ pub fn decide<V: View>(
         Op::GrantRevoke(revoke) => desk.revoke(revoke),
         Op::GrantTakeOver(take) => desk.take_over(take),
         Op::Visibility(change) => desk.change_visibility(change),
+        Op::TaskAdd(add) => desk.add_task(add),
+        Op::TaskEdit(edit) => desk.edit_task(edit),
+        Op::TaskReady(step) => desk.ready_task(step),
+        Op::TaskTake(step) => desk.take_task(step),
     })
 }
 
@@ -174,6 +193,7 @@ fn at_desk<V: View>(
         grant: None,
         record: None,
         warnings: Vec::new(),
+        wrote: false,
     };
     let (targets, decision) = work(&mut desk)?;
     desk.finish(&targets, decision)
@@ -183,6 +203,14 @@ fn filled<E>(text: Option<&String>, input: Input) -> Result<(), Stop<E>> {
     match text.is_some_and(|text| text.trim().is_empty()) {
         true => Err(Reason::Missing(input).stop()),
         false => Ok(()),
+    }
+}
+
+/// 根拠、資料、問いの対象に使えない形の参照を断る。あるかは [`Desk::cited`] で確かめる。
+fn citable<E>(refs: &[Ref], input: Input) -> Result<(), Stop<E>> {
+    match refs.iter().all(Ref::is_pinned) {
+        true => Ok(()),
+        false => Err(Reason::Unfit(input).stop()),
     }
 }
 
@@ -233,6 +261,8 @@ struct Desk<'a, V> {
     /// 判断の記録がある行のID。代理の記録が指す。
     record: Option<Ulid>,
     warnings: Vec<Warning>,
+    /// 対象の値に従う文章か、定義の資料を書いたか。書いたら、対象の値に会話の値を合わせる（WMH-33）。
+    wrote: bool,
 }
 
 impl<V: View> Desk<'_, V> {
@@ -276,6 +306,32 @@ impl<V: View> Desk<'_, V> {
         }
     }
 
+    /// 根拠、資料、問いの対象に挙げた、WMHの対象と版が、あって、読む相手に送れるか（WMH-17）。版が
+    /// あるかは、送れることを確かめた後に見る。
+    fn cited(&self, refs: &[Ref]) -> Result<(), Stop<V::Error>> {
+        for to in refs {
+            let Ref::Wmh(obj, version, _) = *to else {
+                continue;
+            };
+            let refs = || Vec::from([(obj, version)]);
+            self.seen(obj, refs)?;
+            if let Some(version) = version
+                && !self.now.has_version(obj, version)?
+            {
+                return Err(Reason::NotFound.about(refs()));
+            }
+        }
+        Ok(())
+    }
+
+    /// 依頼者を初めて決めると、決定権者が替わる。決められるのは、今の決定権者だけ（WMH-8）。
+    fn names_requester(&self, held: &Held) -> Result<(), Stop<V::Error>> {
+        match held.requester.is_some() || held.owner == self.judge.id {
+            true => Ok(()),
+            false => Err(Reason::NotOwner.stop()),
+        }
+    }
+
     // ---- 変える ----
 
     /// 対象の値とは別に、文章だけに付ける値。エージェントが書いたものだけに付ける（WMH-33）。
@@ -302,6 +358,7 @@ impl<V: View> Desk<'_, V> {
         audience: Option<Audience>,
     ) -> Result<TextId, Stop<V::Error>> {
         let (id, body) = (TextId(self.ids.next()), body.into());
+        self.wrote |= audience.is_none();
         self.now.push(Change::Text(NewText {
             id,
             of,

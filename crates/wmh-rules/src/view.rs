@@ -54,6 +54,18 @@ pub trait View {
     /// 成果物の版を作った実行の、Task。
     fn tasks_of(&self, artifact: ArtifactId) -> Result<Vec<TaskId>, Self::Error>;
 
+    /// 決まった版の定義。まだ版になっていないものは、[`TaskNow::draft`] にある。
+    fn task_def(&self, task: TaskId, version: Ver) -> Result<Option<TaskDef>, Self::Error>;
+
+    /// その番号の版が、実際にあるか。番号は飛ぶことがあるので、今の版との大小では決まらない。
+    fn has_version(&self, of: Obj, version: Ver) -> Result<bool, Self::Error>;
+
+    /// `refs` の行が指す先。
+    fn reference(&self, id: RefId) -> Result<Option<Ref<TextId>>, Self::Error>;
+
+    /// 動いている実行。
+    fn running(&self, task: TaskId) -> Result<Option<RunId>, Self::Error>;
+
     /// `on` について任せた権利。取り消したものは除く。
     fn grants(&self, on: Node) -> Result<Vec<Grant>, Self::Error>;
 
@@ -126,6 +138,7 @@ macro_rules! typed {
 typed! {
     actor: ActorId => Actor,
     project: ProjectId => Project,
+    task: TaskId => Task,
 }
 
 /// 対象の公開範囲。Actorは名前の文章の値、実行はTaskの値で決まる。
@@ -162,8 +175,8 @@ pub fn readable<V: View>(
 ///
 /// 権利と許可の終わりのほかの [`Change::End`] と、[`Change::Link`]、[`Change::Unlink`] は、残すだけで
 /// 読み出しに反映しない。参照を外す変更を重ねても、[`View::derived`] は外す前の答えを返す。
-/// [`View::above`]、[`View::below`]、[`View::linked`]、[`View::sources`]、[`View::tasks_of`] は、
-/// 重ねる前の答えを返す。
+/// [`View::above`]、[`View::below`]、[`View::linked`]、[`View::sources`]、[`View::tasks_of`]、
+/// [`View::running`] は、重ねる前の答えを返す。
 pub(crate) struct Overlay<'a, V> {
     base: &'a V,
     objects: BTreeMap<Obj, Object>,
@@ -330,6 +343,39 @@ impl<V: View> View for Overlay<'_, V> {
 
     fn tasks_of(&self, artifact: ArtifactId) -> Result<Vec<TaskId>, V::Error> {
         self.base.tasks_of(artifact)
+    }
+
+    fn task_def(&self, of: TaskId, at: Ver) -> Result<Option<TaskDef>, V::Error> {
+        let mut added = self.added(|own| match own {
+            Fixed::TaskVersion {
+                task, version, def, ..
+            } if (*task, *version) == (of, at) => Some(def.clone()),
+            _ => None,
+        });
+        match added.next() {
+            Some(def) => Ok(Some(def)),
+            None => self.base.task_def(of, at),
+        }
+    }
+
+    fn has_version(&self, of: Obj, at: Ver) -> Result<bool, V::Error> {
+        let mut added = self.added(Fixed::version);
+        Ok(added.any(|own| own == (of, at)) || self.base.has_version(of, at)?)
+    }
+
+    fn reference(&self, of: RefId) -> Result<Option<Ref<TextId>>, V::Error> {
+        let mut added = self.added(|own| match own {
+            Fixed::Ref { id, to, .. } if *id == of => Some(to.clone()),
+            _ => None,
+        });
+        match added.next() {
+            Some(to) => Ok(Some(to)),
+            None => self.base.reference(of),
+        }
+    }
+
+    fn running(&self, task: TaskId) -> Result<Option<RunId>, V::Error> {
+        self.base.running(task)
     }
 
     fn grants(&self, on: Node) -> Result<Vec<Grant>, V::Error> {
