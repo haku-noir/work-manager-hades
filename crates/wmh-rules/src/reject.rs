@@ -45,6 +45,18 @@ names! {
         Criterion = "criterion",
         Assignee = "assignee",
         Evidence = "evidence",
+        To = "to",
+        Text = "text",
+        Options = "options",
+        Recommended = "recommended",
+        Targets = "targets",
+        Links = "links",
+        Questions = "questions",
+        GroupTitle = "group_title",
+        PersonOnly = "person_only",
+        Items = "items",
+        Choice = "choice",
+        Condition = "condition",
     }
     /// 次にできること。
     Next {
@@ -58,6 +70,8 @@ names! {
         GoalEdit = "goal edit",
         GoalAssess = "goal assess",
         RunReport = "run report",
+        QuestionWithdraw = "question withdraw",
+        ConcludeForOldTarget = "question conclude --for-old-target",
         RunSettle = "run settle",
         CancelEndRuns = "task cancel --end-runs",
     }
@@ -207,6 +221,20 @@ pub enum Reason {
     ChildNotAchieved,
     /// 「満たした」と確かめていない条件か、確かめ直す条件がある。どれかは [`Reject::criteria`] に示す。
     CriteriaUnmet,
+    /// 質問した側ではない。
+    NotAsker,
+    /// 決める問いの答えを、質問した側が確定しようとした。
+    AskerCannotConclude,
+    /// 決める問いの、宛先でも、宛先が認めた相手でもない。
+    NotConcluder,
+    /// 宛先本人が確定した答えを、ほかの相手が取り消そうとした。
+    ConcludedByAsked,
+    /// 尋ねた後に、対象に新しい版が出た。
+    TargetChanged,
+    /// 宛先ではない。「本人が答える」の印を外せるのは、宛先だけ。
+    NotAsked,
+    /// 「本人が答える」問いへの回答と確定、その印を外すことは、宛先が、代理の記録を使わずに行う。
+    AskedOnly,
     /// 満たしようのない依存。先のTaskが中止されているか、取り込み先の予定がない。
     Unmeetable,
     /// もう結んである。
@@ -287,6 +315,12 @@ impl Reason {
                 (Blocked, Some(6), &[])
             }
             Self::CriteriaUnmet => (Blocked, Some(6), &[Next::GoalAssess]),
+            Self::NotAsker => (NotPermitted, Some(8), &[]),
+            Self::AskerCannotConclude => (NotPermitted, Some(21), &[Next::QuestionWithdraw]),
+            Self::NotConcluder | Self::ConcludedByAsked => (NotPermitted, Some(21), &[]),
+            Self::TargetChanged => (Conflict, Some(1), &[Next::Show, Next::ConcludeForOldTarget]),
+            Self::NotAsked => (NotPermitted, Some(21), &[]),
+            Self::AskedOnly => (NeedsPerson, Some(25), &[]),
             Self::Unmeetable => (Blocked, Some(16), &[]),
             Self::RequesterFixed
             | Self::AlreadyTied

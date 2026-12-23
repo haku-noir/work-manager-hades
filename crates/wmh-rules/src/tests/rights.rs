@@ -264,7 +264,7 @@ fn people() -> (World, [ActorId; 4]) {
     (world, people)
 }
 
-fn give(on: Node, power: Power, to: ActorId) -> GrantGive {
+pub fn give(on: Node, power: Power, to: ActorId) -> GrantGive {
     GrantGive {
         on,
         expect: None,
@@ -276,7 +276,7 @@ fn give(on: Node, power: Power, to: ActorId) -> GrantGive {
 }
 
 /// さらに任せてよいとして任せる。
-fn pass(on: Node, right: Right, to: ActorId) -> Op {
+pub fn pass(on: Node, right: Right, to: ActorId) -> Op {
     Op::GrantGive(GrantGive {
         may_delegate: true,
         ..give(on, Power::Right(right), to)

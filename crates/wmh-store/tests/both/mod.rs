@@ -15,7 +15,7 @@ use wmh_rules::reject::Stop;
 use wmh_rules::rows::{Act, ActorKind, Channel, Edge, End, Fixed, Node, Object, Role, Row};
 use wmh_rules::{
     Audience, External, Ids, Op, ProjectAdd, Reader, Request, Source, View, audience_of,
-    criteria_standing, decide, init,
+    criteria_standing, decide, init, shows_group_title,
 };
 use wmh_store::{
     ChangeError, CosmosFile, DataRoot, Done, Input, Position, Settings, Store, StoreError,
@@ -499,6 +499,32 @@ impl Both {
                     assert_eq!(achieved, world.achievement(*goal).unwrap());
                     let standing = criteria_standing(view, *goal);
                     assert_eq!(standing, Ok(criteria_standing(world, *goal).unwrap()));
+                }
+            }
+            for ((question, version), def) in &world.question_versions {
+                assert_eq!(view.question_def(*question, *version)?.as_ref(), Some(def));
+                let expected = world.conclusion(*question, *version).unwrap();
+                assert_eq!(View::conclusion(view, *question, *version)?, expected);
+            }
+            for object in world.objects.values() {
+                let Object::Question(own) = object else {
+                    continue;
+                };
+                let sorted = |mut all: Vec<Node>| {
+                    all.sort();
+                    all
+                };
+                let expected = world.asked_on(own.id).unwrap();
+                assert_eq!(sorted(view.asked_on(own.id)?), sorted(expected));
+                let mut expected = world.answers.clone();
+                expected.retain(|last| last.question == own.id);
+                assert_eq!(view.answers(own.id)?, expected);
+            }
+            for id in world.groups.keys() {
+                assert_eq!(View::group(view, *id)?, world.group(*id).unwrap());
+                for reader in [Reader::Human, Reader::AnyAi] {
+                    let shows = shows_group_title(view, &reader, *id);
+                    assert_eq!(shows, Ok(shows_group_title(world, &reader, *id).unwrap()));
                 }
             }
             assert_eq!(view.admins()?, world.admins().unwrap());

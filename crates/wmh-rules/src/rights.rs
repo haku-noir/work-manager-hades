@@ -100,7 +100,6 @@ pub(crate) fn may_pass<V: View>(
 ///
 /// `linked` は問いを結んだ対象、`askers` は起票者と依頼者。上の対象で任された分も効く。宛先で
 /// なければ、質問した側と、質問した側を通って任された相手には、任されていない。
-#[cfg_attr(not(test), expect(dead_code, reason = "使う操作がまだない"))]
 pub(crate) fn answer_reaches<V: View>(
     view: &V,
     who: ActorId,

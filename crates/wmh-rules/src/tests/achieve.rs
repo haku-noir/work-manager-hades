@@ -33,9 +33,8 @@ fn is_gone(world: &World, to: &Ref<TextId>) -> bool {
 
 /// 参照の中の文章が、消されたか。
 fn is_blotted(world: &World, to: &Ref<TextId>) -> bool {
-    let mut blotted = false;
-    let _ = to.clone().map(|id| blotted |= world.erased.contains(&id));
-    blotted
+    let words = words_in(to);
+    words.iter().any(|id| world.erased.contains(id))
 }
 
 /// 「満たした」と評価され、その時の達成と受入が一度も取り消されず、根拠が失われていないか。
@@ -917,6 +916,35 @@ fn wmh_6_an_erased_path_is_reassessed() {
     world.run(&by(user), &op);
     let op = achieve(&world, id);
     world.run(&by(user), &op);
+}
+
+/// WMH-6：パスと見出しのどちらか一つだけが消されても、確かめ直す。
+#[test]
+fn wmh_6_an_erased_heading_is_reassessed() {
+    let (mut world, [user, ..]) = team_of_five();
+    let id = active(&mut world, user);
+    let to = Ref::parse("git:9f1c2d3@1111aaaa:docs/list.md#sec=a").unwrap();
+    let op = met(&world, id, vec![to]);
+    world.run(&by(user), &op);
+    let own = world.assessments.last().unwrap().evidence[0].0;
+    let Ref::Git {
+        path: Some(path),
+        spot: Some(Spot::Text(heading)),
+        ..
+    } = world.refs[&own].2
+    else {
+        panic!()
+    };
+    assert_ne!(path, heading);
+    assert_eq!(standing_of(&world, id), [(Some(Assessed::Met), vec![])]);
+    for erased in [heading, path] {
+        let mut world = world.clone();
+        world.erased.insert(erased);
+        let fallen = vec![Recheck::ReferenceErased(own)];
+        assert_eq!(standing_of(&world, id), [(Some(Assessed::Met), fallen)]);
+        let got = world.decide(&by(user), &achieve(&world, id));
+        assert_eq!(why(got).0, Reason::CriteriaUnmet);
+    }
 }
 
 /// 「満たしていない」「分からない」の根拠は、崩れたかを見ず、受入を取り消しても知らせない。

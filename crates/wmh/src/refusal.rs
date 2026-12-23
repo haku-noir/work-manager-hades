@@ -203,6 +203,18 @@ pub fn label(input: Input) -> &'static str {
         Input::Criterion => "指定した条件",
         Input::Assignee => "担当",
         Input::Evidence => "根拠",
+        Input::To => "宛先",
+        Input::Text => "本文",
+        Input::Options => "選択肢の名前",
+        Input::Recommended => "推奨する選択肢の番号",
+        Input::Targets => "問いの対象",
+        Input::Links => "結ぶ対象",
+        Input::Questions => "問い",
+        Input::GroupTitle => "組の題",
+        Input::PersonOnly => "「本人が答える」の印",
+        Input::Items => "確定する問い",
+        Input::Choice => "選択肢の番号か本文",
+        Input::Condition => "再検討の条件",
     }
 }
 
@@ -290,6 +302,14 @@ fn sentence(reason: Reason) -> String {
         Reason::EvidenceLost => "根拠の本文か実体が失われている",
         Reason::ChildNotAchieved => "条件に必要な子の目標が、達成されていない",
         Reason::CriteriaUnmet => "確かめていない条件か、確かめ直す条件がある",
+        Reason::NotAsker => "質問した側ではない",
+        Reason::AskerCannotConclude | Reason::NotConcluder => {
+            "この問いの答えは、宛先か、宛先が認めた相手が確定する"
+        }
+        Reason::ConcludedByAsked => "宛先本人が確定した答えは、宛先だけが取り消せる",
+        Reason::TargetChanged => "尋ねた後に、対象の新しい版が出ている",
+        Reason::NotAsked => "この問いの宛先ではない",
+        Reason::AskedOnly => "この問いは、宛先の本人が画面かコマンドで答える",
         Reason::Unmeetable => "満たしようのない依存",
         Reason::AlreadyTied => "もう結んである",
         Reason::NotTied => "外す結び付きがない",
