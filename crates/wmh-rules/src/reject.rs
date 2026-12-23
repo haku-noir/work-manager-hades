@@ -33,6 +33,8 @@ names! {
         Purpose = "purpose",
         Conditions = "conditions",
         Inputs = "inputs",
+        Reason = "reason",
+        On = "on",
     }
     /// 次にできること。
     Next {
@@ -135,6 +137,12 @@ pub enum Reason {
     RequesterFixed,
     /// 動いている実行がある。
     RunActive,
+    /// 満たしようのない依存。先のTaskが中止されているか、取り込み先の予定がない。
+    Unmeetable,
+    /// もう結んである。
+    AlreadyTied,
+    /// 外そうとした依存か待つ理由がない。
+    NotTied,
     /// 一緒に緩める記録に、まだ送れないほかの元がある。
     SourceStillClosed,
     /// 領域には、もう対象がある。
@@ -190,7 +198,10 @@ impl Reason {
             Self::NotReady(_) => (Blocked, Some(18), Some(Next::TaskEdit)),
             Self::WrongState => (Blocked, Some(18), None),
             Self::RunActive => (Blocked, Some(2), None),
+            Self::Unmeetable => (Blocked, Some(16), None),
             Self::RequesterFixed
+            | Self::AlreadyTied
+            | Self::NotTied
             | Self::NotEmpty
             | Self::RetiredActor
             | Self::AlreadyHolds

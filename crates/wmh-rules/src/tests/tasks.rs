@@ -13,7 +13,7 @@ use super::{
 
 // ---- 別の判定 ----
 
-fn task(world: &World, id: TaskId) -> Task {
+pub fn task(world: &World, id: TaskId) -> Task {
     match &world.objects[&id.into()] {
         Object::Task(own) => own.clone(),
         other => panic!("{other:?}"),
@@ -198,6 +198,63 @@ fn requester_of(add: &TaskAdd, by: &Actor) -> Option<ActorId> {
     add.requester.or(own)
 }
 
+/// 待つ側と、待つ相手の組。親は子を、待つ側は先のTaskを待つ。
+fn waiting(world: &World) -> Vec<(TaskId, TaskId)> {
+    let tasks = world.objects.values().filter_map(|own| match own {
+        Object::Task(own) => Some((own.now.parent?, own.id)),
+        _ => None,
+    });
+    let on = world.dependencies.iter().map(|own| (own.0, own.1));
+    tasks.chain(on).collect()
+}
+
+/// WMH-4、5、20：待つ組に循環がなく、終わった親の下に、合わない子がない。
+pub fn check_tree(world: &World) {
+    // 待つ相手のないものから順に外すと、すべてなくなる
+    let mut left = waiting(world);
+    loop {
+        let waiters: BTreeSet<_> = left.iter().map(|own| own.0).collect();
+        let count = left.len();
+        left.retain(|own| waiters.contains(&own.1));
+        if left.len() == count {
+            break;
+        }
+    }
+    assert_eq!(left, [], "循環");
+    for own in world.objects.values() {
+        let Object::Task(own) = own else { continue };
+        let Some(parent) = own.now.parent else {
+            continue;
+        };
+        match task(world, parent).now.state {
+            TaskState::Done => assert_eq!(own.now.state, TaskState::Done),
+            TaskState::Cancelled => assert!(is_over(world, own.id.into())),
+            _ => {}
+        }
+    }
+}
+
+/// `waiter` が `on` を待つと循環するか。`on` が、もう `waiter` を待っているか。
+fn circles(world: &World, waiter: TaskId, on: TaskId) -> bool {
+    let pairs = waiting(world);
+    let mut all = BTreeSet::from([on]);
+    for _ in 0..pairs.len() {
+        all.extend(
+            pairs
+                .iter()
+                .filter(|own| all.contains(&own.0))
+                .map(|own| own.1)
+                .collect::<Vec<_>>(),
+        );
+    }
+    all.contains(&waiter)
+}
+
+/// 親に結ぶか、今の親から外す指定か。
+fn ties(edit: &TaskEdit, own: &Task) -> bool {
+    edit.parent.is_some() && (edit.parent.flatten().is_some() || own.now.parent.is_some())
+}
+
 fn writes(edit: &TaskEdit) -> bool {
     edit.title.is_some()
         || edit.summary.is_some()
@@ -298,7 +355,8 @@ pub fn allowed(world: &World, request: &Request, op: &Op) -> bool {
                 && form(edit.title.as_ref(), &edit.fields)
                 && refers(&edit.fields, &edit.derived_from)
                 && people_shown([edit.requester, edit.assignee.flatten()])
-                && (manages || (!writes(edit) && edit.assignee.is_some()))
+                && (manages || (!writes(edit) && (edit.assignee.is_some() || ties(edit, &own))))
+                && can_move(world, &own, edit, judge.id, reader)
                 && (plans || edit.assignee.is_none())
                 && (!is_over(world, own.id.into())
                     || (!turns && edit.fields == TaskFields::default()))
@@ -313,8 +371,70 @@ pub fn allowed(world: &World, request: &Request, op: &Op) -> bool {
                 && (!turns || edit.assignee.flatten().is_none_or(active))
                 && (draft || new == old || complete(now.held.requester, &new))
         }),
+        Op::TaskDepend(own) => step(own.task, own.expect).is_some_and(|task| {
+            let known = world
+                .dependencies
+                .iter()
+                .find(|dep| (dep.0, dep.1) == (own.task, own.on));
+            let integrated = own.kind == DependKind::Integrated;
+            shows(own.on.into())
+                && judge.kind != ActorKind::Automation
+                && holds(world, judge.id, Right::Plan, Node::Task(own.task))
+                && !is_over(world, task.id.into())
+                && match own.remove {
+                    true => known.is_some_and(|own| own.2.is_some() == integrated),
+                    false => {
+                        let on = self::task(world, own.on);
+                        let planned = definition(world, &on).integrate_into.is_some();
+                        known.is_none()
+                            && on.now.state != TaskState::Cancelled
+                            && (!integrated || planned)
+                            && !circles(world, own.task, own.on)
+                    }
+                }
+        }),
+        Op::TaskWait(own) => step(own.task, own.expect).is_some_and(|task| {
+            let stands = task.now.assignee == Some(judge.id)
+                || holds(world, judge.id, Right::Plan, Node::Task(task.id));
+            stands
+                && judge.kind != ActorKind::Automation
+                && !is_over(world, task.id.into())
+                && match &own.step {
+                    WaitStep::Add { kind, on, .. } => {
+                        (*kind == WaitKind::Question) == on.is_some()
+                            && on.is_none_or(|on| shows(on.into()))
+                    }
+                    WaitStep::Clear(id) => world
+                        .waits
+                        .get(id)
+                        .is_some_and(|(own, live)| *live && own.task == task.id),
+                }
+        }),
         other => panic!("{other:?}"),
     }
+}
+
+/// 親の指定が、3章の「親と子」と5章に合うか。
+fn can_move(world: &World, own: &Task, edit: &TaskEdit, judge: ActorId, reader: &Reader) -> bool {
+    let Some(to) = edit.parent else { return true };
+    let left = own.now.parent.filter(|left| to != Some(*left));
+    let plans = |id: TaskId| holds(world, judge, Right::Plan, Node::Task(id));
+    let state = |id: TaskId| task(world, id).now.state;
+    (to.is_some() || edit.reason.as_deref().and_then(filled).is_some())
+        && to.is_none_or(|to| {
+            shown(world, to.into(), reader)
+                && plans(to)
+                && holds(world, judge, Right::Manage, Node::Task(own.id))
+        })
+        && left.is_none_or(|left| {
+            shown(world, left.into(), reader) && plans(left) && state(left) != TaskState::Done
+        })
+        && (to == own.now.parent
+            || to.is_none_or(|to| {
+                own.now.state != TaskState::Cancelled
+                    && !is_over(world, to.into())
+                    && !circles(world, to, own.id)
+            }))
 }
 
 /// `on` と、その上のすべて。
@@ -358,6 +478,8 @@ pub fn check(
         },
         Op::TaskEdit(edit) => edit.task,
         Op::TaskReady(step) | Op::TaskTake(step) => step.task,
+        Op::TaskDepend(own) => own.task,
+        Op::TaskWait(own) => own.task,
         other => panic!("{other:?}"),
     };
     let (obj, on, new) = (Obj::from(id), Node::Task(id), task(world, id));
@@ -522,6 +644,16 @@ pub fn check(
                 seen.insert("担当を外して戻る".into());
             }
             becomes = turns;
+            if let Some(to) = edit.parent.filter(|to| *to != now.parent) {
+                let [from, to] = [now.parent, to].map(|own| own.map(|id| Value::Obj(id.into())));
+                seen.insert(match (&from, &to) {
+                    (None, _) => "親に結ぶ".into(),
+                    (_, None) => "親から外す".into(),
+                    _ => "親を替える".into(),
+                });
+                expected.push((EventKind::Link, None, from, to));
+                now.parent = edit.parent.unwrap();
+            }
             for origin in &edit.derived_from {
                 let to = match origin.to {
                     Ref::Wmh(to, ..) => Some(Value::Obj(to)),
@@ -530,8 +662,62 @@ pub fn check(
                 expected.push((EventKind::Link, None, None, to));
             }
         }
+        Op::TaskDepend(own) => {
+            let other = Some(Value::Obj(own.on.into()));
+            let (from, to) = match own.remove {
+                true => (other, None),
+                false => (None, other),
+            };
+            expected.push((EventKind::Link, None, from, to));
+            seen.extend(own.remove.then(|| "依存を外す".into()));
+        }
+        Op::TaskWait(own) => {
+            let what = |id: &WaitId| {
+                let own = &world.waits[id].0;
+                let text = own.text.map(Value::Text);
+                own.on.map(|on| Value::Obj(on.into())).or(text)
+            };
+            let (from, to) = match &own.step {
+                WaitStep::Clear(id) => {
+                    assert!(!world.waits[id].1);
+                    seen.insert("待つ理由を外す".into());
+                    (what(id), None)
+                }
+                WaitStep::Add {
+                    on, text, blocks, ..
+                } => {
+                    let id = *world
+                        .waits
+                        .keys()
+                        .find(|id| !old.waits.contains_key(id))
+                        .unwrap();
+                    let (made, live) = &world.waits[&id];
+                    assert_eq!(
+                        (made.task, made.on, made.blocks, live),
+                        (own.task, *on, *blocks, &true)
+                    );
+                    let given = text.as_deref().and_then(filled);
+                    assert_eq!(made.text.map(|id| body(world, id)), given);
+                    (None, what(&id))
+                }
+            };
+            expected.push((EventKind::Link, Some(Field::Wait), from, to));
+        }
         other => panic!("{other:?}"),
     }
+    let mut depends = old.dependencies.clone();
+    if let Op::TaskDepend(own) = op {
+        let into = definition(old, &task(old, own.on)).integrate_into;
+        let into = into.filter(|_| own.kind == DependKind::Integrated);
+        match own.remove {
+            true => depends.retain(|dep| (dep.0, dep.1) != (id, own.on)),
+            false => depends.push((id, own.on, into)),
+        }
+    }
+    assert_eq!(world.dependencies, depends);
+    let waits =
+        usize::from(matches!(op, Op::TaskWait(own) if matches!(own.step, WaitStep::Add { .. })));
+    assert_eq!(world.waits.len(), old.waits.len() + waits);
     if let Some(to) = becomes {
         let [from, to] = [now.assignee, to].map(|own| own.map(id_of));
         expected.push((EventKind::Assignment, None, from, to));
@@ -618,6 +804,12 @@ pub fn check(
     if wrote || before.is_none() {
         value = both(value, told);
     }
+    let left = before.as_ref().and_then(|own| own.now.parent);
+    let joined = new
+        .now
+        .parent
+        .filter(|to| before.is_some() && left != Some(*to));
+    value = joined.map_or(value, |to| both(value, own(to.into())));
     let mut turns = Vec::new();
     if let Op::TaskAdd(add) = op {
         let ties = add.goals.iter().map(|id| Obj::from(*id));
@@ -659,7 +851,7 @@ pub fn check(
         workers.insert(owner);
     }
     entrusts.extend(pairs(world, workers, new.now.assignee));
-    if before.is_none() || requested {
+    if before.is_none() || requested || joined.is_some() {
         let uppers = above(world, on);
         let lowers = world
             .nodes
@@ -690,11 +882,8 @@ pub fn check(
     assert!(assigned.eq(to.map(|to| (on, to, act))));
 
     // ほかの対象は、公開範囲と、子が増えた親の更新番号のほかは変わらない
-    let parent = before
-        .is_none()
-        .then_some(new.now.parent)
-        .flatten()
-        .map(Obj::from);
+    let moved = left != new.now.parent;
+    let parents = [left, new.now.parent].map(|own| own.filter(|_| moved).map(Obj::from));
     let mut items = vec![(obj, new.now.held.rev, before.is_none())];
     let mut others = Vec::new();
     for (other, was) in old.objects.iter().filter(|own| *own.0 != obj) {
@@ -706,7 +895,7 @@ pub fn check(
             let [from, to] = [was, is].map(|own| Value::Audience(own.audience().unwrap().clone()));
             others.push((*other, from, to));
         }
-        let bumped = moved || parent == Some(*other);
+        let bumped = moved || parents.contains(&Some(*other));
         expected.rev_mut().0 += u32::from(bumped);
         assert_eq!(*is, expected, "{op:?}");
         if bumped && shown(old, *other, reader) {
@@ -727,6 +916,7 @@ pub fn check(
     }
     let given = match op {
         Op::TaskEdit(edit) => edit.reason.as_deref().and_then(filled),
+        Op::TaskDepend(own) => own.reason.as_deref().and_then(filled),
         _ => None,
     };
     let reasons = outcome.changes.iter().filter_map(|change| match change {
@@ -768,7 +958,9 @@ pub fn check(
     let decision = match op {
         Op::TaskAdd(add) if !add.ready => Decision::Register,
         Op::TaskAdd(_) | Op::TaskReady(_) => Decision::Ready,
+        Op::TaskDepend(_) | Op::TaskWait(_) => Decision::Edit,
         Op::TaskEdit(edit) if writes(edit) || edit.assignee.is_none() => Decision::Edit,
+        Op::TaskEdit(edit) if ties(edit, before.as_ref().unwrap()) => Decision::Edit,
         _ => Decision::Assign,
     };
     let noted =
@@ -779,7 +971,7 @@ pub fn check(
     for change in &outcome.changes {
         let Change::Text(own) = change else { continue };
         assert_eq!(own.of, obj);
-        let apart = [Field::Reference, Field::Reason].contains(&own.field);
+        let apart = [Field::Reference, Field::Reason, Field::Wait].contains(&own.field);
         let limited = own.audience.as_ref().map(bits);
         assert_eq!(limited.is_some(), apart && by.kind == ActorKind::Agent);
         let limited = limited.unwrap_or(bits(&new.now.held.audience));
@@ -798,7 +990,8 @@ pub fn check(
         ),
         (
             "作り手が直す",
-            matches!(op, Op::TaskEdit(_)) && !holds(old, judge.id, Right::Manage, on),
+            matches!(op, Op::TaskEdit(edit) if writes(edit))
+                && !holds(old, judge.id, Right::Manage, on),
         ),
         ("管理者でない人", !is_admin(&judge)),
         ("自動処理が引き受ける", by.kind == ActorKind::Automation),
@@ -814,7 +1007,7 @@ pub fn check(
 // ---- 場面 ----
 
 /// 管理者の人、もう一人の人、エージェント二人、自動処理。
-fn team_of_five() -> (World, [ActorId; 5]) {
+pub fn team_of_five() -> (World, [ActorId; 5]) {
     let mut world = World::new();
     let user = world.actors[0];
     for kind in [
@@ -834,7 +1027,7 @@ fn texts(all: &[&str]) -> Option<Vec<String>> {
 }
 
 /// 題だけの下書き。
-fn draft() -> TaskAdd {
+pub fn draft() -> TaskAdd {
     TaskAdd {
         title: "題".into(),
         ..TaskAdd::default()
@@ -842,7 +1035,7 @@ fn draft() -> TaskAdd {
 }
 
 /// 目的と受入条件のある、`requester` の依頼。
-fn whole(requester: ActorId) -> TaskAdd {
+pub fn whole(requester: ActorId) -> TaskAdd {
     TaskAdd {
         requester: Some(requester),
         fields: TaskFields {
@@ -855,7 +1048,7 @@ fn whole(requester: ActorId) -> TaskAdd {
 }
 
 /// 何も変えない編集。
-fn edit(task: TaskId) -> TaskEdit {
+pub fn edit(task: TaskId) -> TaskEdit {
     TaskEdit {
         task,
         expect: None,
@@ -864,26 +1057,27 @@ fn edit(task: TaskId) -> TaskEdit {
         fields: TaskFields::default(),
         requester: None,
         assignee: None,
+        parent: None,
         derived_from: vec![],
         reason: None,
     }
 }
 
-fn redefine(task: TaskId, fields: TaskFields) -> Op {
+pub fn redefine(task: TaskId, fields: TaskFields) -> Op {
     Op::TaskEdit(TaskEdit {
         fields,
         ..edit(task)
     })
 }
 
-fn assign(task: TaskId, to: Option<ActorId>) -> Op {
+pub fn assign(task: TaskId, to: Option<ActorId>) -> Op {
     Op::TaskEdit(TaskEdit {
         assignee: Some(to),
         ..edit(task)
     })
 }
 
-fn request_by(task: TaskId, requester: ActorId) -> Op {
+pub fn request_by(task: TaskId, requester: ActorId) -> Op {
     Op::TaskEdit(TaskEdit {
         requester: Some(requester),
         ..edit(task)
@@ -898,12 +1092,12 @@ fn take(task: TaskId) -> Op {
     Op::TaskTake(TaskStep { task, expect: None })
 }
 
-fn added(world: &mut World, request: &Request, add: TaskAdd) -> TaskId {
+pub fn added(world: &mut World, request: &Request, add: TaskAdd) -> TaskId {
     let outcome = world.run(request, &Op::TaskAdd(add));
     TaskId(outcome.items[0].obj.id)
 }
 
-fn why(decided: Decided) -> (Reason, Vec<Obj>) {
+pub fn why(decided: Decided) -> (Reason, Vec<Obj>) {
     let reject = refused(decided);
     let refs = reject.refs.into_iter().map(|own| own.0);
     (reject.reason, refs.collect())

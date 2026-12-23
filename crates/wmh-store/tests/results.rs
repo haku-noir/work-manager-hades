@@ -1,11 +1,11 @@
 //! 成果物とその版、取り込み、受入と、代理の受入の確かめ。規則にまだ操作がないので、手で作った変更を
 //! 当てる。
 
-use wmh_rules::View;
 use wmh_rules::change::{Change, EventKind, Field, State, Value};
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Obj, Ref};
 use wmh_rules::rows::*;
+use wmh_rules::{Reader, TaskNote, View, check_task};
 
 mod both;
 
@@ -728,4 +728,48 @@ fn wmh_3_25_a_proxied_acceptance_is_reviewed_by_its_decider() {
         (third.row.id, agent, admin)
     );
     desk.assert_kept(&["proxy_reviews"], &[]);
+}
+
+/// WMH-15。取り込みを待つ依存は、受け入れた報告の成果物が、登録した時の取り込み先に入ると解ける。使い
+/// 始めた後に受入が取り消されたことも分かる。どの段でも、DBから同じ答えになる
+#[test]
+fn wmh_15_an_integrated_dependency_follows_the_stored_rows() {
+    let mut desk = Desk::new("integrated");
+    begin(&mut desk);
+    let (admin, on) = (desk.both.world.actors[0], desk.task.id);
+    let working = TaskState::InProgress;
+    let mut place = || {
+        let both = &mut desk.both;
+        let task = both.place(|world| world.put_fixed_task(admin, Some(admin), working));
+        both.place(|world| world.put_dependency(task, on, true));
+        task
+    };
+    let (early, task, late) = (place(), place(), place());
+    let notes = |desk: &Desk, task| {
+        desk.both.compare();
+        let expected = check_task(&desk.both.world, &Reader::AnyAi, task).unwrap();
+        let read = desk.read(|view| Ok(check_task(view, &Reader::AnyAi, task).unwrap()));
+        assert_eq!(read, expected);
+        read.notes
+    };
+    let open = [TaskNote::DependencyOpen];
+    let (own, artifact) = hand_in_result(&mut desk, &[]);
+    assert_eq!(notes(&desk, task), open);
+    desk.both.place(|world| world.put_running(early, admin));
+    let accepted = accept(&mut desk, &own);
+    assert_eq!(notes(&desk, task), open);
+    let (_, _, changes) = integrate(&mut desk, &artifact);
+    desk.hand(&changes);
+    assert_eq!(notes(&desk, task), []);
+
+    desk.both.place(|world| world.put_running(task, admin));
+    let (_, back, changes) = undoing(&mut desk, &accepted, false);
+    desk.hand(&changes);
+    desk.task = back;
+    // 受け入れる前か、取り消した後に始めた側は、当たらない
+    desk.both.place(|world| world.put_running(late, admin));
+    let read = |task| desk.read(|view| view.used_corrected(task, on));
+    assert_eq!([early, task, late].map(read), [false, true, false]);
+    assert_eq!(notes(&desk, late), open);
+    assert_eq!(notes(&desk, task), open);
 }

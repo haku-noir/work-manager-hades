@@ -369,6 +369,7 @@ CREATE TABLE acceptances(
   FOREIGN KEY (report, task, report_version) REFERENCES reports(id, task, task_version)
     DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
+CREATE INDEX acceptances_by_task ON acceptances(task);
 CREATE UNIQUE INDEX one_acceptance ON acceptances(task) WHERE ended_op IS NULL;
 
 CREATE TABLE task_versions(

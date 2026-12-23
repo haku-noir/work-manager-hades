@@ -480,6 +480,7 @@ pub fn replace_inputs(dice: &[u8], world: &World) -> (Request, Op) {
         fields,
         requester: None,
         assignee: None,
+        parent: None,
         derived_from: vec![],
         reason: None,
     });

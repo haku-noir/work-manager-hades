@@ -337,6 +337,8 @@ impl Both {
                     Some(own)
                 );
                 assert!(view.has_version(artifact.into(), version)?);
+                let expected = world.integrated_into(artifact, version).unwrap();
+                assert_eq!(view.integrated_into(artifact, version)?, expected);
             }
             assert_eq!(view.admins()?, world.admins().unwrap());
             for (id, own) in &world.handed {
@@ -353,6 +355,11 @@ impl Both {
                     // 規則が使う入口で比べる。同じ名前の、保存の側の関数もあるため
                     let running = View::running(view, *task)?;
                     assert_eq!(running, world.running(*task).unwrap());
+                    assert_eq!(view.accepted(*task)?, world.accepted(*task).unwrap());
+                    for (on, _) in world.dependencies(*task).unwrap() {
+                        let expected = world.used_corrected(*task, on).unwrap();
+                        assert_eq!(view.used_corrected(*task, on)?, expected);
+                    }
                     assert_eq!(view.permits(*task)?, world.permits(*task).unwrap());
                 }
                 let nodes = |mut all: Vec<Node>| {

@@ -205,37 +205,6 @@ impl DbView<'_> {
         })
     }
 
-    /// 有効な受入
-    pub fn accepted(&self, task: TaskId) -> Result<Option<Acceptance>, StoreError> {
-        let sql = "SELECT * FROM acceptances LEFT JOIN acts USING (op_id)
-                   WHERE task = ?1 AND ended_op IS NULL";
-        self.one(sql, task.0.to_string(), |row| {
-            let report = ReportId(ulid(row, "report")?);
-            Ok(Acceptance {
-                id: AcceptanceId(ulid(row, "id")?),
-                task,
-                task_version: number(row, "task_version")?,
-                report,
-                // 受け入れるのは、報告に挙げた版のすべて
-                artifacts: self.listed(report)?,
-                meets_current: row.get("meets_current")?,
-                own_result: row.get("own_result")?,
-                by_entrusted: row.get("by_entrusted")?,
-                note: text_id(row, "note")?,
-                act: act(row)?,
-            })
-        })
-    }
-
-    /// 成果物の版を取り込んだ、すべての取り込み先
-    pub fn integrated_into(&self, of: ArtifactId, version: Ver) -> Result<Vec<TextId>, StoreError> {
-        self.all(
-            "SELECT into_text FROM integrations WHERE artifact = ?1 AND version = ?2 ORDER BY seq",
-            (of.0.to_string(), version.number()),
-            |row| Ok(TextId(ulid(row, "into_text")?)),
-        )
-    }
-
     /// 報告に挙げた、成果物の版
     fn listed(&self, report: ReportId) -> Result<Vec<(ArtifactId, Ver)>, StoreError> {
         self.all(
@@ -648,6 +617,82 @@ impl View for DbView<'_> {
 
     fn reference(&self, id: RefId) -> Result<Option<Ref<TextId>>, StoreError> {
         Ok(DbView::reference(self, id)?.map(|(_, _, to)| to))
+    }
+
+    fn dependencies(&self, task: TaskId) -> Result<Vec<(TaskId, Option<TextId>)>, StoreError> {
+        self.all(
+            "SELECT on_task, into_text FROM task_dependencies WHERE task = ?1 ORDER BY on_task",
+            [task.0.to_string()],
+            |row| Ok((TaskId(ulid(row, "on_task")?), text_id(row, "into_text")?)),
+        )
+    }
+
+    /// 問いは、まだ保存できない
+    fn waits(&self, task: TaskId) -> Result<Vec<Wait>, StoreError> {
+        self.all(
+            "SELECT * FROM task_waits LEFT JOIN acts USING (op_id)
+             WHERE task = ?1 AND ended_op IS NULL ORDER BY id",
+            [task.0.to_string()],
+            |row| {
+                Ok(Wait {
+                    id: WaitId(ulid(row, "id")?),
+                    task,
+                    on: None,
+                    text: text_id(row, "text")?,
+                    blocks: row.get("blocks")?,
+                    act: act(row)?,
+                })
+            },
+        )
+    }
+
+    fn same_words(&self, one: TextId, other: TextId) -> Result<bool, StoreError> {
+        let sql = "SELECT coalesce((SELECT body FROM texts WHERE id = ?1)
+                                 = (SELECT body FROM texts WHERE id = ?2), 0)";
+        let own = (one.0.to_string(), other.0.to_string());
+        Ok(self.0.query_row(sql, own, |row| row.get(0))?)
+    }
+
+    fn accepted(&self, task: TaskId) -> Result<Option<Acceptance>, StoreError> {
+        let sql = "SELECT * FROM acceptances LEFT JOIN acts USING (op_id)
+                   WHERE task = ?1 AND ended_op IS NULL";
+        self.one(sql, task.0.to_string(), |row| {
+            let report = ReportId(ulid(row, "report")?);
+            Ok(Acceptance {
+                id: AcceptanceId(ulid(row, "id")?),
+                task,
+                task_version: number(row, "task_version")?,
+                report,
+                // 受け入れるのは、報告に挙げた版のすべて
+                artifacts: self.listed(report)?,
+                meets_current: row.get("meets_current")?,
+                own_result: row.get("own_result")?,
+                by_entrusted: row.get("by_entrusted")?,
+                note: text_id(row, "note")?,
+                act: act(row)?,
+            })
+        })
+    }
+
+    fn integrated_into(&self, of: ArtifactId, version: Ver) -> Result<Vec<TextId>, StoreError> {
+        self.all(
+            "SELECT into_text FROM integrations WHERE artifact = ?1 AND version = ?2 ORDER BY seq",
+            (of.0.to_string(), version.number()),
+            |row| Ok(TextId(ulid(row, "into_text")?)),
+        )
+    }
+
+    /// 操作の順は、`acts` の行の順で比べる
+    fn used_corrected(&self, task: TaskId, on: TaskId) -> Result<bool, StoreError> {
+        let sql = "SELECT EXISTS (
+            SELECT 1 FROM acceptances own
+            JOIN acts began ON began.op_id = own.op_id
+            JOIN acts ended ON ended.op_id = own.ended_op
+            JOIN acts used ON used.op_id = (SELECT made_op FROM runs WHERE task = ?1
+                                            ORDER BY rowid DESC LIMIT 1)
+            WHERE own.task = ?2 AND began.rowid < used.rowid AND used.rowid < ended.rowid)";
+        let own = (task.0.to_string(), on.0.to_string());
+        Ok(self.0.query_row(sql, own, |row| row.get(0))?)
     }
 
     fn running(&self, task: TaskId) -> Result<Option<RunId>, StoreError> {
