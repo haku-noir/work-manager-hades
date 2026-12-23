@@ -2,7 +2,11 @@
 //!
 //! 期待は、規則の関数を使わずに書く。
 
-use std::{array, collections::BTreeSet, format, vec};
+use std::{
+    array,
+    collections::{BTreeMap, BTreeSet},
+    format, vec,
+};
 
 use proptest::{collection::vec as many, prelude::*};
 
@@ -190,7 +194,7 @@ pub fn check_source(world: &World, request: &Request, op: &Op, outcome: &Outcome
             role: Role::Source,
             to,
         }) => {
-            let to = to.clone().map(|id| world.texts[&id].body.clone());
+            let to = tasks::written(world, to);
             Some((Some(*id), *from, to))
         }
         _ => None,
@@ -265,6 +269,112 @@ pub fn check_words(outcome: &Outcome) {
         }
     }
     assert_eq!(named, added);
+}
+
+/// 操作に挙げた、内容の元。
+fn origins_of(op: &Op) -> Vec<&[Origin]> {
+    match op {
+        Op::ProjectAdd(own) => vec![&own.derived_from],
+        Op::GoalAdd(own) => vec![&own.derived_from],
+        Op::GoalEdit(own) => vec![&own.derived_from],
+        Op::TaskAdd(own) => vec![&own.derived_from],
+        Op::TaskEdit(own) => vec![&own.derived_from],
+        Op::RunReport(own) => vec![&own.derived_from],
+        Op::QuestionAsk(own) => {
+            let all = own.questions.iter();
+            all.map(|own| &own.derived_from[..]).collect()
+        }
+        Op::QuestionEdit(own) => vec![&own.derived_from],
+        _ => vec![],
+    }
+}
+
+/// 行が並べる参照は、その行の対象から、決まった役割で結ぶ。足した参照は、どれも、行か、内容の元か、発端の
+/// ためにある。内容の元は、渡したとおりに並ぶ。
+pub fn check_refs(world: &World, op: &Op, outcome: &Outcome) {
+    let mut added = BTreeMap::new();
+    for change in &outcome.changes {
+        if let Change::Add(Fixed::Ref { id, from, role, to }) = change {
+            assert_eq!(added.insert(*id, (*from, *role)), None);
+            assert_eq!(world.refs[id], (*from, *role, to.clone()));
+        }
+    }
+    let mut listed: Vec<(Obj, Role, RefId)> = Vec::new();
+    let mut list = |from: Obj, role: Role, all: &[RefId]| {
+        listed.extend(all.iter().map(|id| (from, role, *id)));
+    };
+    for change in &outcome.changes {
+        match change {
+            Change::Add(Fixed::TaskVersion { task, def, .. }) => {
+                list((*task).into(), Role::Input, &def.inputs);
+            }
+            Change::Make(Object::Task(own)) => {
+                let def = own.now.draft.as_ref();
+                list(
+                    own.id.into(),
+                    Role::Input,
+                    def.map_or(&[], |def| &def.inputs),
+                );
+            }
+            Change::Put(Row::Task(id, now)) => {
+                let def = now.draft.as_ref();
+                list(
+                    (*id).into(),
+                    Role::Input,
+                    def.map_or(&[], |def| &def.inputs),
+                );
+            }
+            Change::Add(Fixed::QuestionVersion { question, def, .. }) => {
+                list((*question).into(), Role::Target, &def.targets);
+            }
+            Change::Add(Fixed::Answer(own)) => {
+                list(own.question.into(), Role::Evidence, &own.evidence);
+            }
+            Change::Add(Fixed::Conclusion(own)) => {
+                list(own.question.into(), Role::Evidence, &own.evidence);
+            }
+            Change::Add(Fixed::Assessment(own)) => {
+                let all: Vec<RefId> = own.evidence.iter().map(|own| own.0).collect();
+                list(own.goal.into(), Role::Evidence, &all);
+            }
+            Change::Add(Fixed::ArtifactVersion(own)) => {
+                list(own.artifact.into(), Role::MadeFrom, &own.made_from);
+            }
+            Change::Add(Fixed::Integration {
+                artifact,
+                integrated,
+                ..
+            }) => list((*artifact).into(), Role::IntegratedAs, &[*integrated]),
+            _ => {}
+        }
+    }
+    for (from, role, id) in &listed {
+        let (own, used, _) = &world.refs[id];
+        assert_eq!((own, used), (from, role), "{op:?}");
+        added.remove(id);
+    }
+    added.retain(|id, own| own.1 != Role::Source || outcome.act.source != Some(*id));
+    // 残りは、内容の元だけ
+    let changed = !outcome.changes.is_empty();
+    let mut expected = Vec::new();
+    for (own, item) in origins_of(op).iter().zip(outcome.items.iter()) {
+        // 報告では、実行の次に返る
+        let made = outcome
+            .items
+            .iter()
+            .find(|own| own.obj.kind == Kind::Report);
+        let from = match op {
+            Op::RunReport(_) => made.unwrap().obj,
+            _ => item.obj,
+        };
+        expected.extend(own.iter().map(|own| (from, own.to.clone())));
+    }
+    expected.retain(|_| changed);
+    let got = added.into_iter().map(|(id, (from, role))| {
+        assert_eq!(role, Role::DerivedFrom, "{op:?}");
+        (from, tasks::written(world, &world.refs[&id].2))
+    });
+    assert_eq!(got.collect::<Vec<_>>(), expected, "{op:?}");
 }
 
 /// 通った操作の前と後を比べる。
@@ -716,6 +826,7 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                 world.apply(&outcome);
                 check_source(&world, &request, &op, &outcome);
                 check_words(&outcome);
+                check_refs(&world, &op, &outcome);
                 match &op {
                     Op::Visibility(change) => {
                         visibility::check(&world, &old, &request, change, &outcome, seen);

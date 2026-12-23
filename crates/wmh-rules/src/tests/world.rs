@@ -1469,6 +1469,24 @@ impl World {
                     world.run(&by(owner), &close_only(child.into(), "codex"));
                 }
             }
+            // もう訂正してある報告
+            let corrects = world.accepted(on).unwrap().map(|own| own.report);
+            let again = RunReport {
+                on: Reported::Task(on),
+                expect: None,
+                result: Ending::Succeeded,
+                summary: "要点".into(),
+                body: "本文".into(),
+                checked: None,
+                unchecked: None,
+                artifacts: Vec::new(),
+                corrects,
+                executor: None,
+                ai: None,
+                external: None,
+                derived_from: Vec::new(),
+            };
+            world.run(&by(worker), &Op::RunReport(again));
             let question = world.put_question(lead, person, &[]);
             world.put_wait(second, Some(question), true);
             world.put_wait(third, None, false);
@@ -1767,14 +1785,21 @@ impl World {
             }
             ask(&mut world, tied(None));
             ask(&mut world, tied(Some("other")));
-            // 送れない文書を対象にした、エージェント宛ての問い
+            // 送れない文書と報告を対象にした、エージェント宛ての問い
             let doc = Obj::from(world.put_doc(person));
-            let own = QuestionDraft {
-                targets: [Ref::Wmh(doc, Ver::new(1), None)].into(),
-                ..draft(Some(lead), None)
-            };
-            ask(&mut world, own);
-            world.run(&by(person), &close_only(doc, "codex"));
+            let mut reports = world.records.iter().copied();
+            let report = reports.rfind(|own| own.kind == Kind::Report);
+            let about_doc = Ref::Wmh(doc, Ver::new(1), None);
+            let about_report = Ref::Wmh(report.unwrap(), None, None);
+            for (target, closer) in [(about_doc, person), (about_report, worker)] {
+                let Ref::Wmh(obj, ..) = target else { panic!() };
+                let own = QuestionDraft {
+                    targets: [target].into(),
+                    ..draft(Some(lead), None)
+                };
+                ask(&mut world, own);
+                world.run(&by(closer), &close_only(obj, "codex"));
+            }
             // 対象に新しい版が出た問いと、対象を送れない問い
             for hides in [false, true] {
                 let about = ask(&mut world, tied(None));
