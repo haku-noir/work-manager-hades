@@ -8,12 +8,7 @@ use super::{
     visibility::Basis,
     *,
 };
-use crate::{
-    names::names,
-    reject::Lack,
-    rights::*,
-    view::{TextAudience, task},
-};
+use crate::{names::names, reject::Lack, rights::*, view::task};
 
 /// 定義。省いた項目は、変えない。文章が空なら消す。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -402,7 +397,7 @@ impl<V: View> Desk<'_, V> {
         )?;
         if let Some(inputs) = &edit.fields.inputs {
             self.cited(inputs)?;
-            self.reads_inputs(&old)?;
+            self.reads(old.id.into(), &definition(&self.now, &old)?.inputs)?;
         }
         self.needs_judgement()?;
         let writes = self.may_edit(&old, edit, &goals)?;
@@ -623,31 +618,6 @@ impl<V: View> Desk<'_, V> {
         self.expect(expect, Object::Task(own.clone()).item(false))
     }
 
-    /// 今の資料の文章を、読む相手に送れるか。送れなければ、置き換える編集を断る。同じ内容かどうかが、
-    /// 版と更新番号の違いに表れるため（WMH-17）。
-    fn reads_inputs(&self, own: &Task) -> Result<(), Stop<V::Error>> {
-        for input in definition(&self.now, own)?.inputs {
-            let (to, mut texts) = (self.reference(input)?, Vec::new());
-            let _ = to.map(|id| texts.push(id));
-            for id in texts {
-                let withheld = match self.now.text_audience(id)? {
-                    TextAudience::Missing => return Err(Stop::Broken("参照の文章がない")),
-                    TextAudience::Follows => false,
-                    TextAudience::Own(value) => !value.readable(&self.reader),
-                };
-                if withheld {
-                    return Err(Reason::Withheld.about([(own.id.into(), None)].into()));
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn reference(&self, id: RefId) -> Result<Ref<TextId>, Stop<V::Error>> {
-        let to = self.now.reference(id)?;
-        to.ok_or(Stop::Broken("参照がない"))
-    }
-
     /// `fields` を当てた定義。前と同じ内容の条件と資料は、前の行を使い続ける。
     fn define(
         &mut self,
@@ -694,40 +664,10 @@ impl<V: View> Desk<'_, V> {
             }
         }
         if let Some(inputs) = &fields.inputs {
-            let mut left = core::mem::take(&mut def.inputs);
-            for to in inputs {
-                let mut same = None;
-                for (at, own) in left.iter().enumerate() {
-                    if self.is_same_ref(*own, to)? {
-                        same = Some(at);
-                        break;
-                    }
-                }
-                def.inputs.push(match same {
-                    Some(at) => left.remove(at),
-                    None => {
-                        self.wrote = true;
-                        self.refer(obj, Role::Input, to)?
-                    }
-                });
-            }
+            let before = core::mem::take(&mut def.inputs);
+            def.inputs = self.keep_refs(obj, Role::Input, before, inputs)?;
         }
         Ok(def)
-    }
-
-    fn is_same_ref(&self, old: RefId, new: &Ref) -> Result<bool, Stop<V::Error>> {
-        let old = self.reference(old)?;
-        let (mut ids, mut texts) = (Vec::new(), Vec::new());
-        let shape = old.map(|id| ids.push(id));
-        if shape != new.clone().map(|text| texts.push(text)) {
-            return Ok(false);
-        }
-        for (id, text) in ids.into_iter().zip(&texts) {
-            if !self.now.same_text(id, text)? {
-                return Ok(false);
-            }
-        }
-        Ok(true)
     }
 
     /// 定義を変える。下書きの間は、版にしない。依頼した後なら、次の版にする（WMH-13）。

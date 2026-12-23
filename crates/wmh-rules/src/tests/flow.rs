@@ -173,6 +173,10 @@ pub fn check_source(world: &World, request: &Request, op: &Op, outcome: &Outcome
         Op::GoalAssess(own) => own.goal.into(),
         Op::GoalAchieve(own) => own.goal.into(),
         Op::GoalAbandon(own) | Op::GoalReopen(own) => own.goal.into(),
+        Op::QuestionAsk(_) => made(Kind::Question),
+        Op::QuestionEdit(own) => own.question.into(),
+        Op::QuestionAnswer(own) => own.question.into(),
+        Op::QuestionWithdraw(own) => own.question.into(),
     };
     let changed = !outcome.changes.is_empty();
     let given = request.source.clone().filter(|_| changed);
@@ -612,8 +616,17 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
             op,
             Op::GoalAssess(_) | Op::GoalAchieve(_) | Op::GoalAbandon(_) | Op::GoalReopen(_)
         );
-        if is_task || is_run || judges || is_goal || judges_goal {
+        let asks = matches!(
+            op,
+            Op::QuestionAsk(_)
+                | Op::QuestionEdit(_)
+                | Op::QuestionAnswer(_)
+                | Op::QuestionWithdraw(_)
+        );
+        if is_task || is_run || judges || is_goal || judges_goal || asks {
             let allowed = match is_run {
+                _ if asks => tasks::people(&old, &request)
+                    .is_some_and(|own| questions::allowed(&old, &request, &op, &own)),
                 _ if judges_goal => tasks::people(&old, &request)
                     .is_some_and(|own| achieve::allowed(&old, &request, &op, &own.1)),
                 _ if is_goal => tasks::people(&old, &request)
@@ -636,6 +649,9 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                     }
                     Op::TaskCancel(_) | Op::TaskReopen(_) => {
                         cancel::check(&world, &old, &request, &op, &outcome, seen);
+                    }
+                    _ if asks => {
+                        questions::check(&world, &old, &request, &op, &outcome, seen);
                     }
                     _ if judges_goal => {
                         achieve::check(&world, &old, &request, &op, &outcome, seen);
@@ -677,19 +693,20 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
 }
 
 /// 列を始める世界。
-const STARTS: [fn() -> World; 5] = [
+const STARTS: [fn() -> World; 6] = [
     World::team,
     World::with_nodes,
     World::with_records,
     World::with_tasks,
     World::with_goals,
+    World::with_questions,
 ];
 
 proptest! {
-    #![proptest_config(config(5_000))]
+    #![proptest_config(config(6_000))]
 
     #[test]
-    fn every_step_keeps_the_rules(steps in many(dice(), 1..40), start in 0..5usize) {
+    fn every_step_keeps_the_rules(steps in many(dice(), 1..40), start in 0..6usize) {
         let world = STARTS[start]();
         run(world, &steps, &mut BTreeSet::new());
     }
@@ -699,13 +716,13 @@ proptest! {
 #[test]
 fn every_outcome_happens() {
     // 列は互いに関わらないので、分けて並べて流す
-    let all = fixed(many(dice(), 40), 6_000);
+    let all = fixed(many(dice(), 40), 7_200);
     let seen: Vec<BTreeSet<String>> = std::thread::scope(|scope| {
-        let parts = all.chunks(750).map(|part| {
+        let parts = all.chunks(900).map(|part| {
             scope.spawn(move || {
                 let mut seen = BTreeSet::new();
                 for (at, steps) in part.iter().enumerate() {
-                    run(STARTS[at % 5](), steps, &mut seen);
+                    run(STARTS[at % 6](), steps, &mut seen);
                 }
                 seen
             })
@@ -908,6 +925,38 @@ fn every_outcome_happens() {
         "AdminNotPerson",
         "LastAdmin",
         "Cycle",
+        "QuestionAsk",
+        "QuestionEdit",
+        "QuestionAnswer",
+        "QuestionWithdraw",
+        "組で尋ねる",
+        "組の題を閉じる",
+        "問いの版が増える",
+        "同じ内容で問いを直す",
+        "問いを結ぶ",
+        "問いを外す",
+        "問いを厳しくする",
+        "印を付ける",
+        "印を外す",
+        "回答する",
+        "質問返しをする",
+        "印のある問いに本人が答える",
+        "問いを取り下げる",
+        "保留の問いを取り下げる",
+        "NotAsker",
+        "NotAsked",
+        "AskedOnly",
+        "Missing(To)",
+        "Missing(Text)",
+        "Missing(Options)",
+        "Missing(Recommended)",
+        "Missing(Questions)",
+        "Missing(GroupTitle)",
+        "Unfit(To)",
+        "Unfit(Recommended)",
+        "Unfit(Targets)",
+        "Unfit(Links)",
+        "Unfit(PersonOnly)",
     ];
     let expected: BTreeSet<_> = expected.map(String::from).into();
     let missing: Vec<_> = expected.difference(&seen).collect();

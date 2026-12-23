@@ -657,6 +657,16 @@ impl View for DbView<'_> {
         self.goal_definition(goal, Some(version))
     }
 
+    /// 問いは、まだ保存できない
+    fn question_def(&self, _: QuestionId, _: Ver) -> Result<Option<QuestionDef>, StoreError> {
+        Ok(None)
+    }
+
+    /// 問いは、まだ保存できない
+    fn asked_on(&self, _: QuestionId) -> Result<Vec<Node>, StoreError> {
+        Ok(Vec::new())
+    }
+
     fn criterion(
         &self,
         id: CriterionId,

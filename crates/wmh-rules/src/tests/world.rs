@@ -49,6 +49,10 @@ pub struct World {
     /// 達成条件の改訂ごとの、必要な子。
     pub criteria: BTreeMap<(CriterionId, u32), (TextId, Vec<GoalId>)>,
     pub goal_versions: BTreeMap<(GoalId, Ver), GoalDef>,
+    pub question_versions: BTreeMap<(QuestionId, Ver), QuestionDef>,
+    /// 組と、その題。
+    pub groups: BTreeMap<GroupId, TextId>,
+    pub answers: Vec<Answer>,
     /// TaskとGoalの結び付き。
     pub task_goals: Vec<(TaskId, GoalId)>,
     pub project_links: Vec<(ProjectId, Obj)>,
@@ -190,6 +194,19 @@ impl View for World {
 
     fn goal_def(&self, goal: GoalId, version: Ver) -> Result<Option<GoalDef>, Infallible> {
         Ok(self.goal_versions.get(&(goal, version)).cloned())
+    }
+
+    fn question_def(
+        &self,
+        question: QuestionId,
+        version: Ver,
+    ) -> Result<Option<QuestionDef>, Infallible> {
+        Ok(self.question_versions.get(&(question, version)).cloned())
+    }
+
+    fn asked_on(&self, question: QuestionId) -> Result<Vec<Node>, Infallible> {
+        let own = self.question_links.iter().filter(|own| own.0 == question);
+        Ok(own.map(|own| own.1).collect())
     }
 
     fn criterion(
@@ -425,6 +442,9 @@ impl World {
             entrusted: Vec::new(),
             criteria: BTreeMap::new(),
             goal_versions: BTreeMap::new(),
+            question_versions: BTreeMap::new(),
+            groups: BTreeMap::new(),
+            answers: Vec::new(),
             task_goals: Vec::new(),
             project_links: Vec::new(),
             question_links: Vec::new(),
@@ -609,6 +629,25 @@ impl World {
                     }
                     self.artifact_versions.push(own);
                 }
+                Change::Add(Fixed::QuestionVersion {
+                    question,
+                    version,
+                    def,
+                    ..
+                }) => {
+                    // WMH-13：決まった版は、書き換えない
+                    let old = self.question_versions.insert((question, version), def);
+                    assert_eq!(old, None);
+                }
+                Change::Add(Fixed::Group { id, title, .. }) => {
+                    assert_eq!(self.groups.insert(id, title), None);
+                }
+                Change::Add(Fixed::Answer(own)) => self.answers.push(own),
+                Change::Unlink(Edge::Question { question, on }) => {
+                    let mut own = self.question_links.iter();
+                    let at = own.position(|own| *own == (question, on));
+                    self.question_links.remove(at.unwrap());
+                }
                 Change::Add(Fixed::GoalVersion {
                     goal, version, def, ..
                 }) => {
@@ -624,7 +663,7 @@ impl World {
                     assert_eq!(old, None);
                 }
                 Change::End(End::Ref { id, .. }) => assert!(self.refs.remove(&id).is_some()),
-                Change::Add(_) | Change::End(_) | Change::Unlink(_) => {}
+                Change::Add(_) | Change::End(_) => {}
                 // 成果物の版が失われたかは、版を付けた最後の履歴で決まる
                 Change::Event(own) if own.obj.kind == Kind::Artifact => match own.kind {
                     EventKind::Lost => drop(self.lost.insert((own.obj, own.version))),
@@ -1448,6 +1487,11 @@ impl World {
             }
             add(&mut world, lead, Some(person), &[middle]);
             add(&mut world, lead, None, &[]);
+            // 依頼者の決まらないまま、管理者が引き取った候補
+            let on = Node::Goal(add(&mut world, lead, None, &[]));
+            let expect = None;
+            let take_over = GrantTakeOver { on, expect };
+            world.run(&by(person), &Op::GrantTakeOver(take_over));
             let hidden = add(&mut world, person, Some(person), &[]);
             start(&mut world, person, hidden);
             let top = add(&mut world, person, Some(person), &[hidden]);
@@ -1498,7 +1542,8 @@ impl World {
             let parent = add(&mut world, person, Some(person), &[achieved]);
             start(&mut world, person, parent);
             let outside = Ref::parse("git:9f1c2d3@1111aaaa:docs/list.md").unwrap();
-            assess(&mut world, parent, &[outside]);
+            let accepted = Ref::Wmh(report.into(), None, None);
+            assess(&mut world, parent, &[outside, accepted]);
             // 子の達成だけで満たせるGoal
             let only = GoalAdd {
                 title: "題".into(),
@@ -1568,6 +1613,78 @@ impl World {
                 (note.into(), doc.into()),
             ] {
                 world.put_ref(user, Role::DerivedFrom, source);
+            }
+            world
+        })
+        .clone()
+    }
+
+    /// `with_records` に、組、確かめる問い、「本人が答える」問い、保留と終結の問いを足す。
+    pub fn with_questions() -> Self {
+        static MADE: OnceLock<World> = OnceLock::new();
+        MADE.get_or_init(|| {
+            let mut world = Self::with_records();
+            let [person, lead, worker] = [0, 2, 4].map(|at| world.actors[at]);
+            let draft = |to: Option<ActorId>, name: Option<&str>| QuestionDraft {
+                kind: match to {
+                    Some(_) => QuestionKind::Decide,
+                    None => QuestionKind::Fact,
+                },
+                to,
+                title: "題".into(),
+                summary: None,
+                text: "一".into(),
+                options: ["一", "二"]
+                    .map(|label| OptionInput {
+                        label: label.into(),
+                        text: None,
+                    })
+                    .into(),
+                recommended: Some(1),
+                recommended_reason: None,
+                targets: Vec::new(),
+                links: Vec::new(),
+                person_only: name.is_some(),
+                requester: None,
+                ai: name.map(deny),
+                external: None,
+                derived_from: Vec::new(),
+            };
+            let group = QuestionAsk {
+                group_title: Some("組の題".into()),
+                questions: [draft(Some(person), None), draft(Some(lead), Some("codex"))].into(),
+            };
+            world.run(&by(worker), &Op::QuestionAsk(group));
+            let one = |own| {
+                Op::QuestionAsk(QuestionAsk {
+                    group_title: None,
+                    questions: [own].into(),
+                })
+            };
+            // 対象の参照に、送れない相手のある文章を持つ問い
+            let path = Ref::parse("git:9f1c2d3@1111aaaa:docs/list.md").unwrap();
+            let request = Request {
+                conversation: Conversation::Value(deny("codex")),
+                ..by(lead)
+            };
+            let own = QuestionDraft {
+                targets: [path].into(),
+                ..draft(None, None)
+            };
+            let asked = world.run(&request, &one(own)).items[0].obj;
+            let Some(Object::Question(own)) = world.objects.get_mut(&asked) else {
+                panic!()
+            };
+            own.now.held.audience.ai = Ai::new(Permission::Allow, BTreeMap::new());
+            world.run(&by(lead), &one(draft(Some(person), Some("other"))));
+            for state in [QuestionState::Deferred, QuestionState::Resolved] {
+                let id = world.put_question(lead, person, &[]);
+                let until = world.put_text(id.into(), Field::DeferredUntil);
+                let Some(Object::Question(own)) = world.objects.get_mut(&id.into()) else {
+                    panic!()
+                };
+                own.now.state = state;
+                own.now.deferred_until = (state == QuestionState::Deferred).then_some(until);
             }
             world
         })
@@ -2961,12 +3078,223 @@ pub fn read_only_goals(dice: &[u8], world: &World) -> (Request, Op) {
     read_all(&dice, world)
 }
 
+/// 今の世界に合わせて、問いの操作だけを組み立てる。
+pub fn read_only_questions(dice: &[u8], world: &World) -> (Request, Op) {
+    let mut dice = dice.to_vec();
+    dice.extend([8]);
+    read_all(&dice, world)
+}
+
 /// まれに、終わったGoalも選ぶ種類か。
 fn roll_is_rare(kind: usize) -> bool {
     kind == 2 || kind == 6
 }
 
-/// [`read`] に、Taskの操作を混ぜる。
+/// 問いを尋ね、直し、答え、取り下げる。通りやすいように、多くは、できる状態の問いを、できる人が扱う。
+fn read_question(roll: Roll, world: &World, request: &mut Request) -> Op {
+    let nobody = Ulid::from_bits(5);
+    let kind = roll(12);
+    let some = roll(10) > 0;
+    let fits =
+        |own: &&Question| matches!(own.now.state, QuestionState::Open | QuestionState::Deferred);
+    let all = world.objects.values().filter_map(|own| match own {
+        Object::Question(own) => Some(own),
+        _ => None,
+    });
+    let all: Vec<&Question> = all.filter(|own| !some || fits(own)).collect();
+    // 保留の問いは少ないので、取り下げでは、先に選ぶことがある
+    let deferred = all
+        .iter()
+        .find(|own| own.now.state == QuestionState::Deferred);
+    let deferred = deferred.filter(|_| kind == 11 && roll(4) == 0);
+    let own = match all.is_empty() {
+        true => None,
+        false => Some(*deferred.unwrap_or(&all[roll(all.len())])),
+    };
+    let unmarks = own.is_some_and(|own| own.now.person_only) && roll(3) == 0;
+    if let Some(own) = own.filter(|_| roll(8) > 0) {
+        let asker = own.now.held.owner;
+        let asked = own.to.unwrap_or(asker);
+        let who = match kind {
+            8..11 => [asked, asked, asker][roll(3)],
+            _ if unmarks => asked,
+            _ => asker,
+        };
+        let person = world.actor(who).kind == ActorKind::Person;
+        let agent = world.actors[2 % world.actors.len()];
+        let given = &mut request.given;
+        given.actor_env = None;
+        for reader in [&mut given.reader_env, &mut given.reader_arg] {
+            if matches!(reader, Some(Reader::Human | Reader::Index)) {
+                *reader = None;
+            }
+        }
+        (given.actor_arg, request.decided_by) = match person && roll(3) == 0 {
+            true => (Some(agent), Some(who)),
+            false => (Some(who), None),
+        };
+    }
+    let question = own.map_or(QuestionId(nobody), |own| own.id);
+    let expect = (roll(10) == 0).then(|| Rev(roll(3) as u32 + 1));
+    let person = |roll: Roll| world.actors[roll(world.actors.len())];
+    let words = |roll: Roll| ["一", "一", "二", "三", "四", "五", "六", " "][roll(8)].into();
+    let optional = |roll: Roll| match roll(8) {
+        0..6 => None,
+        6 => Some(String::from("a")),
+        _ => Some(" ".into()),
+    };
+    let options = |roll: Roll| {
+        let count = [0, 1, 2, 2][roll(4)];
+        let mut all = Vec::new();
+        for at in 0..count {
+            all.push(OptionInput {
+                label: match roll(12) {
+                    0 => " ".into(),
+                    1..4 => "別".into(),
+                    _ => ["一", "二"][at].into(),
+                },
+                text: optional(roll),
+            });
+        }
+        all
+    };
+    let docs = world
+        .versions
+        .iter()
+        .map(|own| own.0)
+        .chain(world.records.iter().copied());
+    let docs: Vec<Obj> = docs.filter(|own| own.kind != Kind::Run).collect();
+    let refs = |roll: Roll| {
+        let mut all = Vec::new();
+        for _ in 0..[0, 1, 1, 2][roll(4)] {
+            all.push(match roll(8) {
+                0..5 if !docs.is_empty() => {
+                    let obj = docs[roll(docs.len())];
+                    let version = Ver::new(1).filter(|_| obj.kind != Kind::Report);
+                    Ref::Wmh(obj, version, None)
+                }
+                5 => Ref::parse("git:9f1c2d3").unwrap(),
+                6 => Ref::parse("git:9f1c2d3@1111aaaa:docs/a.md").unwrap(),
+                _ => Ref::parse("git:9f1c2d3@1111aaaa:docs/list.md").unwrap(),
+            });
+        }
+        all
+    };
+    let links = |roll: Roll| {
+        let nodes = world.nodes.iter().filter(|on| match on {
+            Node::Doc(_) => roll(24) == 0,
+            _ => roll(5) == 0,
+        });
+        nodes.copied().collect::<Vec<_>>()
+    };
+    let origins = |roll: Roll| {
+        let to = world.projects[roll(world.projects.len())];
+        let origin = Origin {
+            to: Ref::Wmh(to.into(), None, None),
+            audience: (roll(2) == 0).then(|| Audience {
+                ai: deny("codex"),
+                external: External::Public,
+            }),
+        };
+        Vec::from_iter((roll(8) == 0).then_some(origin))
+    };
+    match kind {
+        0..3 => {
+            let count = [1, 1, 1, 2, 2, 2, 3, 0][roll(8)];
+            let mut questions = Vec::new();
+            for _ in 0..count {
+                let kind = [QuestionKind::Decide, QuestionKind::Fact][usize::from(roll(4) == 0)];
+                let options = options(roll);
+                questions.push(QuestionDraft {
+                    kind,
+                    to: match kind {
+                        QuestionKind::Fact => (roll(2) == 0).then(|| person(roll)),
+                        QuestionKind::Decide => (roll(24) > 0).then(|| person(roll)),
+                    },
+                    title: if roll(24) == 0 { " " } else { "題" }.into(),
+                    summary: optional(roll),
+                    text: if roll(24) == 0 { " " } else { "一" }.into(),
+                    recommended: match roll(8) {
+                        0..4 if !options.is_empty() => Some(1),
+                        4 => Some(roll(3) as u32),
+                        _ => None,
+                    },
+                    options,
+                    recommended_reason: optional(roll),
+                    targets: refs(roll),
+                    links: links(roll),
+                    person_only: roll(4) == 0,
+                    requester: (roll(3) == 0).then(|| person(roll)),
+                    ai: (roll(4) == 0).then(|| deny("codex")),
+                    external: (roll(4) == 0).then_some(External::Public),
+                    derived_from: origins(roll),
+                });
+            }
+            let needed = count > 1 && roll(12) > 0;
+            Op::QuestionAsk(QuestionAsk {
+                group_title: (needed || roll(8) == 0).then(|| "組の題".into()),
+                questions,
+            })
+        }
+        3..8 if unmarks => {
+            let mut only = QuestionEdit {
+                question,
+                expect,
+                title: None,
+                summary: None,
+                text: None,
+                options: None,
+                recommended: None,
+                recommended_reason: None,
+                targets: None,
+                links: None,
+                person_only: Some(false),
+                derived_from: Vec::new(),
+            };
+            only.text = (roll(8) == 0).then(|| words(roll));
+            Op::QuestionEdit(only)
+        }
+        3..8 => {
+            let part = roll(6);
+            Op::QuestionEdit(QuestionEdit {
+                question,
+                expect,
+                title: (part == 0).then(|| words(roll)),
+                summary: optional(roll).filter(|_| part == 0),
+                text: (part == 1 || part == 2).then(|| words(roll)),
+                options: (part == 3).then(|| options(roll)),
+                recommended: match roll(8) {
+                    0..4 if part == 3 => Some(1),
+                    4 => Some(roll(4) as u32),
+                    _ => None,
+                },
+                recommended_reason: optional(roll).filter(|_| part == 3),
+                targets: (part == 2 || part == 4).then(|| refs(roll)),
+                links: (part == 5).then(|| links(roll)),
+                person_only: match roll(8) {
+                    0 | 1 => Some(true),
+                    2 => Some(false),
+                    _ => None,
+                },
+                derived_from: origins(roll),
+            })
+        }
+        8..11 => Op::QuestionAnswer(QuestionAnswer {
+            question,
+            expect,
+            kind: [AnswerKind::Answer, AnswerKind::Answer, AnswerKind::Counter][roll(3)],
+            text: words(roll),
+            evidence: refs(roll),
+        }),
+        _ => Op::QuestionWithdraw(QuestionTurn {
+            question,
+            expect,
+            reason: if roll(16) == 0 { " " } else { "理由" }.into(),
+        }),
+    }
+}
+
+/// [`read`] に、Task、Goal、問いの操作を混ぜる。
 pub fn read_all(dice: &[u8], world: &World) -> (Request, Op) {
     let (mut request, op) = read(dice, world);
     let last = dice.last().copied().unwrap_or(0);
@@ -2982,6 +3310,7 @@ pub fn read_all(dice: &[u8], world: &World) -> (Request, Op) {
     };
     let op = match last % 10 {
         4 | 9 => read_goal(&mut roll, world, &mut request),
+        8 => read_question(&mut roll, world, &mut request),
         _ => read_task(&mut roll, world, &mut request),
     };
     (request, op)

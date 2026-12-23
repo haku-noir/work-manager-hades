@@ -17,6 +17,7 @@ mod flow;
 mod goals;
 mod leaks;
 mod links;
+mod questions;
 mod rights;
 pub(crate) mod runs;
 mod tasks;

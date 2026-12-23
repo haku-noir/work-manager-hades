@@ -27,6 +27,7 @@ mod init;
 pub(crate) mod links;
 mod parts;
 mod projects;
+mod questions;
 mod runs;
 mod special;
 mod tasks;
@@ -42,6 +43,9 @@ pub use grants::{GrantGive, GrantRevoke, GrantTakeOver, Power};
 pub use init::{Init, init};
 pub use links::{
     DependKind, Review, Standing, TaskDepend, TaskWait, WaitKind, WaitStep, Waiting, standing,
+};
+pub use questions::{
+    OptionInput, QuestionAnswer, QuestionAsk, QuestionDraft, QuestionEdit, QuestionTurn,
 };
 pub use runs::{Ending, Reported, RunReport, RunSettle, Settled};
 pub use special::{Special, authorize};
@@ -100,6 +104,10 @@ pub enum Op {
     GoalAchieve(GoalAchieve),
     GoalAbandon(GoalTurn),
     GoalReopen(GoalTurn),
+    QuestionAsk(QuestionAsk),
+    QuestionEdit(QuestionEdit),
+    QuestionAnswer(QuestionAnswer),
+    QuestionWithdraw(QuestionTurn),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -192,6 +200,10 @@ pub fn decide<V: View>(
         Op::GoalStart(_) | Op::GoalRequire(_) => {}
         Op::GoalAssess(assess) => citable(&assess.evidence, Input::Evidence)?,
         Op::GoalAchieve(achieve) => achieve.check()?,
+        Op::QuestionAsk(ask) => ask.check()?,
+        Op::QuestionEdit(edit) => edit.check()?,
+        Op::QuestionAnswer(answer) => answer.check()?,
+        Op::QuestionWithdraw(turn) => filled(Some(&turn.reason), Input::Reason)?,
         Op::GoalAbandon(turn) | Op::GoalReopen(turn) => {
             filled(Some(&turn.reason), Input::Reason)?;
         }
@@ -227,6 +239,10 @@ pub fn decide<V: View>(
         Op::GoalAchieve(achieve) => desk.achieve_goal(achieve),
         Op::GoalAbandon(turn) => desk.abandon_goal(turn),
         Op::GoalReopen(turn) => desk.reopen_goal(turn),
+        Op::QuestionAsk(ask) => desk.ask(ask),
+        Op::QuestionEdit(edit) => desk.edit_question(edit),
+        Op::QuestionAnswer(answer) => desk.answer_question(answer),
+        Op::QuestionWithdraw(turn) => desk.withdraw_question(turn),
     })
 }
 

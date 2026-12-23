@@ -45,6 +45,15 @@ names! {
         Criterion = "criterion",
         Assignee = "assignee",
         Evidence = "evidence",
+        To = "to",
+        Text = "text",
+        Options = "options",
+        Recommended = "recommended",
+        Targets = "targets",
+        Links = "links",
+        Questions = "questions",
+        GroupTitle = "group_title",
+        PersonOnly = "person_only",
     }
     /// 次にできること。
     Next {
@@ -207,6 +216,12 @@ pub enum Reason {
     ChildNotAchieved,
     /// 「満たした」と確かめていない条件か、確かめ直す条件がある。どれかは [`Reject::criteria`] に示す。
     CriteriaUnmet,
+    /// 質問した側ではない。
+    NotAsker,
+    /// 宛先ではない。「本人が答える」の印を外せるのは、宛先だけ。
+    NotAsked,
+    /// 「本人が答える」問いへの回答と、その印を外すことは、宛先が、代理の記録を使わずに行う。
+    AskedOnly,
     /// 満たしようのない依存。先のTaskが中止されているか、取り込み先の予定がない。
     Unmeetable,
     /// もう結んである。
@@ -287,6 +302,9 @@ impl Reason {
                 (Blocked, Some(6), &[])
             }
             Self::CriteriaUnmet => (Blocked, Some(6), &[Next::GoalAssess]),
+            Self::NotAsker => (NotPermitted, Some(8), &[]),
+            Self::NotAsked => (NotPermitted, Some(21), &[]),
+            Self::AskedOnly => (NeedsPerson, Some(25), &[]),
             Self::Unmeetable => (Blocked, Some(16), &[]),
             Self::RequesterFixed
             | Self::AlreadyTied

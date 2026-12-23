@@ -510,6 +510,26 @@ pub fn replace_inputs(dice: &[u8], world: &World) -> (Request, Op) {
     (request, op)
 }
 
+/// 質問した側が、問いの対象だけを置き換える操作。
+pub fn replace_targets(dice: &[u8], world: &World) -> (Request, Op) {
+    let at = |at: usize, sides: usize| usize::from(dice[at]) % sides;
+    let all = world.objects.values().filter_map(|own| match own {
+        Object::Question(own) => Some((own.id, own.now.held.owner)),
+        _ => None,
+    });
+    let all = Vec::from_iter(all);
+    let (question, asker) = all[at(0, all.len())];
+    let mut request = by(asker);
+    request.given.reader_arg = Some(Reader::Ai(provider(["claude", "codex"][at(1, 2)])));
+    let path = ["docs/list.md", "docs/other.md", "x"][at(2, 3)];
+    let path = Ref::parse(&format!("git:9f1c2d3@1111aaaa:{path}")).unwrap();
+    let op = Op::QuestionEdit(QuestionEdit {
+        targets: Some(vec![path]),
+        ..questions::edit_question(question)
+    });
+    (request, op)
+}
+
 /// 緩めるだけの `visibility` か、ほかの操作か。
 ///
 /// 厳しくする `visibility` は、読めない記録が途中にあっても断らない。結んだ記録ごとに、新しく
@@ -556,9 +576,10 @@ proptest! {
     #[test]
     fn wmh_17_no_answer_depends_on_a_withheld_value(
         steps in many(dice(), 1..20),
-        records in any::<bool>(),
+        start in 0..3usize,
     ) {
-        let mut world = if records { World::with_records() } else { World::with_tasks() };
+        let starts = [World::with_records, World::with_tasks, World::with_questions];
+        let mut world = starts[start]();
         for dice in &steps {
             let (request, op) = read_all(dice, &world);
             let decided = match is_compared(&world, &op) {
@@ -576,8 +597,9 @@ proptest! {
     fn wmh_17_no_answer_depends_on_a_withheld_path(
         steps in many(dice(), 1..20),
         names in many(0..3usize, 40),
+        questions in any::<bool>(),
     ) {
-        let mut world = World::with_tasks();
+        let mut world = if questions { World::with_questions() } else { World::with_tasks() };
         let paths = world.texts.values_mut().filter(|text| text.field == Field::Reference);
         for (text, at) in paths.zip(names) {
             let name = ["codex", "claude", ""][at];
@@ -589,6 +611,7 @@ proptest! {
         for (at, dice) in steps.iter().enumerate() {
             let (request, op) = match at % 2 {
                 0 => read_all(dice, &world),
+                _ if questions => replace_targets(dice, &world),
                 _ => replace_inputs(dice, &world),
             };
             if is_compared(&world, &op)
