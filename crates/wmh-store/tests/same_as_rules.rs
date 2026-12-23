@@ -10,7 +10,8 @@ use wmh_rules::refs::{Obj, Ref};
 use wmh_rules::rows::{End, Handed, Node, Right, Role, TaskState};
 use wmh_rules::{
     Ai, DependKind, GrantGive, GrantRevoke, GrantTakeOver, Op, Permission, Power, ProjectAdd,
-    Reader, TaskAdd, TaskDepend, TaskEdit, TaskFields, View, Visibility, audience_of,
+    Reader, TaskAdd, TaskDepend, TaskEdit, TaskFields, TaskWait, View, Visibility, WaitKind,
+    WaitStep, audience_of,
 };
 use wmh_store::{Position, StoreError};
 
@@ -121,10 +122,6 @@ fn tasks_are_the_same_in_the_database() {
                         // 4回に3回は、Taskの操作にする
                         *dice.last_mut().unwrap() = if at % 4 == 0 { 0 } else { 3 };
                         let (request, op) = read_all(&dice, &both.world);
-                        // 待つ理由の履歴は、まだ保存できない
-                        if matches!(op, Op::TaskWait(_)) {
-                            continue;
-                        }
                         let name = match both.step(&request, &op) {
                             Ok(()) => format!("{op:?}").split('(').next().unwrap().into(),
                             Err(reason) => reason,
@@ -133,6 +130,8 @@ fn tasks_are_the_same_in_the_database() {
                     }
                     both.compare();
                     let world = &both.world;
+                    let ended = world.waits.values().any(|(_, live)| !live);
+                    seen.extend(ended.then(|| "EndedWait".into()));
                     let compared = both.store.read(|view| {
                         for ((task, version), def) in &world.task_versions {
                             assert_eq!(view.task_def(*task, *version)?.as_ref(), Some(def));
@@ -169,6 +168,8 @@ fn tasks_are_the_same_in_the_database() {
         "TaskReady",
         "TaskTake",
         "TaskDepend",
+        "TaskWait",
+        "EndedWait",
         "NotTied",
         "WrongState",
         "NotReady(Lack",
@@ -321,6 +322,7 @@ fn put_tasks(mut both: Both) -> Both {
     let take_over = GrantTakeOver { on, expect: None };
     both.step(&by(person), &Op::GrantTakeOver(take_over))
         .unwrap();
+    let mut waiting = upper;
     for (owner, assignee, state) in [
         (lead, None, TaskState::Draft),
         (person, None, TaskState::Ready),
@@ -334,6 +336,29 @@ fn put_tasks(mut both: Both) -> Both {
         let task = both.place(|world| world.put_fixed_task(owner, assignee, state));
         if (owner, state) == (person, TaskState::InProgress) {
             both.place(|world| world.put_running(task, worker));
+            waiting = task;
+        }
+    }
+    // 無作為の列ではまれにしか起きないので、待つ理由を足し、外す列を必ず通す。一つは残す
+    let mut wait = |step| {
+        let expect = None;
+        let op = Op::TaskWait(TaskWait {
+            task: waiting,
+            expect,
+            step,
+        });
+        both.step(&by(person), &op).unwrap();
+        *both.world.waits.last_key_value().unwrap().0
+    };
+    for text in [Some("架空の都合"), None, Some("残す都合")] {
+        let id = wait(WaitStep::Add {
+            kind: WaitKind::External,
+            on: None,
+            text: text.map(Into::into),
+            blocks: true,
+        });
+        if text != Some("残す都合") {
+            wait(WaitStep::Clear(id));
         }
     }
     for (owner, done) in [(lead, false), (person, true)] {

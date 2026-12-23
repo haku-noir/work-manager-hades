@@ -662,6 +662,8 @@ fn stamp(changes: &[Change], act: Act) -> Vec<Change> {
             Change::Add(Fixed::Integration { act: own, .. }) => own,
             Change::Add(Fixed::Acceptance(own)) => &mut own.act,
             Change::Add(Fixed::Proxy(own)) => &mut own.act,
+            Change::Add(Fixed::Wait(own)) => &mut own.act,
+            Change::End(End::Wait { act: own, .. }) => own,
             Change::End(
                 End::Acceptance { act: own, .. }
                 | End::Report { act: own, .. }

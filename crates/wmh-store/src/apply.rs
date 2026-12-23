@@ -96,6 +96,8 @@ fn write_all(
         returned: BTreeMap::new(),
         ties: Vec::new(),
         told_ties: Vec::new(),
+        waits: Vec::new(),
+        told_waits: Vec::new(),
         results: Results::default(),
     };
     for change in changes {
@@ -238,6 +240,9 @@ struct Writer<'a> {
     /// 結んだか外した組と、履歴に残したもの
     ties: Vec<Tie>,
     told_ties: Vec<Tie>,
+    /// 足したか外した待つ理由と、履歴に残したもの。外した理由、足した理由の順
+    waits: Vec<(Obj, Option<Value>, Option<Value>)>,
+    told_waits: Vec<(Obj, Option<Value>, Option<Value>)>,
     /// 成果物、取り込み、受入と、代理の記録
     results: Results,
 }
@@ -330,13 +335,7 @@ impl Writer<'_> {
                 )
             }
             Change::Add(Fixed::Wait(wait)) => self.wait(wait),
-            Change::End(End::Wait { id, act }) => {
-                self.same_act(act)?;
-                self.write(
-                    "UPDATE task_waits SET ended_op = ?2 WHERE id = ?1 AND ended_op IS NULL",
-                    params![id.0.to_string(), self.op],
-                )
-            }
+            Change::End(End::Wait { id, act }) => self.end_wait(*id, act),
             Change::End(End::Ref { id, act }) => self.drop_input(*id, act),
             Change::End(End::Report {
                 id,
@@ -420,6 +419,7 @@ impl Writer<'_> {
         }
         self.check_versions()?;
         self.check_ties()?;
+        self.check_waits()?;
         self.check_turns()?;
         self.check_dropped()?;
         self.check_reports()?;
@@ -471,6 +471,20 @@ impl Writer<'_> {
         match self.told_ties.is_empty() {
             true => Ok(()),
             false => Err(internal("履歴の結び付きを、変えていない")),
+        }
+    }
+
+    /// 待つ理由は、足したことも外したことも、履歴と、更新した作業に、一つずつ合う
+    fn check_waits(&mut self) -> Result<(), StoreError> {
+        let mut fits = self.waits.len() == self.told_waits.len();
+        for own in &self.waits {
+            let at = self.told_waits.iter().position(|told| told == own);
+            let told = at.map(|at| self.told_waits.swap_remove(at));
+            fits &= told.is_some() && self.written.contains_key(&own.0);
+        }
+        match fits {
+            true => Ok(()),
+            false => Err(internal("待つ理由の変更が、履歴か更新した作業に合わない")),
         }
     }
 
@@ -993,6 +1007,8 @@ impl Writer<'_> {
             return Err(internal("まだ保存できない問い"));
         }
         self.uses(wait.text, wait.task.into(), Field::Wait);
+        let text = wait.text.map(Value::Text);
+        self.waits.push((wait.task.into(), None, text));
         self.write(
             "INSERT INTO task_waits(id, task, text, blocks, op_id) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
@@ -1003,6 +1019,22 @@ impl Writer<'_> {
                 self.op
             ],
         )
+    }
+
+    fn end_wait(&mut self, id: WaitId, act: &Act) -> Result<(), StoreError> {
+        self.same_act(act)?;
+        let own = id.0.to_string();
+        self.write(
+            "UPDATE task_waits SET ended_op = ?2 WHERE id = ?1 AND ended_op IS NULL",
+            params![own, self.op],
+        )?;
+        let sql = "SELECT task, text FROM task_waits WHERE id = ?1";
+        let ended = DbView(self.tx).all(sql, [own], |row| {
+            let text = optional_ulid(row, "text")?.map(|id| Value::Text(TextId(id)));
+            Ok((TaskId(ulid(row, "task")?).into(), text, None))
+        })?;
+        self.waits.extend(ended);
+        Ok(())
     }
 
     fn link(&mut self, edge: &Edge) -> Result<(), StoreError> {
@@ -1346,6 +1378,10 @@ impl Writer<'_> {
         self.reasoned
             .extend(event.reason.map(|id| (id, event.kind, event.obj)));
         match event.kind {
+            EventKind::Link if event.field == Some(Field::Wait) => {
+                let (from, to) = (event.from.clone(), event.to.clone());
+                self.told_waits.push((event.obj, from, to));
+            }
             EventKind::Link => self.tell_ties(event)?,
             EventKind::Edited if event.field == Some(Field::Reference) => {
                 self.edited_inputs.insert(event.obj);

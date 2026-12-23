@@ -2,7 +2,7 @@
 //! 世界に置いた対象に、手で作った変更を当てる。
 
 use wmh_rules::View;
-use wmh_rules::change::{Change, Event, EventKind, Field};
+use wmh_rules::change::{Change, Event, EventKind, Field, Value};
 use wmh_rules::ids::*;
 use wmh_rules::refs::Obj;
 use wmh_rules::rows::*;
@@ -385,6 +385,70 @@ fn wait_for(id: WaitId, task: TaskId, text: TextId, act: Act) -> Wait {
     }
 }
 
+/// 待つ理由の履歴。足した文章を `to`、外した文章を `from` に入れる
+fn waiting(task: TaskId, from: Option<TextId>, to: Option<TextId>) -> Change {
+    Change::Event(Event {
+        kind: EventKind::Link,
+        obj: task.into(),
+        version: None,
+        field: Some(Field::Wait),
+        from: from.map(Value::Text),
+        to: to.map(Value::Text),
+        reason: None,
+    })
+}
+
+/// 待つ理由は、足したことも外したことも、履歴と、更新した作業に、一つずつ合う
+#[test]
+fn waits_are_told_one_by_one() {
+    let mut desk = Desk::new("waits");
+    let id = desk.task.id;
+    let waits = [0, 1].map(|_| (WaitId(desk.both.id()), desk.text(id, Field::Wait)));
+    let [(first, (one, _)), (second, (other, _))] = waits.clone();
+    let act = desk.task.made;
+    let mut changes = Vec::new();
+    for (wait, (text, change)) in waits {
+        let row = Change::Add(Fixed::Wait(wait_for(wait, id, text, act)));
+        changes.extend([change, row, waiting(id, None, Some(text))]);
+    }
+    let task = desk.put_task(|_| ());
+    changes.extend(desk.move_task(&task));
+    let mut wrong = changes.clone();
+    wrong[5] = waiting(id, Some(other), None);
+    desk.refuse_all("足したのに、外した履歴", &wrong);
+    wrong[5] = waiting(desk.other_task(), None, Some(other));
+    desk.refuse_all("ほかの作業の履歴", &wrong);
+    // 項目がなければ、結び付きの履歴になる
+    wrong[5] = Change::Event(Event {
+        field: None,
+        ..told(EventKind::Link, id, None)
+    });
+    desk.refuse_all("項目のない履歴", &wrong);
+    desk.hand_every_part("足す", &changes);
+    desk.task = task;
+    let read = desk.read(|view| view.waits(id));
+    assert_eq!(
+        read.iter().map(|own| own.id).collect::<Vec<_>>(),
+        [first, second]
+    );
+
+    // 一つを外す。もう一つの理由の履歴では、代えられない
+    let task = desk.put_task(|_| ());
+    let end = Change::End(End::Wait { id: first, act });
+    let put = desk.move_task(&task);
+    let ending = |text| {
+        [
+            vec![end.clone(), waiting(id, Some(text), None)],
+            put.clone(),
+        ]
+        .concat()
+    };
+    desk.refuse_all("残した理由の履歴", &ending(other));
+    desk.hand_every_part("外す", &ending(one));
+    let read = desk.read(|view| view.waits(id));
+    assert_eq!(read.iter().map(|own| own.id).collect::<Vec<_>>(), [second]);
+}
+
 /// WMH-5、12、13。形の合わない版、並び、結び付きは、何も残さない
 #[test]
 fn wmh_12_definitions_that_do_not_fit_leave_nothing() {
@@ -565,17 +629,25 @@ fn wmh_13_versions_cannot_be_rewritten() {
             goal_version(goal, 1, &goal_def, act),
             Change::Add(Fixed::Assignment { on, to, act }),
             Change::Add(Fixed::Wait(wait_for(wait, id, text, act))),
+            waiting(id, None, Some(text)),
         ];
         [texts, own, puts].concat()
     };
     desk.both.hand(made).unwrap();
+    desk.task = task;
+    let task = desk.put_task(|_| ());
+    let put = desk.move_task(&task);
+    let end = |act| vec![Change::End(End::Wait { id: wait, act })];
+    let told = [vec![waiting(id, Some(text), None)], put].concat();
     let ended = desk
         .both
-        .hand(|act| vec![Change::End(End::Wait { id: wait, act })])
+        .hand(|act| [end(act), told.clone()].concat())
         .unwrap();
-    desk.refuse("二度外す", |act| {
-        vec![Change::End(End::Wait { id: wait, act })]
-    });
+    desk.task = task;
+    let task = desk.put_task(|_| ());
+    let put = desk.move_task(&task);
+    let told = [vec![waiting(id, Some(text), None)], put].concat();
+    desk.refuse("二度外す", |act| [end(act), told].concat());
 
     let conn = desk.both.raw();
     let waited: String = conn

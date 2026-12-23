@@ -58,7 +58,7 @@ pub struct Both {
     pub acting: Option<(ActorId, ActorId)>,
     /// 当てた履歴と、その操作の記録
     events: Vec<(Event, Act)>,
-    /// 終わりの欄を埋めた権利、許可、受入、代理の記録と、その操作、理由
+    /// 終わりの欄を埋めた権利、許可、受入、代理の記録、待つ理由と、その操作、理由
     ended: BTreeMap<Ulid, (OpId, Option<TextId>)>,
     dir: TempDir,
 }
@@ -245,6 +245,7 @@ impl Both {
                 Change::End(End::Grant { id, reason, act }) => (id.0, reason, act),
                 Change::End(End::Permit { id, reason, act }) => (id.0, reason, act),
                 Change::End(End::Acceptance { id, reason, act }) => (id.0, reason, act),
+                Change::End(End::Wait { id, act }) => (id.0, &None, act),
                 Change::End(End::Proxy {
                     id, reason, act, ..
                 }) => (id.0, reason, act),
@@ -356,6 +357,7 @@ impl Both {
                     let running = View::running(view, *task)?;
                     assert_eq!(running, world.running(*task).unwrap());
                     assert_eq!(view.accepted(*task)?, world.accepted(*task).unwrap());
+                    assert_eq!(view.waits(*task)?, world.waits(*task).unwrap());
                     for (on, _) in world.dependencies(*task).unwrap() {
                         let expected = world.used_corrected(*task, on).unwrap();
                         assert_eq!(view.used_corrected(*task, on)?, expected);
@@ -429,6 +431,8 @@ impl Both {
                  SELECT id, ended_op, end_reason FROM acceptances WHERE ended_op IS NOT NULL
                  UNION ALL
                  SELECT id, ended_op, end_reason FROM proxy_reviews WHERE ended_op IS NOT NULL
+                 UNION ALL
+                 SELECT id, ended_op, NULL FROM task_waits WHERE ended_op IS NOT NULL
                  ORDER BY id",
             )
             .unwrap();
