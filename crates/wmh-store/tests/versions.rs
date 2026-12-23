@@ -2,7 +2,7 @@
 //! 世界に置いた対象に、手で作った変更を当てる。
 
 use wmh_rules::View;
-use wmh_rules::change::{Change, Field, NewText};
+use wmh_rules::change::{Change, Event, EventKind, Field, NewText};
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Obj, Ref};
 use wmh_rules::rows::*;
@@ -312,6 +312,60 @@ fn links_can_be_made_and_removed() {
     let parent = desk.both.world.nodes[2];
     let children = desk.read(|view| view.linked(parent.into()));
     assert_eq!(children, [on.into()]);
+}
+
+/// 一つの操作で書いた理由は、その操作で変わったほかの対象の履歴からも指せる
+#[test]
+fn a_reason_is_shared_only_within_its_operation() {
+    let mut desk = Desk::new("reasons");
+    let (task, goal) = (desk.task.id, desk.goal.id);
+    let told = |of: Obj, reason| {
+        let own = Event {
+            kind: EventKind::Visibility,
+            obj: of,
+            version: None,
+            field: None,
+            from: None,
+            to: None,
+            reason: Some(reason),
+        };
+        Change::Event(own)
+    };
+    let puts = |desk: &Desk| {
+        let (task, goal) = (desk.put_task(|_| ()), desk.put_goal(|_| ()));
+        let puts = [
+            Row::Task(task.id, task.now.clone()),
+            Row::Goal(goal.id, goal.now.clone()),
+        ];
+        (task, goal, puts.map(Change::Put))
+    };
+    let (_, _, [put_task, put_goal]) = puts(&desk);
+    let (reason, text) = desk.text(task, Field::Reason);
+    let own = vec![text.clone(), put_task.clone(), told(goal.into(), reason)];
+    desk.refuse("変わっていない対象の理由", |_| own);
+    let (note, other) = desk.text(task, Field::Note);
+    let own = vec![
+        other,
+        put_task.clone(),
+        put_goal.clone(),
+        told(goal.into(), note),
+    ];
+    desk.refuse("理由でない文章", |_| own);
+
+    let shared = vec![
+        text,
+        put_task,
+        put_goal,
+        told(task.into(), reason),
+        told(goal.into(), reason),
+    ];
+    desk.both.hand(|_| shared).unwrap();
+    (desk.task, desk.goal, _) = puts(&desk);
+    let (_, _, puts) = puts(&desk);
+    for of in [task.into(), goal.into()] {
+        let own = [puts.to_vec(), vec![told(of, reason)]].concat();
+        desk.refuse("前の操作の理由", |_| own);
+    }
 }
 
 /// 担当の記録は、今の担当と合う。前の担当の記録は残る

@@ -75,6 +75,8 @@ fn write_all(
         written: BTreeMap::new(),
         pointed: BTreeSet::new(),
         used: Vec::new(),
+        reasons: BTreeMap::new(),
+        reasoned: Vec::new(),
         handed: Vec::new(),
         told: Vec::new(),
         versions: Vec::new(),
@@ -140,6 +142,9 @@ struct Writer<'a> {
     pointed: BTreeSet<Obj>,
     /// 使った文章と、その文章があるはずの対象と項目。同じく、後で確かめる
     used: Vec<(TextId, Obj, Field)>,
+    /// この操作で書いた理由と、それを指す履歴の対象
+    reasons: BTreeMap<TextId, Obj>,
+    reasoned: Vec<(TextId, Obj)>,
     /// 渡したか取り消した行と、履歴に残したもの
     handed: Vec<RightsChange>,
     told: Vec<RightsChange>,
@@ -279,6 +284,16 @@ impl Writer<'_> {
                 return Err(internal("文章が、指す側の対象か項目に合わない"));
             }
         }
+        // 一つの理由は、その操作で変わったどの対象の履歴からも指せる
+        let shared = |(id, on): &(TextId, Obj)| {
+            let of = self.reasons.get(id);
+            of.is_some_and(|of| of == on || self.written.contains_key(on))
+        };
+        if !self.reasoned.iter().all(shared) {
+            return Err(internal(
+                "理由が、この操作で書いたものでないか、対象が変わっていない",
+            ));
+        }
         self.handed.sort();
         self.told.sort();
         let updated = |own: &RightsChange| self.written.contains_key(&own.on);
@@ -337,6 +352,9 @@ impl Writer<'_> {
 
     fn text(&mut self, text: &NewText) -> Result<(), StoreError> {
         self.pointed.insert(text.of);
+        if text.field == Field::Reason {
+            self.reasons.insert(text.id, text.of);
+        }
         let own = text.audience.as_ref();
         self.write(
             "INSERT INTO texts(id, of_kind, of_id, field, body, ai, external, op_id)
@@ -839,7 +857,7 @@ impl Writer<'_> {
 
     fn event(&mut self, event: &Event) -> Result<(), StoreError> {
         self.pointed.insert(event.obj);
-        self.uses(event.reason, event.obj, Field::Reason);
+        self.reasoned.extend(event.reason.map(|id| (id, event.obj)));
         if event.kind == EventKind::Rights {
             for (value, given) in [(&event.from, false), (&event.to, true)] {
                 if let Some(Value::Record(id)) = value {

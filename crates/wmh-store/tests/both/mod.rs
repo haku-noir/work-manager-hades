@@ -93,12 +93,38 @@ impl Both {
             Change::Make(Object::Doc(own)) => Some(own.made),
             _ => None,
         });
-        let act = act.unwrap();
+        // 結ぶだけなら、最初の管理者の操作とする
+        let act = act.unwrap_or_else(|| self.act());
+        self.put(act, changes).unwrap();
+        placed
+    }
+
+    /// 手で作った変更を、最初の管理者の操作として、DBにだけ当てる。まだ規則に操作のないものを試す
+    pub fn hand(&mut self, changes: impl FnOnce(Act) -> Vec<Change>) -> Result<Act, ChangeError> {
+        let act = self.act();
+        self.put(act, changes(act))?;
+        Ok(act)
+    }
+
+    /// 最初の管理者の、新しい操作
+    fn act(&mut self) -> Act {
+        let admin = self.world.actors[0];
+        Act {
+            by: admin,
+            decided_by: admin,
+            channel: Channel::Cli,
+            source: None,
+            at: Time(1),
+            op: OpId(self.ops.next()),
+        }
+    }
+
+    fn put(&self, act: Act, changes: Vec<Change>) -> Result<(), ChangeError> {
         let request = Request {
             op: act.op,
             ..by(act.by)
         };
-        let input = Input::new("test", &json!("place"));
+        let input = Input::new("test", &json!("put"));
         let done = self.store.change(&request, &input, |_| {
             Ok(Outcome {
                 act,
@@ -108,38 +134,7 @@ impl Both {
                 warnings: Vec::new(),
             })
         });
-        assert!(matches!(done, Ok(Done::Applied(_))), "{done:?}");
-        placed
-    }
-
-    /// 手で作った変更を、最初の管理者の操作として、DBにだけ当てる。まだ規則に操作のないものを試す
-    pub fn hand(&mut self, changes: impl FnOnce(Act) -> Vec<Change>) -> Result<Act, ChangeError> {
-        let admin = self.world.actors[0];
-        let number = self.ops.next();
-        let act = Act {
-            by: admin,
-            decided_by: admin,
-            channel: Channel::Cli,
-            source: None,
-            at: Time(1),
-            op: OpId(number),
-        };
-        let request = Request {
-            op: act.op,
-            ..by(admin)
-        };
-        let done = self
-            .store
-            .change(&request, &Input::new("test", &json!("hand")), |_| {
-                Ok(Outcome {
-                    act,
-                    changes: changes(act),
-                    items: Vec::new(),
-                    grant: None,
-                    warnings: Vec::new(),
-                })
-            });
-        done.map(|_| act)
+        done.map(|done| assert!(matches!(done, Done::Applied(_))))
     }
 
     /// 試験で新しく使うID

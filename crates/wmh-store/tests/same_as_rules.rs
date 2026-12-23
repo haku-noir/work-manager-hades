@@ -113,15 +113,17 @@ fn visibility_is_the_same_in_the_database() {
                 let mut seen = BTreeSet::new();
                 for (at, steps) in sequences.iter().enumerate() {
                     let mut both = Both::with_nodes(&format!("same-visibility-{part}-{at}"));
+                    // Projectの記録にも伝わる
+                    let [one, other] = [0, 1].map(|at| both.world.projects[at]);
+                    let nodes = both.world.nodes.clone();
+                    for (project, node) in [(one, 1), (one, 4), (other, 4), (other, 5)] {
+                        both.place(|world| world.put_in_project(project, nodes[node].into()));
+                    }
                     for (at, dice) in steps.iter().enumerate() {
-                        let (request, mut op) = match at % 2 {
+                        let (request, op) = match at % 2 {
                             0 => read_only_visibility(dice, &both.world),
                             _ => read(dice, &both.world),
                         };
-                        // 一つの理由を、複数の対象の履歴に付けた変更は、まだ保存できない
-                        if let Op::Visibility(change) = &mut op {
-                            change.reason = None;
-                        }
                         let before = both.world.changes.len();
                         if let Err(reason) = both.step(&request, &op) {
                             seen.insert(reason);
@@ -129,6 +131,9 @@ fn visibility_is_the_same_in_the_database() {
                             let after = both.world.changes[before..].iter();
                             let count = after.filter(|own| matches!(own, Change::Event(_)));
                             let spread = count.count() > change.targets.len();
+                            if spread && change.reason.is_some() {
+                                seen.insert("SharedReason".into());
+                            }
                             seen.insert(if spread { "Spread" } else { "Visibility" }.into());
                         }
                     }
@@ -144,6 +149,7 @@ fn visibility_is_the_same_in_the_database() {
     for name in [
         "Visibility",
         "Spread",
+        "SharedReason",
         "NeedsPersonToLoosen",
         "NeedsPersonToLink",
         "Withheld",
@@ -198,6 +204,16 @@ fn wmh_26_32_visibility_follows_the_stored_rows() {
     both.step(&admin, &turn(goal.into(), open(), None)).unwrap();
     assert_eq!(closed(&both), [false, true, true, true]);
     both.step(&admin, &turn(top.into(), open(), Some(true)))
+        .unwrap();
+    assert_eq!(closed(&both), [false; 4]);
+
+    // Projectを厳しくすると、その記録から先へ伝わる
+    let project = both.world.projects[0];
+    both.place(|world| world.put_in_project(project, goal.into()));
+    both.step(&admin, &turn(project.into(), deny("codex"), None))
+        .unwrap();
+    assert_eq!(closed(&both), [true; 4]);
+    both.step(&admin, &turn(project.into(), open(), Some(true)))
         .unwrap();
     assert_eq!(closed(&both), [false; 4]);
 

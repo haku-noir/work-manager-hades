@@ -139,25 +139,6 @@ impl DbView<'_> {
         Ok(last.into_iter().next().flatten())
     }
 
-    /// `of` に結んだ、下の対象。Projectなら、その記録。Goalなら、結んだTask。Taskなら、子のTask。
-    /// 子のProjectとGoalは含まない
-    pub fn linked(&self, of: Obj) -> Result<Vec<Obj>, StoreError> {
-        let sql = match of.kind {
-            Kind::Project => {
-                "SELECT obj_kind AS kind, obj_id AS id FROM project_links WHERE project = ?1"
-            }
-            Kind::Goal => "SELECT 'task' AS kind, task AS id FROM task_goals WHERE goal = ?1",
-            Kind::Task => "SELECT 'task' AS kind, id FROM tasks WHERE parent = ?1",
-            _ => return Ok(Vec::new()),
-        };
-        self.all(sql, [of.id.to_string()], |row| {
-            Ok(Obj {
-                kind: named(row, "kind", Kind::from_name)?,
-                id: ulid(row, "id")?,
-            })
-        })
-    }
-
     fn goal(&self, id: GoalId) -> Result<Option<Object>, StoreError> {
         let (key, draft) = (id.0.to_string(), self.goal_definition(id, None)?);
         let sql = "SELECT * FROM goals LEFT JOIN acts ON op_id = made_op WHERE id = ?1";
@@ -426,15 +407,21 @@ impl View for DbView<'_> {
         Ok(sources.collect())
     }
 
-    /// Projectの記録と問いは、まだ保存できない
+    /// 問いは、まだ保存できない
     fn linked(&self, of: Obj) -> Result<Vec<Obj>, StoreError> {
         let sql = match of.kind {
-            Kind::Goal => "SELECT task AS id FROM task_goals WHERE goal = ?1",
-            Kind::Task => "SELECT id FROM tasks WHERE parent = ?1",
+            Kind::Project => {
+                "SELECT obj_kind AS kind, obj_id AS id FROM project_links WHERE project = ?1"
+            }
+            Kind::Goal => "SELECT 'task' AS kind, task AS id FROM task_goals WHERE goal = ?1",
+            Kind::Task => "SELECT 'task' AS kind, id FROM tasks WHERE parent = ?1",
             _ => return Ok(Vec::new()),
         };
         self.all(sql, [of.id.to_string()], |row| {
-            Ok(TaskId(ulid(row, "id")?).into())
+            Ok(Obj {
+                kind: named(row, "kind", Kind::from_name)?,
+                id: ulid(row, "id")?,
+            })
         })
     }
 
