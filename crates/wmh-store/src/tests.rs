@@ -20,6 +20,7 @@ use crate::{claim_data_root, data_root};
 
 mod change;
 mod changes;
+mod notes;
 use change::Fresh;
 use wmh_rules::Ids;
 use wmh_rules::ids::OpId;
@@ -136,6 +137,7 @@ fn child_process() {
     match std::env::var(TASK).unwrap().as_str() {
         "init" => println!("result={:?}", init(&patient(root), GENERATION)),
         "claim" => println!("result={:?}", claim_data_root(&places(root))),
+        task if task.starts_with("shut ") => notes::child(&patient(root), &task[5..]),
         task => change::child(&patient(root), task),
     }
 }
@@ -351,6 +353,8 @@ fn contents(root: &Path) -> Vec<(String, Vec<u8>)> {
     let mut all: Vec<_> = fs::read_dir(folder(root))
         .unwrap()
         .map(|entry| entry.unwrap().path())
+        // 控えの場所は、`notes` の試験で見る
+        .filter(|path| !path.is_dir())
         .map(|path| {
             let name = path.file_name().unwrap().to_str().unwrap().to_owned();
             (name, fs::read(path).unwrap())
@@ -439,7 +443,7 @@ fn wmh_38_a_newer_database_is_left_untouched() {
     assert_left_alone(&root, "in-body", newer);
     // 開く前に断るので、共有メモリもWALもできない
     assert!(!wal(&root).exists());
-    assert_eq!(fs::read_dir(folder(&root)).unwrap().count(), 2);
+    assert_eq!(contents(&root).len(), 2);
 }
 
 /// WMH-38。WALを使わない設定にしたDBと、書き込みの途中で落ちてジャーナルが残ったDBは、WMHの外の

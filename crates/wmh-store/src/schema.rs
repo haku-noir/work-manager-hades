@@ -135,6 +135,19 @@ CREATE TABLE meta(
   generation     TEXT NOT NULL CHECK (length(generation) = 26)
 ) STRICT;
 
+CREATE TABLE notes(
+  one   INTEGER PRIMARY KEY CHECK (one = 1),
+  at    INTEGER NOT NULL CHECK (at >= 0),
+  sum   TEXT NOT NULL CHECK (length(sum) = 64),
+  top   INTEGER NOT NULL CHECK (top >= 0),
+  place TEXT NOT NULL CHECK (length(place) = 64)
+) STRICT;
+
+CREATE TABLE unsaid(
+  no   INTEGER PRIMARY KEY,
+  body TEXT NOT NULL CHECK (json_valid(body))
+) STRICT;
+
 CREATE TABLE requests(
   op_id  TEXT PRIMARY KEY CHECK (length(op_id) = 26),
   who    BLOB NOT NULL CHECK (length(who) = 32),

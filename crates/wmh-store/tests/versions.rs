@@ -270,6 +270,18 @@ fn wmh_36_version_numbers_are_never_used_again() {
             Change::Put(Row::Task(id, task.now)),
         ]
     });
+
+    // 上限には、使った版の番号も数える。更新番号より大きいことがある
+    let limit = |desk: &Desk| -> i64 {
+        let sql = "SELECT top FROM notes";
+        let conn = desk.both.raw();
+        conn.query_row(sql, [], |row| row.get(0)).unwrap()
+    };
+    assert_eq!(limit(&desk), 1000);
+    let task = desk.put_task(|own| own.version = version(3, 1001));
+    let put = Change::Put(Row::Task(id, task.now));
+    desk.both.hand(|_| vec![put]).unwrap();
+    assert_eq!(limit(&desk), 2000);
 }
 
 /// 条件のIDは、下書きから消えた後も、ほかの作業では使えない。元の作業では、また使える

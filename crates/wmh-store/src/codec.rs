@@ -45,10 +45,14 @@ pub(crate) fn named<T>(
 }
 
 pub(crate) fn ai_text(ai: &Ai) -> String {
+    ai_value(ai).to_string()
+}
+
+pub(crate) fn ai_value(ai: &Ai) -> Json {
     let except = ai
         .exceptions()
         .map(|(name, own)| (name.as_str(), own.name()));
-    json!({"all": ai.all().name(), "except": except.collect::<BTreeMap<_, _>>()}).to_string()
+    json!({"all": ai.all().name(), "except": except.collect::<BTreeMap<_, _>>()})
 }
 
 fn read_ai(text: &str) -> Option<Ai> {

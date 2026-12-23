@@ -741,12 +741,14 @@ fn visibility_matches_the_examples() {
                     own["rev"] = Value::Null;
                 }
             }
-            // 控えの場所の記録は、まだない
-            if name == "visibility.note-failed" {
-                reply["warnings"] = json!([]);
-            }
             even(reply)
         };
+        if name == "visibility.note-failed" {
+            // 記録と同じ名前のフォルダがあると、書けない
+            let notes = place.db().with_file_name("backups").join("notes.jsonl");
+            fs::remove_file(&notes).unwrap();
+            fs::create_dir(&notes).unwrap();
+        }
         let got = play(&place, &example);
         assert_eq!(got["ok"], true, "{name}: {got}");
         assert_eq!(part(got), part(example["stdout"].clone()), "{name}");

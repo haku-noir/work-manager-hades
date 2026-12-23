@@ -10,6 +10,7 @@ mod codec;
 mod config;
 mod error;
 mod lock;
+mod notes;
 mod request;
 mod schema;
 mod show;
