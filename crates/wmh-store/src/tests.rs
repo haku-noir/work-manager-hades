@@ -211,6 +211,7 @@ fn connections_use_the_required_settings() {
     for (name, expected) in [
         ("secure_delete", 1),
         ("foreign_keys", 1),
+        ("recursive_triggers", 1),
         ("synchronous", 2),
         ("fullfsync", 1),
         ("checkpoint_fullfsync", 1),
@@ -357,21 +358,12 @@ fn contents(root: &Path) -> Vec<(String, Vec<u8>)> {
 
 /// 読んでも `init` でも変更でも、`expected` で断り、何も変えない
 fn assert_left_alone(root: &Path, name: &str, expected: impl Fn(&StoreError) -> bool) {
-    assert_refused(root, name, &["read", "init", "change"], expected);
-}
-
-fn assert_refused(
-    root: &Path,
-    name: &str,
-    operations: &[&str],
-    expected: impl Fn(&StoreError) -> bool,
-) {
     // `init` が作る鍵のファイルは、先に置いておく
     fs::write(folder(root).join("lock"), "").unwrap();
     let before = contents(root);
     let store = patient(root);
-    for operation in operations {
-        let result = match *operation {
+    for operation in ["read", "init", "change"] {
+        let result = match operation {
             "read" => store.generation().map(drop),
             "init" => init(&store, OTHER_GENERATION),
             _ => change::attempt(&store),
@@ -443,10 +435,10 @@ fn wmh_38_a_newer_database_is_left_untouched() {
     assert_eq!(fs::read_dir(folder(&root)).unwrap().count(), 2);
 }
 
-/// WMH-38。書き込みの途中で落ちて残ったジャーナルは、読むだけでは復旧しない。鍵を持つ変更の
-/// 操作が、形の版を確かめてから復旧し、WALに戻す
+/// WMH-38。WALを使わない設定にしたDBと、書き込みの途中で落ちてジャーナルが残ったDBは、WMHの外の
+/// 道具で触ったもの。変更の操作でも、復旧も設定の直しもせず、何も変えない
 #[test]
-fn wmh_38_a_left_journal_is_rolled_back_only_by_a_change() {
+fn wmh_38_a_database_touched_by_other_tools_is_left_untouched() {
     let dir = TempDir::new("journal");
     for (name, is_newer) in [("same", false), ("newer", true)] {
         let source = made(&dir, &format!("{name}-source"));
@@ -459,8 +451,14 @@ fn wmh_38_a_left_journal_is_rolled_back_only_by_a_change() {
         assert_eq!(mode.unwrap(), "delete");
         conn.execute_batch(
             "CREATE TABLE filler(x);
-             INSERT INTO filler VALUES (zeroblob(400000));
-             PRAGMA cache_size = 5;
+             INSERT INTO filler VALUES (zeroblob(400000));",
+        )
+        .unwrap();
+        let expected = if is_newer { newer } else { unavailable };
+        assert_left_alone(&source, "WALでない", expected);
+
+        conn.execute_batch(
+            "PRAGMA cache_size = 5;
              BEGIN IMMEDIATE;
              UPDATE filler SET x = randomblob(400000);",
         )
@@ -470,25 +468,14 @@ fn wmh_38_a_left_journal_is_rolled_back_only_by_a_change() {
         fs::copy(db(&source), db(&root)).unwrap();
         fs::copy(journal(&source), journal(&root)).unwrap();
         assert!(fs::metadata(journal(&root)).unwrap().len() > 100_000);
-        assert_refused(&root, name, &["read", "init"], unavailable);
-        if is_newer {
-            assert_refused(&root, name, &["change"], newer);
-            continue;
-        }
-        let half = Connection::open_with_flags(
-            format!("file:{}?immutable=1", db(&root).display()),
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
-        );
-        let whole = |conn: &Connection| -> bool {
-            conn.query_row("SELECT x = zeroblob(400000) FROM filler", [], |r| r.get(0))
-                .unwrap()
-        };
-        assert!(!whole(&half.unwrap()), "途中まで書かれていない");
-        assert_eq!(change::attempt(&patient(&root)), Ok(()));
-        assert!(!journal(&root).exists());
-        assert_eq!(patient(&root).generation().as_deref(), Ok(GENERATION));
-        assert!(whole(&Connection::open(db(&root)).unwrap()));
+        assert_left_alone(&root, name, unavailable);
     }
+
+    // WALにだけ新しい版があり、ジャーナルもある
+    let root = made(&dir, "both");
+    set_newer(&raw(&root));
+    fs::copy(journal(&dir.join("same")), journal(&root)).unwrap();
+    assert_left_alone(&root, "both", unavailable);
 }
 
 /// 確定した内容がWALにだけあり、そのWALが壊れていても、未作成とみなして作り直さない

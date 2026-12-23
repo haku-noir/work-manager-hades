@@ -16,7 +16,8 @@ CREATE TABLE meta(
 
 CREATE TABLE requests(
   op_id  TEXT PRIMARY KEY CHECK (length(op_id) = 26),
-  digest BLOB CHECK (length(digest) = 32),
+  who    BLOB NOT NULL CHECK (length(who) = 32),
+  input  BLOB CHECK (length(input) = 32),
   reply  TEXT NOT NULL CHECK (json_valid(reply))
 ) STRICT;
 
@@ -37,7 +38,7 @@ CREATE TABLE texts(
   body     TEXT NOT NULL,
   ai       TEXT CHECK (ai NOT GLOB '*[^a-z0-9_:,\"{}-]*'),
   external TEXT CHECK (external IN ('none', 'limited', 'public')),
-  erasures INTEGER NOT NULL DEFAULT 0,
+  erasures INTEGER NOT NULL DEFAULT 0 CHECK (erasures >= 0),
   op_id    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
   CHECK ((ai IS NULL) = (external IS NULL))
 ) STRICT;
@@ -117,13 +118,14 @@ CREATE TABLE proxy_reviews(
   op_id      TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 
-CREATE TRIGGER texts_fixed BEFORE UPDATE OF id, of_kind, of_id, field, op_id ON texts
+CREATE TRIGGER texts_fixed BEFORE UPDATE OF id, of_kind, of_id, field, ai, external, op_id ON texts
 BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
-CREATE TRIGGER texts_body BEFORE UPDATE OF body ON texts WHEN NEW.erasures <> OLD.erasures + 1
-BEGIN SELECT RAISE(ABORT, '消去のほかは書き換えられない'); END;
-CREATE TRIGGER requests_fixed BEFORE UPDATE OF op_id, reply ON requests
+CREATE TRIGGER texts_erased BEFORE UPDATE OF body, erasures ON texts
+WHEN NEW.body = OLD.body OR NEW.erasures <> OLD.erasures + 1
+BEGIN SELECT RAISE(ABORT, '本文と消去の回数は、一緒に変える'); END;
+CREATE TRIGGER requests_fixed BEFORE UPDATE OF op_id, who, reply ON requests
 BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
-CREATE TRIGGER requests_digest BEFORE UPDATE OF digest ON requests WHEN NEW.digest IS NOT NULL
+CREATE TRIGGER requests_input BEFORE UPDATE OF input ON requests WHEN NEW.input IS NOT NULL
 BEGIN SELECT RAISE(ABORT, '消去のほかは書き換えられない'); END;
 CREATE TRIGGER actors_fixed BEFORE UPDATE OF id, kind, made_op ON actors
 BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;

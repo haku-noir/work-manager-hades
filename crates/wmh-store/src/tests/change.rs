@@ -1,23 +1,26 @@
 //! 一つの変更の試験。判断は `wmh-rules` のものを使う。
 
+use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::types::Value as Cell;
 use serde_json::json;
-use wmh_rules::change::{Change, EventKind, Outcome};
+use wmh_rules::change::{Change, EventKind, Item, Outcome, State, Value, Warning, WarningCode};
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::reject::Code;
-use wmh_rules::rows::{ActorKind, Channel, Edge, Object, Row};
+use wmh_rules::rows::*;
 use wmh_rules::{
     ActorAdd, Ai, Conversation, Given, Init, Op, Origin, Permission, ProjectAdd, ProjectEdit,
-    Provider, Request, TextAudience, View, decide,
+    Provider, Reader, Request, TextAudience, View, decide,
 };
 
 use super::*;
-use crate::{DbView, Done, Key, Reply};
+use crate::codec::{read_reply, reply_text};
+use crate::{DbView, Done, Key, Reply, Who};
 
 /// ほかのプロセスとも重ならないID
 pub struct Fresh;
@@ -42,7 +45,13 @@ pub fn init(store: &Store, generation: &str, op: OpId) -> Changed {
         op,
         conversation: Conversation::NotGiven,
     };
-    let key = Key::new(op, &json!({"admin_name": own.admin_name}));
+    let who = Who {
+        operation: "init",
+        actor: None,
+        decided_by: None,
+        reader: Reader::Human,
+    };
+    let key = Key::new(op, &who, &json!({"admin_name": own.admin_name}));
     store.init(Ulid::parse(generation).unwrap(), &key, |view| {
         wmh_rules::init(view, &mut Fresh, &own)
     })
@@ -77,7 +86,8 @@ fn request(by: ActorId) -> Request {
 }
 
 fn key(request: &Request, op: &Op) -> Key {
-    Key::new(request.op, &json!({"test": format!("{op:?}")}))
+    let who = Who::of("test", request);
+    Key::new(request.op, &who, &json!({"test": format!("{op:?}")}))
 }
 
 fn run(store: &Store, request: &Request, op: &Op) -> Changed {
@@ -135,10 +145,10 @@ fn project_of(reply: &Reply) -> ProjectId {
 
 /// DBがどんな形でも、変更を試みる
 pub fn attempt(store: &Store) -> Result<(), StoreError> {
-    let op = OpId(Fresh.next());
-    let changed = store.change(&Key::new(op, &json!({})), |view| {
-        let request = request(view.admins()?[0]);
-        decide(view, &mut Fresh, &Request { op, ..request }, &add_agent())
+    let mut request = request(ActorId(Fresh.next()));
+    let changed = store.change(&key(&request, &add_agent()), |view| {
+        request.given.actor_arg = Some(view.admins()?[0]);
+        decide(view, &mut Fresh, &request, &add_agent())
     });
     match changed {
         Ok(_) => Ok(()),
@@ -199,7 +209,11 @@ fn big_change(store: &Store) -> (Request, Op) {
 }
 
 fn big_key(request: &Request) -> Key {
-    Key::new(request.op, &json!({"test": "big"}))
+    Key::new(
+        request.op,
+        &Who::of("test", request),
+        &json!({"test": "big"}),
+    )
 }
 
 /// 子のプロセスで行うこと
@@ -445,15 +459,142 @@ fn wmh_10_a_resend_gets_the_first_reply() {
 
     // 消去で照合値を消した後は、内容を問わず最初の返事を返す
     raw(&root)
-        .execute("UPDATE requests SET digest = NULL", [])
+        .execute("UPDATE requests SET input = NULL", [])
         .unwrap();
     assert_eq!(never(&different), Ok(Done::Replayed(reply)));
+}
+
+/// WMH-10、17。操作する人、判断した人、読む相手、操作の名前が違えば、入力の照合値を消した後でも
+/// 断る。同じ人を環境変数で渡し直しても、同じ操作とみなす
+#[test]
+fn wmh_10_a_resend_by_or_for_someone_else_is_refused() {
+    let dir = TempDir::new("resend-who");
+    let root = made(&dir, "root");
+    let store = patient(&root);
+    let agent = applied(run(&store, &request(admin(&store)), &add_agent()));
+    let agent = ActorId(agent.items[0].obj.id);
+    let first = request(agent);
+    applied(run(&store, &first, &add_agent()));
+
+    let input = json!({"test": format!("{:?}", add_agent())});
+    let mut by_env = first.clone();
+    by_env.given.actor_env = by_env.given.actor_arg.take();
+    by_env.decided_by = Some(agent);
+    let mut other_actor = first.clone();
+    other_actor.given.actor_arg = Some(admin(&store));
+    let mut other_reader = first.clone();
+    other_reader.given.reader_arg = Some(Reader::Human);
+    let other_judge = Request {
+        decided_by: Some(admin(&store)),
+        ..first.clone()
+    };
+    for erased in [false, true] {
+        if erased {
+            let erase = "UPDATE requests SET input = NULL";
+            raw(&root).execute(erase, []).unwrap();
+        }
+        let resend = |operation, request: &Request| {
+            let key = Key::new(first.op, &Who::of(operation, request), &input);
+            store.change(&key, |_| panic!("もう一度判断した"))
+        };
+        for same in [&first, &by_env] {
+            assert!(matches!(resend("test", same), Ok(Done::Replayed(_))));
+        }
+        for other in [&other_actor, &other_reader, &other_judge] {
+            let refused = resend("test", other);
+            assert_eq!(refused, Err(ChangeError::OpMismatch), "{erased} {other:?}");
+        }
+        assert_eq!(resend("other", &first), Err(ChangeError::OpMismatch));
+    }
+}
+
+/// DBを置いた後に確かめられなければ、`busy` ではなく、確定したか分からないと返す。送り直せば決まる
+#[test]
+fn init_that_cannot_be_checked_is_not_reported_as_busy() {
+    let dir = TempDir::new("init-unsure");
+    let root = dir.join("root");
+    let holder = Rc::new(RefCell::new(None));
+    let (held, path) = (holder.clone(), db(&root));
+    interrupt("init:placed", move || {
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch(
+            "PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; UPDATE meta SET one = 1;",
+        )
+        .unwrap();
+        *held.borrow_mut() = Some(conn);
+    });
+    let op = OpId(Fresh.next());
+    let unsure = init(&store(&root, Duration::from_millis(25)), GENERATION, op);
+    let unavailable = matches!(unsure, Err(ChangeError::Store(StoreError::Unavailable(_))));
+    assert!(unavailable, "{unsure:?}");
+    holder.take();
+    let again = init(&patient(&root), GENERATION, op);
+    assert!(matches!(again, Ok(Done::Replayed(_))), "{again:?}");
+}
+
+/// 残した返事は、どの種類の対象でも、同じものに読み戻せる
+#[test]
+fn every_kind_of_reply_is_read_back() {
+    fn all<T: Copy>(values: &[T], state: fn(T) -> State) -> Vec<State> {
+        values.iter().map(|value| state(*value)).collect()
+    }
+    let id = Fresh.next();
+    let states = [
+        (Kind::Project, all(Life::ALL, State::Life)),
+        (Kind::Actor, all(Life::ALL, State::Life)),
+        (Kind::Goal, all(GoalState::ALL, State::Goal)),
+        (Kind::Question, all(QuestionState::ALL, State::Question)),
+        (Kind::Task, all(TaskState::ALL, State::Task)),
+        (Kind::Run, all(RunState::ALL, State::Run)),
+        (Kind::Report, all(ReportState::ALL, State::Report)),
+        (Kind::Artifact, all(Availability::ALL, State::Artifact)),
+        (Kind::Doc, all(DocState::ALL, State::Doc)),
+    ];
+    assert_eq!(states.len(), Kind::ALL.len());
+    let items = states.into_iter().flat_map(|(kind, states)| {
+        states.into_iter().enumerate().map(move |(at, state)| Item {
+            obj: Obj { kind, id },
+            state,
+            version: Ver::new(at as u32),
+            rev: Rev(u32::MAX - at as u32),
+            made: at == 0,
+        })
+    });
+    let warnings = WarningCode::ALL
+        .iter()
+        .enumerate()
+        .map(|(at, code)| Warning {
+            code: *code,
+            obj: (at > 0).then(|| {
+                (
+                    Obj {
+                        kind: Kind::Doc,
+                        id,
+                    },
+                    Ver::new(at as u32 - 1),
+                )
+            }),
+        });
+    let mut reply = Reply {
+        items: items.collect(),
+        grant: Some(id),
+        warnings: warnings.collect(),
+    };
+    assert_eq!(read_reply(&reply_text(&reply)).as_ref(), Some(&reply));
+    reply.grant = None;
+    assert_eq!(read_reply(&reply_text(&reply)), Some(reply));
 }
 
 #[test]
 fn the_order_of_fields_does_not_change_the_key() {
     let op = OpId(Fresh.next());
-    let parse = |text: &str| Key::new(op, &serde_json::from_str(text).unwrap());
+    let parse = |text: &str| {
+        Key::new(
+            op,
+            &Who::of("test", &request(ActorId(op.0))),
+            &serde_json::from_str(text).unwrap(),
+        )
+    };
     let own = parse(r#"{"a": {"b": 1, "c": [1, 2]}, "d": null}"#);
     assert_eq!(own, parse(r#"{"d": null, "a": {"c": [1, 2], "b": 1}}"#));
     assert_ne!(own, parse(r#"{"d": null, "a": {"c": [2, 1], "b": 1}}"#));
@@ -494,6 +635,13 @@ fn wmh_12_an_outcome_that_does_not_fit_leaves_nothing() {
     let add = Op::ProjectAdd(add_project("題"));
     let project = project_of(&applied(run(&store, &request(admin), &add)));
     let edit = Op::ProjectEdit(edit_title(project, "次の題"));
+    let other = project_of(&applied(run(&store, &request(admin), &add)));
+    let texts = |id: ProjectId| match view(&store, |view| view.object(id.into())) {
+        Ok(Some(Object::Project(own))) => (own.now.title, own.now.summary.unwrap()),
+        found => panic!("{found:?}"),
+    };
+    let (other_title, _) = texts(other);
+    let (_, summary) = texts(project);
     let nobody = Obj {
         kind: Kind::Project,
         id: Fresh.next(),
@@ -581,6 +729,69 @@ fn wmh_12_an_outcome_that_does_not_fit_leaves_nothing() {
             }),
         ),
         (
+            "一つの操作で二度増える更新番号",
+            Box::new(|own| {
+                let (id, now) = row(own);
+                let mut twice = Row::Project(*id, now.clone());
+                if let Row::Project(_, now) = &mut twice {
+                    now.rev.0 += 1;
+                }
+                own.changes.push(Change::Put(twice));
+                own.items[0].rev.0 += 1;
+            }),
+        ),
+        (
+            "違う対象の文章",
+            Box::new(move |own| row(own).1.title = other_title),
+        ),
+        (
+            "違う項目の文章",
+            Box::new(move |own| row(own).1.title = summary),
+        ),
+        (
+            "違う対象の文章の履歴",
+            Box::new(move |own| event(own).to = Some(Value::Text(other_title))),
+        ),
+        (
+            "違う項目の文章の履歴",
+            Box::new(move |own| event(own).from = Some(Value::Text(summary))),
+        ),
+        (
+            "違う項目の文章の参照",
+            Box::new(move |own| {
+                for change in &mut own.changes {
+                    if let Change::Add(Fixed::Ref {
+                        to: Ref::Git { path, .. },
+                        ..
+                    }) = change
+                    {
+                        *path = Some(summary);
+                    }
+                }
+            }),
+        ),
+        (
+            "返事の違う更新番号",
+            Box::new(|own| own.items[0].rev = Rev(9)),
+        ),
+        (
+            "返事の違う状態",
+            Box::new(|own| own.items[0].state = State::Life(Life::Retired)),
+        ),
+        (
+            "返事の違う種類の状態",
+            Box::new(|own| own.items[0].state = State::Task(TaskState::Done)),
+        ),
+        (
+            "返事の余計な版",
+            Box::new(|own| own.items[0].version = Ver::new(1)),
+        ),
+        ("返事の作った印", Box::new(|own| own.items[0].made = true)),
+        (
+            "返事のない対象",
+            Box::new(move |own| own.items[0].obj = nobody),
+        ),
+        (
             "まだ保存できない変更",
             Box::new(move |own| {
                 own.changes
@@ -594,18 +805,35 @@ fn wmh_12_an_outcome_that_does_not_fit_leaves_nothing() {
         assert!(internal, "{name}: {changed:?}");
         assert_eq!(dump(&store), before, "{name}");
     }
-    let changed = run_with(&store, &request(admin), &add, |own| {
-        for change in &mut own.changes {
-            if let Change::Make(Object::Project(own)) = change {
-                own.made.at = Time(9);
-            }
-        }
-    });
-    assert!(matches!(
-        changed,
-        Err(ChangeError::Store(StoreError::Internal(_)))
-    ));
-    assert_eq!(dump(&store), before);
+    fn new(outcome: &mut Outcome) -> &mut wmh_rules::rows::Project {
+        let mut all = outcome.changes.iter_mut();
+        all.find_map(|change| match change {
+            Change::Make(Object::Project(own)) => Some(own),
+            _ => None,
+        })
+        .unwrap()
+    }
+    let edits: Vec<(&str, Edit)> = vec![
+        ("違う記録", Box::new(|own| new(own).made.at = Time(9))),
+        (
+            "1でない初めの更新番号",
+            Box::new(|own| {
+                new(own).now.rev = Rev(7);
+                own.items[0].rev = Rev(7);
+            }),
+        ),
+        (
+            "作った印のない返事",
+            Box::new(|own| own.items[0].made = false),
+        ),
+        ("変更のない返事", Box::new(|own| own.changes.clear())),
+    ];
+    for (name, change) in edits {
+        let changed = run_with(&store, &request(admin), &add, change);
+        let internal = matches!(changed, Err(ChangeError::Store(StoreError::Internal(_))));
+        assert!(internal, "{name}: {changed:?}");
+        assert_eq!(dump(&store), before, "{name}");
+    }
 }
 
 /// WMH-12。途中で強制終了すると、確定の前なら何もなく、後ならすべてある。どちらも、送り直せる
@@ -774,18 +1002,40 @@ fn wmh_13_kept_rows_cannot_be_rewritten() {
         "DELETE FROM projects",
         "UPDATE texts SET body = 'x'",
         "UPDATE texts SET field = 'x', erasures = erasures + 1",
-        "UPDATE requests SET digest = zeroblob(32)",
+        "UPDATE requests SET input = zeroblob(32)",
         "UPDATE requests SET reply = '{}'",
+        "UPDATE requests SET who = zeroblob(32)",
         "UPDATE acts SET at = 0",
         "UPDATE refs SET role = 'x'",
         "UPDATE events SET kind = 'x'",
         "UPDATE proxy_reviews SET own_result = 1",
         "UPDATE actors SET kind = 'person'",
         "UPDATE projects SET made_op = updated_op",
+        "UPDATE texts SET erasures = erasures + 1",
+        "UPDATE texts SET erasures = -99",
+        "UPDATE texts SET body = 'x', erasures = erasures + 2",
+        "UPDATE texts SET ai = NULL, external = NULL",
         // 文章は、公開範囲の列にも書けない
         "UPDATE projects SET ai = '{\"all\":\"架空\"}'",
     ] {
         assert!(conn.execute(sql, []).is_err(), "{sql}");
+    }
+    // 置き換えで足しても、元の行は消せない。書く接続の設定が要る
+    let conn = store.open_to_write(Instant::now()).unwrap();
+    for table in [
+        "texts",
+        "requests",
+        "acts",
+        "refs",
+        "events",
+        "proxy_reviews",
+        "actors",
+        "projects",
+    ] {
+        for verb in ["REPLACE", "INSERT OR REPLACE"] {
+            let sql = format!("{verb} INTO {table} SELECT * FROM {table} LIMIT 1");
+            assert!(conn.execute(&sql, []).is_err(), "{sql}");
+        }
     }
     assert_eq!(dump(&store), before);
     let erase = "UPDATE texts SET body = '［消去］', erasures = erasures + 1";

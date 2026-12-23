@@ -26,7 +26,7 @@ pub use config::{
     ConfigError, CosmosFile, DataRoot, Places, Settings, claim_data_root, data_root, settings,
 };
 pub use error::StoreError;
-pub use request::{ChangeError, Done, Key, Reply};
+pub use request::{ChangeError, Done, Key, Reply, Who};
 pub use store::Store;
 pub use view::DbView;
 

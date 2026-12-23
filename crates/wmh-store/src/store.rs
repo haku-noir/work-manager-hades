@@ -132,7 +132,7 @@ impl Store {
         deadline: Instant,
         read: impl FnOnce(&Transaction) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        self.check_files(false)?;
+        self.check_files()?;
         let mut conn = connect(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY, deadline)?;
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
         let tx = conn.transaction()?;
@@ -141,24 +141,23 @@ impl Store {
         read(&tx)
     }
 
-    /// 書く接続を開く。鍵を持って呼ぶ。
-    ///
-    /// 形の版を確かめてから開くので、書き込みの途中で落ちてジャーナルが残っていれば、ここで
-    /// SQLiteが復旧する。WALを使わない設定に変えられていれば、元に戻す
-    fn open_to_write(&self, deadline: Instant) -> Result<Connection, StoreError> {
-        self.check_files(true)?;
+    /// 書く接続を開く。鍵を持って呼ぶ。形を確かめ終わるまでは、読むときと同じく何も変えない
+    pub(crate) fn open_to_write(&self, deadline: Instant) -> Result<Connection, StoreError> {
+        self.check_files()?;
         let conn = connect(&self.db, OpenFlags::SQLITE_OPEN_READ_WRITE, deadline)?;
         let keep_wal = |on| conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, on);
         keep_wal(true)?;
         check_form(&conn)?;
         configure(&conn)?;
-        set_journal_mode(&conn, "wal")?;
         keep_wal(false)?;
         Ok(conn)
     }
 
-    /// 開く前に、ファイルだけを見て確かめる。`to_write` なら、復旧と設定の直しができる形も通す
-    fn check_files(&self, to_write: bool) -> Result<(), StoreError> {
+    /// 開く前に、ファイルだけを見て確かめる。
+    ///
+    /// WMHのDBはいつもWALで使うので、ジャーナルや、WALを使わない設定は、WMHの外の道具で触った印。
+    /// 開くとSQLiteが本体を書き換え得るので、開かずに断る
+    fn check_files(&self) -> Result<(), StoreError> {
         let beside = |end| exists(&self.folder.join(format!("{DB}{end}")));
         let journal = beside("-journal")?;
         let header = read_header(&self.db)?;
@@ -170,15 +169,10 @@ impl Store {
                 StoreError::Missing
             });
         }
-        if journal && !to_write {
-            return Err(unavailable("書き込みの途中で止まったままになっている"));
+        if journal {
+            return Err(unavailable("ほかの道具の書き込みが、途中で止まっている"));
         }
-        check_header(&header)?;
-        // 読み方と書き方の版。2がWAL
-        match to_write || header[18..20] == [2, 2] {
-            true => Ok(()),
-            false => Err(unavailable("DBがWALを使っていない")),
-        }
+        check_header(&header)
     }
 
     /// 別の名前で最後まで作ってから、DBの名前に変える。途中で落ちても、DBの名前では何も残らない
@@ -229,7 +223,7 @@ impl Store {
         File::options().write(true).open(unfinished)?.sync_all()?;
         #[cfg(test)]
         crate::stop::at("init:ready");
-        if self.check_files(false) != Err(StoreError::Missing) {
+        if self.check_files() != Err(StoreError::Missing) {
             return Err(unavailable("作っている間に、DBのファイルが置かれた"));
         }
         #[cfg(test)]
@@ -238,9 +232,13 @@ impl Store {
         sync_folder(&self.folder)?;
         #[cfg(test)]
         crate::stop::at("init:placed");
-        match self.generation()? == generation {
-            true => Ok(()),
-            false => Err(unavailable("作ったDBに、別のDBの内容が混ざった")),
+        // もう置いたので、確かめられないだけの失敗を `busy` とは返さない
+        match self.generation() {
+            Ok(found) if found == generation => Ok(()),
+            Ok(_) => Err(unavailable("作ったDBに、別のDBの内容が混ざった")),
+            Err(_) => Err(unavailable(
+                "作ったDBを確かめられない。もう作れているかもしれない",
+            )),
         }
     }
 
@@ -311,7 +309,12 @@ fn check_header(header: &[u8]) -> Result<(), StoreError> {
     {
         return Err(unavailable("WMHのDBではない"));
     }
-    check_version(number(60).unwrap_or_default().into())
+    check_version(number(60).unwrap_or_default().into())?;
+    // 読み方と書き方の版。2がWAL
+    match header[18..20] == [2, 2] {
+        true => Ok(()),
+        false => Err(unavailable("DBがWALを使っていない")),
+    }
 }
 
 fn check_version(found: i64) -> Result<(), StoreError> {
@@ -367,8 +370,9 @@ pub(crate) fn configure(conn: &Connection) -> Result<(), StoreError> {
     for (name, value) in [
         ("secure_delete", 1), // 消した所を上書きする
         ("foreign_keys", 1),
-        ("synchronous", 2), // FULL。確定した変更を、停電でも失わない
-        ("fullfsync", 1),   // macOSで、記憶装置まで届いたことを確かめる
+        ("recursive_triggers", 1), // `REPLACE` で消える行も、消せないトリガーで守る
+        ("synchronous", 2),        // FULL。確定した変更を、停電でも失わない
+        ("fullfsync", 1),          // macOSで、記憶装置まで届いたことを確かめる
         ("checkpoint_fullfsync", 1),
     ] {
         conn.pragma_update(None, name, value)?;
