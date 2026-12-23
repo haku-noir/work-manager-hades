@@ -187,6 +187,15 @@ impl Desk {
         self.refuse(name, |act| stamp(changes, act));
     }
 
+    /// 断られた理由が、狙いどおりかも確かめる
+    pub fn refuse_because(&mut self, name: &str, why: &str, changes: &[Change]) {
+        let before = self.both.dump();
+        let done = self.both.hand(|act| stamp(changes, act));
+        let expected = StoreError::Internal(why.into());
+        assert_eq!(done, Err(ChangeError::Store(expected)), "{name}");
+        assert!(self.both.dump() == before, "{name}: 残った");
+    }
+
     /// 正しい変更から、一つを抜いても、一つを重ねても断る。最後に、正しい変更を当てる
     pub fn hand_every_part(&mut self, name: &str, changes: &[Change]) {
         for at in 0..changes.len() {
@@ -725,6 +734,9 @@ fn stamp(changes: &[Change], act: Act) -> Vec<Change> {
             Change::Make(Object::Report(own)) => &mut own.made,
             Change::Make(Object::Artifact(own)) => &mut own.made,
             Change::Make(Object::Doc(own)) => &mut own.made,
+            Change::Make(Object::Question(own)) => &mut own.made,
+            Change::Add(Fixed::Answer(own)) => &mut own.act,
+            Change::Add(Fixed::Conclusion(own)) => &mut own.act,
             Change::Add(Fixed::ArtifactVersion(own)) => &mut own.act,
             Change::Add(Fixed::Integration { act: own, .. }) => own,
             Change::Add(Fixed::Acceptance(own)) => &mut own.act,
@@ -734,7 +746,9 @@ fn stamp(changes: &[Change], act: Act) -> Vec<Change> {
             Change::Add(
                 Fixed::Achievement { act: own, .. }
                 | Fixed::GoalVersion { act: own, .. }
-                | Fixed::DocVersion { act: own, .. },
+                | Fixed::DocVersion { act: own, .. }
+                | Fixed::Group { act: own, .. }
+                | Fixed::QuestionVersion { act: own, .. },
             ) => own,
             Change::End(End::Achievement { act: own, .. }) => own,
             Change::End(End::Wait { act: own, .. }) => own,

@@ -12,7 +12,7 @@ use wmh_rules::{Source, TextAudience, View};
 use crate::StoreError;
 use crate::codec::{audience, broken, named, optional_ulid, ulid};
 
-/// 一つの時点の、DBの内容。表のまだない種類の対象は、ないものとして返す。
+/// 一つの時点の、DBの内容
 ///
 /// 誰の操作かは `LEFT JOIN` で読む。`acts` の行がなければ、ないものとして飛ばさずに、[`act`] が
 /// 壊れているものとして止める
@@ -189,6 +189,57 @@ impl DbView<'_> {
                 Some((_, _, Ref::Wmh(to, at, _))) => self.is_lost(to, at)?,
                 _ => false,
             })
+    }
+
+    fn question(&self, id: QuestionId) -> Result<Option<Object>, StoreError> {
+        let sql = "SELECT * FROM questions LEFT JOIN acts ON op_id = made_op WHERE id = ?1";
+        self.one(sql, id.0.to_string(), |row| {
+            Ok(Object::Question(Question {
+                id,
+                kind: named(row, "kind", QuestionKind::from_name)?,
+                to: optional_ulid(row, "to_actor")?.map(ActorId),
+                group: optional_ulid(row, "group_id")?.map(GroupId),
+                made: act(row)?,
+                now: QuestionNow {
+                    held: held(row)?,
+                    title: TextId(ulid(row, "title")?),
+                    summary: text_id(row, "summary")?,
+                    state: named(row, "state", QuestionState::from_name)?,
+                    version: version(row)?,
+                    person_only: row.get("person_only")?,
+                    deferred_until: text_id(row, "deferred_until")?,
+                },
+            }))
+        })
+    }
+
+    /// 問いの版の定義
+    pub fn question_definition(
+        &self,
+        id: QuestionId,
+        version: Ver,
+    ) -> Result<Option<QuestionDef>, StoreError> {
+        let own = || (id.0.to_string(), version.number());
+        let sql = "SELECT label, text FROM question_options
+             WHERE question = ?1 AND version = ?2 ORDER BY no";
+        let options = self.all(sql, own(), |row| {
+            let (label, text) = (TextId(ulid(row, "label")?), text_id(row, "text")?);
+            Ok(Choice { label, text })
+        })?;
+        let sql = "SELECT ref FROM question_targets
+             WHERE question = ?1 AND version = ?2 ORDER BY no";
+        let targets = self.all(sql, own(), |row| Ok(RefId(ulid(row, "ref")?)))?;
+        let sql = "SELECT * FROM question_versions WHERE question = ?1 AND version = ?2";
+        let mut found = self.all(sql, own(), |row| {
+            Ok(QuestionDef {
+                text: TextId(ulid(row, "text")?),
+                options: options.clone(),
+                recommended: row.get("recommended")?,
+                recommended_reason: text_id(row, "recommended_reason")?,
+                targets: targets.clone(),
+            })
+        })?;
+        Ok(found.pop())
     }
 
     /// 担当の記録の、最後の人。記録がないか、外したままなら `None`
@@ -532,7 +583,7 @@ impl View for DbView<'_> {
             Kind::Run => self.run(RunId(obj.id)),
             Kind::Report => self.report(ReportId(obj.id)),
             Kind::Artifact => self.artifact(ArtifactId(obj.id)),
-            Kind::Question => Ok(None),
+            Kind::Question => self.question(QuestionId(obj.id)),
         }
     }
 
@@ -614,14 +665,23 @@ impl View for DbView<'_> {
         Ok(inside.into_iter().map(Source::Wmh).chain(outside).collect())
     }
 
-    /// 問いは、まだ保存できない
     fn linked(&self, of: Obj) -> Result<Vec<Obj>, StoreError> {
         let sql = match of.kind {
             Kind::Project => {
                 "SELECT obj_kind AS kind, obj_id AS id FROM project_links WHERE project = ?1"
             }
-            Kind::Goal => "SELECT 'task' AS kind, task AS id FROM task_goals WHERE goal = ?1",
-            Kind::Task => "SELECT 'task' AS kind, id FROM tasks WHERE parent = ?1",
+            Kind::Goal => {
+                "SELECT 'task' AS kind, task AS id FROM task_goals WHERE goal = ?1
+                 UNION ALL
+                 SELECT 'question', question FROM question_links
+                 WHERE on_kind = 'goal' AND on_id = ?1"
+            }
+            Kind::Task => {
+                "SELECT 'task' AS kind, id FROM tasks WHERE parent = ?1
+                 UNION ALL
+                 SELECT 'question', question FROM question_links
+                 WHERE on_kind = 'task' AND on_id = ?1"
+            }
             _ => return Ok(Vec::new()),
         };
         self.all(sql, [of.id.to_string()], |row| {
@@ -693,7 +753,6 @@ impl View for DbView<'_> {
         Ok(self.0.query_row(sql, own, |row| row.get(0))?)
     }
 
-    /// 問いは、まだ保存できない
     fn has_version(&self, of: Obj, version: Ver) -> Result<bool, StoreError> {
         let sql = match of.kind {
             Kind::Goal => {
@@ -709,7 +768,11 @@ impl View for DbView<'_> {
                 "SELECT EXISTS (SELECT 1 FROM artifact_versions
                                 WHERE artifact = ?1 AND version = ?2)"
             }
-            _ => return Ok(false),
+            Kind::Question => {
+                "SELECT EXISTS (SELECT 1 FROM question_versions
+                                WHERE question = ?1 AND version = ?2)"
+            }
+            Kind::Project | Kind::Actor | Kind::Run | Kind::Report => return Ok(false),
         };
         let own = (of.id.to_string(), version.number());
         Ok(self.0.query_row(sql, own, |row| row.get(0))?)
@@ -727,7 +790,6 @@ impl View for DbView<'_> {
         )
     }
 
-    /// 問いは、まだ保存できない
     fn waits(&self, task: TaskId) -> Result<Vec<Wait>, StoreError> {
         self.all(
             "SELECT * FROM task_waits LEFT JOIN acts USING (op_id)
@@ -737,7 +799,7 @@ impl View for DbView<'_> {
                 Ok(Wait {
                     id: WaitId(ulid(row, "id")?),
                     task,
-                    on: None,
+                    on: optional_ulid(row, "question")?.map(QuestionId),
                     text: text_id(row, "text")?,
                     blocks: row.get("blocks")?,
                     act: act(row)?,

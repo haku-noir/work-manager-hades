@@ -1074,7 +1074,8 @@ fn wmh_26_goal_and_project_ties_are_the_same_in_the_database() {
     }
 }
 
-/// `World::with_tasks` と同じTaskと、成果物のある報告を持つ、受入待ちと完了のTaskを置く
+/// `World::with_tasks` と同じTaskと、成果物のある報告を持つ、受入待ちと完了のTaskを置く。問いと、それを
+/// 待つTaskもある
 fn put_tasks(mut both: Both) -> Both {
     let [person, lead, automation, worker] = [0, 2, 3, 4].map(|at| both.world.actors[at]);
     let Node::Task(upper) = both.world.nodes[2] else {
@@ -1125,6 +1126,17 @@ fn put_tasks(mut both: Both) -> Both {
             wait(WaitStep::Clear(id));
         }
     }
+    let question = both.place(|world| world.put_question(lead, person, &[Node::Task(waiting)]));
+    let step = WaitStep::Add {
+        kind: WaitKind::Question,
+        on: Some(question),
+        text: None,
+        blocks: true,
+    };
+    let (task, expect) = (waiting, None);
+    let op = Op::TaskWait(TaskWait { task, expect, step });
+    both.step(&by(person), &op).unwrap();
+    both.compare();
     for (owner, done) in [(lead, false), (person, true)] {
         let working = TaskState::InProgress;
         let task = both.place(|world| world.put_fixed_task(owner, Some(worker), working));
@@ -1242,6 +1254,15 @@ fn visibility_is_the_same_in_the_database() {
                     let nodes = both.world.nodes.clone();
                     for (project, node) in [(one, 1), (one, 4), (other, 4), (other, 5)] {
                         both.place(|world| world.put_in_project(project, nodes[node].into()));
+                    }
+                    // 結んだ問いにも伝わる
+                    let [person, lead] = [0, 2].map(|at| both.world.actors[at]);
+                    for (asker, to, on) in [
+                        (lead, person, &[nodes[1], nodes[2]][..]),
+                        (person, lead, &[nodes[4]]),
+                    ] {
+                        let own = both.place(|world| world.put_question(asker, to, on));
+                        both.place(|world| world.put_in_project(other, own.into()));
                     }
                     for (at, dice) in steps.iter().enumerate() {
                         let (request, op) = match at % 2 {
@@ -1372,6 +1393,22 @@ fn wmh_25_a_proxied_visibility_is_noted_for_each_target() {
     let noted = both.world.changes[before..].iter();
     let noted = noted.filter(|own| matches!(own, Change::Add(Fixed::Proxy(_))));
     assert_eq!(noted.count(), 2);
+    both.compare();
+
+    // 結んだ問いに伝わっただけなら、問いには付けない
+    let top = both.place(|world| world.put_goal(admin, &[]));
+    let asked = both.place(|world| world.put_question(admin, admin, &[Node::Goal(top)]));
+    let before = both.world.changes.len();
+    both.step(&proxy(agent, admin), &close_only(top.into(), "codex"))
+        .unwrap();
+    let after = &both.world.changes[before..];
+    let moved = |own: &&Change| matches!(own, Change::Put(own) if own.obj() == asked.into());
+    assert_eq!(after.iter().filter(moved).count(), 1);
+    let noted = after.iter().filter_map(|own| match own {
+        Change::Add(Fixed::Proxy(own)) => Some(own.obj),
+        _ => None,
+    });
+    assert_eq!(noted.collect::<Vec<_>>(), [top.into()]);
     both.compare();
 
     // 前から厳しい目標を指定し、結んだ作業だけが変わったら、変わらない目標に付ける

@@ -3,7 +3,9 @@
 use rusqlite::Row;
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj};
-use wmh_rules::rows::{Act, Assessed, Assessment, Handed, ReturnKind, Reviewed};
+use wmh_rules::rows::{
+    Act, Answer, AnswerKind, Assessed, Assessment, Conclusion, Handed, ReturnKind, Reviewed,
+};
 
 use crate::codec::{broken, named, optional_ulid, ulid};
 use crate::view::{act, grant, permit};
@@ -94,6 +96,79 @@ impl DbView<'_> {
         Ok(found?.pop())
     }
 
+    /// 問いのその版の、確定した答え
+    pub fn conclusion(
+        &self,
+        question: QuestionId,
+        version: Ver,
+    ) -> Result<Option<Conclusion>, StoreError> {
+        let sql = "SELECT * FROM conclusions LEFT JOIN acts USING (op_id)
+             WHERE question = ?1 AND version = ?2";
+        let found = self.all(sql, (question.0.to_string(), version.number()), |row| {
+            let id = ulid(row, "id")?;
+            let text = |column| Ok::<_, StoreError>(optional_ulid(row, column)?.map(TextId));
+            Ok(Conclusion {
+                id: ConclusionId(id),
+                question,
+                version,
+                choice: row.get("choice")?,
+                text: text("text")?,
+                scope: text("scope")?,
+                evidence: self.evidence("conclusion", id)?,
+                for_old_target: row.get("for_old_target")?,
+                on_behalf_of: optional_ulid(row, "on_behalf_of")?.map(ActorId),
+                act: act(row)?,
+            })
+        });
+        Ok(found?.pop())
+    }
+
+    /// 問いに届いた回答と質問返しを、届いた順に並べる
+    pub fn answers(&self, question: QuestionId) -> Result<Vec<Answer>, StoreError> {
+        let sql = "SELECT answers.seq AS place, * FROM answers LEFT JOIN acts USING (op_id)
+             WHERE question = ?1 ORDER BY place";
+        self.all(sql, [question.0.to_string()], |row| {
+            let id = ulid(row, "id")?;
+            Ok(Answer {
+                id: AnswerId(id),
+                question,
+                version: Ver::new(row.get("version")?).ok_or_else(broken)?,
+                kind: named(row, "kind", AnswerKind::from_name)?,
+                text: TextId(ulid(row, "text")?),
+                evidence: self.evidence("answer", id)?,
+                act: act(row)?,
+            })
+        })
+    }
+
+    /// `of` の表の行に挙げた根拠
+    fn evidence(&self, of: &str, id: Ulid) -> Result<Vec<RefId>, StoreError> {
+        let sql = format!("SELECT ref FROM {of}_evidence WHERE {of} = ?1 ORDER BY no");
+        self.all(&sql, [id.to_string()], |row| Ok(RefId(ulid(row, "ref")?)))
+    }
+
+    /// 問いを結んだGoalとTask
+    pub fn linked_to(&self, question: QuestionId) -> Result<Vec<Obj>, StoreError> {
+        let sql = "SELECT on_kind, on_id FROM question_links WHERE question = ?1
+             ORDER BY on_kind, on_id";
+        self.all(sql, [question.0.to_string()], |row| {
+            Ok(Obj {
+                kind: named(row, "on_kind", Kind::from_name)?,
+                id: ulid(row, "on_id")?,
+            })
+        })
+    }
+
+    /// 一緒に尋ねた問いの組の、題と、IDの順の問い
+    pub fn group(&self, id: GroupId) -> Result<Option<(TextId, Vec<QuestionId>)>, StoreError> {
+        let own = || [id.0.to_string()];
+        let sql = "SELECT title FROM question_groups WHERE id = ?1";
+        let title = self.all(sql, own(), |row| Ok(TextId(ulid(row, "title")?)))?;
+        let sql = "SELECT id FROM questions WHERE group_id = ?1 ORDER BY id";
+        let all = self.all(sql, own(), |row| Ok(QuestionId(ulid(row, "id")?)))?;
+        Ok(title.into_iter().next().map(|title| (title, all)))
+    }
+
     /// 文書の版の、本文と注記
     pub fn doc_text(&self, doc: DocId, version: Ver) -> Result<Option<DocText>, StoreError> {
         let sql = "SELECT * FROM document_versions LEFT JOIN acts USING (op_id)
@@ -119,8 +194,7 @@ impl DbView<'_> {
             Kind::Report => "reports",
             Kind::Artifact => "artifacts",
             Kind::Doc => "documents",
-            // 問いは、まだ保存できない
-            Kind::Question => return Ok(None),
+            Kind::Question => "questions",
         };
         // `acts` の行がなければ、時刻が読めないので、壊れているものとして止まる
         let sql = format!(
