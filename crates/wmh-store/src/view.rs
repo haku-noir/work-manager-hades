@@ -359,7 +359,7 @@ fn node(row: &Row, kind: &str, id: &str) -> Result<Node, StoreError> {
     }
 }
 
-fn grant(row: &Row) -> Result<Grant, StoreError> {
+pub(crate) fn grant(row: &Row) -> Result<Grant, StoreError> {
     Ok(Grant {
         id: GrantId(ulid(row, "id")?),
         on: node(row, "on_kind", "on_id")?,
@@ -371,7 +371,7 @@ fn grant(row: &Row) -> Result<Grant, StoreError> {
     })
 }
 
-fn permit(row: &Row) -> Result<Permit, StoreError> {
+pub(crate) fn permit(row: &Row) -> Result<Permit, StoreError> {
     Ok(Permit {
         id: PermitId(ulid(row, "id")?),
         task: TaskId(ulid(row, "task")?),

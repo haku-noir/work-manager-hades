@@ -17,9 +17,11 @@ use crate::unsupported::Part;
 use crate::value_file::{ValueFile, ai_json};
 
 mod events;
+mod grants;
 mod page;
 
 pub use events::{changes, history};
+pub use grants::grants;
 pub use page::versions;
 use page::{Item, broken, is_limited, open};
 

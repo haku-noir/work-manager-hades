@@ -189,6 +189,7 @@ impl World {
                 "T2" => self.first_result(task),
                 "T5" => self.measured(task),
                 "T6" => self.accepted_result(task),
+                "T7" | "T8" => self.handed_in(own),
                 _ => {}
             }
             if own.version == 2 {
@@ -231,7 +232,10 @@ impl World {
             }
         }
         // 子を結ぶと親の番号も増えるので、すべて作ってから、題を直して例の番号に合わせる
-        for own in TASKS.iter().filter(|own| !["T2", "T6"].contains(&own.key)) {
+        for own in TASKS
+            .iter()
+            .filter(|own| !["T2", "T6", "T7", "T8"].contains(&own.key))
+        {
             let (task, cancels) = (own.id(), own.state == "cancelled");
             let last = own.rev - u32::from(cancels);
             self.retitle(own, last, own.updated);
@@ -250,15 +254,20 @@ impl World {
     }
 
     pub fn give_plan(&mut self, from: usize, on: &str, to: usize) {
+        self.give(from, on, Right::Plan, to);
+    }
+
+    pub fn give(&mut self, from: usize, on: &str, right: Right, to: usize) {
         let give = GrantGive {
             on: Node::Task(task_of(on).id()),
             expect: None,
-            power: Power::Right(Right::Plan),
+            power: Power::Right(right),
             to: self.actors[to],
             may_delegate: false,
             on_behalf_of: None,
         };
-        self.step(from, 21, &[], Op::GrantGive(give));
+        let id = (on == "T1").then(|| ulid(GRANT));
+        self.step(from, 21, &[id], Op::GrantGive(give));
     }
 
     fn rev(&self, task: TaskId) -> u32 {
@@ -419,6 +428,39 @@ impl World {
         self.start(task, "01QAP5A3C009G6YFPF584F895T", 40, 8);
         self.report("show.report-interrupted", 44, 8);
         self.start(task, "01QAP7KB4030T9KAQERAWWMDXX", 80, 16);
+    }
+
+    /// 受入待ちにする。報告の中身は、例と違う。T8では、ディレクターに、さらに任せてよいとして受入を任せる
+    fn handed_in(&mut self, own: &Example) {
+        let (lead, task) = (2, own.id());
+        let report = RunReport {
+            on: Reported::Task(task),
+            expect: None,
+            result: Ending::Succeeded,
+            summary: "架空の要点".into(),
+            body: "架空の本文".into(),
+            checked: None,
+            unchecked: None,
+            artifacts: Vec::new(),
+            corrects: None,
+            executor: None,
+            ai: None,
+            external: None,
+            derived_from: Vec::new(),
+        };
+        self.step(lead, own.updated, &[], Op::RunReport(report));
+        if own.key == "T8" {
+            let give = GrantGive {
+                on: Node::Task(task),
+                expect: None,
+                power: Power::Right(Right::Accept),
+                to: self.actors[1],
+                may_delegate: true,
+                on_behalf_of: None,
+            };
+            self.step(0, 40, &[], Op::GrantGive(give));
+        }
+        self.retitle(own, own.rev, own.updated);
     }
 
     /// 「取り込み中の表示を付ける」。受け入れられる
@@ -639,6 +681,8 @@ fn version_row(artifact: ArtifactId, version: u32, place: TextId, act: Act) -> C
     }))
 }
 
+/// 例の、リードに任せた `plan`
+const GRANT: &str = "01QAP47A30E4A31XGP9T9R0FCK";
 const PHOTO_DATE: &str = "01QAP65J902THPX1QPZVAX8SFZ";
 const RETURNED: &str = "01QAP65J90MY8KCVVFC80JAKPW";
 const ACCEPTED: &str = "01QAP71160XHZ012TZ9M2W8EJK";
@@ -700,8 +744,8 @@ pub const GENERATION: &str = "01QAP30VM0WSGZ9J9NX2JTGCT9";
 /// 例の、一覧のTaskが待つ理由
 const WAIT: &str = "01QAP71160C32NJ3VJXVS95YAM";
 
-/// T9の親（T8）は、置かない
-pub const TASKS: [Example; 10] = [
+/// T9は、例ではT8の下にある。リードにT8の `plan` がなく、作れないので、親を付けない
+pub const TASKS: [Example; 12] = [
     Example {
         key: "T1",
         id: "01QAP45FG03Y9P0FDN7FXDBJ93",
@@ -796,6 +840,38 @@ pub const TASKS: [Example; 10] = [
         assignee: Some(3),
         parent: None,
         condition: Some("取り込みの途中でも、読み終わった写真が出る"),
+        no_codex: false,
+    },
+    Example {
+        key: "T7",
+        id: "01QAP4VEM0Y02YJFFF17VJWVGP",
+        minute: 32,
+        title: "使い方の文書を直す",
+        state: "in_review",
+        version: 1,
+        rev: 7,
+        updated: 85,
+        owner: 2,
+        by: 2,
+        assignee: Some(2),
+        parent: None,
+        condition: Some("並べ替えの手順が書かれている"),
+        no_codex: false,
+    },
+    Example {
+        key: "T8",
+        id: "01QAP4X970C1FW3NNF782FNKMQ",
+        minute: 33,
+        title: "公開前の確かめ",
+        state: "in_review",
+        version: 1,
+        rev: 9,
+        updated: 88,
+        owner: 0,
+        by: 1,
+        assignee: Some(2),
+        parent: None,
+        condition: Some("確かめた項目と結果の一覧がある"),
         no_codex: false,
     },
     Example {

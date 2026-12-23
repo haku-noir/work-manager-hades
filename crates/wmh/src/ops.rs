@@ -21,18 +21,28 @@ mod make;
 /// 入力と、対象、読んだときの更新番号から、規則に渡す操作を作る
 pub type Make = fn(&mut Fields, &str, Option<Rev>) -> Result<Op, Refusal>;
 
+/// 同じく、対象と、そのそれぞれの更新番号から作る
+pub type MakeEach = fn(&mut Fields, &[Target]) -> Result<Op, Refusal>;
+
+/// 変える対象の参照と、読んだときの更新番号
+pub type Target<'a> = (&'a str, Option<Rev>);
+
 #[derive(Clone, Copy)]
 pub enum Run {
     Version,
     Init,
     Read(fn(&Call) -> Result<Reply, Refusal>),
     Change(Make),
+    /// 対象をいくつでも取る変更
+    ChangeEach(MakeEach),
 }
 
 /// 対象の引数
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Refs {
     None,
+    /// 引数には取らず、入力の項目で示す
+    Inside,
     One,
     Many,
 }
@@ -132,6 +142,41 @@ pub const OPERATIONS: &[Operation] = &[
         run: Run::Change(make::run_settle),
         refs: Refs::One,
         texts: &["to", "reason"],
+        flags: &[],
+    },
+    Operation {
+        name: "visibility",
+        run: Run::ChangeEach(make::visibility),
+        refs: Refs::Many,
+        texts: &["external", "reason"],
+        flags: &["linked"],
+    },
+    Operation {
+        name: "grant give",
+        run: Run::Change(make::grant_give),
+        refs: Refs::One,
+        texts: &["right", "to", "on_behalf_of"],
+        flags: &["may_delegate"],
+    },
+    Operation {
+        name: "grant revoke",
+        run: Run::Change(make::grant_revoke),
+        refs: Refs::Inside,
+        texts: &["grant", "reason"],
+        flags: &[],
+    },
+    Operation {
+        name: "grant take-over",
+        run: Run::Change(make::grant_take_over),
+        refs: Refs::One,
+        texts: &[],
+        flags: &[],
+    },
+    Operation {
+        name: "grant list",
+        run: Run::Read(show::grants),
+        refs: Refs::None,
+        texts: &["to", "limit", "after"],
         flags: &[],
     },
     Operation {

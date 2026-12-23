@@ -14,7 +14,7 @@ use crate::unsupported;
 const GLOBAL: [&str; 2] = ["json", "space"];
 /// 読む操作の指定
 const READ: [&str; 3] = ["data", "as", "for"];
-/// 値を取る、変更の操作の指定。`expect` は、対象を一つ取る操作だけ
+/// 値を取る、変更の操作の指定。`expect` は、今ある対象を変える操作だけ
 const CHANGE: [&str; 9] = [
     "data",
     "as",
@@ -153,8 +153,10 @@ fn leaf(name: &'static str, operation: &Operation) -> Command {
         Run::Version => (&[], &[]),
         Run::Init => (&INIT, &SWITCHES),
         Run::Read(_) => (&READ, &[]),
-        Run::Change(_) if operation.refs == Refs::One => (&CHANGE, &SWITCHES),
-        Run::Change(_) => (&CHANGE[..CHANGE.len() - 1], &SWITCHES),
+        Run::Change(_) | Run::ChangeEach(_) if operation.refs == Refs::None => {
+            (&CHANGE[..CHANGE.len() - 1], &SWITCHES)
+        }
+        Run::Change(_) | Run::ChangeEach(_) => (&CHANGE, &SWITCHES),
     };
     let options = options.iter().chain(operation.texts);
     own = own.args(options.map(|name| Arg::new(*name).long(long(name))));
@@ -166,7 +168,7 @@ fn leaf(name: &'static str, operation: &Operation) -> Command {
             .value_parser(["yes", "no"])
     }));
     match operation.refs {
-        Refs::None => own,
+        Refs::None | Refs::Inside => own,
         Refs::One => own.arg(Arg::new("refs").required(true)),
         Refs::Many => own.arg(Arg::new("refs").required(true).num_args(1..)),
     }

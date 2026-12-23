@@ -80,9 +80,18 @@ impl From<Reject> for Refusal {
             };
             (input.name(), hint)
         });
+        let mut missing: Vec<_> = missing.collect();
+        // 合わない項目も、どれかが分かるように挙げる
+        if let Reason::Unfit(input) = reject.reason {
+            let hint = match input {
+                Input::OnBehalfOf => "answer のときだけ".into(),
+                _ => format!("{}を直す", label(input)),
+            };
+            missing.push((input.name(), hint));
+        }
         Self {
             rule: reject.rule(),
-            missing: missing.collect(),
+            missing,
             next: reject.next().iter().map(|next| next.name()).collect(),
             refs: reject
                 .refs
@@ -187,6 +196,7 @@ pub fn label(input: Input) -> &'static str {
 fn sentence(reason: Reason) -> String {
     let text = match reason {
         Reason::Missing(input) => return format!("{}がない", label(input)),
+        Reason::Unfit(Input::OnBehalfOf) => "on_behalf_of は、answer を任せるときだけ使える",
         Reason::Unfit(input) => return format!("{}が、対象かほかの項目に合わない", label(input)),
         Reason::NotReady(lack) => {
             let lacking: Vec<_> = lack.inputs().into_iter().map(label).collect();
