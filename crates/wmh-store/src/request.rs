@@ -3,13 +3,13 @@
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use wmh_rules::Reader;
 use wmh_rules::change::{Item, Warning};
 use wmh_rules::ids::{ActorId, OpId, Ulid};
 use wmh_rules::reject::{Reject, Stop};
+use wmh_rules::{Reader, Request, caller};
 
-use crate::StoreError;
 use crate::codec::{broken, read_reply};
+use crate::{DbView, StoreError};
 
 /// 操作の名前と、入力の内容の照合値。送り直すときも同じでなければならない
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +40,14 @@ pub(crate) struct Key {
 }
 
 impl Key {
+    /// 操作する人と読む相手の渡し方を、規則で確かめて作る（WMH-40）
+    pub fn of(view: &DbView, request: &Request, input: &Input) -> Result<Self, Stop<StoreError>> {
+        let caller = caller(view, &request.given)?;
+        let actor = caller.actor.map(|actor| actor.id);
+        let (op, judge) = (request.op, request.decided_by);
+        Ok(Self::new(op, actor, judge, &caller.reader, input))
+    }
+
     /// `actor` と `reader` は、渡し方を規則で確かめた後のもの。最初の管理者を作るときは、
     /// 操作する人がまだいない
     pub fn new(

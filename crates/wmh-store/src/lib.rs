@@ -12,6 +12,7 @@ mod error;
 mod lock;
 mod request;
 mod schema;
+mod show;
 mod store;
 mod view;
 

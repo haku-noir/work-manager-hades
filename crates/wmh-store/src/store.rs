@@ -10,7 +10,7 @@ use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use wmh_rules::change::Outcome;
 use wmh_rules::ids::{OpId, Ulid};
 use wmh_rules::reject::Stop;
-use wmh_rules::{Reader, Request, caller};
+use wmh_rules::{Reader, Request};
 
 use crate::apply::apply;
 use crate::config::{DataRoot, MAX_WAIT};
@@ -101,10 +101,7 @@ impl Store {
             .map_err(StoreError::from)?;
         #[cfg(test)]
         crate::stop::at("change:begun");
-        let key = caller(&DbView(&tx), &request.given).map(|caller| {
-            let actor = caller.actor.map(|actor| actor.id);
-            Key::new(request.op, actor, request.decided_by, &caller.reader, input)
-        });
+        let key = Key::of(&DbView(&tx), request, input);
         if let Some(record) = Record::find(&tx, request.op)? {
             return record.replay(&key?);
         }
@@ -120,6 +117,28 @@ impl Store {
         #[cfg(test)]
         crate::stop::at("change:committed");
         Ok(Done::Applied(reply))
+    }
+
+    /// [`Store::change`] と同じ確かめをして、返事だけを作る。鍵は取らず、何も保存しない。
+    /// 新しく作るもののIDは、この返事の中だけのもの
+    pub fn preview(
+        &self,
+        request: &Request,
+        input: &Input,
+        decide: impl FnOnce(&DbView) -> Result<Outcome, Stop<StoreError>>,
+    ) -> Result<Done, ChangeError> {
+        self.read(|view| {
+            let key = Key::of(view, request, input);
+            if let Some(record) = Record::find(view.0, request.op)? {
+                return record.replay(&key?);
+            }
+            let outcome = decide(view)?;
+            Ok(Done::Applied(Reply {
+                items: outcome.items,
+                grant: outcome.grant,
+                warnings: outcome.warnings,
+            }))
+        })
     }
 
     /// 一つの時点の内容を読む。鍵は取らず、DBを変えない
