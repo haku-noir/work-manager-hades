@@ -1,11 +1,26 @@
 //! 対象を見せるときだけに要る、小さな読み出し。
 
 use rusqlite::Row;
-use wmh_rules::ids::{ActorId, ProjectId, RunId, TaskId, Time};
+use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj};
+use wmh_rules::rows::{Act, ReturnKind, Reviewed};
 
-use crate::codec::{broken, ulid};
+use crate::codec::{broken, named, ulid};
+use crate::view::act;
 use crate::{DbView, StoreError};
+
+/// 成果物の版を取り込んだ記録
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Integrated {
+    pub version: Ver,
+    /// 取り込み先
+    pub into: TextId,
+    /// 取り込んだ後の版
+    pub to: RefId,
+    /// その版を挙げた報告が、今も受け入れられているか
+    pub accepted: bool,
+    pub at: Time,
+}
 
 impl DbView<'_> {
     /// 対象を最後に作ったか置き換えた操作の時刻。対象がなければ `None`
@@ -34,12 +49,73 @@ impl DbView<'_> {
         Ok(found.into_iter().next())
     }
 
-    /// Taskの、すべての実行
+    /// Taskの、すべての実行。始めた順に並べる
     pub fn runs_of(&self, task: TaskId) -> Result<Vec<RunId>, StoreError> {
         self.all(
-            "SELECT id FROM runs WHERE task = ?1 ORDER BY id",
+            "SELECT id FROM runs LEFT JOIN acts ON op_id = made_op WHERE task = ?1 ORDER BY seq",
             [task.0.to_string()],
             |row| Ok(RunId(ulid(row, "id")?)),
+        )
+    }
+
+    /// 実行の報告。訂正の報告は含まない
+    pub fn report_of(&self, run: RunId) -> Result<Option<ReportId>, StoreError> {
+        let sql = "SELECT id FROM reports WHERE run = ?1 AND corrects IS NULL";
+        let read = |row: &Row| Ok(ReportId(ulid(row, "id")?));
+        Ok(self.all(sql, [run.0.to_string()], read)?.pop())
+    }
+
+    /// 報告の、差し戻しか受入の取り消しの記録。種類、理由、誰の操作か
+    pub fn returned(
+        &self,
+        report: ReportId,
+    ) -> Result<Option<(ReturnKind, TextId, Act)>, StoreError> {
+        let found = self.all(
+            "SELECT * FROM reports LEFT JOIN acts ON op_id = returned_op
+             WHERE id = ?1 AND returned_op IS NOT NULL",
+            [report.0.to_string()],
+            |row| {
+                let kind = named(row, "return_kind", ReturnKind::from_name)?;
+                Ok((kind, TextId(ulid(row, "return_reason")?), act(row)?))
+            },
+        );
+        Ok(found?.pop())
+    }
+
+    /// 代理の判断なら、判断した人が確かめた結果。まだなら `Some(None)`、代理でなければ `None`
+    pub fn reviewed(&self, op: OpId) -> Result<Option<Option<Reviewed>>, StoreError> {
+        let found = self.all(
+            "SELECT result FROM proxy_reviews WHERE op_id = ?1",
+            [op.0.to_string()],
+            |row| {
+                let result: Option<String> = row.get("result")?;
+                let read = |own: String| Reviewed::from_name(&own).ok_or_else(broken);
+                result.map(read).transpose()
+            },
+        );
+        Ok(found?.pop())
+    }
+
+    /// 成果物の取り込みを、記録した順に並べる
+    pub fn integrations(&self, artifact: ArtifactId) -> Result<Vec<Integrated>, StoreError> {
+        self.all(
+            "SELECT version, into_text, integrated, at, EXISTS (
+                 SELECT 1 FROM run_artifacts listed JOIN acceptances USING (report)
+                 WHERE listed.artifact = own.artifact AND listed.version = own.version
+                   AND ended_op IS NULL) AS accepted
+             FROM integrations own LEFT JOIN acts USING (op_id)
+             WHERE artifact = ?1 ORDER BY own.seq",
+            [artifact.0.to_string()],
+            |row| {
+                let at: i64 = row.get("at")?;
+                Ok(Integrated {
+                    version: Ver::new(row.get("version")?).ok_or_else(broken)?,
+                    into: TextId(ulid(row, "into_text")?),
+                    to: RefId(ulid(row, "integrated")?),
+                    accepted: row.get("accepted")?,
+                    at: Time(at.try_into().map_err(|_| broken())?),
+                })
+            },
         )
     }
 

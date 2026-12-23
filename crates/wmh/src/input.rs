@@ -169,7 +169,8 @@ impl Fields {
         value.map(|own| read(&own).ok_or_else(bad)).transpose()
     }
 
-    fn all<T>(
+    /// 並び。一つでも読めなければ断る
+    pub fn all<T>(
         &mut self,
         name: &'static str,
         read: impl Fn(&Value) -> Option<T>,

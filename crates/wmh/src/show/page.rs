@@ -1,0 +1,602 @@
+//! 1件を読んで、返事の形にする。送れないものと、結んだ先の送れないものは、ここで伏せる（WMH-17）。
+
+use serde_json::{Value, json};
+use wmh_rules::ids::*;
+use wmh_rules::refs::{Obj, Ref};
+use wmh_rules::rows::*;
+use wmh_rules::{
+    Ai, Audience, DependKind, Permission, Reader, Review, Standing, View, WaitKind, Waiting,
+    audience_of, readable, standing,
+};
+use wmh_store::DbView;
+
+use crate::input::TITLE;
+use crate::refusal::Refusal;
+use crate::reply::reference;
+use crate::stamp::rfc3339;
+use crate::unsupported::Part;
+use crate::value_file::ai_json;
+
+/// 返す1件
+pub struct Item {
+    pub json: Value,
+    /// 会話の値のファイルに書く参照。今の版を付ける
+    pub own: String,
+    /// 返す中身の値。対象のものと、文章だけの値を持つ文章のもの。中身を返さなければ空
+    pub values: Vec<Ai>,
+}
+
+impl Item {
+    pub fn closed(asked: &str, status: &str) -> Self {
+        Self {
+            json: json!({"ref": asked, "status": status}),
+            own: String::new(),
+            values: Vec::new(),
+        }
+    }
+
+    pub fn is_limited(&self) -> bool {
+        self.values.iter().any(is_limited)
+    }
+}
+
+pub fn is_limited(ai: &Ai) -> bool {
+    ai.all() == Permission::Deny || ai.exceptions().next().is_some()
+}
+
+pub fn broken() -> Refusal {
+    Refusal::new("internal", "保存の内容が壊れている")
+}
+
+/// 今の版と、使った番号の上限。版のない種類では、どちらもない
+pub fn versions(object: &Object) -> Version {
+    match object {
+        Object::Goal(own) => own.now.version,
+        Object::Question(own) => own.now.version,
+        Object::Task(own) => own.now.version,
+        Object::Artifact(own) => own.now.version,
+        Object::Doc(own) => own.now.version,
+        Object::Actor(_) | Object::Project(_) | Object::Run(_) | Object::Report(_) => {
+            Version::default()
+        }
+    }
+}
+
+fn actor_ref(id: ActorId) -> String {
+    reference(id.into(), None)
+}
+
+/// `more` の項目を足す
+fn merge(value: &mut Value, more: Value) {
+    if let (Value::Object(own), Value::Object(more)) = (value, more) {
+        own.extend(more);
+    }
+}
+
+/// 題のほかの、見出しに出すもの
+struct Head {
+    summary: Option<TextId>,
+    state: &'static str,
+    rev: Rev,
+}
+
+fn head(object: &Object) -> Head {
+    let (summary, state, rev) = match object {
+        Object::Actor(own) => (None, own.now.state.name(), own.now.rev),
+        Object::Project(own) => (own.now.summary, own.now.state.name(), own.now.rev),
+        Object::Goal(own) => (own.now.summary, own.now.state.name(), own.now.held.rev),
+        Object::Question(own) => (own.now.summary, own.now.state.name(), own.now.held.rev),
+        Object::Task(own) => (own.now.summary, own.now.state.name(), own.now.held.rev),
+        Object::Run(own) => (None, own.now.state.name(), own.now.rev),
+        Object::Report(own) => (Some(own.summary), own.now.state.name(), own.now.rev),
+        Object::Artifact(own) => {
+            let now = &own.now;
+            (now.summary, now.availability.name(), now.held.rev)
+        }
+        Object::Doc(own) => (own.now.summary, own.now.state.name(), own.now.held.rev),
+    };
+    Head {
+        summary,
+        state,
+        rev,
+    }
+}
+
+/// 参照を開く。送れないものは、題も要点も返さない
+pub fn open(
+    view: &DbView,
+    reader: &Reader,
+    asked: &str,
+    to: &Ref,
+    detail: bool,
+) -> Result<Item, Refusal> {
+    let Ref::Wmh(obj, version, _) = *to else {
+        return Ok(Item::closed(asked, "foreign"));
+    };
+    let Some(object) = view.object(obj)? else {
+        return Ok(Item::closed(asked, "not_found"));
+    };
+    let Audience { ai, external } = match audience_of(view, &object)? {
+        own if own.readable(reader) => own,
+        _ => return Ok(Item::closed(asked, "withheld")),
+    };
+    let versions = versions(&object);
+    let lost = match version.filter(|own| Some(*own) != versions.now) {
+        Some(own) if own.number() > versions.used => {
+            return Ok(Item::closed(asked, "not_found"));
+        }
+        // 使ったのに今はない番号は、控えから戻して失われた版
+        Some(own) => !view.has_version(obj, own)?,
+        None => false,
+    };
+    let mut page = Page {
+        view,
+        reader,
+        values: vec![ai.clone()],
+        hidden: Vec::new(),
+    };
+    let title = match &object {
+        Object::Actor(own) => page.text("title", Some(own.now.name))?,
+        Object::Project(own) => page.text("title", Some(own.now.title))?,
+        Object::Goal(own) => page.text("title", Some(own.now.title))?,
+        Object::Question(own) => page.text("title", Some(own.now.title))?,
+        Object::Task(own) => page.text("title", Some(own.now.title))?,
+        Object::Artifact(own) => page.text("title", Some(own.now.title))?,
+        Object::Doc(own) => page.text("title", Some(own.now.title))?,
+        Object::Run(own) => page.title_of(own.task, own.id)?,
+        // 報告だけが送れるときは、Taskの題の代わりに、種類だけを示す
+        Object::Report(own) => Some(match page.title_of(own.task, own.run)? {
+            Some(title) => title,
+            None => "報告".into(),
+        }),
+    };
+    let Some(title) = title else {
+        return Ok(Item::closed(asked, "withheld"));
+    };
+    let replaced_by = match &object {
+        Object::Doc(own) => page.link("replaced_by", own.now.replaced_by)?,
+        _ => None,
+    };
+    let Head {
+        summary,
+        state,
+        rev,
+    } = head(&object);
+    let shown = version.or(versions.now);
+    let number = |own: Option<Ver>| own.map(Ver::number);
+    let mut json = json!({
+        "ref": asked, "status": if lost { "lost" } else { "ok" },
+        "title": title, "summary": page.text("summary", summary)?, "state": state,
+        "version": number(shown), "current_version": number(versions.now),
+        "changed": shown != versions.now, "rev": rev.0, "replaced_by": replaced_by,
+        "updated_at": rfc3339(view.updated_at(obj)?.ok_or_else(broken)?),
+        "ai": ai_json(&ai), "external": external.name(),
+    });
+    if let Object::Actor(own) = &object {
+        json["actor_kind"] = own.kind.name().into();
+    }
+    if detail && !lost {
+        json["detail"] = match &object {
+            Object::Actor(own) => actor(own),
+            Object::Project(own) => json!({"parent": page.link("parent", own.now.parent)?}),
+            Object::Task(own) => page.task(own, version)?,
+            Object::Run(own) => page.run(own)?,
+            Object::Report(own) => page.report(own)?,
+            Object::Artifact(own) => page.artifact(own, version)?,
+            Object::Goal(_) | Object::Question(_) | Object::Doc(_) => {
+                return Err(Part::ShowKind(obj.kind).into());
+            }
+        };
+    }
+    if !page.hidden.is_empty() {
+        json["hidden"] = page.hidden.into();
+    }
+    Ok(Item {
+        json,
+        own: reference(obj, shown),
+        values: page.values,
+    })
+}
+
+fn actor(own: &Actor) -> Value {
+    // 最初の管理者は、自分で登録した形で保存してある
+    let by = Some(own.made.by).filter(|by| *by != own.id);
+    json!({
+        "kind": own.kind.name(), "admin": own.now.admin,
+        "registered_by": by.map(|by| reference(by.into(), None)),
+    })
+}
+
+/// 1件を書き出す間の、返す文章の値と、伏せた項目
+struct Page<'a, 'b> {
+    view: &'a DbView<'b>,
+    reader: &'a Reader,
+    values: Vec<Ai>,
+    hidden: Vec<&'static str>,
+}
+
+impl Page<'_, '_> {
+    fn hide(&mut self, name: &'static str) {
+        if !self.hidden.contains(&name) {
+            self.hidden.push(name);
+        }
+    }
+
+    /// 返す中身の値を加える
+    fn add(&mut self, ai: &Ai) {
+        if !self.values.contains(ai) {
+            self.values.push(ai.clone());
+        }
+    }
+
+    fn can_read(&self, obj: Obj) -> Result<bool, Refusal> {
+        let object = self.view.object(obj)?.ok_or_else(broken)?;
+        Ok(readable(self.view, &object, self.reader)?)
+    }
+
+    /// 文章。その文章だけが送れなければ、伏せて項目の名前を残す
+    fn text(&mut self, name: &'static str, id: Option<TextId>) -> Result<Option<String>, Refusal> {
+        let Some(id) = id else { return Ok(None) };
+        let own = self.view.text(id)?.ok_or_else(broken)?;
+        if let Some(value) = own.audience {
+            if !value.readable(self.reader) {
+                self.hide(name);
+                return Ok(None);
+            }
+            self.add(&value.ai);
+        }
+        Ok(Some(own.body))
+    }
+
+    /// 結んだ対象への参照。相手を送れなければ、そのリンクだけを伏せる
+    fn link<T: Into<Obj>>(
+        &mut self,
+        name: &'static str,
+        to: Option<T>,
+    ) -> Result<Option<String>, Refusal> {
+        let Some(to) = to.map(Into::into) else {
+            return Ok(None);
+        };
+        if self.can_read(to)? {
+            return Ok(Some(reference(to, None)));
+        }
+        self.hide(name);
+        Ok(None)
+    }
+
+    fn links(
+        &mut self,
+        name: &'static str,
+        all: impl IntoIterator<Item = Obj>,
+    ) -> Result<Vec<String>, Refusal> {
+        let all = all.into_iter().map(|to| self.link(name, Some(to)));
+        Ok(all
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .flatten()
+            .collect())
+    }
+
+    /// 参照の全体。中の文字（パスや見出し）が送れなければ、伏せる
+    fn reference(&mut self, name: &'static str, id: RefId) -> Result<Option<Ref>, Refusal> {
+        let (.., to) = self.view.reference(id)?.ok_or_else(broken)?;
+        let mut texts = Vec::new();
+        let _ = to.clone().map(|id| texts.push(id));
+        let mut read = Vec::new();
+        for id in texts {
+            match self.text(name, Some(id))? {
+                Some(own) => read.push(own),
+                None => return Ok(None),
+            }
+        }
+        let mut read = read.into_iter();
+        Ok(Some(to.map(|_| read.next().unwrap_or_default())))
+    }
+
+    fn task(&mut self, own: &Task, version: Option<Ver>) -> Result<Value, Refusal> {
+        let (view, obj, now) = (self.view, Obj::from(own.id), &own.now);
+        let def = match (version, &now.draft) {
+            (None, Some(draft)) => draft.clone(),
+            _ => {
+                let at = version.or(now.version.now).ok_or_else(broken)?;
+                view.task_definition(own.id, Some(at))?.ok_or_else(broken)?
+            }
+        };
+        let mut conditions = Vec::new();
+        for (id, text) in &def.conditions {
+            if let Some(text) = self.text("conditions", Some(*text))? {
+                conditions.push(json!({"id": id.0.to_string(), "text": text}));
+            }
+        }
+        let mut inputs = Vec::new();
+        for id in &def.inputs {
+            inputs.extend(self.input(*id)?);
+        }
+        // 依頼できる状態にしたTaskで範囲を省くと、「目的のとおり」になる
+        let whole = def.scope.is_none() && (version.is_some() || now.draft.is_none());
+        let scope = match whole {
+            true => Some("目的のとおり".into()),
+            false => self.text("scope", def.scope)?,
+        };
+        let goals = view.above(Node::Task(own.id))?.into_iter();
+        let goals = goals
+            .filter(|on| matches!(on, Node::Goal(_)))
+            .map(Obj::from);
+        let children = view.below(Node::Task(own.id))?.into_iter().map(Obj::from);
+        let projects = view.projects(obj)?.into_iter().map(Obj::from);
+        let runs = view.runs_of(own.id)?.into_iter().map(Obj::from);
+        let standing = standing(view, own.id)?;
+        Ok(json!({
+            "requester": now.held.requester.map(actor_ref), "owner": actor_ref(now.held.owner),
+            "created_by": actor_ref(own.made.by), "created_at": rfc3339(own.made.at),
+            "source": self.source(own.made)?,
+            "purpose": self.text("purpose", def.purpose)?, "scope": scope,
+            "out_of_scope": self.text("out_of_scope", def.out_of_scope)?,
+            "conditions": conditions, "inputs": inputs,
+            "integrate_into": self.text("integrate_into", def.integrate_into)?,
+            "assignee": now.assignee.map(actor_ref),
+            "parent": self.link("parent", now.parent)?,
+            "children": self.links("children", children)?,
+            "goals": self.links("goals", goals)?,
+            "projects": self.links("projects", projects)?,
+            "depends_on": self.depends_on(own.id, &standing)?,
+            "waits": self.waits(own.id, &standing)?,
+            "runs": self.links("runs", runs)?,
+            "report_in_review": self.link("report_in_review", now.in_review)?,
+            "acceptance": self.acceptance(own.id)?,
+            "needs_review": self.needs_review(&standing)?,
+        }))
+    }
+
+    fn depends_on(&mut self, id: TaskId, standing: &Standing) -> Result<Vec<Value>, Refusal> {
+        let mut all = Vec::new();
+        for (on, into) in self.view.dependencies(id)? {
+            let Some(own) = self.link("depends_on", Some(on))? else {
+                continue;
+            };
+            let open = standing.waiting.iter().any(|(waiting, _)| match waiting {
+                Waiting::Dependency(id) | Waiting::NothingToIntegrate(id) => *id == on,
+                _ => false,
+            });
+            let kind = match into {
+                Some(_) => DependKind::Integrated,
+                None => DependKind::Done,
+            };
+            all.push(json!({"on": own, "kind": kind.name(), "met": !open}));
+        }
+        Ok(all)
+    }
+
+    /// 外していない、待つ理由。問いの答えが出ていれば、`cleared` を真にする。問いを送れなければ、
+    /// 答えが出たかも示さないように、全体を伏せる
+    fn waits(&mut self, id: TaskId, standing: &Standing) -> Result<Vec<Value>, Refusal> {
+        let mut all = Vec::new();
+        for wait in self.view.waits(id)? {
+            let on = self.link("waits", wait.on)?;
+            if on.is_none() && wait.on.is_some() {
+                continue;
+            }
+            let kind = match on {
+                Some(_) => WaitKind::Question,
+                None => WaitKind::External,
+            };
+            let open = standing.waiting.iter().any(|(waiting, _)| match waiting {
+                Waiting::Question(id) => Some(*id) == wait.on,
+                Waiting::External(id) => *id == wait.id,
+                _ => false,
+            });
+            all.push(json!({
+                "id": wait.id.0.to_string(), "kind": kind.name(), "on": on,
+                "text": self.text("waits", wait.text)?, "blocks": wait.blocks, "cleared": !open,
+            }));
+        }
+        Ok(all)
+    }
+
+    /// 送れない相手に何かが起きたことは、伏せた印も付けずに省く
+    fn needs_review(&mut self, standing: &Standing) -> Result<Vec<Value>, Refusal> {
+        let mut all = Vec::new();
+        for own in &standing.review {
+            let (code, on) = match *own {
+                Review::DependencyCancelled(on) => ("dependency_cancelled", Obj::from(on)),
+                Review::DependencyCorrected(on) => ("dependency_corrected", on.into()),
+                Review::IntegrationPlanChanged(on) => ("integration_plan_changed", on.into()),
+                Review::QuestionWithdrawn(on) => ("question_withdrawn", on.into()),
+            };
+            if self.can_read(on)? {
+                all.push(json!({"code": code, "ref": reference(on, None)}));
+            }
+        }
+        Ok(all)
+    }
+
+    /// 有効な受入。報告を送れなければ、全体を伏せる
+    fn acceptance(&mut self, id: TaskId) -> Result<Value, Refusal> {
+        let Some(own) = self.view.accepted(id)? else {
+            return Ok(Value::Null);
+        };
+        let Some(report) = self.link("acceptance", Some(own.report))? else {
+            return Ok(Value::Null);
+        };
+        let mut value = self.judgment(own.act)?;
+        let more = json!({
+            "task_version": own.task_version.number(), "report": report,
+            "artifacts": self.artifacts(&own.artifacts)?, "meets_current": own.meets_current,
+            "own_result": own.own_result, "by_entrusted": own.by_entrusted, "withdrawn": null,
+            "note": self.text("acceptance", own.note)?,
+        });
+        merge(&mut value, more);
+        Ok(value)
+    }
+
+    /// 誰の判断か。代理なら、本人が確かめたかも示す
+    fn judgment(&mut self, act: Act) -> Result<Value, Refusal> {
+        let proxy = self.view.reviewed(act.op)?;
+        let proxy = proxy.map(|own| own.map_or("unreviewed", Reviewed::name));
+        Ok(json!({
+            "op": act.op.0.to_string(), "decided_by": actor_ref(act.decided_by),
+            "recorded_by": actor_ref(act.by), "channel": act.channel.name(),
+            "source": self.source(act)?, "at": rfc3339(act.at), "proxy": proxy,
+        }))
+    }
+
+    /// 版の付いた成果物の参照
+    fn artifacts(&mut self, all: &[(ArtifactId, Ver)]) -> Result<Vec<String>, Refusal> {
+        let mut own = Vec::new();
+        for (id, version) in all {
+            let link = self.link("artifacts", Some(*id))?;
+            own.extend(link.map(|_| reference((*id).into(), Some(*version))));
+        }
+        Ok(own)
+    }
+
+    fn run(&mut self, own: &Run) -> Result<Value, Refusal> {
+        let report = self.view.report_of(own.id)?;
+        Ok(json!({
+            "task": reference(own.task.into(), Some(own.task_version)),
+            "executor": actor_ref(own.executor), "started_at": rfc3339(own.made.at),
+            "ended_at": own.now.ended_at.map(rfc3339),
+            "report": self.link("report", report)?, "source": self.source(own.made)?,
+        }))
+    }
+
+    /// 依頼者と決定権者は、Taskのもの。Taskを送れなければ伏せる
+    fn report(&mut self, own: &Report) -> Result<Value, Refusal> {
+        let Some(Object::Task(task)) = self.view.object(own.task.into())? else {
+            return Err(broken());
+        };
+        let (mut requester, mut owner) = (task.now.held.requester, Some(task.now.held.owner));
+        if !self.can_read(own.task.into())? {
+            (requester, owner) = (None, None);
+            self.hide("requester");
+            self.hide("owner");
+        }
+        Ok(json!({
+            "requester": requester.map(actor_ref), "owner": owner.map(actor_ref),
+            "created_by": actor_ref(own.made.by), "created_at": rfc3339(own.made.at),
+            "source": self.source(own.made)?,
+            "task": reference(own.task.into(), Some(own.task_version)),
+            "run": reference(own.run.into(), None), "result": own.result.name(),
+            "executor": actor_ref(own.executor), "recorded_by": actor_ref(own.made.by),
+            "body": self.text("body", Some(own.body))?,
+            "checked": self.text("checked", own.checked)?,
+            "unchecked": self.text("unchecked", own.unchecked)?,
+            "artifacts": self.artifacts(&own.artifacts)?,
+            "corrects": self.link("corrects", own.corrects)?,
+            "corrected_by": self.link("corrected_by", own.now.corrected_by)?,
+            "returned": self.returned(own.id)?,
+        }))
+    }
+
+    /// 差し戻しか、受入の取り消し。理由は約束で省けないので、送れなければ全体を伏せる
+    fn returned(&mut self, id: ReportId) -> Result<Value, Refusal> {
+        let Some((kind, reason, act)) = self.view.returned(id)? else {
+            return Ok(Value::Null);
+        };
+        let Some(reason) = self.text("returned", Some(reason))? else {
+            return Ok(Value::Null);
+        };
+        let mut value = self.judgment(act)?;
+        merge(&mut value, json!({"kind": kind.name(), "reason": reason}));
+        // 約束の形にない項目なので、代理のときだけ付ける（WMH-25）
+        if value["proxy"].is_null() {
+            value.as_object_mut().map(|own| own.remove("proxy"));
+        }
+        Ok(value)
+    }
+
+    fn artifact(&mut self, own: &Artifact, version: Option<Ver>) -> Result<Value, Refusal> {
+        let at = version.or(own.now.version.now).ok_or_else(broken)?;
+        let row = self.view.artifact_version(own.id, at)?.ok_or_else(broken)?;
+        let mut made_from = Vec::new();
+        for id in row.made_from {
+            made_from.extend(self.cited("made_from", id)?.map(|own| own.to_string()));
+        }
+        let mut integrations = Vec::new();
+        for one in self.view.integrations(own.id)? {
+            let into = self.text("integrations", Some(one.into))?;
+            let to = self.cited("integrations", one.to)?;
+            if let (Some(into), Some(to)) = (into, to) {
+                integrations.push(json!({
+                    "version": one.version.number(), "into": into, "as": to.to_string(),
+                    "accepted": one.accepted, "at": rfc3339(one.at),
+                }));
+            }
+        }
+        let held = &own.now.held;
+        Ok(json!({
+            "requester": held.requester.map(actor_ref), "owner": actor_ref(held.owner),
+            "created_by": actor_ref(own.made.by), "created_at": rfc3339(own.made.at),
+            "source": self.source(own.made)?,
+            // 種類は、対象の値に従う文章なので、いつも送れる
+            "kind": self.text("kind", Some(own.kind))?,
+            "place": self.text("place", row.place)?, "digest": self.text("digest", row.digest)?,
+            "made_from": made_from, "made_by": self.link("made_by", row.made_by)?,
+            "integrations": integrations,
+        }))
+    }
+
+    /// 参照。WMHの対象なら、その対象も送れるときだけ返す
+    fn cited(&mut self, name: &'static str, id: RefId) -> Result<Option<Ref>, Refusal> {
+        let to = self.reference(name, id)?;
+        if let Some(Ref::Wmh(obj, ..)) = &to
+            && self.link(name, Some(*obj))?.is_none()
+        {
+            return Ok(None);
+        }
+        Ok(to)
+    }
+
+    /// 操作の発端
+    fn source(&mut self, act: Act) -> Result<Option<String>, Refusal> {
+        let to = act.source.map(|id| self.reference("source", id));
+        Ok(to.transpose()?.flatten().map(|own| own.to_string()))
+    }
+
+    /// 実行か報告の題。Taskの題に、何回目の実行かを付ける。Taskの題を返すので、Taskの値も加える
+    fn title_of(&mut self, id: TaskId, run: RunId) -> Result<Option<String>, Refusal> {
+        let Some(Object::Task(task)) = self.view.object(id.into())? else {
+            return Err(broken());
+        };
+        let audience = &task.now.held.audience;
+        if !audience.readable(self.reader) {
+            self.hide("title");
+            return Ok(None);
+        }
+        self.add(&audience.ai);
+        let Some(title) = self.text("title", Some(task.now.title))? else {
+            return Ok(None);
+        };
+        let runs = self.view.runs_of(id)?;
+        let at = runs.iter().position(|own| *own == run).ok_or_else(broken)?;
+        let end = format!("（{}回目）", at + 1);
+        // 題の長さの上限を超えるときは、Taskの題の終わりを省く
+        let room = TITLE - end.chars().count();
+        Ok(Some(match title.chars().count() > room {
+            true => {
+                title
+                    .chars()
+                    .take(room - 1)
+                    .chain(['…'])
+                    .collect::<String>()
+                    + &end
+            }
+            false => title + &end,
+        }))
+    }
+
+    /// 参照する資料と、新しい版があるか。ほかの製品のものは、分からないので `null`
+    fn input(&mut self, id: RefId) -> Result<Option<Value>, Refusal> {
+        let Some(to) = self.cited("inputs", id)? else {
+            return Ok(None);
+        };
+        let changed = match &to {
+            Ref::Wmh(obj, used, _) => {
+                let now = self.view.object(*obj)?.ok_or_else(broken)?;
+                Some(versions(&now).now != *used)
+            }
+            _ => None,
+        };
+        Ok(Some(json!({"ref": to.to_string(), "changed": changed})))
+    }
+}
