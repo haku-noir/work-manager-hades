@@ -1,0 +1,4 @@
+# SQLiteのメモリ使用量の統計を切る。統計は、別々のDBの接続でも一つの鍵を取り合うので、並べて使うと
+# 待ちが増える。切ると、使用量を調べる関数だけが使えなくなる
+[env]
+LIBSQLITE3_FLAGS = "-DSQLITE_DEFAULT_MEMSTATUS=0"
