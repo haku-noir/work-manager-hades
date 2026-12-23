@@ -5,7 +5,7 @@
 
 /// 足すだけの表。行を消すのも、書き換えるのも断る。`texts` と `requests` は、消去のときだけ、
 /// 決まった列を書き換えられる
-const APPENDED: [&str; 9] = [
+const APPENDED: [&str; 10] = [
     "acts",
     "refs",
     "events",
@@ -13,15 +13,44 @@ const APPENDED: [&str; 9] = [
     "entrustments",
     "criteria",
     "goal_requirements",
-    "task_goals",
     "document_versions",
+    "assignments",
+    "conditions",
 ];
 /// 対象の表。行は消せず、IDと、作った操作は書き換えられない
 const OBJECTS: [&str; 5] = ["actors", "projects", "goals", "tasks", "documents"];
 /// 終わりの欄（`ended_op` と `end_reason`）だけを、空いているときに一度だけ埋められる表
-const HANDED: [&str; 2] = ["grants", "own_result_permits"];
-/// 定義の表。版のない1行（版を0と書く）だけを、置き換えられる
-const DEFINITIONS: [&str; 3] = ["goal_versions", "goal_version_criteria", "task_versions"];
+const ENDED: [&str; 3] = ["grants", "own_result_permits", "task_waits"];
+/// 今の結び付きの表。外すと行を消す。前の結び付きは `events` に残る
+const LINKS: [&str; 3] = ["project_links", "task_goals", "task_dependencies"];
+/// 定義の表。版のない1行（版を0と書く）だけを、消して書き直せる
+const DEFINITIONS: [&str; 5] = [
+    "goal_versions",
+    "goal_version_criteria",
+    "task_versions",
+    "acceptance_conditions",
+    "task_inputs",
+];
+/// 並びの表と、その持ち主の行の条件。並びを先に書き、持ち主を最後に書く。持ち主ができた後は、
+/// 並びに足せない（WMH-13）
+const LISTS: [(&str, &str); 4] = [
+    (
+        "goal_version_criteria",
+        "goal_versions WHERE goal = NEW.goal AND version = NEW.version AND version > 0",
+    ),
+    (
+        "acceptance_conditions",
+        "task_versions WHERE task = NEW.task AND version = NEW.version AND version > 0",
+    ),
+    (
+        "task_inputs",
+        "task_versions WHERE task = NEW.task AND version = NEW.version AND version > 0",
+    ),
+    (
+        "goal_requirements",
+        "criteria WHERE id = NEW.criterion AND revision = NEW.revision",
+    ),
+];
 
 /// 依頼者と決定権者を持つ対象に共通の列
 const HELD: &str = "
@@ -70,7 +99,8 @@ CREATE TABLE texts(
   external TEXT CHECK (external IN ('none', 'limited', 'public')),
   erasures INTEGER NOT NULL DEFAULT 0 CHECK (erasures >= 0),
   op_id    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
-  CHECK ((ai IS NULL) = (external IS NULL))
+  CHECK ((ai IS NULL) = (external IS NULL)),
+  UNIQUE (id, of_kind, of_id, field)
 ) STRICT;
 CREATE INDEX texts_by_of ON texts(of_kind, of_id);
 
@@ -90,7 +120,8 @@ CREATE TABLE refs(
   op_id      TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
   CHECK ((target IS NULL) = (whole_text IS NOT NULL)),
   CHECK ((unit IS NULL) = (range_from IS NULL) AND (unit IS NULL) = (range_to IS NULL)),
-  CHECK (range_from <= range_to)
+  CHECK (range_from <= range_to),
+  UNIQUE (id, from_kind, from_id, role)
 ) STRICT;
 CREATE INDEX refs_by_target ON refs(target);
 CREATE INDEX refs_by_from ON refs(from_kind, from_id);
@@ -183,20 +214,26 @@ CREATE TABLE criteria(
   id       TEXT NOT NULL CHECK (length(id) = 26),
   revision INTEGER NOT NULL CHECK (revision >= 1),
   goal     TEXT NOT NULL REFERENCES goals DEFERRABLE INITIALLY DEFERRED,
-  text     TEXT NOT NULL REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  text     TEXT NOT NULL,
+  of_kind  TEXT NOT NULL DEFAULT 'goal' CHECK (of_kind = 'goal'),
+  field    TEXT NOT NULL DEFAULT 'criterion' CHECK (field = 'criterion'),
   op_id    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
   PRIMARY KEY (id, revision),
-  UNIQUE (goal, id, revision)
+  UNIQUE (goal, id, revision),
+  FOREIGN KEY (text, of_kind, goal, field) REFERENCES texts(id, of_kind, of_id, field)
+    DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 
 CREATE TABLE goal_requirements(
+  goal      TEXT NOT NULL,
   criterion TEXT NOT NULL,
   revision  INTEGER NOT NULL,
   no        INTEGER NOT NULL,
-  child     TEXT NOT NULL REFERENCES goals DEFERRABLE INITIALLY DEFERRED,
+  child     TEXT NOT NULL CHECK (child <> goal) REFERENCES goals DEFERRABLE INITIALLY DEFERRED,
   PRIMARY KEY (criterion, revision, no),
   UNIQUE (criterion, revision, child),
-  FOREIGN KEY (criterion, revision) REFERENCES criteria DEFERRABLE INITIALLY DEFERRED
+  FOREIGN KEY (goal, criterion, revision) REFERENCES criteria(goal, id, revision)
+    DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 CREATE INDEX goal_requirements_by_child ON goal_requirements(child);
 
@@ -221,6 +258,79 @@ CREATE TABLE task_versions(
   op_id          TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
   PRIMARY KEY (task, version)
 ) STRICT;
+
+CREATE TABLE conditions(
+  id   TEXT PRIMARY KEY CHECK (length(id) = 26),
+  task TEXT NOT NULL REFERENCES tasks DEFERRABLE INITIALLY DEFERRED,
+  UNIQUE (id, task)
+) STRICT;
+
+CREATE TABLE acceptance_conditions(
+  task    TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  no      INTEGER NOT NULL,
+  id      TEXT NOT NULL,
+  text    TEXT NOT NULL,
+  of_kind TEXT NOT NULL DEFAULT 'task' CHECK (of_kind = 'task'),
+  field   TEXT NOT NULL DEFAULT 'condition' CHECK (field = 'condition'),
+  PRIMARY KEY (task, version, no),
+  UNIQUE (task, version, id),
+  FOREIGN KEY (task, version) REFERENCES task_versions DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (id, task) REFERENCES conditions(id, task) DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (text, of_kind, task, field) REFERENCES texts(id, of_kind, of_id, field)
+    DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
+CREATE TABLE task_inputs(
+  task      TEXT NOT NULL,
+  version   INTEGER NOT NULL,
+  no        INTEGER NOT NULL,
+  ref       TEXT NOT NULL,
+  from_kind TEXT NOT NULL DEFAULT 'task' CHECK (from_kind = 'task'),
+  role      TEXT NOT NULL DEFAULT 'input' CHECK (role = 'input'),
+  PRIMARY KEY (task, version, no),
+  UNIQUE (task, version, ref),
+  FOREIGN KEY (task, version) REFERENCES task_versions DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (ref, from_kind, task, role) REFERENCES refs(id, from_kind, from_id, role)
+    DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
+CREATE TABLE task_dependencies(
+  task    TEXT NOT NULL REFERENCES tasks DEFERRABLE INITIALLY DEFERRED,
+  on_task TEXT NOT NULL CHECK (on_task <> task) REFERENCES tasks DEFERRABLE INITIALLY DEFERRED,
+  into_text TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  op_id   TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  PRIMARY KEY (task, on_task)
+) STRICT;
+CREATE INDEX task_dependencies_by_on ON task_dependencies(on_task);
+
+CREATE TABLE task_waits(
+  id       TEXT PRIMARY KEY CHECK (length(id) = 26),
+  task     TEXT NOT NULL REFERENCES tasks DEFERRABLE INITIALLY DEFERRED,
+  text     TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  blocks   INTEGER NOT NULL CHECK (blocks IN (0, 1)),
+  op_id    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  ended_op TEXT REFERENCES acts DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+CREATE INDEX task_waits_by_task ON task_waits(task);
+
+CREATE TABLE assignments(
+  seq      INTEGER PRIMARY KEY,
+  on_kind  TEXT NOT NULL CHECK (on_kind IN ('goal', 'task')),
+  on_id    TEXT NOT NULL,
+  to_actor TEXT REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
+  op_id    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+CREATE INDEX assignments_by_on ON assignments(on_kind, on_id);
+
+CREATE TABLE project_links(
+  project  TEXT NOT NULL REFERENCES projects DEFERRABLE INITIALLY DEFERRED,
+  obj_kind TEXT NOT NULL CHECK (obj_kind IN ('goal', 'question', 'task', 'artifact', 'doc')),
+  obj_id   TEXT NOT NULL,
+  op_id    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  PRIMARY KEY (project, obj_kind, obj_id)
+) STRICT;
+CREATE INDEX project_links_by_obj ON project_links(obj_kind, obj_id);
 
 CREATE TABLE task_goals(
   task  TEXT NOT NULL REFERENCES tasks DEFERRABLE INITIALLY DEFERRED,
@@ -300,6 +410,11 @@ BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
 CREATE TRIGGER own_result_permits_fixed
 BEFORE UPDATE OF id, task, to_actor, op_id ON own_result_permits
 BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
+CREATE TRIGGER task_waits_fixed BEFORE UPDATE OF id, task, text, blocks, op_id ON task_waits
+BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
+CREATE TRIGGER criteria_goal BEFORE INSERT ON criteria
+WHEN EXISTS (SELECT 1 FROM criteria WHERE id = NEW.id AND goal <> NEW.goal)
+BEGIN SELECT RAISE(ABORT, 'ほかの目標の条件のID'); END;
 CREATE TRIGGER grants_id BEFORE INSERT ON grants
 WHEN EXISTS (SELECT 1 FROM own_result_permits WHERE id = NEW.id)
 BEGIN SELECT RAISE(ABORT, '許可と同じID'); END;
@@ -318,25 +433,27 @@ pub(crate) fn schema() -> String {
         );
     };
     let kept = ["texts", "requests"];
-    for table in APPENDED.iter().chain(&OBJECTS).chain(&HANDED).chain(&kept) {
+    for table in APPENDED.iter().chain(&OBJECTS).chain(&ENDED).chain(&kept) {
         refuse("no_delete", &format!("DELETE ON {table}"), table);
     }
-    for table in APPENDED {
+    for table in APPENDED.iter().chain(&LINKS).chain(&DEFINITIONS) {
         refuse("no_update", &format!("UPDATE ON {table}"), table);
     }
     for table in OBJECTS {
         let when = format!("UPDATE OF id, made_op ON {table}");
         refuse("fixed_id", &when, table);
     }
-    for table in HANDED {
+    for table in ENDED {
         let when = format!("UPDATE ON {table} WHEN OLD.ended_op IS NOT NULL");
         refuse("ended", &when, table);
     }
     for table in DEFINITIONS {
-        for verb in ["DELETE", "UPDATE"] {
-            let when = format!("{verb} ON {table} WHEN OLD.version > 0");
-            refuse(&format!("no_{verb}"), &when, table);
-        }
+        let when = format!("DELETE ON {table} WHEN OLD.version > 0");
+        refuse("no_delete", &when, table);
+    }
+    for (table, owner) in LISTS {
+        let when = format!("INSERT ON {table} WHEN EXISTS (SELECT 1 FROM {owner})");
+        refuse("closed", &when, table);
     }
     sql
 }

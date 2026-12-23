@@ -6,12 +6,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::Connection;
+use rusqlite::types::Value as Cell;
 use serde_json::json;
-use wmh_rules::change::{Change, Event, Outcome};
+use wmh_rules::change::{Change, Event, EventKind, Outcome, Value};
 use wmh_rules::ids::{OpId, TextId, Time, Ulid};
 use wmh_rules::refs::Obj;
 use wmh_rules::reject::Stop;
-use wmh_rules::rows::{Act, ActorKind, Channel, End, Node, Object};
+use wmh_rules::rows::{Act, ActorKind, Channel, Edge, End, Node, Object};
 use wmh_rules::{Ids, Op, ProjectAdd, Reader, Request, Source, View, decide, init};
 use wmh_store::{ChangeError, DataRoot, Done, Input, Position, Settings, Store, StoreError};
 
@@ -22,6 +23,31 @@ pub mod world;
 
 use common::TempDir;
 use world::*;
+
+/// 結んだか外したことの履歴。下の対象に付け、結んだ相手を `to`、外した相手を `from` に入れる
+pub fn tied(change: &Change) -> Option<Event> {
+    let pair = |edge: &Edge| match edge {
+        Edge::Project { project, obj } => (*obj, (*project).into()),
+        Edge::TaskGoal { task, goal } => ((*task).into(), (*goal).into()),
+        Edge::Dependency { task, on, .. } => ((*task).into(), (*on).into()),
+        Edge::Question { question, on } => ((*question).into(), (*on).into()),
+    };
+    let (obj, from, to) = match change {
+        Change::Link(edge) => (pair(edge).0, None, Some(pair(edge).1)),
+        Change::Unlink(edge) => (pair(edge).0, Some(pair(edge).1), None),
+        _ => return None,
+    };
+    let [from, to] = [from, to].map(|own: Option<Obj>| own.map(Value::Obj));
+    Some(Event {
+        kind: EventKind::Link,
+        obj,
+        version: None,
+        field: None,
+        from,
+        to,
+        reason: None,
+    })
+}
 
 pub struct Both {
     pub world: World,
@@ -85,19 +111,51 @@ impl Both {
     pub fn place<T>(&mut self, put: impl FnOnce(&mut World) -> T) -> T {
         let before = self.world.changes.len();
         let placed = put(&mut self.world);
-        let changes = self.world.changes[before..].to_vec();
+        let mut changes = self.world.changes[before..].to_vec();
         let act = changes.iter().find_map(|change| match change {
             Change::Make(Object::Goal(own)) => Some(own.made),
             Change::Make(Object::Task(own)) => Some(own.made),
             Change::Make(Object::Doc(own)) => Some(own.made),
             _ => None,
         });
-        let act = act.unwrap();
+        // 今ある対象を結ぶだけなら、最初の管理者の操作とし、履歴も付ける
+        let act = act.unwrap_or_else(|| {
+            let events = changes.iter().filter_map(tied).collect::<Vec<_>>();
+            changes.extend(events.iter().cloned().map(Change::Event));
+            let act = self.act();
+            self.events.extend(events.into_iter().map(|own| (own, act)));
+            act
+        });
+        self.put(act, changes).unwrap();
+        placed
+    }
+
+    /// 手で作った変更を、最初の管理者の操作として、DBにだけ当てる。まだ規則に操作のないものを試す
+    pub fn hand(&mut self, changes: impl FnOnce(Act) -> Vec<Change>) -> Result<Act, ChangeError> {
+        let act = self.act();
+        self.put(act, changes(act))?;
+        Ok(act)
+    }
+
+    /// 最初の管理者の、新しい操作
+    fn act(&mut self) -> Act {
+        let admin = self.world.actors[0];
+        Act {
+            by: admin,
+            decided_by: admin,
+            channel: Channel::Cli,
+            source: None,
+            at: Time(1),
+            op: OpId(self.ops.next()),
+        }
+    }
+
+    fn put(&self, act: Act, changes: Vec<Change>) -> Result<(), ChangeError> {
         let request = Request {
             op: act.op,
             ..by(act.by)
         };
-        let input = Input::new("test", &json!("place"));
+        let input = Input::new("test", &json!("put"));
         let done = self.store.change(&request, &input, |_| {
             Ok(Outcome {
                 act,
@@ -107,8 +165,36 @@ impl Both {
                 warnings: Vec::new(),
             })
         });
-        assert!(matches!(done, Ok(Done::Applied(_))), "{done:?}");
-        placed
+        done.map(|done| assert!(matches!(done, Done::Applied(_))))
+    }
+
+    /// 試験で新しく使うID
+    pub fn id(&mut self) -> Ulid {
+        self.ops.next()
+    }
+
+    /// 表の行のすべて
+    pub fn dump(&self) -> Vec<String> {
+        let conn = self.raw();
+        let mut names = conn
+            .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")
+            .unwrap();
+        let names = names.query_map([], |row| row.get(0)).unwrap();
+        let names: Vec<String> = names.map(Result::unwrap).collect();
+        let mut all = Vec::new();
+        for name in names {
+            let mut rows = conn.prepare(&format!("SELECT * FROM {name}")).unwrap();
+            let count = rows.column_count();
+            let rows = rows.query_map([], |row| {
+                let cells = (0..count).map(|at| row.get::<_, Cell>(at));
+                cells.collect::<Result<Vec<_>, _>>()
+            });
+            all.extend(
+                rows.unwrap()
+                    .map(|row| format!("{name} {:?}", row.unwrap())),
+            );
+        }
+        all
     }
 
     /// DBを直に開く
@@ -202,17 +288,24 @@ impl Both {
                 let users = |all: Vec<Obj>| all.into_iter().collect::<BTreeSet<_>>();
                 let expected = world.derived(*obj).unwrap();
                 assert_eq!(users(view.derived(*obj)?), users(expected));
+                // 同じものを重ねて返さないことも比べる
+                let sorted = |mut all: Vec<Obj>| {
+                    all.sort();
+                    all
+                };
                 let expected = world.linked(*obj).unwrap();
-                assert_eq!(users(View::linked(view, *obj)?), users(expected));
+                assert_eq!(sorted(view.linked(*obj)?), sorted(expected));
                 let sources = |all: Vec<Source>| {
                     let own = all.into_iter().map(|own| match own {
                         Source::Wmh(obj) => Some(obj),
                         Source::Outside => None,
                     });
-                    own.collect::<BTreeSet<_>>()
+                    let mut own: Vec<_> = own.collect();
+                    own.sort();
+                    own
                 };
                 let expected = world.sources(*obj).unwrap();
-                assert_eq!(sources(View::sources(view, *obj)?), sources(expected));
+                assert_eq!(sources(view.sources(*obj)?), sources(expected));
             }
             assert_eq!(view.admins()?, world.admins().unwrap());
             for (id, own) in &world.handed {
@@ -228,7 +321,10 @@ impl Both {
                 if let Node::Task(task) = on {
                     assert_eq!(view.permits(*task)?, world.permits(*task).unwrap());
                 }
-                let nodes = |all: Vec<Node>| all.into_iter().collect::<BTreeSet<_>>();
+                let nodes = |mut all: Vec<Node>| {
+                    all.sort();
+                    all
+                };
                 assert_eq!(nodes(view.above(*on)?), nodes(world.above(*on).unwrap()));
                 assert_eq!(nodes(view.below(*on)?), nodes(world.below(*on).unwrap()));
             }

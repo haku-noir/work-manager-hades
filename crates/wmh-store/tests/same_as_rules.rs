@@ -9,14 +9,14 @@ use wmh_rules::ids::Ulid;
 use wmh_rules::refs::Obj;
 use wmh_rules::rows::{Handed, Right, Role};
 use wmh_rules::{
-    Ai, GrantGive, GrantRevoke, Op, Permission, Power, Reader, Visibility, audience_of,
+    Ai, GrantGive, GrantRevoke, Op, Permission, Power, ProjectAdd, Reader, Visibility, audience_of,
 };
 use wmh_store::Position;
 
 mod both;
 
 use both::Both;
-use both::world::{by, deny, dice, fixed, read, read_only_visibility};
+use both::world::{add_project, by, deny, dice, fixed, from, read, read_only_visibility};
 
 /// 権利と許可を渡し、それぞれを取り消す
 fn hand_and_end(both: &mut Both) {
@@ -113,15 +113,17 @@ fn visibility_is_the_same_in_the_database() {
                 let mut seen = BTreeSet::new();
                 for (at, steps) in sequences.iter().enumerate() {
                     let mut both = Both::with_nodes(&format!("same-visibility-{part}-{at}"));
+                    // Projectの記録にも伝わる
+                    let [one, other] = [0, 1].map(|at| both.world.projects[at]);
+                    let nodes = both.world.nodes.clone();
+                    for (project, node) in [(one, 1), (one, 4), (other, 4), (other, 5)] {
+                        both.place(|world| world.put_in_project(project, nodes[node].into()));
+                    }
                     for (at, dice) in steps.iter().enumerate() {
-                        let (request, mut op) = match at % 2 {
+                        let (request, op) = match at % 2 {
                             0 => read_only_visibility(dice, &both.world),
                             _ => read(dice, &both.world),
                         };
-                        // 一つの理由を、複数の対象の履歴に付けた変更は、まだ保存できない
-                        if let Op::Visibility(change) = &mut op {
-                            change.reason = None;
-                        }
                         let before = both.world.changes.len();
                         if let Err(reason) = both.step(&request, &op) {
                             seen.insert(reason);
@@ -129,6 +131,9 @@ fn visibility_is_the_same_in_the_database() {
                             let after = both.world.changes[before..].iter();
                             let count = after.filter(|own| matches!(own, Change::Event(_)));
                             let spread = count.count() > change.targets.len();
+                            if spread && change.reason.is_some() {
+                                seen.insert("SharedReason".into());
+                            }
                             seen.insert(if spread { "Spread" } else { "Visibility" }.into());
                         }
                     }
@@ -144,6 +149,7 @@ fn visibility_is_the_same_in_the_database() {
     for name in [
         "Visibility",
         "Spread",
+        "SharedReason",
         "NeedsPersonToLoosen",
         "NeedsPersonToLink",
         "Withheld",
@@ -201,6 +207,16 @@ fn wmh_26_32_visibility_follows_the_stored_rows() {
         .unwrap();
     assert_eq!(closed(&both), [false; 4]);
 
+    // Projectを厳しくすると、その記録から先へ伝わる
+    let project = both.world.projects[0];
+    both.place(|world| world.put_in_project(project, goal.into()));
+    both.step(&admin, &turn(project.into(), deny("codex"), None))
+        .unwrap();
+    assert_eq!(closed(&both), [true; 4]);
+    both.step(&admin, &turn(project.into(), open(), Some(true)))
+        .unwrap();
+    assert_eq!(closed(&both), [false; 4]);
+
     // ほかの製品の内容も元にしていれば、一緒には緩められない
     both.place(|world| {
         let both = world.put_task(user, None, &[]);
@@ -212,6 +228,20 @@ fn wmh_26_32_visibility_follows_the_stored_rows() {
     let refused = both.step(&admin, &turn(goal.into(), open(), Some(true)));
     assert_eq!(refused, Err("SourceStillClosed".into()));
     assert_eq!(closed(&both), [true; 4]);
+}
+
+/// 同じものを二度、内容の元に挙げても、元としては一度だけ答える
+#[test]
+fn a_source_named_twice_is_answered_once() {
+    let mut both = Both::team("twice");
+    let admin = by(both.world.actors[0]);
+    let source = both.world.projects[0];
+    let add = ProjectAdd {
+        derived_from: [from(source), from(source)].into(),
+        ..add_project()
+    };
+    both.step(&admin, &Op::ProjectAdd(add)).unwrap();
+    both.compare();
 }
 
 #[test]
