@@ -255,16 +255,33 @@
    "property": "WMH24_AdminsArePersons",
    "steps": 1
   },
-  "Restore_mark": {
+  "Restore_ahead": {
    "spec": "WmhRestore",
    "status": "holds",
-   "distinct": 4250431
+   "distinct": 910934
+  },
+  "Restore_carried": {
+   "spec": "WmhRestore",
+   "status": "holds",
+   "distinct": 72263
+  },
+  "Weak_restore_days": {
+   "spec": "WmhRestore",
+   "status": "violated",
+   "property": "WMH36_NeverOtherContent",
+   "steps": 10
+  },
+  "Weak_restore_limit_first": {
+   "spec": "WmhRestore",
+   "status": "violated",
+   "property": "WMH36_NeverOtherContent",
+   "steps": 8
   },
   "Weak_restore_none": {
    "spec": "WmhRestore",
    "status": "violated",
    "property": "WMH36_NeverOtherContent",
-   "steps": 8
+   "steps": 7
   },
   "Weak_restore_gap": {
    "spec": "WmhRestore",
@@ -284,35 +301,29 @@
    "property": "WMH36_NeverOtherContent",
    "steps": 8
   },
-  "Weak_restore_mark_first": {
-   "spec": "WmhRestore",
-   "status": "violated",
-   "property": "WMH36_NeverOtherContent",
-   "steps": 12
-  },
   "Weak_restore_two": {
-   "spec": "WmhRestore",
-   "status": "violated",
-   "property": "WMH36_NeverOtherContent",
-   "steps": 12
-  },
-  "Known_restore_old_mark": {
    "spec": "WmhRestore",
    "status": "violated",
    "property": "WMH36_NeverOtherContent",
    "steps": 13
   },
+  "Known_restore_old_mark": {
+   "spec": "WmhRestore",
+   "status": "violated",
+   "property": "WMH36_NeverOtherContent",
+   "steps": 16
+  },
   "Can_restore_lose": {
    "spec": "WmhRestore",
    "status": "violated",
    "property": "Never_LostThenRevised",
-   "steps": 8
+   "steps": 9
   },
   "Can_restore_bring_back": {
    "spec": "WmhRestore",
    "status": "violated",
    "property": "Never_BroughtBack",
-   "steps": 7
+   "steps": 8
   },
   "Reapply_notes": {
    "spec": "WmhReapply",

@@ -12,10 +12,10 @@
 (* The record may be missing from the database: a backup may be older than *)
 (* the record, and a newer backup may bring it back later.                 *)
 (*                                                                         *)
-(* now counts days.  At most Gap versions are made in one day.             *)
+(* now counts days.  PerDay: at most Gap versions are made in one day.     *)
 (*                                                                         *)
-(* mark is the highest number used, written beside the backups whenever a  *)
-(* backup is made and whenever one is restored.                            *)
+(* mark is the highest number that may be used, kept beside the backups.   *)
+(* It is moved ahead, by Gap at a time, before a number above it is used.  *)
 (*                                                                         *)
 (* Going back has three steps: read the last database (when it can be      *)
 (* read) and mark, write the new mark, write the backup's content back.    *)
@@ -24,28 +24,32 @@
 (*                                                                         *)
 (* Rule: the next number when the last database cannot be read, or does    *)
 (* not hold the record.                                                    *)
-(*   "mark"  the design: from the larger of mark and the backup's number,  *)
-(*           Gap for every day since the backup and Gap more.              *)
+(*   "ahead" the design: from mark.                                        *)
+(*   "days"  mark is only the highest number used, written when a backup   *)
+(*           is made or restored; from it, or the backup's number, Gap for *)
+(*           every day since the backup and Gap more.                      *)
 (*   "gap"   only Gap more than the backup's number.                       *)
 (*   "none"  go on from the backup.                                        *)
 (* When the last database holds the record, its last number is carried     *)
 (* over (not with "none").                                                 *)
 (*                                                                         *)
-(* Stale: the mark beside the backup may be an old copy, as when a backup  *)
-(* was carried to another PC.                                              *)
+(* Stale: a backup may have been carried to another place, where only the  *)
+(* mark copied with it is at hand.  Then Gap for every day since the       *)
+(* backup and Gap more is skipped from that mark.                          *)
 (*                                                                         *)
 (* Weak names the rules left out on purpose:                               *)
 (*   "each-record"  a database that can be read is believed even for a     *)
 (*                  record it does not hold                                *)
 (*   "others-wait"  changes are let in between the two steps of going back *)
 (*   "mark-first"   mark is written after the content was written back     *)
+(*   "limit-first"  numbers above mark are used before mark is moved       *)
 (*   "one-restore"  the sign "going back" is kept in the database, not in  *)
 (*                  a key outside: a second restore can start while the    *)
 (*                  database cannot be read                                *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS MaxNow, MaxBackups, MaxRestores, Gap, Rule, Stale, Weak
+CONSTANTS MaxNow, MaxBackups, MaxRestores, MaxMade, Gap, PerDay, Rule, Stale, Weak
 
 VARIABLES
   live,      \* versions in the database: set of <<number, content>>; {} when the record is not there
@@ -56,7 +60,7 @@ VARIABLES
   made,      \* number of contents made so far (contents are never equal)
   now, today, restores,
   ok,        \* the database can be read
-  going      \* restores under way: set of [no, live, last, mark, at, signed]; at: "read", "noted" or "back"
+  going      \* restores under way: set of [no, live, last, mark, at, signed, moved]; at: "read", "noted" or "back"
 
 vars == <<live, last, backups, mark, held, made, now, today, restores, ok, going>>
 Max(a, b) == IF a > b THEN a ELSE b
@@ -77,10 +81,16 @@ Break == ok /\ ok' = FALSE /\ UNCHANGED <<live, last, backups, mark, held, made,
 \* The first version makes the record; its ID is never used for another.
 Revise ==
   /\ Free /\ (live # {} \/ made = 0)
-  /\ today < Gap /\ today' = today + 1
+  /\ made < MaxMade /\ (PerDay => today < Gap) /\ today' = IF PerDay THEN today + 1 ELSE 0
+  /\ (Rule = "ahead" /\ ~Off("limit-first")) => last + 1 <= mark
   /\ made' = made + 1 /\ last' = last + 1
   /\ live' = live \cup {<<last + 1, made + 1>>} /\ held' = held \cup {<<last + 1, made + 1>>}
   /\ UNCHANGED <<backups, mark, now, restores, ok, going>>
+
+\* Before a number above mark is used, mark is moved ahead and on the disk.
+Extend ==
+  /\ Rule = "ahead" /\ Free /\ last + 1 > mark /\ mark' = mark + Gap
+  /\ UNCHANGED <<live, last, backups, held, made, now, today, restores, ok, going>>
 
 NextDay ==
   /\ now < MaxNow /\ now' = now + 1 /\ today' = 0
@@ -88,30 +98,30 @@ NextDay ==
 
 Backup ==
   /\ Free /\ Cardinality(backups) < MaxBackups
-  /\ mark' = Max(mark, last)
-  /\ backups' = backups \cup {[live |-> live, last |-> last, at |-> now, mark |-> Max(mark, last)]}
+  /\ mark' = IF Rule = "ahead" THEN mark ELSE Max(mark, last)
+  /\ backups' = backups \cup {[live |-> live, last |-> last, at |-> now, mark |-> mark']}
   /\ UNCHANGED <<live, last, held, made, now, today, restores, ok, going>>
 
 MayStart == going = {} \/ (Off("one-restore") /\ Cardinality(going) < 2 /\ (ok => \A g \in going : ~g.signed))
 
 Read(b, old) ==
   LET m == IF old THEN b.mark ELSE mark
-      far == Max(m, b.last) + Gap * (1 + now - b.at)
+      far == Max(m, b.last) + (IF Rule = "ahead" /\ ~old THEN 0 ELSE Gap * (1 + now - b.at))
       believed == ok /\ (live # {} \/ Off("each-record"))
       n == CASE b.live = {} -> 0
              [] b.live # {} /\ Rule = "none" -> b.last
              [] b.live # {} /\ Rule # "none" /\ believed -> Max(last, b.last)
              [] b.live # {} /\ Rule = "gap" /\ ~believed -> b.last + Gap
-             [] b.live # {} /\ Rule = "mark" /\ ~believed -> far
+             [] b.live # {} /\ Rule \in {"ahead", "days"} /\ ~believed -> far
       top == IF ok THEN Max(Max(m, last), n) ELSE far IN
   /\ MayStart /\ restores < MaxRestores /\ restores' = restores + 1 /\ (old => Stale)
-  /\ going' = going \cup {[no |-> restores, live |-> b.live, last |-> n, mark |-> top, at |-> "read", signed |-> ok]}
+  /\ going' = going \cup {[no |-> restores, live |-> b.live, last |-> n, mark |-> top, at |-> "read", signed |-> ok, moved |-> old]}
   /\ UNCHANGED <<live, last, backups, mark, held, made, now, today, ok>>
 
 Move(g, to) == going' = (going \ {g}) \cup {[g EXCEPT !.at = to]}
 
 WriteMark == \E g \in going :
-  /\ g.at = "read" /\ ~Off("mark-first") /\ mark' = Max(mark, g.mark) /\ Move(g, "noted")
+  /\ g.at = "read" /\ ~Off("mark-first") /\ mark' = (IF g.moved THEN g.mark ELSE Max(mark, g.mark)) /\ Move(g, "noted")
   /\ UNCHANGED <<live, last, backups, held, made, now, today, restores, ok>>
 
 WriteBack == \E g \in going :
@@ -128,7 +138,7 @@ MarkAfter == \E g \in going :
 Stop == \E g \in going : going' = going \ {g} /\ UNCHANGED <<live, last, backups, mark, held, made, now, today, restores, ok>>
 
 Next ==
-  \/ Revise \/ NextDay \/ Backup \/ Break \/ WriteMark \/ WriteBack \/ MarkAfter \/ Stop
+  \/ Revise \/ Extend \/ NextDay \/ Backup \/ Break \/ WriteMark \/ WriteBack \/ MarkAfter \/ Stop
   \/ \E b \in backups, o \in BOOLEAN : Read(b, o)
 Spec == Init /\ [][Next]_vars
 

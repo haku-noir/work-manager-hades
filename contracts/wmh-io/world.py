@@ -45,6 +45,7 @@ add("D", "actor", 1, "ディレクター", "active", None, 1, 1, actor_kind="age
 add("L", "actor", 2, "リード", "active", None, 1, 2, actor_kind="agent", admin=False, by="U")
 add("K", "actor", 3, "実装担当", "active", None, 1, 3, actor_kind="agent", admin=False, by="L")
 add("X", "actor", 4, "索引作り", "active", None, 1, 4, actor_kind="automation", admin=False, by="U")
+add("Y", "actor", 6, "ACZの自動処理", "active", None, 1, 6, actor_kind="automation", admin=False, by="U")
 add("P", "project", 5, "写真整理アプリ", "active", None, 1, 5, "手元の写真を整理して探すアプリ")
 
 # ---- Goal ----

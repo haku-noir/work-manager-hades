@@ -156,12 +156,15 @@ ex("thread-read.withheld", "thread read", "全部が送れない", [th(LEAD, "11
 ex("thread-read.not-found", "thread read", "存在しない", [th(PLAIN[:-1] + "Z", "1")], error=("not_found", "見つかりません", []))
 ex("thread-read.bad-range", "thread read", "範囲の書き方が違う", ["acz:thread/" + DIR + "#turn=9-3"], error=("invalid_input", "範囲の終わりが、始まりより前です", []))
 ex("changes.start", "changes", "今の位置だけを知る。全体を読む前に呼ぶ", [], {"position": GEN + ":57", "items": []}, env="index")
-ex("changes.ok", "changes", "公開範囲、消した、削除だけを返す。first_turn は、値が変わった最初のTurn。元の資料が厳しくなって変わったときは、actor が null になる",
+ex("changes.ok", "changes", "公開範囲、消した、削除だけを返す。first_turn は、値が変わった最初のTurn。WMHにつないでいないとき、元の資料が厳しくなって自動で変わったものは、actor が null になる",
    ["--after", GEN + ":54"],
    {"position": GEN + ":57", "items": [
        {"ref": th(LEAD), "type": "visibility", "first_turn": 11, "source": None, "actor": None, "op": "01QAP6CF80Z3W7K2N5T9B4H1RM", "at": at(9, 59)},
        {"ref": th(PLAIN), "type": "visibility", "first_turn": 1, "source": None, "actor": USER, "op": "01QAP7QH50X8D2J6C0V4P9S3EG", "at": at(10, 22)},
        {"ref": th(GONE), "type": "lost", "first_turn": None, "source": None, "actor": USER, "op": "01QAP85E30F1Y5M9R7A3W6Q2KT", "at": at(10, 29)}]}, env="index")
+ex("changes.automation", "changes", "WMHにつないでいるとき。元の資料が厳しくなって自動で変わったものの actor は、ACZの自動処理の担当", ["--after", GEN + ":54", "--limit", "1"],
+   {"position": GEN + ":55", "items": [
+       {"ref": th(LEAD), "type": "visibility", "first_turn": 11, "source": None, "actor": "wmh:actor/01QAP3BV6033TKGKARQJRVQ85W", "op": "01QAP6CF80Z3W7K2N5T9B4H1RM", "at": at(9, 59)}]}, env="index", more=(2, 0, GEN + ":55"))
 ex("changes.limited", "changes", "上限で切れたとき。position は、返した所まで。limited が0になるまで、next を --after に渡して続ける", ["--after", GEN + ":54", "--limit", "1"],
    {"position": GEN + ":55", "items": [
        {"ref": th(LEAD), "type": "visibility", "first_turn": 11, "source": None, "actor": None, "op": "01QAP6CF80Z3W7K2N5T9B4H1RM", "at": at(9, 59)}]}, env="index", more=(2, 0, GEN + ":55"))

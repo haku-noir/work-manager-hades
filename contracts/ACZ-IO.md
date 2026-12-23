@@ -8,7 +8,7 @@
 |---|---|
 | `acz-io/acz.schema.json` | 形の定義（JSON Schema） |
 | `acz-io/ops.json` | 操作の一覧と、断る記号と終了コードの対応 |
-| `acz-io/examples/*.json` | 例30件。一つのファイルに一回の呼び出し |
+| `acz-io/examples/*.json` | 例31件。一つのファイルに一回の呼び出し |
 | `acz-io/check.py` | 例が形と約束に合うかを確かめる。標準のPythonだけで動く |
 | `acz-io/make.py` | 上の3つを作る |
 
@@ -56,7 +56,7 @@
 | `redacted` | 利用者が文章を消した。`first_turn` に、消した最初のTurnの番号を示す |
 | `lost` | Threadを削除した |
 
-元の資料が厳しくなって変わったときは、操作した人がいないので `actor` は `null` になる。
+元の資料が厳しくなって自動で変わったものの `actor` は、WMHにつないでいるときはACZの自動処理の担当、つないでいないときは `null`。人かエージェントが変えたものには、その人を入れる。担当は、名前ではなく、参照と種別（`automation`）で見分ける。
 
 Threadには発端がないので、`source` はいつも `null`。
 
