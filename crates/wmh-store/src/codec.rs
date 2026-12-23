@@ -87,6 +87,7 @@ pub(crate) fn event_value(value: Option<&Value>) -> (Option<String>, Option<Stri
             format!("audience:{}:{}", own.external.name(), ai_text(&own.ai))
         }
         Some(Value::Flag(own)) => format!("flag:{own}"),
+        Some(Value::Record(id)) => format!("record:{id}"),
     };
     (Some(own), None)
 }
@@ -118,6 +119,7 @@ pub(crate) fn read_tagged(kind: Kind, own: &str) -> Option<Value> {
             Value::Audience(Audience { ai, external })
         }
         "flag" => Value::Flag(own.parse().ok()?),
+        "record" => Value::Record(Ulid::parse(own)?),
         _ => return None,
     })
 }

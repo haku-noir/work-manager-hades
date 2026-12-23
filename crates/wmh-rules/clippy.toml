@@ -1,0 +1,4 @@
+# 頼んだものと違う対象が返ったときに気付けるよう、対象は必ず view::find を通して読む
+disallowed-methods = [
+    { path = "wmh_rules::View::object", reason = "view::find を使う" },
+]

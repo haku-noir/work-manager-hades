@@ -23,14 +23,17 @@ pub mod ids;
 mod names;
 pub mod refs;
 pub mod reject;
+mod rights;
 pub mod rows;
 mod view;
 
 pub use audience::{Ai, Audience, Conversation, External, Permission, Provider, Reader};
 pub use caller::{Caller, Given, caller};
 pub use decide::{
-    ActorAdd, ActorEdit, Ids, Init, Op, Origin, ProjectAdd, ProjectEdit, Request, decide, init,
+    ActorAdd, ActorEdit, GrantGive, GrantRevoke, GrantTakeOver, Ids, Init, Op, Origin, Power,
+    ProjectAdd, ProjectEdit, Request, Special, authorize, decide, init,
 };
+pub use rights::in_force;
 pub use view::{TextAudience, View, readable};
 
 #[cfg(test)]

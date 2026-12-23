@@ -2,11 +2,9 @@
 
 use rusqlite::{Connection, OptionalExtension, Row};
 use wmh_rules::change::{Field, NewText};
-use wmh_rules::ids::{ActorId, OpId, ProjectId, RefId, Rev, TextId, Time, Ver};
+use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj, Ref, Spot, Unit};
-use wmh_rules::rows::{
-    Act, Actor, ActorKind, ActorNow, Channel, Life, Object, Project, ProjectNow, Role,
-};
+use wmh_rules::rows::*;
 use wmh_rules::{TextAudience, View};
 
 use crate::StoreError;
@@ -189,6 +187,32 @@ impl View for DbView<'_> {
                 })
             },
         )
+    }
+
+    // 権利と、権利を任せられる対象は、まだ保存できない。どれも一つもない
+
+    fn grants(&self, _: Node) -> Result<Vec<Grant>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    fn permits(&self, _: TaskId) -> Result<Vec<Permit>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    fn handed(&self, _: Ulid) -> Result<Option<(Handed, bool)>, StoreError> {
+        Ok(None)
+    }
+
+    fn entrusted(&self, _: ActorId) -> Result<Vec<ActorId>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    fn above(&self, _: Node) -> Result<Vec<Node>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    fn below(&self, _: Node) -> Result<Vec<Node>, StoreError> {
+        Ok(Vec::new())
     }
 }
 

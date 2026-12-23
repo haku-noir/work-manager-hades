@@ -69,8 +69,25 @@ impl Before {
     }
 }
 
+/// 今の版。
+fn version_of(object: &Object) -> Option<Ver> {
+    match object {
+        Object::Goal(own) => own.now.version.now,
+        Object::Task(own) => own.now.version.now,
+        Object::Doc(own) => own.now.version.now,
+        _ => None,
+    }
+}
+
 /// 通った操作の前と後を比べる。
-fn check(world: &World, before: &Before, request: &Request, op: &Op, outcome: &Outcome) {
+fn check(
+    world: &World,
+    old: &World,
+    before: &Before,
+    request: &Request,
+    op: &Op,
+    outcome: &Outcome,
+) {
     let after = Before::new(world);
     let act = outcome.act;
     let (by, judge) = (before.actor(act.by), before.actor(act.decided_by));
@@ -108,7 +125,11 @@ fn check(world: &World, before: &Before, request: &Request, op: &Op, outcome: &O
     );
 
     // WMH-8、23：人の登録、Actorの変更、Projectの登録と変更は、管理者の判断だけ
-    let open = matches!(op, Op::ActorAdd(add) if add.kind != ActorKind::Person);
+    let open = match op {
+        Op::ActorAdd(add) => add.kind != ActorKind::Person,
+        Op::GrantGive(_) | Op::GrantRevoke(_) => judge.kind != ActorKind::Automation,
+        _ => false,
+    };
     assert!(open || is_admin(judge), "{op:?}");
     // WMH-11、17：読んだ後に変わったもの、読む相手に送れないものは、変えられない
     let reader = request.given.reader_arg.as_ref();
@@ -150,14 +171,25 @@ fn check(world: &World, before: &Before, request: &Request, op: &Op, outcome: &O
             used.push(edit.project);
             (edit.project.into(), edit.expect)
         }
+        Op::GrantGive(GrantGive { on, expect, .. })
+        | Op::GrantTakeOver(GrantTakeOver { on, expect }) => ((*on).into(), *expect),
+        Op::GrantRevoke(revoke) => (old.handed[&revoke.grant].0.on().into(), revoke.expect),
     };
+    // WMH-17：任せる相手と、宛先も、読めたものだけ
+    if let Op::GrantGive(give) = op {
+        let people = [Some(give.to), give.on_behalf_of];
+        assert!(people.iter().flatten().all(|id| shown(before.actor(*id))));
+    }
     for old in before.projects.iter().filter(|own| used.contains(&own.id)) {
         assert!(sends(&old.now.audience, reader), "{reader:?} {old:?}");
     }
 
     // WMH-25：代理の記録には、発端と、確かめを待つ記録が一つずつ残る
     let proxies = outcome.changes.iter().filter_map(|change| match change {
-        Change::Add(Fixed::Proxy(own)) => Some((own.obj, own.decision, own.act)),
+        Change::Add(Fixed::Proxy(own)) => {
+            assert!(!own.own_result);
+            Some((own.obj, own.version, own.decision, own.record, own.act))
+        }
         _ => None,
     });
     let proxies: Vec<_> = proxies.collect();
@@ -167,9 +199,18 @@ fn check(world: &World, before: &Before, request: &Request, op: &Op, outcome: &O
         let decision = match op {
             Op::ActorAdd(_) | Op::ProjectAdd(_) => Decision::Register,
             Op::ActorEdit(_) | Op::ProjectEdit(_) => Decision::Edit,
+            Op::GrantGive(give) if give.power == Power::OwnResults => Decision::Permit,
+            Op::GrantGive(_) => Decision::Grant,
+            Op::GrantRevoke(_) => Decision::Revoke,
+            Op::GrantTakeOver(_) => panic!("代理で引き取った"),
         };
         assert_eq!((by.kind, judge.kind), (ActorKind::Agent, ActorKind::Person));
-        assert_eq!(proxies, [(target, decision, act)]);
+        let record = match op {
+            Op::GrantRevoke(revoke) => Some(revoke.grant),
+            _ => outcome.grant,
+        };
+        let version = version_of(&world.objects[&target]);
+        assert_eq!(proxies, [(target, version, decision, record, act)]);
         let source = outcome.changes.iter().find_map(|change| match change {
             Change::Add(Fixed::Ref {
                 id,
@@ -267,18 +308,63 @@ fn check(world: &World, before: &Before, request: &Request, op: &Op, outcome: &O
             shown,
         ));
     }
+    let rights = matches!(
+        op,
+        Op::GrantGive(_) | Op::GrantRevoke(_) | Op::GrantTakeOver(_)
+    );
+    let mut reason = None;
+    let changed = (rights && !outcome.changes.is_empty()).then(|| {
+        let own = rights::check_rights(world, old, op, outcome);
+        events.push((EventKind::Rights, own.on.into(), None, own.from, own.to));
+        reason = own.reason;
+        own.on
+    });
+    for on in &world.nodes {
+        let [old, new] = [old, world].map(|world| &world.objects[&(*on).into()]);
+        // WMH-13、17：権利の操作で変わるのは、決定権者と更新番号だけ
+        let mut expected = old.clone();
+        if let (Op::GrantTakeOver(_), Some(held)) = (op, expected.held_mut()) {
+            held.owner = if changed == Some(*on) {
+                act.by
+            } else {
+                held.owner
+            };
+        }
+        *expected.rev_mut() = new.rev();
+        assert_eq!(expected, *new);
+        numbers.push((
+            (*on).into(),
+            old.rev(),
+            new.rev(),
+            changed == Some(*on),
+            true,
+        ));
+    }
+    assert_eq!(
+        world.handed == old.handed,
+        changed.is_none() || matches!(op, Op::GrantTakeOver(_))
+    );
+    if let Some(on) = changed {
+        rights::check_answers(world, on);
+    }
     let happened = outcome.changes.iter().filter_map(|change| match change {
         Change::Event(own) if own.kind == EventKind::Created => {
             assert_eq!((own.obj, before.has(own.obj)), (target, false));
+            assert_eq!((own.version, own.reason), (None, None));
             None
         }
-        Change::Event(own) => Some((
-            own.kind,
-            own.obj,
-            own.field,
-            own.from.clone(),
-            own.to.clone(),
-        )),
+        Change::Event(own) => {
+            // WMH-13：対象の版と理由も残る
+            assert_eq!(own.version, version_of(&world.objects[&own.obj]));
+            assert_eq!(own.reason, reason);
+            Some((
+                own.kind,
+                own.obj,
+                own.field,
+                own.from.clone(),
+                own.to.clone(),
+            ))
+        }
         _ => None,
     });
     let happened: Vec<_> = happened.collect();
@@ -301,7 +387,7 @@ fn check(world: &World, before: &Before, request: &Request, op: &Op, outcome: &O
         .iter()
         .filter(|item| item.made)
         .map(|item| item.obj);
-    let new = (!before.has(target)).then_some(target);
+    let new = (!old.objects.contains_key(&target)).then_some(target);
     assert_eq!(made.collect::<Vec<_>>(), Vec::from_iter(new));
 
     // WMH-33：エージェントが書いた文章は、会話の値より緩くない
@@ -337,16 +423,16 @@ fn hidden(world: &World, before: &Before, outcome: &Outcome) -> bool {
 }
 
 /// 一つの列を最後まで行い、起きたことの名前を集める。
-fn run(steps: &[Dice], seen: &mut BTreeSet<String>) {
-    let mut world = World::team();
+fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
     let mut derived = Vec::new();
     for dice in steps {
         let (request, op) = read(dice, &world);
         let before = Before::new(&world);
+        let old = world.clone();
         match world.decide(&request, &op) {
             Ok(outcome) => {
                 world.apply(&outcome);
-                check(&world, &before, &request, &op, &outcome);
+                check(&world, &old, &before, &request, &op, &outcome);
                 if let (Op::ProjectAdd(add), Some(id)) = (&op, world.projects.last()) {
                     let sources = add.derived_from.iter().map(|origin| origin.to.clone());
                     derived.extend(sources.map(|source| (*id, source)));
@@ -382,11 +468,12 @@ fn run(steps: &[Dice], seen: &mut BTreeSet<String>) {
 }
 
 proptest! {
-    #![proptest_config(config(4_000))]
+    #![proptest_config(config(6_000))]
 
     #[test]
-    fn every_step_keeps_the_rules(steps in many(dice(), 1..40)) {
-        run(&steps, &mut BTreeSet::new());
+    fn every_step_keeps_the_rules(steps in many(dice(), 1..40), nodes: bool) {
+        let world = if nodes { World::with_nodes() } else { World::team() };
+        run(world, &steps, &mut BTreeSet::new());
     }
 }
 
@@ -394,17 +481,36 @@ proptest! {
 #[test]
 fn every_outcome_happens() {
     let mut seen = BTreeSet::new();
-    fixed(many(dice(), 40), 400)
-        .iter()
-        .for_each(|steps| run(steps, &mut seen));
+    for (at, steps) in fixed(many(dice(), 40), 1_000).iter().enumerate() {
+        let world = if at % 2 == 0 {
+            World::with_nodes()
+        } else {
+            World::team()
+        };
+        run(world, steps, &mut seen);
+    }
     let expected = [
         "ActorAdd",
         "ActorEdit",
         "ProjectAdd",
         "ProjectEdit",
+        "GrantGive",
+        "GrantRevoke",
+        "GrantTakeOver",
         "Warning",
         "Spread",
         "NotReturned",
+        "Unfit(Right)",
+        "Unfit(MayDelegate)",
+        "Unfit(OnBehalfOf)",
+        "NotEntrusted",
+        "PermitNotAllowed",
+        "PermitRecorder",
+        "PermitNotNeeded",
+        "RetiredActor",
+        "AlreadyHolds",
+        "AlreadyGiven",
+        "AlreadyEnded",
         "Missing(As)",
         "Missing(Source)",
         "Missing(Name)",

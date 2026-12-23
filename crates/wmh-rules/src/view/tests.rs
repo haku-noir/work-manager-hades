@@ -1,7 +1,9 @@
+#![allow(clippy::disallowed_methods, reason = "重ねた状態の答えを直接見る")]
+
 use std::{convert::Infallible, vec};
 
 use super::*;
-use crate::{change::*, tests::Empty};
+use crate::{change::*, tests::world::World};
 
 fn id(number: u128) -> Ulid {
     Ulid::from_bits(number)
@@ -58,7 +60,8 @@ fn object(view: &impl View<Error = Infallible>, number: u128) -> Option<Object> 
 /// 後の段が、前の段の変更を読める。元の状態は変わらない。
 #[test]
 fn later_steps_see_earlier_changes() {
-    let mut base = Overlay::new(&Empty);
+    let empty = World::empty();
+    let mut base = Overlay::new(&empty);
     let made = [
         text(50, "古い名前"),
         Change::Make(actor(1, true)),
@@ -128,7 +131,8 @@ fn putting_a_row_changes_only_the_present() {
 /// 当てられない変更は、重ねずに断る。
 #[test]
 fn impossible_changes_are_refused() {
-    let mut base = Overlay::new(&Empty);
+    let empty = World::empty();
+    let mut base = Overlay::new(&empty);
     base.push(Change::Make(actor(1, true))).unwrap();
     base.push(text(50, "名前")).unwrap();
     let mut over = Overlay::new(&base);
@@ -148,7 +152,8 @@ fn derived_objects_come_from_both_layers() {
         let (id, to) = (RefId(id(number)), Ref::Wmh(to, None, None));
         Change::Add(Fixed::Ref { id, from, role, to })
     };
-    let mut base = Overlay::new(&Empty);
+    let empty = World::empty();
+    let mut base = Overlay::new(&empty);
     base.push(refer(10, b, Role::DerivedFrom, a)).unwrap();
     base.push(refer(11, a, Role::Source, b)).unwrap();
     let mut over = Overlay::new(&base);
@@ -181,6 +186,24 @@ fn a_failed_read_is_passed_on() {
         }
         fn derived(&self, _: Obj) -> Result<Vec<Obj>, Self::Error> {
             Err("derived")
+        }
+        fn grants(&self, _: Node) -> Result<Vec<Grant>, Self::Error> {
+            Err("grants")
+        }
+        fn permits(&self, _: TaskId) -> Result<Vec<Permit>, Self::Error> {
+            Err("permits")
+        }
+        fn handed(&self, _: Ulid) -> Result<Option<(Handed, bool)>, Self::Error> {
+            Err("handed")
+        }
+        fn entrusted(&self, _: ActorId) -> Result<Vec<ActorId>, Self::Error> {
+            Err("entrusted")
+        }
+        fn above(&self, _: Node) -> Result<Vec<Node>, Self::Error> {
+            Err("above")
+        }
+        fn below(&self, _: Node) -> Result<Vec<Node>, Self::Error> {
+            Err("below")
         }
     }
     let mut over = Overlay::new(&Broken);

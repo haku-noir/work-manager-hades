@@ -14,6 +14,10 @@ struct Broken {
     objects: BTreeMap<Obj, Object>,
     admins: Vec<ActorId>,
     derived: Vec<(Obj, Obj)>,
+    handed: BTreeMap<Ulid, (Handed, bool)>,
+    entrusted: Vec<(ActorId, ActorId)>,
+    /// 下と上の組。
+    above: Vec<(Node, Node)>,
     /// あと何回で読み出しに失敗するか。
     left: Cell<usize>,
 }
@@ -59,6 +63,41 @@ impl View for Broken {
         let users = self.derived.iter().filter(|(source, _)| *source == of);
         self.read(users.map(|(_, user)| *user).collect())
     }
+
+    fn grants(&self, on: Node) -> Result<Vec<Grant>, Self::Error> {
+        let grants = self.handed.values().filter_map(|(own, _)| match own {
+            Handed::Grant(own) if own.on == on => Some(own.clone()),
+            _ => None,
+        });
+        self.read(grants.collect())
+    }
+
+    fn permits(&self, task: TaskId) -> Result<Vec<Permit>, Self::Error> {
+        let permits = self.handed.values().filter_map(|(own, _)| match own {
+            Handed::Permit(own) if own.task == task => Some(own.clone()),
+            _ => None,
+        });
+        self.read(permits.collect())
+    }
+
+    fn handed(&self, id: Ulid) -> Result<Option<(Handed, bool)>, Self::Error> {
+        self.read(self.handed.get(&id).cloned())
+    }
+
+    fn entrusted(&self, by: ActorId) -> Result<Vec<ActorId>, Self::Error> {
+        let pairs = self.entrusted.iter().filter(|(from, _)| *from == by);
+        self.read(pairs.map(|(_, to)| *to).collect())
+    }
+
+    fn above(&self, of: Node) -> Result<Vec<Node>, Self::Error> {
+        let pairs = self.above.iter().filter(|(lower, _)| *lower == of);
+        self.read(pairs.map(|(_, upper)| *upper).collect())
+    }
+
+    fn below(&self, of: Node) -> Result<Vec<Node>, Self::Error> {
+        let pairs = self.above.iter().filter(|(_, upper)| *upper == of);
+        self.read(pairs.map(|(lower, _)| *lower).collect())
+    }
 }
 
 /// 同じIDを何度も返す。
@@ -75,26 +114,46 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
     let actors = world.actors.iter().map(|id| Obj::from(*id));
     let objs: Vec<_> = actors
         .chain(world.projects.iter().map(|id| Obj::from(*id)))
+        .chain(world.nodes.iter().map(|on| Obj::from(*on)))
         .collect();
     let object = |obj| world.objects[&obj].clone();
     let mut broken = Broken {
         objects: objs.iter().map(|obj| (*obj, object(*obj))).collect(),
         admins: world.admins().unwrap(),
         derived: Vec::new(),
+        handed: world.handed.clone(),
+        entrusted: world.entrusted.clone(),
+        above: Vec::new(),
         left: Cell::new(0),
     };
     for fault in faults {
         let at = |die: usize| objs[usize::from(fault[die]) % objs.len()];
         let (one, other) = (at(1), at(2));
-        match fault[0] % 9 {
+        let node = |die: usize| world.nodes[usize::from(fault[die]) % world.nodes.len()];
+        let person = |die: usize| world.actors[usize::from(fault[die]) % world.actors.len()];
+        match fault[0] % 12 {
             0 => drop(broken.objects.remove(&one)),
             1 => drop(broken.objects.insert(one, object(other))),
             2 => broken.admins.push(ActorId(other.id)),
             3 => broken.admins.clear(),
             4 => broken.derived.push((one, other)),
             5 => broken.left.set(usize::from(fault[1]) % 12 + 1),
+            6 => broken
+                .above
+                .extend([(node(1), node(2)), (node(2), node(1))]),
+            7 => broken
+                .entrusted
+                .extend([(person(1), person(2)), (person(2), person(1))]),
+            8 => {
+                for (own, live) in broken.handed.values_mut() {
+                    if let Handed::Grant(own) = own {
+                        (own.to, own.on_behalf_of) = (person(1), Some(person(2)));
+                    }
+                    *live = false;
+                }
+            }
             kind => match broken.objects.get_mut(&one) {
-                Some(own) if kind == 6 => *own.rev_mut() = Rev(u32::MAX),
+                Some(own) if kind == 9 => *own.rev_mut() = Rev(u32::MAX),
                 Some(Object::Project(own)) => {
                     own.now.parent =
                         Some(world.projects[usize::from(fault[2]) % world.projects.len()])
@@ -109,7 +168,7 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
 
 /// 起きたことの名前を返す。
 fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> &'static str {
-    let mut world = World::team();
+    let mut world = World::with_nodes();
     for dice in steps {
         let (request, op) = read(dice, &world);
         if let Ok(outcome) = world.decide(&request, &op) {
@@ -128,7 +187,14 @@ fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> &'static s
         false => decide(&broken, &mut world.ids, &request, &op),
     };
     match result {
-        Ok(_) => "通った",
+        Ok(outcome) => {
+            // 取り違えた行の対象では、通らない
+            for item in &outcome.items {
+                let old = broken.objects.get(&item.obj);
+                assert!(old.is_none_or(|own| own.obj() == item.obj), "{op:?}");
+            }
+            "通った"
+        }
         Err(Stop::Reject(_)) => "断った",
         Err(Stop::Read(error) | Stop::Broken(error)) => error,
     }

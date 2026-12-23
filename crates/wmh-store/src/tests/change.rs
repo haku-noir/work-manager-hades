@@ -634,7 +634,8 @@ fn every_kind_of_reply_is_read_back() {
     for item in &reply.items {
         let state = Some(Value::State(item.state));
         let version = item.version.map(Value::Version);
-        for value in [state, version, Some(Value::Obj(item.obj))] {
+        let ids = [Value::Obj(item.obj), Value::Record(id)].map(Some);
+        for value in [state, version].into_iter().chain(ids) {
             let (own, text) = event_value(value.as_ref());
             assert_eq!(text, None);
             assert_eq!(own.and_then(|own| read_tagged(item.obj.kind, &own)), value);
