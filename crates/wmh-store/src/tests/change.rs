@@ -898,18 +898,11 @@ fn wmh_12_an_outcome_that_does_not_fit_leaves_nothing() {
 fn wmh_12_a_change_stopped_midway_leaves_all_or_nothing() {
     let dir = TempDir::new("change-stop");
     // 発端の文章2つと参照を書いた後（3）に題を書くと、WALに途中まで書き出される
-    let points = [
-        ("change:locked", false, false),
-        ("change:begun", false, false),
-        ("change:decided", false, false),
-        ("change:part:1", false, false),
-        ("change:part:4", true, false),
-        ("change:applied", true, false),
-        ("change:committed", true, true),
-    ];
+    let spill = stop::CHANGE.iter().position(|at| *at == "change:part:4");
     std::thread::scope(|scope| {
-        for (point, spilled, done) in points {
+        for (at, point) in stop::CHANGE.into_iter().enumerate() {
             let root = made(&dir, &point.replace(':', "-"));
+            let (spilled, done) = (Some(at) >= spill, point == "change:committed");
             scope.spawn(move || stop_and_resend(&root, point, spilled, done));
         }
     });
