@@ -36,7 +36,17 @@ impl Spread {
     }
 }
 
-/// `answer` では宛先（`asked`）から、ほかの権利では決定権者からたどる。
+/// その対象にある権利か。
+pub(crate) fn exists(right: Right, on: Node) -> bool {
+    match right {
+        Right::Manage => true,
+        Right::Plan | Right::Answer => !matches!(on, Node::Doc(_)),
+        Right::Accept => matches!(on, Node::Task(_)),
+        Right::Achieve => matches!(on, Node::Goal(_)),
+    }
+}
+
+/// `answer` では宛先（`asked`）から、ほかの権利では決定権者からたどる。対象にない権利なら `None`。
 fn spread_of<V: View>(
     view: &V,
     on: Node,
@@ -44,6 +54,7 @@ fn spread_of<V: View>(
     asked: Option<ActorId>,
 ) -> Result<Option<Spread>, Stop<V::Error>> {
     let root = match right {
+        _ if !exists(right, on) => None,
         Right::Answer => asked,
         _ => owner(view, on)?,
     };
@@ -54,7 +65,7 @@ fn spread_of<V: View>(
 }
 
 pub(crate) fn owner<V: View>(view: &V, on: Node) -> Result<Option<ActorId>, Stop<V::Error>> {
-    let object = view.object(on.into())?;
+    let object = find(view, on.into())?;
     Ok(object
         .as_ref()
         .and_then(Object::held)
@@ -62,8 +73,8 @@ pub(crate) fn owner<V: View>(view: &V, on: Node) -> Result<Option<ActorId>, Stop
 }
 
 /// `who` が、`on` の権利を持つか（WMH-8、9）。`answer` は宛先ごとに違うので、いつも `false`。
-/// [`may_answer`] を使う。
-pub fn may<V: View>(
+#[cfg_attr(not(test), expect(dead_code, reason = "使う操作がまだない"))]
+pub(crate) fn may<V: View>(
     view: &V,
     who: ActorId,
     right: Right,
@@ -83,11 +94,15 @@ pub(crate) fn may_pass<V: View>(
     Ok(spread_of(view, on, right, asked)?.is_some_and(|own| own.passes(who)))
 }
 
-/// `who` が、`asked` 宛ての決める問いを確定できるか（WMH-21）。
+/// `asked` 宛ての問いについて、`who` まで `answer` が任されているか（WMH-21）。宛先は `true`。
+///
+/// 見るのは、任せた関係だけ。種別、活動の状態、代理か、「本人が答える」の印は見ないので、これだけで
+/// 問いを確定してはいけない。
 ///
 /// `linked` は問いを結んだ対象、`askers` は起票者と依頼者。上の対象で任された分も効く。宛先で
-/// なければ、質問した側と、質問した側を通って任された相手は、確定できない。
-pub fn may_answer<V: View>(
+/// なければ、質問した側と、質問した側を通って任された相手には、任されていない。
+#[cfg_attr(not(test), expect(dead_code, reason = "使う操作がまだない"))]
+pub(crate) fn answer_reaches<V: View>(
     view: &V,
     who: ActorId,
     asked: ActorId,
@@ -163,9 +178,15 @@ pub(crate) fn may_permit<V: View>(
     Ok(giver.kind != ActorKind::Agent || !entrusted(view, worker)?.contains(&giver.id))
 }
 
-/// 渡した権利か許可が、今も効くか。取り消していないものを渡す。
-pub fn in_force<V: View>(view: &V, handed: &Handed) -> Result<bool, Stop<V::Error>> {
-    match handed {
+/// IDの権利か許可が、今も効くか。取り消したものと、ないものは、効かない。
+pub fn in_force<V: View>(view: &V, id: Ulid) -> Result<bool, Stop<V::Error>> {
+    let Some((handed, true)) = view.handed(id)? else {
+        return Ok(false);
+    };
+    if handed.id() != id {
+        return Err(Stop::Broken("違う権利が返った"));
+    }
+    match &handed {
         Handed::Grant(own) => may_pass(view, own.from(), own.right, own.on, own.on_behalf_of),
         Handed::Permit(own) => match actor(view, own.act.decided_by)? {
             Some(giver) => may_permit(view, &giver, own.to, own.task),

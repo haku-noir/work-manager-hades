@@ -49,9 +49,19 @@ fn root_of(world: &World, (on, _, asked): Key) -> ActorId {
     asked.unwrap_or_else(|| owner_of(world, on))
 }
 
+/// 対象ごとにある権利。`docs/detail.md` の5章の表。
+fn listed(on: Node) -> &'static [Right] {
+    match on {
+        Node::Goal(_) => &[Right::Manage, Right::Plan, Right::Achieve, Right::Answer],
+        Node::Task(_) => &[Right::Manage, Right::Plan, Right::Accept, Right::Answer],
+        Node::Doc(_) => &[Right::Manage],
+    }
+}
+
 /// `pass` なら、さらに任せてよいか。
 fn holds(world: &World, rows: &Rows, who: ActorId, key: Key, pass: bool) -> bool {
-    traces(rows, who, root_of(world, key), key, pass, &mut Vec::new())
+    listed(key.0).contains(&key.1)
+        && traces(rows, who, root_of(world, key), key, pass, &mut Vec::new())
 }
 
 fn above(world: &World, on: Node) -> Vec<Node> {
@@ -90,74 +100,119 @@ fn permits(
     giver != to && (admin || (stands && !entrusted))
 }
 
-/// 権利の操作が通ったとき、していた条件と、変わったものを確かめる。返すのは、相手と、期待する
-/// 履歴。決定権者の変化は、前の値（`owner`）から求める。
-pub fn check_rights(world: &World, old: &World, op: &Op, outcome: &Outcome) -> (Node, Value2) {
-    let (by, judge) = (outcome.act.by, outcome.act.decided_by);
-    let record = outcome.grant.map(Value::Record);
+/// 権利の操作で、変わるはずのもの。
+pub struct Expected {
+    pub on: Node,
+    pub from: Option<Value>,
+    pub to: Option<Value>,
+    pub reason: Option<TextId>,
+}
+
+/// 権利の操作が通ったとき、していた条件を確かめ、保存する行を入力と比べる。
+pub fn check_rights(world: &World, old: &World, op: &Op, outcome: &Outcome) -> Expected {
+    let act = outcome.act;
+    let (by, judge) = (act.by, act.decided_by);
+    let rows: Vec<_> = outcome
+        .changes
+        .iter()
+        .filter(|change| match change {
+            Change::Add(Fixed::Ref { .. } | Fixed::Proxy(_)) => false,
+            Change::Add(_) | Change::End(_) => true,
+            _ => false,
+        })
+        .cloned()
+        .collect();
     match op {
         Op::GrantGive(give) => {
-            let handed = &world.handed[&outcome.grant.unwrap()].0;
-            assert_eq!(
-                (handed.on(), handed.from(), handed.to()),
-                (give.on, judge, give.to)
-            );
             assert_eq!(world.actor(give.to).now.state, Life::Active);
+            let id = outcome.grant.unwrap();
             let both = [judge, give.to].map(|id| world.actor(id).kind == ActorKind::Agent);
-            let new = &world.entrusted[old.entrusted.len()..];
-            match (handed, give.on) {
-                (Handed::Grant(own), _) => {
+            let mut expected = Vec::new();
+            match (give.power, give.on) {
+                (Power::Right(right), on) => {
                     // WMH-8、9：任せた人は、さらに任せてよい権利を持っていた
-                    let key = (own.on, own.right, own.on_behalf_of);
-                    assert!(holds(old, &old.handed, judge, key, true));
-                    assert_eq!(own.on_behalf_of.is_some(), own.right == Right::Answer);
-                    assert_eq!(own.may_delegate, give.may_delegate);
-                    let pair = (judge, give.to);
-                    let known = old.entrusted.contains(&pair);
-                    assert_eq!(
-                        new,
-                        Vec::from_iter((both == [true; 2] && !known).then_some(pair))
-                    );
+                    let asked = give.on_behalf_of.unwrap_or(judge);
+                    let asked = (right == Right::Answer).then_some(asked);
+                    assert!(holds(old, &old.handed, judge, (on, right, asked), true));
+                    expected.push(Change::Add(Fixed::Grant(Grant {
+                        id: GrantId(id),
+                        on,
+                        right,
+                        to: give.to,
+                        may_delegate: give.may_delegate,
+                        on_behalf_of: asked,
+                        act,
+                    })));
+                    let (from, to, by) = (judge, give.to, EntrustedBy::Grant);
+                    if both == [true; 2] && !old.entrusted.contains(&(from, to)) {
+                        expected.push(Change::Add(Fixed::Entrustment { from, to, by, act }));
+                    }
                 }
-                (Handed::Permit(_), Node::Task(task)) => {
+                (Power::OwnResults, Node::Task(task)) => {
                     // WMH-22：許した人と、代わりに書いた人
-                    assert!(permits(
-                        old,
-                        &old.handed,
-                        &old.entrusted,
-                        judge,
-                        give.to,
-                        task
-                    ));
-                    let own = by == give.to || trusts(&old.entrusted, give.to, by, 6);
-                    assert!(by == judge || !own);
-                    assert_eq!((both[1], new), (true, &[][..]));
+                    let pairs = &old.entrusted;
+                    assert!(permits(old, &old.handed, pairs, judge, give.to, task));
+                    assert!(by == judge || (by != give.to && !trusts(pairs, give.to, by, 6)));
+                    assert!(both[1]);
+                    let (id, to) = (PermitId(id), give.to);
+                    expected.push(Change::Add(Fixed::Permit(Permit { id, task, to, act })));
                 }
                 other => panic!("{other:?}"),
             }
-            (give.on, (None, record))
+            assert_eq!(rows, expected);
+            Expected {
+                on: give.on,
+                from: None,
+                to: Some(Value::Record(id)),
+                reason: None,
+            }
         }
         Op::GrantRevoke(revoke) => {
             let (own, live) = &old.handed[&revoke.grant];
             assert!(*live && !world.handed[&revoke.grant].1);
-            let root = match own {
-                Handed::Grant(own) => root_of(old, (own.on, own.right, own.on_behalf_of)),
-                Handed::Permit(_) => owner_of(old, own.on()),
+            let reason = outcome.changes.iter().find_map(|change| match change {
+                Change::Text(text) if text.field == Field::Reason => Some(text),
+                _ => None,
+            });
+            assert_eq!(reason.map(|text| &text.body), revoke.reason.as_ref());
+            assert!(reason.is_none_or(|text| text.of == own.on().into()));
+            let reason = reason.map(|text| text.id);
+            let (root, end) = match own {
+                Handed::Grant(own) => {
+                    let root = root_of(old, (own.on, own.right, own.on_behalf_of));
+                    let id = own.id;
+                    (root, End::Grant { id, reason, act })
+                }
+                Handed::Permit(own) => {
+                    let id = own.id;
+                    let root = owner_of(old, Node::Task(own.task));
+                    (root, End::Permit { id, reason, act })
+                }
             };
             assert!([own.from(), own.to(), root].contains(&judge));
-            (own.on(), (Some(Value::Record(revoke.grant)), None))
+            assert_eq!(rows, [Change::End(end)]);
+            assert_eq!(outcome.grant, None);
+            Expected {
+                on: own.on(),
+                from: Some(Value::Record(revoke.grant)),
+                to: None,
+                reason,
+            }
         }
         Op::GrantTakeOver(take) => {
             assert_eq!((by, owner_of(world, take.on)), (judge, judge));
+            assert_eq!((rows, outcome.grant), (vec![], None));
             let id = |id: ActorId| Some(Value::Obj(id.into()));
-            (take.on, (id(owner_of(old, take.on)), id(judge)))
+            Expected {
+                on: take.on,
+                from: id(owner_of(old, take.on)),
+                to: id(judge),
+                reason: None,
+            }
         }
         other => panic!("{other:?}"),
     }
 }
-
-/// 履歴の、前と後の値。
-pub type Value2 = (Option<Value>, Option<Value>);
 
 /// 規則の答えが、さかのぼる判定と、どのActorについても同じか。
 pub fn check_answers(world: &World, on: Node) {
@@ -192,7 +247,7 @@ pub fn check_answers(world: &World, on: Node) {
                 )
             }
         };
-        assert_eq!(in_force(world, own), Ok(expected), "{own:?}");
+        assert_eq!(in_force(world, own.id()), Ok(expected), "{own:?}");
     }
 }
 
@@ -235,6 +290,7 @@ fn permit(task: TaskId, to: ActorId) -> Op {
 fn revoke(grant: Ulid) -> Op {
     Op::GrantRevoke(GrantRevoke {
         grant,
+        expect: None,
         reason: Some("理由".into()),
     })
 }
@@ -272,7 +328,7 @@ fn wmh_9_two_who_entrust_each_other_lose_the_right() {
     world.run(&by(user), &revoke(first));
     assert_eq!(all(&world), [false; 3]);
     for id in &chain[1..] {
-        assert_eq!(in_force(&world, &world.handed[id].0), Ok(false));
+        assert_eq!(in_force(&world, *id), Ok(false));
     }
     let more = Op::GrantGive(give(on, Power::Right(Right::Plan), c));
     assert_eq!(
@@ -435,11 +491,9 @@ fn wmh_22_the_permit_is_checked_again() {
     let goals = [sub, other].map(|owner| world.put_goal(owner, &[]));
     let task = world.put_task(user, None, &goals);
     let of_lead = Node::Task(world.put_task(lead, None, &[]));
-    let [first, second] = [sub, other].map(|giver| {
-        let grant = world.run(&by(giver), &permit(task, lead)).grant.unwrap();
-        world.handed[&grant].0.clone()
-    });
-    let both = |world: &World| [&first, &second].map(|own| in_force(world, own).unwrap());
+    let [first, second] =
+        [sub, other].map(|giver| world.run(&by(giver), &permit(task, lead)).grant.unwrap());
+    let both = |world: &World| [first, second].map(|id| in_force(world, id).unwrap());
     assert_eq!(both(&world), [true, true]);
     world.run(&by(lead), &pass(of_lead, Right::Plan, sub));
     assert_eq!(both(&world), [false, true]);
@@ -484,8 +538,9 @@ fn wmh_21_the_asker_does_not_answer() {
         ..give(on, Power::Right(Right::Answer), sub)
     };
     world.run(&by(lead), &Op::GrantGive(further));
-    let answers =
-        |who, asked, askers: &[ActorId]| may_answer(&world, who, asked, &linked, askers).unwrap();
+    let answers = |who, asked, askers: &[ActorId]| {
+        answer_reaches(&world, who, asked, &linked, askers).unwrap()
+    };
     // 上のGoalで任された分が、下のTaskの問いにも効く
     assert_eq!(
         [user, lead, sub].map(|who| answers(who, user, &[other])),
@@ -513,7 +568,7 @@ fn wmh_21_an_answer_right_stays_with_its_asked_person() {
     let on = Node::Task(world.put_task(user, None, &[]));
     world.run(&by(user), &pass(on, Right::Answer, lead));
     world.run(&by(lead), &pass(on, Right::Answer, sub));
-    let answers = |asked| may_answer(&world, sub, asked, &[on], &[]).unwrap();
+    let answers = |asked| answer_reaches(&world, sub, asked, &[on], &[]).unwrap();
     assert_eq!([lead, user].map(answers), [true, false]);
     for (asked, allowed) in [(lead, true), (user, false)] {
         let further = GrantGive {
@@ -754,5 +809,160 @@ fn wmh_41_some_operations_need_the_person() {
             ..by(admin)
         };
         assert_eq!(ask(&nobody), Err((Code::InvalidInput, None)));
+    }
+}
+
+/// WMH-17：`answer` の宛先は、省いても、明記したときと同じに確かめる。
+#[test]
+fn wmh_17_an_omitted_asked_person_is_checked() {
+    let (mut world, [user, a, b, _]) = people();
+    let mut named = by(a);
+    named.conversation = Conversation::Value(deny("codex"));
+    world.run(&named, &add_actor(ActorKind::Agent, false));
+    let hidden = *world.actors.last().unwrap();
+    let on = Node::Task(world.put_task(user, None, &[]));
+    for on_behalf_of in [None, Some(hidden)] {
+        let answer = give(on, Power::Right(Right::Answer), b);
+        let op = Op::GrantGive(GrantGive {
+            on_behalf_of,
+            ..answer
+        });
+        for (name, withheld) in [("codex", true), ("claude", false)] {
+            let mut request = by(hidden);
+            request.given.reader_env = Some(Reader::Ai(provider(name)));
+            let got = world.decide(&request, &op);
+            if withheld {
+                let reject = refused(got);
+                let refs = vec![(hidden.into(), None)];
+                assert_eq!((reject.reason, reject.refs), (Reason::Withheld, refs));
+            } else {
+                assert!(got.is_ok(), "{got:?}");
+            }
+        }
+    }
+}
+
+/// WMH-9：取り消した権利と許可は、効かないと答える。
+#[test]
+fn wmh_9_an_ended_right_is_not_in_force() {
+    let (mut world, [user, a, _, _]) = people();
+    let task = world.put_task(user, None, &[]);
+    let on = Node::Task(task);
+    for op in [
+        pass(on, Right::Accept, a),
+        pass(on, Right::Answer, a),
+        permit(task, a),
+    ] {
+        let id = world.run(&by(user), &op).grant.unwrap();
+        assert!(in_force(&world, id).unwrap(), "{op:?}");
+        world.run(&by(user), &revoke(id));
+        assert!(!in_force(&world, id).unwrap(), "{op:?}");
+    }
+}
+
+/// WMH-11：取り消すときも、読んだ後に変わっていれば断る。
+#[test]
+fn wmh_11_a_revoke_checks_the_number() {
+    let (mut world, [user, a, b, _]) = people();
+    let on = Node::Task(world.put_task(user, None, &[]));
+    let grant = world
+        .run(&by(user), &pass(on, Right::Plan, a))
+        .grant
+        .unwrap();
+    world.run(&by(user), &pass(on, Right::Plan, b));
+    let revoke = |expect| {
+        let (expect, reason) = (Some(Rev(expect)), None);
+        Op::GrantRevoke(GrantRevoke {
+            grant,
+            expect,
+            reason,
+        })
+    };
+    let reject = refused(world.decide(&by(user), &revoke(2)));
+    assert_eq!(reject.reason, Reason::Changed { now: Rev(3) });
+    // 権利のない人には、今の番号を知らせない
+    let reject = refused(world.decide(&by(b), &revoke(2)));
+    assert_eq!(reject.reason, Reason::NotEntrusted);
+    assert_eq!(world.run(&by(user), &revoke(3)).items[0].rev, Rev(4));
+}
+
+/// WMH-8：対象にない権利は、決定権者も持たない。
+#[test]
+fn wmh_8_only_the_rights_of_the_kind_exist() {
+    let (mut world, [user, ..]) = people();
+    let goal = Node::Goal(world.put_goal(user, &[]));
+    let task = Node::Task(world.put_task(user, None, &[]));
+    let doc = Node::Doc(world.put_doc(user));
+    let held = |on| {
+        let rights = Right::ALL
+            .iter()
+            .filter(|right| may(&world, user, **right, on).unwrap());
+        rights.copied().collect::<Vec<_>>()
+    };
+    assert_eq!(held(goal), [Right::Manage, Right::Plan, Right::Achieve]);
+    assert_eq!(held(task), [Right::Manage, Right::Plan, Right::Accept]);
+    assert_eq!(held(doc), [Right::Manage]);
+}
+
+/// WMH-25：代理で取り消した記録は、取り消した行を指す。新しく作った権利のIDは返さない。
+#[test]
+fn wmh_25_a_proxy_names_the_ended_right() {
+    let (mut world, [user, a, b, _]) = people();
+    let task = world.put_task(user, None, &[]);
+    for op in [pass(Node::Task(task), Right::Plan, a), permit(task, a)] {
+        let id = world.run(&by(user), &op).grant.unwrap();
+        let outcome = world.run(&proxy(b, user), &revoke(id));
+        let records = outcome.changes.iter().filter_map(|change| match change {
+            Change::Add(Fixed::Proxy(own)) => Some((own.decision, own.record)),
+            _ => None,
+        });
+        assert_eq!(records.collect::<Vec<_>>(), [(Decision::Revoke, Some(id))]);
+        assert_eq!(outcome.grant, None);
+    }
+}
+
+/// 頼んだものと違う対象が返れば、その対象の権利で通さずに止まる。
+#[test]
+fn a_swapped_object_stops() {
+    let (mut world, [user, a, b, _]) = people();
+    let [task, other] = [user, a].map(|owner| world.put_task(owner, None, &[]));
+    let on = Node::Task(task);
+    let grant = world
+        .run(&by(user), &pass(on, Right::Plan, b))
+        .grant
+        .unwrap();
+    let object = world.objects[&other.into()].clone();
+    world.objects.insert(task.into(), object);
+    let take = Op::GrantTakeOver(GrantTakeOver { on, expect: None });
+    for (request, op) in [
+        (by(a), pass(on, Right::Plan, b)),
+        (by(a), permit(task, b)),
+        (by(b), revoke(grant)),
+        (by(user), take),
+    ] {
+        let got = world.decide(&request, &op);
+        assert!(matches!(got, Err(Stop::Broken(_))), "{got:?} {op:?}");
+    }
+    assert!(matches!(
+        may(&world, a, Right::Plan, on),
+        Err(Stop::Broken(_))
+    ));
+}
+
+/// 消す文章がなければ、消去は通さない。
+#[test]
+fn an_empty_erasure_is_refused() {
+    let (world, [admin, person, ..]) = team();
+    for who in [admin, person] {
+        let got = authorize(
+            &world,
+            &by(who).given,
+            None,
+            Special::Redact { authors: &[] },
+        );
+        let Err(Stop::Reject(reject)) = got else {
+            panic!("{got:?}")
+        };
+        assert_eq!(reject.reason, Reason::NothingToErase);
     }
 }

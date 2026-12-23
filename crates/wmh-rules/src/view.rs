@@ -45,7 +45,7 @@ pub trait View {
     /// `task` について「自分の結果を受け入れてよい」とした許可。取り消したものは除く。
     fn permits(&self, task: TaskId) -> Result<Vec<Permit>, Self::Error>;
 
-    /// IDの権利か許可と、まだ取り消していないか。
+    /// IDの権利か許可と、まだ取り消していないか。取り消したものも返す。
     fn handed(&self, id: Ulid) -> Result<Option<(Handed, bool)>, Self::Error>;
 
     /// `by` が一度でも直接任せた相手（`entrustments`）。
@@ -75,20 +75,32 @@ impl From<&NewText> for TextAudience {
     }
 }
 
-/// 種類を決めて読む。違う種類のものが返れば、保存の内容が壊れている。
-macro_rules! find {
+/// 対象を読む、ただ一つの所。頼んだ種類とIDのものが返ったかを確かめる。
+///
+/// 違うものが返ったまま進むと、その対象の権利や公開範囲で、別の対象への操作を通してしまう。
+/// [`View::object`] を直接呼ぶことは、`clippy.toml` で禁じる。
+#[expect(clippy::disallowed_methods, reason = "ここで確かめる")]
+pub(crate) fn find<V: View>(view: &V, obj: Obj) -> Result<Option<Object>, Stop<V::Error>> {
+    let found = view.object(obj)?;
+    match found.as_ref().is_none_or(|own| own.obj() == obj) {
+        true => Ok(found),
+        false => Err(Stop::Broken("違う対象が返った")),
+    }
+}
+
+/// 種類を決めて読む。
+macro_rules! typed {
     ($($name:ident: $id:ident => $kind:ident,)+) => {$(
         pub(crate) fn $name<V: View>(view: &V, id: $id) -> Result<Option<$kind>, Stop<V::Error>> {
-            match view.object(id.into())? {
-                None => Ok(None),
-                Some(Object::$kind(own)) if own.id == id => Ok(Some(own)),
-                Some(_) => Err(Stop::Broken("違う対象が返った")),
+            match find(view, id.into())? {
+                Some(Object::$kind(own)) => Ok(Some(own)),
+                _ => Ok(None),
             }
         }
     )+};
 }
 
-find! {
+typed! {
     actor: ActorId => Actor,
     project: ProjectId => Project,
 }
@@ -107,7 +119,7 @@ pub fn readable<V: View>(
             TextAudience::Follows => None,
             TextAudience::Own(own) => Some(own),
         },
-        Object::Run(run) => match view.object(run.task.into())? {
+        Object::Run(run) => match find(view, run.task.into())? {
             Some(Object::Task(task)) => Some(task.now.held.audience),
             _ => return Err(Stop::Broken("実行のTaskがない")),
         },
@@ -149,13 +161,13 @@ impl<'a, V: View> Overlay<'a, V> {
                 }
             }
             Change::Make(object) => {
-                if self.object(object.obj())?.is_some() {
+                if find(self, object.obj())?.is_some() {
                     return Err(Stop::Broken("同じIDの対象がある"));
                 }
                 self.objects.insert(object.obj(), object.clone());
             }
             Change::Put(row) => {
-                let mut object = self.object(row.obj())?;
+                let mut object = find(self, row.obj())?;
                 if !object
                     .as_mut()
                     .is_some_and(|object| object.set(row.clone()))
@@ -216,6 +228,7 @@ impl<V: View> View for Overlay<'_, V> {
         Ok(self.objects.is_empty() && self.base.is_empty()?)
     }
 
+    #[expect(clippy::disallowed_methods, reason = "読む側が確かめる")]
     fn object(&self, obj: Obj) -> Result<Option<Object>, V::Error> {
         match self.objects.get(&obj) {
             Some(object) => Ok(Some(object.clone())),

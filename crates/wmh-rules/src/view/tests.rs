@@ -1,3 +1,5 @@
+#![allow(clippy::disallowed_methods, reason = "重ねた状態の答えを直接見る")]
+
 use std::{convert::Infallible, vec};
 
 use super::*;

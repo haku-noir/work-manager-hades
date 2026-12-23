@@ -246,16 +246,13 @@ impl World {
                 }) => {
                     assert!(self.criteria.insert((id, revision), requires).is_none());
                 }
-                Change::End(
-                    End::Grant {
-                        id: GrantId(id), ..
-                    }
-                    | End::Permit {
-                        id: PermitId(id), ..
-                    },
-                ) => {
-                    let live = &mut self.handed.get_mut(&id).unwrap().1;
-                    assert!(core::mem::replace(live, false));
+                Change::End(End::Grant { id, .. }) => {
+                    let (own, live) = self.handed.get_mut(&id.0).unwrap();
+                    assert!(matches!(own, Handed::Grant(_)) && core::mem::replace(live, false));
+                }
+                Change::End(End::Permit { id, .. }) => {
+                    let (own, live) = self.handed.get_mut(&id.0).unwrap();
+                    assert!(matches!(own, Handed::Permit(_)) && core::mem::replace(live, false));
                 }
                 Change::Link(Edge::TaskGoal { task, goal }) => self.task_goals.push((task, goal)),
                 Change::End(End::Ref { id, .. }) => assert!(self.refs.remove(&id).is_some()),
@@ -600,7 +597,11 @@ fn read_rights(
             let ids: Vec<_> = world.handed.keys().copied().collect();
             let grant = ids.get(roll(ids.len() + 1)).copied().unwrap_or(nobody);
             let reason = (roll(2) > 0).then(|| "理由".into());
-            Op::GrantRevoke(GrantRevoke { grant, reason })
+            Op::GrantRevoke(GrantRevoke {
+                grant,
+                expect,
+                reason,
+            })
         }
         _ => {
             // 多くは、その対象にある権利

@@ -13,7 +13,7 @@ use crate::{
     refs::*,
     reject::{Input, Reason, Stop},
     rows::*,
-    view::{Overlay, View, actor, project, readable},
+    view::{Overlay, View, actor, find, project, readable},
 };
 
 mod actors;
@@ -148,6 +148,7 @@ pub fn decide<V: View>(
         act,
         touched: Vec::new(),
         grant: None,
+        record: None,
         warnings: Vec::new(),
     };
     let (obj, decision) = match op {
@@ -225,8 +226,10 @@ struct Desk<'a, V> {
     act: Act,
     /// 変わった対象。
     touched: Vec<Obj>,
-    /// 任せた権利か許可のID。
+    /// 新しく渡した権利か許可のID。返事に出す。
     grant: Option<Ulid>,
+    /// 判断の記録がある行のID。代理の記録が指す。
+    record: Option<Ulid>,
     warnings: Vec<Warning>,
 }
 
@@ -362,7 +365,7 @@ impl<V: View> Desk<'_, V> {
 
     /// 子が増えたか減った親の、更新番号を増やす。
     fn bump(&mut self, obj: Obj) -> Result<(), Stop<V::Error>> {
-        match self.now.object(obj)? {
+        match find(&self.now, obj)? {
             Some(object) => self.put(object),
             None => Ok(()),
         }
@@ -399,14 +402,14 @@ impl<V: View> Desk<'_, V> {
             &after,
             |of| Ok(now.derived(*of)?),
             |of| {
-                let object = now.object(*of)?;
+                let object = find(now, *of)?;
                 let own = object.as_ref().and_then(Object::audience).cloned();
                 // 値を持たないものは、何も変わらない値として扱う
                 Ok::<_, Stop<V::Error>>(own.unwrap_or_else(Audience::closed))
             },
         )?;
         for (obj, after) in core::iter::once((obj, after)).chain(changed) {
-            let Some(mut object) = self.now.object(obj)? else {
+            let Some(mut object) = find(&self.now, obj)? else {
                 continue;
             };
             let Some(own) = object.audience_mut() else {
@@ -436,10 +439,7 @@ impl<V: View> Desk<'_, V> {
     fn finish(mut self, obj: Obj, decision: Decision) -> Result<Outcome, Stop<V::Error>> {
         if self.touched.is_empty() {
             self.act.source = None;
-            let object = self
-                .now
-                .object(obj)?
-                .ok_or(Stop::Broken("操作の相手がない"))?;
+            let object = find(&self.now, obj)?.ok_or(Stop::Broken("操作の相手がない"))?;
 
             let items = [object.item(false)].into();
             let (act, warnings) = (self.act, self.warnings);
@@ -454,28 +454,22 @@ impl<V: View> Desk<'_, V> {
         // 前から読めなかった対象が変わったことは、返事に示さない（WMH-17）
         let mut items = Vec::new();
         for obj in &self.touched {
-            let old = self.now.base().object(*obj)?;
+            let old = find(self.now.base(), *obj)?;
             let shown = match &old {
                 Some(old) => readable(self.now.base(), old, &self.reader)?,
                 None => true,
             };
-            let new = self
-                .now
-                .object(*obj)?
-                .ok_or(Stop::Broken("変えた対象がない"))?;
+            let new = find(&self.now, *obj)?.ok_or(Stop::Broken("変えた対象がない"))?;
             items.extend(shown.then(|| new.item(old.is_none())));
         }
         if self.act.by != self.act.decided_by {
-            let version = self
-                .now
-                .object(obj)?
-                .and_then(|own| own.item(false).version);
+            let version = find(&self.now, obj)?.and_then(|own| own.item(false).version);
             self.now.push(Change::Add(Fixed::Proxy(Proxy {
                 id: ProxyId(self.ids.next()),
                 decision,
                 obj,
                 version,
-                record: self.grant,
+                record: self.record,
                 own_result: false,
                 act: self.act,
             })))?;

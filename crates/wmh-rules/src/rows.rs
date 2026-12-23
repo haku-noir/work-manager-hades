@@ -655,6 +655,13 @@ pub enum Handed {
 }
 
 impl Handed {
+    pub fn id(&self) -> Ulid {
+        match self {
+            Self::Grant(own) => own.id.0,
+            Self::Permit(own) => own.id.0,
+        }
+    }
+
     pub fn on(&self) -> Node {
         match self {
             Self::Grant(own) => own.on,

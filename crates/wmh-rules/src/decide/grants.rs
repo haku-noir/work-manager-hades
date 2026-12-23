@@ -46,6 +46,8 @@ pub struct GrantGive {
 pub struct GrantRevoke {
     /// 権利か許可のID。
     pub grant: Ulid,
+    /// 対象の更新番号。
+    pub expect: Option<Rev>,
     pub reason: Option<String>,
 }
 
@@ -70,7 +72,7 @@ impl GrantGive {
     fn fit<E>(&self) -> Result<Fit, Stop<E>> {
         let fit = match (self.power, self.on) {
             (Power::OwnResults, Node::Task(task)) => Fit::OwnResults(task),
-            (Power::Right(right), on) if fits(right, on) => Fit::Right(right),
+            (Power::Right(right), on) if exists(right, on) => Fit::Right(right),
             _ => return Err(Reason::Unfit(Input::Right).stop()),
         };
         if self.may_delegate && matches!(fit, Fit::OwnResults(_)) {
@@ -83,27 +85,22 @@ impl GrantGive {
     }
 }
 
-/// その対象にある権利か。
-fn fits(right: Right, on: Node) -> bool {
-    match right {
-        Right::Manage => true,
-        Right::Plan | Right::Answer => !matches!(on, Node::Doc(_)),
-        Right::Accept => matches!(on, Node::Task(_)),
-        Right::Achieve => matches!(on, Node::Goal(_)),
-    }
-}
-
 impl<V: View> Desk<'_, V> {
     pub(super) fn give(&mut self, give: &GrantGive) -> Done<V> {
         let fit = give.fit()?;
         let object = self.target(give.on)?;
         let to = self.other_actor(give.to)?;
-        if let Some(asked) = give.on_behalf_of {
+        // 省いた宛先も、明記したときと同じに確かめる
+        let asked = match fit {
+            Fit::Right(Right::Answer) => Some(give.on_behalf_of.unwrap_or(self.judge.id)),
+            _ => None,
+        };
+        if let Some(asked) = asked {
             self.other_actor(asked)?;
         }
         self.needs_judgement()?;
         match fit {
-            Fit::Right(right) => self.give_right(give, right, &object, &to),
+            Fit::Right(right) => self.give_right(give, (right, asked), &object, &to),
             Fit::OwnResults(task) => self.give_permit(give, task, &object, &to),
         }
     }
@@ -111,17 +108,14 @@ impl<V: View> Desk<'_, V> {
     fn give_right(
         &mut self,
         give: &GrantGive,
-        right: Right,
+        (right, asked): (Right, Option<ActorId>),
         object: &Object,
         to: &Actor,
     ) -> Done<V> {
         let (on, from) = (give.on, self.judge.id);
-        let (root, asked) = match right {
-            Right::Answer => {
-                let asked = give.on_behalf_of.unwrap_or(from);
-                (Some(asked), Some(asked))
-            }
-            _ => (owner(&self.now, on)?, None),
+        let root = match asked {
+            Some(asked) => Some(asked),
+            None => owner(&self.now, on)?,
         };
         if !may_pass(&self.now, from, right, on, asked)? {
             return Err(Reason::NotEntrusted.stop());
@@ -151,7 +145,7 @@ impl<V: View> Desk<'_, V> {
         })))?;
         let pairs = entrusting(&self.now, &BTreeSet::from([from]), &BTreeSet::from([to.id]))?;
         self.entrust(pairs, EntrustedBy::Grant)?;
-        self.grant = Some(id.0);
+        (self.grant, self.record) = (Some(id.0), Some(id.0));
         self.rights_changed(on, None, Some(Value::Record(id.0)), None)?;
         Ok((on.into(), Decision::Grant))
     }
@@ -190,7 +184,7 @@ impl<V: View> Desk<'_, V> {
             act,
         };
         self.now.push(Change::Add(Fixed::Permit(permit)))?;
-        self.grant = Some(id.0);
+        (self.grant, self.record) = (Some(id.0), Some(id.0));
         self.rights_changed(give.on, None, Some(Value::Record(id.0)), None)?;
         Ok((give.on.into(), Decision::Permit))
     }
@@ -199,8 +193,11 @@ impl<V: View> Desk<'_, V> {
     pub(super) fn revoke(&mut self, revoke: &GrantRevoke) -> Done<V> {
         let found = self.now.handed(revoke.grant)?;
         let (handed, live) = found.ok_or_else(|| Reason::NotFound.stop())?;
+        if handed.id() != revoke.grant {
+            return Err(Stop::Broken("違う権利が返った"));
+        }
         let on = handed.on();
-        self.target(on)?;
+        let object = self.target(on)?;
         self.needs_judgement()?;
         let root = match &handed {
             Handed::Grant(own) if own.right == Right::Answer => own.on_behalf_of,
@@ -210,9 +207,11 @@ impl<V: View> Desk<'_, V> {
         if who != handed.from() && who != handed.to() && Some(who) != root {
             return Err(Reason::NotEntrusted.stop());
         }
+        self.expect(revoke.expect, object.item(false))?;
         if !live {
             return Err(Reason::AlreadyEnded.stop());
         }
+        self.record = Some(revoke.grant);
 
         self.open(on.into())?;
         let reason = revoke
@@ -264,7 +263,7 @@ impl<V: View> Desk<'_, V> {
     // ---- 部品 ----
 
     fn target(&self, on: Node) -> Result<Object, Stop<V::Error>> {
-        let object = self.now.object(on.into())?;
+        let object = find(&self.now, on.into())?;
         let object = object.ok_or_else(|| Reason::NotFound.stop())?;
         match readable(&self.now, &object, &self.reader)? {
             true => Ok(object),
@@ -328,10 +327,7 @@ impl<V: View> Desk<'_, V> {
         reason: Option<TextId>,
     ) -> Result<(), Stop<V::Error>> {
         let obj = Obj::from(on);
-        let object = self
-            .now
-            .object(obj)?
-            .ok_or(Stop::Broken("操作の相手がない"))?;
+        let object = find(&self.now, obj)?.ok_or(Stop::Broken("操作の相手がない"))?;
         let version = object.item(false).version;
         self.event(Event {
             version,

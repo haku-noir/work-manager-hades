@@ -13,7 +13,7 @@ pub enum Special<'a> {
     Export,
     /// 控えから戻す。
     Restore,
-    /// 本文を消す。`authors` は、消す文章を書いた人のすべて。
+    /// 本文を消す。`authors` は、消す文章を書いた人のすべて。空なら、消すものがないので断る。
     Redact { authors: &'a [ActorId] },
 }
 
@@ -42,6 +42,9 @@ pub fn authorize<V: View>(
             _ => Reason::NeedsPersonForAll,
         }
         .stop());
+    }
+    if matches!(special, Special::Redact { authors: [] }) {
+        return Err(Reason::NothingToErase.stop());
     }
     let allowed = match special {
         Special::Restore => by.is_admin(),

@@ -166,7 +166,7 @@ impl<V: View> Desk<'_, V> {
         let mut values = Vec::from_iter(origin.audience.clone());
         if let Ref::Wmh(obj, version, _) = origin.to {
             let refs = || [(obj, version)].into();
-            let object = self.now.object(obj)?;
+            let object = find(&self.now, obj)?;
             let object = object.ok_or_else(|| Reason::NotFound.about(refs()))?;
             if !readable(&self.now, &object, &self.reader)? {
                 return Err(Reason::Withheld.about(refs()));

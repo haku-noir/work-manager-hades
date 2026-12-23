@@ -33,7 +33,7 @@ pub use decide::{
     ActorAdd, ActorEdit, GrantGive, GrantRevoke, GrantTakeOver, Ids, Init, Op, Origin, Power,
     ProjectAdd, ProjectEdit, Request, Special, authorize, decide, init,
 };
-pub use rights::{in_force, may, may_answer};
+pub use rights::in_force;
 pub use view::{TextAudience, View, readable};
 
 #[cfg(test)]

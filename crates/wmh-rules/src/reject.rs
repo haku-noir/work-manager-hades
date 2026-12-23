@@ -96,6 +96,8 @@ pub enum Reason {
     AlreadyGiven,
     /// もう取り消してある。
     AlreadyEnded,
+    /// 消す文章がない。
+    NothingToErase,
     /// 人は、許可がなくても自分の結果を受け入れてよい。自動処理は受け入れられない。
     PermitNotNeeded,
 }
@@ -130,7 +132,8 @@ impl Reason {
             | Self::RetiredActor
             | Self::AlreadyHolds
             | Self::AlreadyGiven
-            | Self::AlreadyEnded => (Blocked, None, None),
+            | Self::AlreadyEnded
+            | Self::NothingToErase => (Blocked, None, None),
         }
     }
 }

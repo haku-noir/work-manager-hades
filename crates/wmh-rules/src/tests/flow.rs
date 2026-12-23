@@ -69,6 +69,16 @@ impl Before {
     }
 }
 
+/// 今の版。
+fn version_of(object: &Object) -> Option<Ver> {
+    match object {
+        Object::Goal(own) => own.now.version.now,
+        Object::Task(own) => own.now.version.now,
+        Object::Doc(own) => own.now.version.now,
+        _ => None,
+    }
+}
+
 /// 通った操作の前と後を比べる。
 fn check(
     world: &World,
@@ -163,7 +173,7 @@ fn check(
         }
         Op::GrantGive(GrantGive { on, expect, .. })
         | Op::GrantTakeOver(GrantTakeOver { on, expect }) => ((*on).into(), *expect),
-        Op::GrantRevoke(revoke) => (old.handed[&revoke.grant].0.on().into(), None),
+        Op::GrantRevoke(revoke) => (old.handed[&revoke.grant].0.on().into(), revoke.expect),
     };
     // WMH-17：任せる相手と、宛先も、読めたものだけ
     if let Op::GrantGive(give) = op {
@@ -176,7 +186,10 @@ fn check(
 
     // WMH-25：代理の記録には、発端と、確かめを待つ記録が一つずつ残る
     let proxies = outcome.changes.iter().filter_map(|change| match change {
-        Change::Add(Fixed::Proxy(own)) => Some((own.obj, own.decision, own.act)),
+        Change::Add(Fixed::Proxy(own)) => {
+            assert!(!own.own_result);
+            Some((own.obj, own.version, own.decision, own.record, own.act))
+        }
         _ => None,
     });
     let proxies: Vec<_> = proxies.collect();
@@ -192,7 +205,12 @@ fn check(
             Op::GrantTakeOver(_) => panic!("代理で引き取った"),
         };
         assert_eq!((by.kind, judge.kind), (ActorKind::Agent, ActorKind::Person));
-        assert_eq!(proxies, [(target, decision, act)]);
+        let record = match op {
+            Op::GrantRevoke(revoke) => Some(revoke.grant),
+            _ => outcome.grant,
+        };
+        let version = version_of(&world.objects[&target]);
+        assert_eq!(proxies, [(target, version, decision, record, act)]);
         let source = outcome.changes.iter().find_map(|change| match change {
             Change::Add(Fixed::Ref {
                 id,
@@ -294,10 +312,12 @@ fn check(
         op,
         Op::GrantGive(_) | Op::GrantRevoke(_) | Op::GrantTakeOver(_)
     );
+    let mut reason = None;
     let changed = (rights && !outcome.changes.is_empty()).then(|| {
-        let (on, (from, to)) = rights::check_rights(world, old, op, outcome);
-        events.push((EventKind::Rights, on.into(), None, from, to));
-        on
+        let own = rights::check_rights(world, old, op, outcome);
+        events.push((EventKind::Rights, own.on.into(), None, own.from, own.to));
+        reason = own.reason;
+        own.on
     });
     for on in &world.nodes {
         let [old, new] = [old, world].map(|world| &world.objects[&(*on).into()]);
@@ -330,15 +350,21 @@ fn check(
     let happened = outcome.changes.iter().filter_map(|change| match change {
         Change::Event(own) if own.kind == EventKind::Created => {
             assert_eq!((own.obj, before.has(own.obj)), (target, false));
+            assert_eq!((own.version, own.reason), (None, None));
             None
         }
-        Change::Event(own) => Some((
-            own.kind,
-            own.obj,
-            own.field,
-            own.from.clone(),
-            own.to.clone(),
-        )),
+        Change::Event(own) => {
+            // WMH-13：対象の版と理由も残る
+            assert_eq!(own.version, version_of(&world.objects[&own.obj]));
+            assert_eq!(own.reason, reason);
+            Some((
+                own.kind,
+                own.obj,
+                own.field,
+                own.from.clone(),
+                own.to.clone(),
+            ))
+        }
         _ => None,
     });
     let happened: Vec<_> = happened.collect();

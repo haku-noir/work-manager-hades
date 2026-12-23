@@ -187,7 +187,14 @@ fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> &'static s
         false => decide(&broken, &mut world.ids, &request, &op),
     };
     match result {
-        Ok(_) => "通った",
+        Ok(outcome) => {
+            // 取り違えた行の対象では、通らない
+            for item in &outcome.items {
+                let old = broken.objects.get(&item.obj);
+                assert!(old.is_none_or(|own| own.obj() == item.obj), "{op:?}");
+            }
+            "通った"
+        }
         Err(Stop::Reject(_)) => "断った",
         Err(Stop::Read(error) | Stop::Broken(error)) => error,
     }
@@ -225,7 +232,6 @@ fn every_way_to_stop_happens() {
         "更新番号が尽きた",
         "同じIDの文章がある",
         "同じIDの対象がある",
-        "決定権者がない",
     ];
     assert_eq!(seen, expected.into());
 }
