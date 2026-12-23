@@ -183,12 +183,6 @@ impl DbView<'_> {
         })
     }
 
-    /// 動いている実行
-    pub fn running(&self, task: TaskId) -> Result<Option<RunId>, StoreError> {
-        let sql = "SELECT id FROM runs WHERE task = ?1 AND state = 'running'";
-        self.one(sql, task.0.to_string(), |row| Ok(RunId(ulid(row, "id")?)))
-    }
-
     /// 受入待ちの報告のすべて
     pub(crate) fn pending(&self, task: TaskId) -> Result<Vec<ReportId>, StoreError> {
         let sql = "SELECT id FROM reports WHERE task = ?1 AND state = 'pending'";
@@ -541,9 +535,9 @@ impl View for DbView<'_> {
         Ok(DbView::reference(self, id)?.map(|(_, _, to)| to))
     }
 
-    /// 実行は、まだ保存できない
-    fn running(&self, _: TaskId) -> Result<Option<RunId>, StoreError> {
-        Ok(None)
+    fn running(&self, task: TaskId) -> Result<Option<RunId>, StoreError> {
+        let sql = "SELECT id FROM runs WHERE task = ?1 AND state = 'running'";
+        self.one(sql, task.0.to_string(), |row| Ok(RunId(ulid(row, "id")?)))
     }
 
     fn grants(&self, on: Node) -> Result<Vec<Grant>, StoreError> {

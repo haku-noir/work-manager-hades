@@ -117,6 +117,7 @@ impl Both {
             Change::Make(Object::Goal(own)) => Some(own.made),
             Change::Make(Object::Task(own)) => Some(own.made),
             Change::Make(Object::Doc(own)) => Some(own.made),
+            Change::Make(Object::Run(own)) => Some(own.made),
             _ => None,
         });
         // 今ある対象を結ぶだけなら、最初の管理者の操作とし、履歴も付ける
@@ -320,6 +321,9 @@ impl Both {
             for on in &world.nodes {
                 assert_eq!(view.grants(*on)?, world.grants(*on).unwrap());
                 if let Node::Task(task) = on {
+                    // 規則が使う入口で比べる。同じ名前の、保存の側の関数もあるため
+                    let running = View::running(view, *task)?;
+                    assert_eq!(running, world.running(*task).unwrap());
                     assert_eq!(view.permits(*task)?, world.permits(*task).unwrap());
                 }
                 let nodes = |mut all: Vec<Node>| {
@@ -336,6 +340,12 @@ impl Both {
             }
             for (id, own) in &world.refs {
                 assert_eq!(view.reference(*id)?.as_ref(), Some(own));
+            }
+            // 外した資料は、ないものになる
+            for change in &world.changes {
+                if let Change::End(End::Ref { id, .. }) = change {
+                    assert_eq!(View::reference(view, *id)?, None);
+                }
             }
 
             // 少しずつ読んでも、履歴のすべてが、当てた順に一度ずつ返る
