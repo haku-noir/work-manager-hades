@@ -381,6 +381,16 @@ impl Both {
                 let expected = world.integrated_into(artifact, version).unwrap();
                 assert_eq!(view.integrated_into(artifact, version)?, expected);
             }
+            for (id, (own, live)) in &world.acceptances {
+                let sorted = |mut all: Vec<_>| {
+                    all.sort();
+                    all
+                };
+                let users = View::users(view, *id)?;
+                assert_eq!(sorted(users.clone()), sorted(world.users(*id).unwrap()));
+                // 取り消した受入を使っているものは、もうない
+                assert!(*live || users.is_empty(), "{own:?}");
+            }
             assert_eq!(view.admins()?, world.admins().unwrap());
             for (id, own) in &world.handed {
                 assert_eq!(view.handed(*id)?.as_ref(), Some(own));

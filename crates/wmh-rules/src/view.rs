@@ -85,6 +85,12 @@ pub trait View {
     /// `task` の最後の実行が、`on` の受入が有効な間に始まり、その受入が後で取り消されたか。
     fn used_corrected(&self, task: TaskId, on: TaskId) -> Result<bool, Self::Error>;
 
+    /// 有効な受入 `of` を使っているもの。見直しが必要になる相手。
+    ///
+    /// - 受け入れたTaskに依存し、最後の実行が、受け入れた後に始まったTask。版は付けない
+    /// - 今の条件の、最後の評価の根拠に、この受入を挙げているGoalと、その今の版
+    fn users(&self, of: AcceptanceId) -> Result<Vec<(Obj, Option<Ver>)>, Self::Error>;
+
     /// 動いている実行。
     fn running(&self, task: TaskId) -> Result<Option<RunId>, Self::Error>;
 
@@ -203,7 +209,7 @@ pub fn readable<V: View>(
 /// [`View::above`] と [`View::below`] は、Taskの親子と、TaskとGoalの結び付きを反映する。
 /// [`View::linked`]、[`View::sources`]、[`View::projects`]、
 /// [`View::tasks_of`]、[`View::running`]、[`View::dependencies`]、[`View::waits`]、[`View::accepted`]、
-/// [`View::integrated_into`]、[`View::used_corrected`] は、重ねる前の答えを返す。
+/// [`View::integrated_into`]、[`View::used_corrected`]、[`View::users`] は、重ねる前の答えを返す。
 pub(crate) struct Overlay<'a, V> {
     base: &'a V,
     objects: BTreeMap<Obj, Object>,
@@ -453,6 +459,10 @@ impl<V: View> View for Overlay<'_, V> {
 
     fn used_corrected(&self, task: TaskId, on: TaskId) -> Result<bool, V::Error> {
         self.base.used_corrected(task, on)
+    }
+
+    fn users(&self, of: AcceptanceId) -> Result<Vec<(Obj, Option<Ver>)>, V::Error> {
+        self.base.users(of)
     }
 
     fn running(&self, task: TaskId) -> Result<Option<RunId>, V::Error> {

@@ -75,14 +75,14 @@ pub fn above(world: &World, on: Node) -> Vec<Node> {
 }
 
 /// 組をたどって `from` から `to` に着くか。
-fn trusts(pairs: &[(ActorId, ActorId)], from: ActorId, to: ActorId, depth: usize) -> bool {
+pub fn trusts(pairs: &[(ActorId, ActorId)], from: ActorId, to: ActorId, depth: usize) -> bool {
     pairs
         .iter()
         .any(|(a, b)| *a == from && (*b == to || (depth > 0 && trusts(pairs, *b, to, depth - 1))))
 }
 
 /// 許しを出せるか。`rows` と `pairs` は、その時の権利と、任せた組。
-fn permits(
+pub fn permits(
     world: &World,
     rows: &Rows,
     pairs: &[(ActorId, ActorId)],

@@ -40,6 +40,7 @@ names! {
         Body = "body",
         Corrects = "corrects",
         Executor = "executor",
+        Expect = "expect",
     }
     /// 次にできること。
     Next {
@@ -48,6 +49,8 @@ names! {
         BackupCreate = "backup create",
         TaskEdit = "task edit",
         TaskReturn = "task return",
+        AcceptMeetsCurrent = "task accept --meets-current",
+        GrantGive = "grant give",
         RunReport = "run report",
         RunSettle = "run settle",
         CancelEndRuns = "task cancel --end-runs",
@@ -160,6 +163,14 @@ pub enum Reason {
     ResultFixed,
     /// もう訂正してある。直すなら、その訂正を直す。
     AlreadyCorrected,
+    /// Taskが今指している、受入待ちの報告ではない。
+    OtherReport,
+    /// 報告が古い版で行われていて、今の条件も満たすと示していない。
+    OldVersion,
+    /// 完了していない子がある。
+    ChildrenOpen,
+    /// エージェントが、許可なしに、自分が実行した結果か、自分が記録した報告を受け入れようとした。
+    OwnResult,
     /// 満たしようのない依存。先のTaskが中止されているか、取り込み先の予定がない。
     Unmeetable,
     /// もう結んである。
@@ -227,6 +238,14 @@ impl Reason {
             Self::RunsLeft => (Blocked, Some(2), &[Next::RunSettle, Next::CancelEndRuns]),
             Self::ResultFixed => (Blocked, Some(13), &[Next::TaskReturn]),
             Self::AlreadyCorrected => (Blocked, Some(13), &[Next::Show]),
+            Self::OtherReport => (Blocked, Some(1), &[Next::Show]),
+            Self::OldVersion => (
+                Blocked,
+                Some(1),
+                &[Next::AcceptMeetsCurrent, Next::TaskReturn],
+            ),
+            Self::ChildrenOpen => (Blocked, Some(4), &[]),
+            Self::OwnResult => (NotPermitted, Some(22), &[Next::GrantGive]),
             Self::Unmeetable => (Blocked, Some(16), &[]),
             Self::RequesterFixed
             | Self::AlreadyTied

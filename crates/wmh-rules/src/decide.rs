@@ -17,6 +17,7 @@ use crate::{
     view::{Overlay, Source, View, actor, find, project, readable},
 };
 
+mod accept;
 mod actors;
 mod cancel;
 mod grants;
@@ -28,6 +29,7 @@ mod special;
 mod tasks;
 mod visibility;
 
+pub use accept::{TaskAccept, TaskCorrect, TaskReturn};
 pub use cancel::{TaskCancel, TaskReopen};
 pub use grants::{GrantGive, GrantRevoke, GrantTakeOver, Power};
 pub use init::{Init, init};
@@ -80,6 +82,9 @@ pub enum Op {
     RunStart(TaskStep),
     RunReport(RunReport),
     RunSettle(RunSettle),
+    TaskAccept(TaskAccept),
+    TaskReturn(TaskReturn),
+    TaskCorrect(TaskCorrect),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -158,6 +163,9 @@ pub fn decide<V: View>(
         Op::TaskReopen(reopen) => filled(Some(&reopen.reason), Input::Reason)?,
         Op::RunReport(report) => report.check()?,
         Op::RunSettle(settle) => filled(Some(&settle.reason), Input::Reason)?,
+        Op::TaskAccept(accept) => accept.check()?,
+        Op::TaskReturn(back) => back.check()?,
+        Op::TaskCorrect(correct) => filled(Some(&correct.reason), Input::Reason)?,
     }
     at_desk(view, ids, request, |desk| match op {
         Op::ActorAdd(add) => desk.add_actor(add),
@@ -179,6 +187,9 @@ pub fn decide<V: View>(
         Op::RunStart(step) => desk.start_run(step),
         Op::RunReport(report) => desk.report_run(report),
         Op::RunSettle(settle) => desk.settle_run(settle),
+        Op::TaskAccept(accept) => desk.accept_task(accept),
+        Op::TaskReturn(back) => desk.return_task(back),
+        Op::TaskCorrect(correct) => desk.correct_task(correct),
     })
 }
 
@@ -219,6 +230,7 @@ fn at_desk<V: View>(
         touched: Vec::new(),
         grant: None,
         record: None,
+        own_result: false,
         warnings: Vec::new(),
         wrote: false,
     };
@@ -287,6 +299,8 @@ struct Desk<'a, V> {
     grant: Option<Ulid>,
     /// 判断の記録がある行のID。代理の記録が指す。
     record: Option<Ulid>,
+    /// 実行した本人か、本人が任せた相手が、その結果の受入を記録したか。代理の記録に付ける。
+    own_result: bool,
     warnings: Vec<Warning>,
     /// 対象の値に従う文章か、定義の資料を書いたか。書いたら、対象の値に会話の値を合わせる（WMH-33）。
     wrote: bool,
@@ -483,11 +497,22 @@ impl<V: View> Desk<'_, V> {
         of: Obj,
         reason: Option<&String>,
     ) -> Result<Option<TextId>, Stop<V::Error>> {
-        let Some(text) = reason.filter(|text| !text.trim().is_empty()) else {
+        self.write_apart(of, Field::Reason, reason)
+    }
+
+    /// 後から添える文章を書く。空なら、書かない。読めるのは、`of` を読める相手のうち、書いた人が
+    /// 読んだものも送れる相手だけになる（WMH-33）。
+    fn write_apart(
+        &mut self,
+        of: Obj,
+        field: Field,
+        text: Option<&String>,
+    ) -> Result<Option<TextId>, Stop<V::Error>> {
+        let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
             return Ok(None);
         };
         let audience = self.own_audience()?;
-        self.write(of, Field::Reason, text, audience).map(Some)
+        self.write(of, field, text, audience).map(Some)
     }
 
     /// 自動処理の判断は、記録しない（WMH-23）。
@@ -545,7 +570,7 @@ impl<V: View> Desk<'_, V> {
                     obj: *obj,
                     version,
                     record: self.record,
-                    own_result: false,
+                    own_result: self.own_result,
                     act: self.act,
                 })))?;
             }

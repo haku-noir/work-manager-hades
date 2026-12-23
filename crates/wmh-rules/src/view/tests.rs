@@ -284,6 +284,9 @@ fn a_failed_read_is_passed_on() {
         fn used_corrected(&self, _: TaskId, _: TaskId) -> Result<bool, Self::Error> {
             Err("used_corrected")
         }
+        fn users(&self, _: AcceptanceId) -> Result<Vec<(Obj, Option<Ver>)>, Self::Error> {
+            Err("users")
+        }
         fn running(&self, _: TaskId) -> Result<Option<RunId>, Self::Error> {
             Err("running")
         }
@@ -335,5 +338,6 @@ fn a_failed_read_is_passed_on() {
     );
     assert_eq!(over.same_words(text, text), Err("same_words"));
     assert_eq!(over.used_corrected(own, own), Err("used_corrected"));
+    assert_eq!(over.users(AcceptanceId(id(1))), Err("users"));
     assert_eq!(over.into_changes(), []);
 }

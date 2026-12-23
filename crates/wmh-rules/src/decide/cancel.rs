@@ -85,7 +85,7 @@ impl<V: View> Desk<'_, V> {
                 self.turn_run(&mut own, RunState::Unknown, None)?;
             }
             if let Some(report) = report {
-                self.shelve(report)?;
+                self.turn_report(report, ReportState::Recorded, None)?;
             }
         }
         for mut own in kept.into_values() {
@@ -178,21 +178,5 @@ impl<V: View> Desk<'_, V> {
             ..Event::new(EventKind::Link, own.id.into())
         };
         self.tell(own, [event].into(), None)
-    }
-
-    /// 受入待ちの報告を、受入の対象から外す。
-    fn shelve(&mut self, id: ReportId) -> Result<(), Stop<V::Error>> {
-        let Some(Object::Report(mut own)) = find(&self.now, id.into())? else {
-            return Err(Stop::Broken("受入待ちの報告がない"));
-        };
-        let from = core::mem::replace(&mut own.now.state, ReportState::Recorded);
-        self.put(Object::Report(own))?;
-        let states = [from, ReportState::Recorded];
-        let [from, to] = states.map(|own| Some(Value::State(State::Report(own))));
-        self.event(Event {
-            from,
-            to,
-            ..Event::new(EventKind::Acceptance, id.into())
-        })
     }
 }

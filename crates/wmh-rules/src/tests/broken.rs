@@ -133,6 +133,10 @@ impl View for Broken {
         self.read(task.0.bits().is_multiple_of(2))
     }
 
+    fn users(&self, of: AcceptanceId) -> Result<Vec<(Obj, Option<Ver>)>, Self::Error> {
+        self.read([(TaskId(of.0).into(), None)].into())
+    }
+
     fn running(&self, task: TaskId) -> Result<Option<RunId>, Self::Error> {
         self.read(self.running.filter(|_| task.0.bits().is_multiple_of(2)))
     }
@@ -233,10 +237,12 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
                 }
             }
             19 => broken.lost = true,
-            // 指す先の、実行、報告、下のTaskがない
-            26 | 27 => broken.objects.retain(|_, own| match fault[1] % 3 {
+            11 => broken.accepted = None,
+            // 指す先の、実行、報告、最初の人、下のTaskがない
+            26 | 27 => broken.objects.retain(|_, own| match fault[1] % 4 {
                 0 => !matches!(own, Object::Run(_)),
                 1 => !matches!(own, Object::Report(_)),
+                2 => own.obj() != world.actors[0].into(),
                 _ => !matches!(own, Object::Task(own) if own.now.parent.is_some()),
             }),
             // どこを待つ相手も、ないものか、自分へ戻るものにする
@@ -363,6 +369,42 @@ fn start_known(dice: &[u8], world: &World) -> (Request, Op) {
     }
 }
 
+/// 決定権者が、受入待ちか完了のTaskを判断する。
+fn judge_known(dice: &[u8], world: &World) -> (Request, Op) {
+    let tasks = world.objects.values().filter_map(|own| match own {
+        Object::Task(own) if [TaskState::InReview, TaskState::Done].contains(&own.now.state) => {
+            Some(own)
+        }
+        _ => None,
+    });
+    // 半分は、決定権者が自分で実行した結果
+    let own_result = |own: &&Task| own.now.assignee == Some(own.now.held.owner);
+    let tasks: Vec<_> = tasks
+        .filter(|own| dice[7].is_multiple_of(2) || own_result(own))
+        .collect();
+    let Some(own) = tasks.get(usize::from(dice[5]) % tasks.len().max(1)) else {
+        return read_all(dice, world);
+    };
+    let (task, expect, reason) = (own.id, Some(own.now.held.rev), "理由".into());
+    let op = match own.now.state {
+        TaskState::Done => Op::TaskCorrect(TaskCorrect {
+            task,
+            expect,
+            reason,
+        }),
+        _ if dice[6].is_multiple_of(3) => Op::TaskReturn(TaskReturn {
+            task,
+            expect,
+            reason,
+        }),
+        _ => Op::TaskAccept(TaskAccept {
+            meets_current: true,
+            ..accept::accept(world, task)
+        }),
+    };
+    (by(own.now.held.owner), op)
+}
+
 /// 起きたことの名前を返す。
 fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'static str> {
     let mut world = match last[2] % 2 {
@@ -380,6 +422,7 @@ fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'stat
         2 => turn_known(last, &world),
         3 | 5 => cancel_known(last, &world),
         4 => start_known(last, &world),
+        6 => judge_known(last, &world),
         _ => read_all(last, &world),
     };
     let broken = damage(&world, faults);
@@ -455,6 +498,9 @@ fn every_way_to_stop_happens() {
         "実行のTaskがない",
         "Taskの版がない",
         "受入待ちの報告がない",
+        "完了したTaskに受入がない",
+        "決定権者がいない",
+        "許した人がいない",
         "Taskの定義がない",
         "先のTaskがない",
         "待っている問いがない",

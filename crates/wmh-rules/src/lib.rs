@@ -32,9 +32,9 @@ pub use caller::{Caller, Given, caller};
 pub use decide::{
     ActorAdd, ActorEdit, DependKind, Ending, GrantGive, GrantRevoke, GrantTakeOver, Ids, Init, Op,
     Origin, Power, ProjectAdd, ProjectEdit, Reported, Request, Review, RunReport, RunSettle,
-    Settled, Special, Standing, TaskAdd, TaskCancel, TaskCheck, TaskDepend, TaskEdit, TaskFields,
-    TaskNote, TaskReopen, TaskStep, TaskWait, Visibility, WaitKind, WaitStep, Waiting, authorize,
-    check_task, decide, init, standing,
+    Settled, Special, Standing, TaskAccept, TaskAdd, TaskCancel, TaskCheck, TaskCorrect,
+    TaskDepend, TaskEdit, TaskFields, TaskNote, TaskReopen, TaskReturn, TaskStep, TaskWait,
+    Visibility, WaitKind, WaitStep, Waiting, authorize, check_task, decide, init, standing,
 };
 pub use rights::in_force;
 pub use view::{Source, TextAudience, View, audience_of, readable};
