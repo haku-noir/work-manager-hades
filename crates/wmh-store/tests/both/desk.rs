@@ -300,6 +300,21 @@ pub fn turned(kind: EventKind, obj: impl Into<Obj>, from: State, to: State) -> C
     })
 }
 
+/// 成果物の状態が移った履歴。今の版を付ける
+pub fn turned_at(version: u32, id: ArtifactId, from: Availability, to: Availability) -> Change {
+    let kind = match to {
+        Availability::Lost => EventKind::Lost,
+        _ => EventKind::State,
+    };
+    match turned(kind, id, State::Artifact(from), State::Artifact(to)) {
+        Change::Event(own) => Change::Event(Event {
+            version: Some(ver(version)),
+            ..own
+        }),
+        other => other,
+    }
+}
+
 pub fn make_ready(now: &mut TaskNow, number: u32) {
     (now.state, now.draft) = (TaskState::Ready, None);
     now.version = Version {

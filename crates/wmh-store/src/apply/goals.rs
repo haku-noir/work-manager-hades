@@ -126,6 +126,9 @@ impl Writer<'_> {
             let Some((_, _, to)) = view.reference(*id)? else {
                 return Ok(false);
             };
+            if !self.pinned(&to)? {
+                return Ok(false);
+            }
             let mut live = None;
             if let Ref::Wmh(to, at, _) = to {
                 if !self.kept(to, at)? {
@@ -158,43 +161,83 @@ impl Writer<'_> {
         let own = (new.criterion.0.to_string(), new.revision);
         let needed = view.all(sql, own, |row| ulid(row, "child"))?.len();
         let based = needed > 0 || !new.evidence.is_empty();
-        Ok(!met || new.children.len() == needed && based)
+        Ok(!met || new.children.len() == needed && based && self.stands(new)?)
     }
 
-    /// 達成する版のすべての条件が、「満たした」と評価され、根拠も、必要な子の達成も崩れていないか
-    /// （WMH-6）。根拠は、受入の取り消しか、本文か実体が失われたことで崩れる
-    fn justified(&self, goal: GoalId, version: Ver) -> Result<bool, StoreError> {
+    /// 指す内容が、後から変わらない形の参照か
+    fn pinned(&self, to: &Ref<TextId>) -> Result<bool, StoreError> {
+        let mut texts = BTreeMap::new();
+        to.clone().map(|id| texts.insert(id, String::new()));
+        for (id, body) in &mut texts {
+            let text = DbView(self.tx).text(*id)?;
+            *body = text.map(|text| text.body).unwrap_or_default();
+        }
+        Ok(to.clone().map(|id| texts[&id].clone()).is_pinned())
+    }
+
+    /// 評価が崩れていないか。根拠は、受入の取り消しか、参照か本文か実体が失われたことで崩れ、必要な子
+    /// は、達成の取り消しで崩れる
+    fn stands(&self, own: &Assessment) -> Result<bool, StoreError> {
         let view = DbView(self.tx);
-        let def = view.goal_definition(goal, Some(version))?;
-        let criteria = def.map(|def| def.criteria).unwrap_or_default();
-        for (id, revision) in &criteria {
-            let last = view.assessed(*id, *revision)?;
-            let Some(last) = last.filter(|own| own.result == Assessed::Met) else {
-                return Ok(false);
+        for (id, accepted) in &own.evidence {
+            let sql = "SELECT id FROM acceptances WHERE id = ?1 AND ended_op IS NOT NULL";
+            let ended = match accepted {
+                Some(id) => !view.all(sql, [id.0.to_string()], |_| Ok(()))?.is_empty(),
+                None => false,
             };
-            let sql = "SELECT EXISTS (
-                 SELECT 1 FROM assessment_children JOIN achievements ON achievement = id
-                 WHERE assessment = ?1 AND ended_op IS NOT NULL
-                 UNION ALL
-                 SELECT 1 FROM assessment_evidence JOIN acceptances ON acceptance = id
-                 WHERE assessment = ?1 AND ended_op IS NOT NULL
-                 UNION ALL
-                 SELECT 1 FROM assessment_evidence JOIN refs ON refs.id = ref
-                 WHERE assessment = ?1 AND (
-                     EXISTS (SELECT 1 FROM reports own JOIN texts ON texts.id = own.body
-                             WHERE target = 'wmh:report/' || own.id AND erasures > 0)
-                     OR EXISTS (SELECT 1 FROM document_versions own JOIN texts ON texts.id = own.body
-                                WHERE target = 'wmh:doc/' || doc AND own.version = refs.version
-                                  AND erasures > 0)
-                     OR EXISTS (SELECT 1 FROM artifacts own
-                                WHERE target = 'wmh:artifact/' || own.id
-                                  AND own.version = refs.version AND state = 'lost')))";
-            let own = [last.id.0.to_string()];
-            if self.tx.query_row(sql, own, |row| row.get(0))? {
+            if ended || view.is_reference_lost(*id)? {
                 return Ok(false);
             }
         }
-        Ok(!criteria.is_empty())
+        for (child, achieved) in &own.children {
+            if view.achievement(*child)? != Some(*achieved) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// 達成する版のすべての条件が、最後に「満たした」と評価され、崩れていないか（WMH-6）
+    fn justified(&self, goal: GoalId, version: Ver) -> Result<bool, StoreError> {
+        let view = DbView(self.tx);
+        let def = view.goal_definition(goal, Some(version))?;
+        for (id, revision) in def.into_iter().flat_map(|def| def.criteria) {
+            let last = view.assessment(id, revision)?;
+            let met = last.filter(|own| own.result == Assessed::Met);
+            if !met.map_or(Ok(false), |own| self.stands(&own))? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// 取り組み中と達成の目標には、条件のある版があり、下書きはない。版の条件は、前の定義と同じ改訂か、
+    /// この操作で足した改訂。前の改訂に戻すと、その改訂への古い評価が、また効いてしまう
+    fn defined(&self, now: &Goal, before: Option<&GoalNow>) -> Result<bool, StoreError> {
+        let view = DbView(self.tx);
+        let read = |version| view.goal_definition(now.id, Some(version));
+        let mut last = match before {
+            Some(own) => match (&own.draft, own.version.now) {
+                (Some(def), _) => Some(def.clone()),
+                (None, Some(version)) => read(version)?,
+                (None, None) => None,
+            },
+            None => None,
+        };
+        for (_, version) in self.versions.iter().filter(|own| own.0 == now.id.into()) {
+            let next = read(*version)?;
+            let kept = |own| last.iter().any(|def| def.criteria.contains(own));
+            let mut all = next.iter().flat_map(|def| &def.criteria);
+            if !all.all(|own| kept(own) || self.criteria.contains(own)) {
+                return Ok(false);
+            }
+            last = next;
+        }
+        let working = [GoalState::Active, GoalState::Achieved].contains(&now.now.state);
+        Ok(!working
+            || now.now.draft.is_none()
+                && now.now.version.now.is_some()
+                && last.is_some_and(|def| !def.criteria.is_empty()))
     }
 
     /// 評価は履歴と、達成とその取り消しは目標の移り変わりごとに、記録と履歴の理由に、一つずつ合う
@@ -228,6 +271,9 @@ impl Writer<'_> {
                 Some(Object::Goal(old)) => Some(&old.now),
                 _ => None,
             };
+            if !self.defined(&now, old)? {
+                return Err(internal("目標の状態、版、下書き、条件の組が合わない"));
+            }
             let version = now.now.version.now;
             let rows = (own.achieved.remove(obj), own.reopened.remove(obj));
             let judge = |decision, id| Judged::new(decision, id, *obj, version);
@@ -238,7 +284,7 @@ impl Writer<'_> {
                     (Some(judge(Decision::Achieve, id.0)), None)
                 }
                 ((Some(Achieved), Active), (None, Some((id, reason)))) => {
-                    match own.reviewed.remove(&id.0) {
+                    match own.reviewed.remove(&(Decision::Achieve, id.0)) {
                         None => (Some(judge(Decision::Reopen, id.0)), reason),
                         Some(own) if own == (Reviewed::Rejected, reason) => (None, reason),
                         Some(_) => return Err(internal("認めながら、達成を取り消した")),
@@ -253,7 +299,7 @@ impl Writer<'_> {
                 ((old, now), (None, None)) if old != Some(Achieved) && now != Achieved => continue,
                 _ => return Err(internal("目標の移り変わりが、達成の記録か評価に合わない")),
             };
-            if !self.reasons_of(EventKind::State, *obj).eq(reason) {
+            if !self.turned_for(*obj, reason) {
                 return Err(internal("達成かその取り消しの理由が、履歴に合わない"));
             }
             judged.extend(judgement);
@@ -261,11 +307,11 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// 文書を置き換えたことは、履歴と一つずつ合う。後の文書は、操作の前からあり、たどっても元に
-    /// 戻らない
-    pub(super) fn check_docs(&self) -> Result<(), StoreError> {
+    /// 文書の置き換え先が変わったことは、前と新しい置き換え先を挙げた履歴と、一つずつ合う。後の文書は、
+    /// 操作の前からあり、たどっても元に戻らない
+    pub(super) fn check_docs(&mut self) -> Result<(), StoreError> {
         let view = DbView(self.tx);
-        let mut replaced = Vec::new();
+        let mut changed = Vec::new();
         for (obj, before) in &self.before {
             let Some(Object::Doc(own)) = view.object(*obj)? else {
                 continue;
@@ -274,9 +320,13 @@ impl Writer<'_> {
                 Some(Object::Doc(old)) => old.now.replaced_by,
                 _ => None,
             };
-            let Some(next) = own.now.replaced_by.filter(|next| Some(*next) != old) else {
+            let new = own.now.replaced_by;
+            if new == old {
                 continue;
-            };
+            }
+            let [from, to] = [old, new].map(|own| own.map(|id| Value::Obj(id.into())));
+            changed.push((*obj, from, to));
+            let Some(next) = new else { continue };
             if before.is_none() || !self.kept(next.into(), None)? {
                 return Err(internal("文書を、操作の前にない文書で置き換えた"));
             }
@@ -290,10 +340,9 @@ impl Writer<'_> {
                     _ => None,
                 };
             }
-            replaced.push(*obj);
         }
-        let told = self.replaced.iter().filter(|obj| obj.kind == Kind::Doc);
-        match told.eq(&replaced) {
+        self.successors.sort_by_key(|own| own.0);
+        match self.successors == changed {
             true => Ok(()),
             false => Err(internal("文書の置き換えが、履歴に合わない")),
         }

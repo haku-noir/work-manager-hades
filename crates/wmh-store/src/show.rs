@@ -56,7 +56,7 @@ impl DbView<'_> {
     }
 
     /// 達成条件の、その改訂への最後の評価
-    pub fn assessed(
+    pub fn assessment(
         &self,
         criterion: CriterionId,
         revision: u32,

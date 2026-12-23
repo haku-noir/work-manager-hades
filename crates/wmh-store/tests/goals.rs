@@ -2,7 +2,7 @@
 //! 変更を当てる。
 
 use wmh_rules::View;
-use wmh_rules::change::{Change, Event, EventKind, Field, State};
+use wmh_rules::change::{Change, Event, EventKind, Field, State, Value};
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Obj, Ref};
 use wmh_rules::rows::*;
@@ -308,7 +308,7 @@ fn wmh_6_assessments_rest_on_what_stands() {
     ];
     refuse_each(&mut own.desk, &right, swaps);
     own.desk.hand_every_part("評価する", &right);
-    let read = own.desk.read(|view| view.assessed(own.criteria[0].0, 1));
+    let read = own.desk.read(|view| view.assessment(own.criteria[0].0, 1));
     let read = read.unwrap();
     let mut expected = right.clone();
     let expected = row(&mut expected);
@@ -438,6 +438,30 @@ fn wmh_6_18_goals_are_achieved_only_while_everything_stands() {
     let (elsewhere, text) = own.desk.text(child, Field::Reason);
     let swaps: Vec<Swap> = vec![
         (
+            "理由のどこにもない取り消し",
+            Box::new(|own| {
+                because(&mut own[..2], None);
+                let Some(Change::End(End::Achievement { reason, .. })) = own.last_mut() else {
+                    panic!()
+                };
+                *reason = None;
+            }),
+        ),
+        (
+            "別の履歴にだけ理由を付けた取り消し",
+            Box::new(|own| {
+                let Change::Event(event) = own[1].clone() else {
+                    panic!()
+                };
+                because(&mut own[..2], None);
+                own.push(Change::Event(Event {
+                    from: None,
+                    to: None,
+                    ..event
+                }));
+            }),
+        ),
+        (
             "履歴に理由のない取り消し",
             Box::new(|own| because(&mut own[..2], None)),
         ),
@@ -459,7 +483,7 @@ fn wmh_6_18_goals_are_achieved_only_while_everything_stands() {
                     panic!()
                 };
                 let to = State::Goal(GoalState::Candidate);
-                event.to = Some(wmh_rules::change::Value::State(to));
+                event.to = Some(Value::State(to));
             }),
         ),
     ];
@@ -583,8 +607,273 @@ fn wmh_6_13_assessments_follow_the_revision() {
         let name = format!("していない判断の記録 {}", decision.name());
         own.desk.refuse_all(&name, &[&moved[..], &[row]].concat());
     }
+    let row = noted(&own.desk, top, Decision::Edit, achieved.0).unwrap();
+    own.desk.refuse_all(
+        "変えていない対象の代理の記録",
+        &[&moved[..], &[row]].concat(),
+    );
     let row = noted(&own.desk, child, Decision::Edit, achieved.0).unwrap();
     own.desk.hand(&[&moved[..], &[row]].concat());
+}
+
+/// WMH-6。根拠の成果物は、その版が失われているかで見る。後の版が取得できても、前の版は戻らない
+#[test]
+fn wmh_6_a_lost_version_stays_lost() {
+    let mut own = Family::new("lost-version");
+    let child = own.child;
+    let artifact = own.accepted.report.artifacts[0].0;
+    let read = |own: &Family| match &own.desk.both.world.objects[&artifact.into()] {
+        Object::Artifact(own) => own.now.clone(),
+        other => panic!("{other:?}"),
+    };
+    let turn = |own: &Family, to, version: Option<Option<Ver>>| {
+        let mut now = read(own);
+        let from = std::mem::replace(&mut now.availability, to);
+        now.held.rev.0 += 1;
+        let at = now.version.now.unwrap().number();
+        let mut told = turned_at(at, artifact, from, to);
+        if let (Change::Event(event), Some(version)) = (&mut told, version) {
+            event.version = version;
+        }
+        vec![Change::Put(Row::Artifact(artifact, now)), told]
+    };
+    let one = Some(ver(1));
+    let lost = |own: &Family, at| {
+        own.desk
+            .read(|view| view.is_lost(artifact.into(), Some(ver(at))))
+    };
+    let mut judge = own.by_report(0);
+    judge.evidence = vec![(Ref::Wmh(artifact.into(), one, None), None)];
+    let right = assessing(&mut own.desk, child, judge);
+    own.desk.hand(&right);
+    let (gone, back) = (Availability::Lost, Availability::Available);
+    for (name, version) in [("版のない履歴", None), ("ない版の履歴", Some(ver(2)))] {
+        let wrong = turn(&own, gone, Some(version));
+        own.desk.refuse_all(name, &wrong);
+    }
+    // 失われて、戻って、また失われる
+    for (to, expected) in [(gone, true), (back, false), (gone, true)] {
+        let changes = turn(&own, to, None);
+        own.desk.hand(&changes);
+        assert_eq!(lost(&own, 1), expected);
+    }
+    let judge = Judge {
+        evidence: vec![(Ref::Wmh(artifact.into(), one, None), None)],
+        ..own.by_report(0)
+    };
+    let late = assessing(&mut own.desk, child, judge);
+    own.desk.refuse_all("失われた版による評価", &late);
+
+    // 取得できる第2版を足す
+    let mut now = read(&own);
+    now.held.rev.0 += 1;
+    (now.version.now, now.version.used, now.availability) = (Some(ver(2)), 2, back);
+    let act = own.desk.goal.made;
+    let row = ArtifactVersion {
+        artifact,
+        version: ver(2),
+        place: None,
+        digest: None,
+        availability: back,
+        made_from: Vec::new(),
+        made_by: None,
+        act,
+    };
+    let changes = [
+        Change::Add(Fixed::ArtifactVersion(row)),
+        Change::Put(Row::Artifact(artifact, now)),
+        turned_at(2, artifact, gone, back),
+        new_version(artifact, one, Some(ver(2))).unwrap(),
+    ];
+    own.desk.hand(&changes);
+    assert_eq!([1, 2].map(|at| lost(&own, at)), [true, false]);
+    let (_, right) = achieving(&mut own.desk, child);
+    own.desk.refuse_all("失われた前の版の根拠", &right);
+}
+
+/// WMH-6。根拠は、指す内容が後から変わらない参照だけ。参照の中の文章が消えても崩れる
+#[test]
+fn wmh_6_evidence_is_pinned_and_readable() {
+    let mut own = Family::new("pinned");
+    let child = own.child;
+    let doc = own.desk.both.world.nodes[5].into();
+    let foreign = |own: &str| {
+        let own = Ref::parse(own).unwrap();
+        own.map(|own| panic!("{own}"))
+    };
+    let loose = "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y";
+    for (name, to) in [
+        ("版のない文書", Ref::Wmh(doc, None, None)),
+        ("箇所のない会話", foreign(loose)),
+    ] {
+        for result in [Assessed::Met, Assessed::Unmet] {
+            let judge = Judge {
+                criterion: own.criteria[0],
+                result,
+                evidence: vec![(to.clone(), None)],
+                children: Vec::new(),
+            };
+            let wrong = assessing(&mut own.desk, child, judge);
+            own.desk.refuse_all(name, &wrong);
+        }
+    }
+    // 参照の全体を、文章で持つもの
+    let whole = |own: &mut Family, body: &str| {
+        let (text, change) = own.desk.text(child, Field::Reference);
+        let Change::Text(mut new) = change else {
+            panic!()
+        };
+        new.body = body.into();
+        let judge = Judge {
+            criterion: own.criteria[0],
+            result: Assessed::Met,
+            evidence: vec![(Ref::Unknown(text), None)],
+            children: Vec::new(),
+        };
+        let mut changes = assessing(&mut own.desk, child, judge);
+        changes.push(Change::Text(new));
+        changes
+    };
+    let wrong = whole(&mut own, loose);
+    own.desk
+        .refuse_all("箇所のない会話を、文章で書いた参照", &wrong);
+    let right = whole(&mut own, "架空の製品:記録/7");
+    own.desk.hand(&right);
+    let (_, right) = achieving(&mut own.desk, child);
+    let conn = own.desk.both.raw();
+    let sql = "UPDATE texts SET body = 'x', erasures = erasures + 1 WHERE body LIKE '架空の製品%'";
+    assert_eq!(conn.execute(sql, []).unwrap(), 1);
+    drop(conn);
+    own.desk.refuse_all("消えた参照の文章", &right);
+}
+
+/// WMH-13。取り組み中の目標は、条件のある版だけを持つ。前の改訂の条件には戻せない
+#[test]
+fn wmh_13_goal_definitions_never_go_back() {
+    let mut own = Family::new("definitions");
+    let (child, top) = (own.child, own.top);
+    let act = own.desk.goal.made;
+    let read = |own: &Family, at| {
+        let def = own
+            .desk
+            .read(|view| view.goal_definition(top, Some(ver(at))));
+        def.unwrap()
+    };
+    let next = |own: &Family, at: u32, def: &GoalDef| {
+        let mut changes = moving(&own.desk, top, |now| {
+            (now.version.now, now.version.used) = (Some(ver(at)), at);
+        });
+        changes.insert(0, goal_version(top, at, def, act));
+        changes
+    };
+    let first = read(&own, 1);
+    let (changed, dropped) = (first.criteria[1], first.criteria[0]);
+    let mut second = first.clone();
+    second.criteria = vec![(changed.0, 2)];
+    let mut changes = own.desk.criterion(changed.0, 2, &[]);
+    changes.extend(next(&own, 2, &second));
+    own.desk.hand(&changes);
+    for (name, criteria) in [
+        ("前の改訂に戻す", vec![changed]),
+        (
+            "外した条件を、前の改訂で戻す",
+            vec![(changed.0, 2), dropped],
+        ),
+        ("条件のない版", Vec::new()),
+    ] {
+        let def = GoalDef {
+            criteria,
+            ..first.clone()
+        };
+        let wrong = next(&own, 3, &def);
+        own.desk.refuse_all(name, &wrong);
+    }
+    let mut wrong = moving(&own.desk, top, |now| now.draft = Some(first.clone()));
+    own.desk.refuse_all("取り組み中の下書き", &wrong);
+    wrong.clear();
+
+    // 達成と一緒に、評価していない条件の下書きを持たせる
+    let judge = own.by_report(0);
+    assess(&mut own.desk, child, judge);
+    let (_, mut changes) = achieving(&mut own.desk, child);
+    let Change::Put(Row::Goal(_, now)) = &mut changes[1] else {
+        panic!()
+    };
+    now.draft = Some(GoalDef {
+        criteria: Vec::new(),
+        ..first
+    });
+    own.desk.refuse_all("達成した目標の下書き", &changes);
+
+    // 版のない候補を、そのまま取り組み中にする
+    let mut desk = Desk::new("no-version");
+    let id = desk.child();
+    let bare = moving(&desk, id, |now| now.state = GoalState::Active);
+    desk.refuse_all("版のない取り組み", &bare);
+}
+
+/// WMH-25。受入と達成は、同じIDでも取り違えない
+#[test]
+fn wmh_25_reviews_do_not_cross_kinds() {
+    let mut own = Family::new("same-ids");
+    let child = own.child;
+    let [admin, agent] = [0, 2].map(|at| own.desk.both.world.actors[at]);
+    let judge = own.by_report(0);
+    assess(&mut own.desk, child, judge);
+    // 達成に、受入と同じ値のIDを使う
+    let same = own.accepted.row.id.0;
+    let reuse = |changes: &mut Vec<Change>, id: ProxyId| {
+        for change in changes {
+            match change {
+                Change::Add(Fixed::Achievement { id, .. }) => id.0 = same,
+                Change::Add(Fixed::Proxy(own)) => (own.id, own.record) = (id, Some(same)),
+                _ => {}
+            }
+        }
+    };
+    own.desk.both.acting = Some((agent, admin));
+    let (_, mut changes) = achieving(&mut own.desk, child);
+    let proxy = ProxyId(own.desk.both.id());
+    reuse(&mut changes, proxy);
+    own.desk.hand(&changes);
+    own.desk.both.acting = None;
+
+    // 代理の達成を認めない代わりに、本人の受入を取り消す
+    let (_, _, mut wrong) = undoing(&mut own.desk, &own.accepted, true);
+    for change in &mut wrong {
+        if let Change::End(End::Proxy { id, .. }) = change {
+            *id = proxy;
+        }
+    }
+    own.desk.refuse_all("達成の代わりに受入を取り消す", &wrong);
+    let right = reopening(&mut own.desk, child, AchievementId(same), Some(proxy));
+    own.desk.hand(&right);
+
+    // 代理の受入を認めない代わりに、本人の達成を取り消す
+    let (_, back, changes) = undoing(&mut own.desk, &own.accepted, false);
+    own.desk.hand(&changes);
+    own.desk.task = back;
+    let (report, _) = hand_in_result(&mut own.desk, &[]);
+    own.desk.both.acting = Some((agent, admin));
+    let accepted = accept(&mut own.desk, &report);
+    own.desk.both.acting = None;
+    own.accepted = accepted;
+    let judge = own.by_report(0);
+    assess(&mut own.desk, child, judge);
+    let same = own.accepted.row.id.0;
+    let (_, mut changes) = achieving(&mut own.desk, child);
+    let Change::Add(Fixed::Achievement { id, .. }) = &mut changes[0] else {
+        panic!()
+    };
+    id.0 = same;
+    own.desk.hand(&changes);
+    let wrong = reopening(
+        &mut own.desk,
+        child,
+        AchievementId(same),
+        Some(own.accepted.proxy),
+    );
+    own.desk.refuse_all("受入の代わりに達成を取り消す", &wrong);
 }
 
 /// WMH-6。根拠の本文か実体が失われた条件では、達成できない
@@ -621,8 +910,7 @@ fn wmh_6_lost_evidence_does_not_stand() {
                 };
                 let mut now = old.now.clone();
                 (now.availability, now.held.rev.0) = (Availability::Lost, 2);
-                let states = [old.now.availability, now.availability].map(State::Artifact);
-                let told = turned(EventKind::Lost, artifact, states[0], states[1]);
+                let told = turned_at(1, artifact, old.now.availability, now.availability);
                 let put = Change::Put(Row::Artifact(artifact, now));
                 own.desk.hand(&[put, told]);
             }
@@ -756,7 +1044,17 @@ fn doc(desk: &Desk, id: DocId) -> Doc {
     }
 }
 
-/// 文書を置き換える変更。今の状態、履歴の順
+/// 前と新しい置き換え先の履歴
+fn successor(id: DocId, from: Option<DocId>, to: Option<DocId>) -> Change {
+    let [from, to] = [from, to].map(|own| own.map(|id| Value::Obj(id.into())));
+    Change::Event(Event {
+        from,
+        to,
+        ..told(EventKind::Replaced, id, None)
+    })
+}
+
+/// 文書を置き換える変更。今の状態、状態の履歴、置き換え先の履歴の順
 fn revising(desk: &Desk, id: DocId, edit: impl FnOnce(&mut DocNow)) -> Vec<Change> {
     let old = doc(desk, id);
     let mut now = old.now.clone();
@@ -766,11 +1064,13 @@ fn revising(desk: &Desk, id: DocId, edit: impl FnOnce(&mut DocNow)) -> Vec<Chang
         DocState::Replaced => EventKind::Replaced,
         _ => EventKind::State,
     };
-    let told = turned(kind, id, State::Doc(old.now.state), State::Doc(now.state));
-    let changed = (old.now.state, old.now.replaced_by) != (now.state, now.replaced_by);
+    let turn = turned(kind, id, State::Doc(old.now.state), State::Doc(now.state));
+    let turn = (old.now.state != now.state).then_some(turn);
+    let [from, to] = [old.now.replaced_by, now.replaced_by];
     let version = new_version(id, old.now.version.now, now.version.now);
     let mut all = vec![Change::Put(Row::Doc(id, now))];
-    all.extend(changed.then_some(told));
+    all.extend(turn);
+    all.extend((from != to).then(|| successor(id, from, to)));
     all.extend(version);
     all
 }
@@ -843,15 +1143,27 @@ fn wmh_12_documents_are_revised_and_replaced() {
         ),
     ];
     refuse_each(&mut desk, &right, swaps);
-    // 移り変わりのない `replaced` を添えて、置き換えの履歴を装う
-    let bare = Change::Event(told(EventKind::Replaced, first, None));
-    let mut wrong = right.clone();
-    event(&mut wrong, &|own| own.kind = EventKind::State);
-    wrong.push(bare.clone());
-    desk.refuse_all("状態の履歴で残した置き換え", &wrong);
+    let states = [DocState::Current, DocState::Replaced].map(State::Doc);
+    let only = turned(EventKind::Replaced, first, states[0], states[1]);
+    let other = successor(first, None, Some(third));
+    for (name, at, new) in [
+        ("ほかの置き換え先の履歴", 2, other),
+        ("置き換え先の代わりに状態を挙げた履歴", 2, only),
+        (
+            "値のない置き換えの履歴",
+            2,
+            Change::Event(told(EventKind::Replaced, first, None)),
+        ),
+    ] {
+        let mut wrong = right.clone();
+        wrong[at] = new;
+        desk.refuse_all(name, &wrong);
+    }
     let kept = revising(&desk, first, |now| now.replaced_by = Some(second));
-    let kept = [kept[0].clone(), bare];
     desk.refuse_all("置き換えていないのに、後の文書がある", &kept);
+    let task = desk.task.id;
+    let stray = Change::Event(told(EventKind::Replaced, task, None));
+    desk.refuse_all("報告でも文書でもない対象の、置き換えの履歴", &[stray]);
 
     // 同じ操作で作った文書には、置き換えられない
     let mut new = doc(&desk, second);
@@ -890,4 +1202,57 @@ fn wmh_12_documents_are_revised_and_replaced() {
         (now.state, now.replaced_by) = (DocState::Current, None);
     });
     desk.hand_every_part("現行に戻す", &back);
+}
+
+/// WMH-13。一つの操作で足す版は、番号の増える順で、最後が今の版。履歴を省けるのは、作ったときの最初の版
+/// だけ
+#[test]
+fn wmh_13_versions_are_added_in_order() {
+    let mut desk = Desk::new("version-order");
+    let first = match desk.both.world.nodes[5] {
+        Node::Doc(id) => id,
+        other => panic!("{other:?}"),
+    };
+    let act = desk.goal.made;
+    let version = |desk: &mut Desk, doc: DocId, at: u32| {
+        let (body, text) = desk.text(doc, Field::Body);
+        let row = Fixed::DocVersion {
+            doc,
+            version: ver(at),
+            body,
+            note: None,
+            act,
+        };
+        vec![text, Change::Add(row)]
+    };
+    let step = |doc, from: u32, to: u32| new_version(doc, Some(ver(from)), Some(ver(to)));
+    let rows = [2, 3].map(|at| version(&mut desk, first, at));
+    let put = revising(&desk, first, |now| {
+        (now.version.now, now.version.used) = (Some(ver(3)), 3);
+    });
+    let put = put[..1].to_vec();
+    let told = |steps: [(u32, u32); 2]| steps.map(|(a, b)| step(first, a, b).unwrap()).to_vec();
+    let [two, three] = rows;
+    let back = [
+        three.clone(),
+        two.clone(),
+        put.clone(),
+        told([(1, 3), (3, 2)]),
+    ];
+    desk.refuse_all("番号の減る順の版", &back.concat());
+    let right = [two, three, put, told([(1, 2), (2, 3)])];
+    desk.hand_every_part("二つの版を足す", &right.concat());
+
+    // 作るときに、二つの版を足す
+    let mut new = doc(&desk, first);
+    new.id = DocId(desk.both.id());
+    let (title, text) = desk.text(new.id, Field::Title);
+    (new.now.title, new.now.held.rev) = (title, Rev(1));
+    (new.now.version.now, new.now.version.used) = (Some(ver(2)), 2);
+    let id = new.id;
+    let rows = [1, 2].map(|at| version(&mut desk, id, at)).concat();
+    let made = [vec![text, Change::Make(Object::Doc(new))], rows].concat();
+    desk.refuse_all("作ったときの、二つ目の版の履歴がない", &made);
+    let told = step(id, 1, 2).unwrap();
+    desk.hand(&[made, vec![told]].concat());
 }

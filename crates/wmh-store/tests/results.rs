@@ -87,9 +87,13 @@ fn integrate(desk: &mut Desk, own: &Artifact) -> (Artifact, TextId, Vec<Change>)
 fn turn(own: &Artifact, to: Availability, kind: EventKind) -> (Artifact, Vec<Change>) {
     let mut next = own.clone();
     (next.now.availability, next.now.held.rev.0) = (to, own.now.held.rev.0 + 1);
-    let [from, to] = [own.now.availability, to].map(State::Artifact);
     let put = Change::Put(Row::Artifact(own.id, next.now.clone()));
-    (next, vec![put, turned(kind, own.id, from, to)])
+    let version = own.now.version.now.unwrap().number();
+    let mut told = turned_at(version, own.id, own.now.availability, to);
+    if let Change::Event(own) = &mut told {
+        own.kind = kind;
+    }
+    (next, vec![put, told])
 }
 
 /// 差し戻して、作業に戻す
@@ -275,8 +279,7 @@ fn wmh_12_artifacts_and_versions_are_kept_together() {
             next.now.availability = Availability::Available;
             version_row(&mut changes).availability = Availability::Available;
             changes[3] = Change::Put(Row::Artifact(first.id, next.now));
-            let [from, to] = [lost, Availability::Available].map(State::Artifact);
-            changes.push(turned(EventKind::State, first.id, from, to));
+            changes.push(turned_at(3, first.id, lost, Availability::Available));
             desk.hand_every_part("取得できる版を足す", &changes);
         } else {
             desk.refuse_all("履歴のない状態", &changes[..1]);

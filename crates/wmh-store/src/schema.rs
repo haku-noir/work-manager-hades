@@ -339,7 +339,7 @@ CREATE TABLE achievements(
   ended_op   TEXT CHECK (ended_op <> op_id)
     REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
   end_reason TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
-  CHECK (ended_op IS NOT NULL OR end_reason IS NULL),
+  CHECK ((ended_op IS NULL) = (end_reason IS NULL)),
   UNIQUE (id, goal),
   FOREIGN KEY (goal, version) REFERENCES goal_versions DEFERRABLE INITIALLY DEFERRED
 ) STRICT;

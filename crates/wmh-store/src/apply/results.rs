@@ -27,8 +27,9 @@ pub(super) struct Results {
     pub(super) reopened: BTreeMap<Obj, (AchievementId, Option<TextId>)>,
     /// 代理の記録
     proxies: Vec<Proxy>,
-    /// この操作の前まで有効だった代理の判断の行を、判断した人が確かめた結果と理由
-    pub(super) reviewed: BTreeMap<Ulid, (Reviewed, Option<TextId>)>,
+    /// この操作の前まで有効だった代理の判断の行を、判断した人が確かめた結果と理由。IDは、判断の種類が
+    /// 違えば重なりうる
+    pub(super) reviewed: BTreeMap<(Decision, Ulid), (Reviewed, Option<TextId>)>,
 }
 
 /// 保存の側で見分けられる判断と、代理なら付ける記録
@@ -244,7 +245,7 @@ impl Writer<'_> {
         }
         self.results
             .reviewed
-            .extend(live.map(|id| (id, (result, reason))));
+            .extend(live.map(|id| ((decision, id), (result, reason))));
         if live.is_none() || result == Reviewed::Confirmed {
             self.noted.extend(reason.map(|id| (id, obj)));
         }
@@ -334,13 +335,16 @@ impl Writer<'_> {
                 (
                     (Accepted, Returned),
                     (None, Some((id, reason)), Some((ReturnKind::Withdrawn, told))),
-                ) if reason == Some(told) && !own.reviewed.contains_key(&id.0) => {
+                ) if reason == Some(told)
+                    && !own.reviewed.contains_key(&(Decision::Accept, id.0)) =>
+                {
                     let judgement = Some((Decision::Correct, id.0));
                     (judgement, reason, TaskState::InProgress)
                 }
                 // 受入待ちに戻すのは、代理の受入を、判断した人が認めないときだけ
                 ((Accepted, Pending), (None, Some((id, reason)), None))
-                    if own.reviewed.remove(&id.0) == Some((Reviewed::Rejected, reason)) =>
+                    if own.reviewed.remove(&(Decision::Accept, id.0))
+                        == Some((Reviewed::Rejected, reason)) =>
                 {
                     (None, reason, TaskState::InReview)
                 }
@@ -353,7 +357,7 @@ impl Writer<'_> {
                 }
             };
             let task = view.object(now.task.into())?;
-            if !self.reasons_of(EventKind::Acceptance, *obj).eq(reason)
+            if !self.turned_for(*obj, reason)
                 || task.as_ref().and_then(state_of) != Some(State::Task(to))
             {
                 return Err(internal(
@@ -390,7 +394,8 @@ impl Writer<'_> {
     }
 
     /// 代理の操作には、確かめを待つ記録が、判断ごとに一つある。代理でない操作にはない（WMH-25）。
-    /// 保存の側で見分けられない判断では、数だけを照らす。対象ごとに判断するのは、公開範囲だけ
+    /// 保存の側で見分けられない判断では、数と、対象をその操作で変えたことだけを照らす。対象ごとに判断
+    /// するのは、公開範囲だけ
     fn check_proxies(&self, proxies: &[Proxy], judged: &[Judged]) -> Result<(), StoreError> {
         use Decision::{Accept, Achieve, Assess, Correct, Return};
         let known = [Accept, Return, Correct, Assess, Achieve];
@@ -415,7 +420,10 @@ impl Writer<'_> {
             ([], all) => {
                 let objs: BTreeSet<Obj> = all.iter().map(|own| own.obj).collect();
                 let each = all.iter().all(|own| own.decision == Decision::Audience);
+                // 結んだ相手だけの公開範囲が変わったときは、変わらなかった最初の対象に付ける
+                let spread = each && all.len() == 1;
                 (all.len() == 1 || each && objs.len() == all.len())
+                    && (spread || objs.iter().all(|obj| self.written.contains_key(obj)))
                     && !all
                         .iter()
                         .any(|own| own.own_result || known.contains(&own.decision))

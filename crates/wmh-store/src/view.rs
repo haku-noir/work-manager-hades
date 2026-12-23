@@ -140,6 +140,56 @@ impl DbView<'_> {
         )
     }
 
+    /// 有効な達成
+    pub fn achievement(&self, goal: GoalId) -> Result<Option<AchievementId>, StoreError> {
+        Ok(self.achieved(goal)?.map(|own| own.id))
+    }
+
+    /// 根拠に挙げたものの、本文か実体が失われたか。
+    ///
+    /// - 報告と、文書のその版では、本文が消された
+    /// - 成果物のその版では、実体が失われた。足したときの値と、版を付けた履歴の最後で決まる
+    /// - ほかは、失われない
+    pub fn is_lost(&self, of: Obj, version: Option<Ver>) -> Result<bool, StoreError> {
+        let sql = match of.kind {
+            Kind::Report => {
+                "SELECT erasures > 0 AS lost FROM reports JOIN texts ON texts.id = reports.body
+                 WHERE reports.id = ?1 AND ?2 IS NULL"
+            }
+            Kind::Doc => {
+                "SELECT erasures > 0 AS lost FROM document_versions own
+                 JOIN texts ON texts.id = own.body WHERE doc = ?1 AND own.version = ?2"
+            }
+            Kind::Artifact => {
+                "SELECT coalesce((
+                     SELECT to_value = 'state:lost' FROM events
+                     WHERE obj_kind = 'artifact' AND obj_id = ?1 AND events.version = ?2
+                       AND kind IN ('state', 'lost') ORDER BY seq DESC LIMIT 1
+                 ), availability = 'lost') AS lost
+                 FROM artifact_versions own WHERE artifact = ?1 AND own.version = ?2"
+            }
+            _ => return Ok(false),
+        };
+        let own = (of.id.to_string(), version.map(Ver::number));
+        let found = self.all(sql, own, |row| Ok(row.get("lost")?))?;
+        Ok(found.contains(&true))
+    }
+
+    /// 参照の中の文章が消されたか、指す先が失われたか
+    pub(crate) fn is_reference_lost(&self, id: RefId) -> Result<bool, StoreError> {
+        let sql = "SELECT EXISTS (
+             SELECT 1 FROM refs JOIN texts ON texts.id IN (path_text, spot_text, whole_text)
+             WHERE refs.id = ?1 AND erasures > 0)";
+        let erased = self
+            .0
+            .query_row(sql, [id.0.to_string()], |row| row.get(0))?;
+        Ok(erased
+            || match self.reference(id)? {
+                Some((_, _, Ref::Wmh(to, at, _))) => self.is_lost(to, at)?,
+                _ => false,
+            })
+    }
+
     /// 担当の記録の、最後の人。記録がないか、外したままなら `None`
     pub(crate) fn assigned(&self, on: Obj) -> Result<Option<ActorId>, StoreError> {
         let last = self.all(
@@ -719,7 +769,7 @@ impl View for DbView<'_> {
              JOIN goal_version_criteria now
                ON now.goal = goals.id AND now.version = coalesce(goals.version, 0)
              WHERE own.id = ?1 AND own.ended_op IS NULL AND used.assessment = (
-                 SELECT id FROM assessments last
+                 SELECT CASE result WHEN 'met' THEN id END FROM assessments last
                  WHERE last.criterion = now.criterion AND last.revision = now.revision
                  ORDER BY seq DESC LIMIT 1)
              ORDER BY kind DESC, id";
