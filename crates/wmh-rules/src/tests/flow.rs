@@ -170,6 +170,9 @@ pub fn check_source(world: &World, request: &Request, op: &Op, outcome: &Outcome
         Op::GoalEdit(own) => own.goal.into(),
         Op::GoalStart(own) => own.goal.into(),
         Op::GoalRequire(own) => own.goal.into(),
+        Op::GoalAssess(own) => own.goal.into(),
+        Op::GoalAchieve(own) => own.goal.into(),
+        Op::GoalAbandon(own) | Op::GoalReopen(own) => own.goal.into(),
     };
     let changed = !outcome.changes.is_empty();
     let given = request.source.clone().filter(|_| changed);
@@ -552,10 +555,35 @@ fn hidden(world: &World, before: &Before, outcome: &Outcome) -> bool {
     })
 }
 
+/// たまに、操作の外で、報告の本文か、成果物の版の実体が失われるか、根拠の参照の文章が消される。
+fn lose(world: &mut World, dice: &[u8]) {
+    let at = usize::from(dice[29]);
+    let kinds = [Kind::Report, Kind::Artifact];
+    let all = world.records.iter().filter(|own| kinds.contains(&own.kind));
+    let all: Vec<Obj> = all.copied().collect();
+    if all.is_empty() || !dice[28].is_multiple_of(32) {
+        return;
+    }
+    if dice[27].is_multiple_of(3) {
+        let mut texts = Vec::new();
+        for (_, role, to) in world.refs.values() {
+            if *role == Role::Evidence {
+                let _ = to.clone().map(|text| texts.push(text));
+            }
+        }
+        world.erased.extend(texts.get(at % texts.len().max(1)));
+        return;
+    }
+    let obj = all[at % all.len()];
+    let version = Ver::new(1).filter(|_| obj.kind == Kind::Artifact);
+    world.lost.insert((obj, version));
+}
+
 /// 一つの列を最後まで行い、起きたことの名前を集める。
 fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
     let mut loosened = visibility::Loosened::new();
     for dice in steps {
+        lose(&mut world, dice);
         let (request, op) = read_all(dice, &world);
         let before = Before::new(&world);
         let old = world.clone();
@@ -580,8 +608,14 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
             op,
             Op::GoalAdd(_) | Op::GoalEdit(_) | Op::GoalStart(_) | Op::GoalRequire(_)
         );
-        if is_task || is_run || judges || is_goal {
+        let judges_goal = matches!(
+            op,
+            Op::GoalAssess(_) | Op::GoalAchieve(_) | Op::GoalAbandon(_) | Op::GoalReopen(_)
+        );
+        if is_task || is_run || judges || is_goal || judges_goal {
             let allowed = match is_run {
+                _ if judges_goal => tasks::people(&old, &request)
+                    .is_some_and(|own| achieve::allowed(&old, &request, &op, &own.1)),
                 _ if is_goal => tasks::people(&old, &request)
                     .is_some_and(|own| goals::allowed(&old, &request, &op, &own.1)),
                 _ if judges => tasks::people(&old, &request)
@@ -603,6 +637,9 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                     Op::TaskCancel(_) | Op::TaskReopen(_) => {
                         cancel::check(&world, &old, &request, &op, &outcome, seen);
                     }
+                    _ if judges_goal => {
+                        achieve::check(&world, &old, &request, &op, &outcome, seen);
+                    }
                     _ if is_goal => goals::check(&world, &old, &request, &op, &outcome, seen),
                     _ if judges => accept::check(&world, &old, &request, &op, &outcome, seen),
                     _ if is_run => runs::check(&world, &old, &request, &op, &outcome, seen),
@@ -618,6 +655,7 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                 }
                 tasks::check_tree(&world);
                 goals::check_circles(&world);
+                achieve::check_standing(&world);
                 visibility::check_sources(&world, &old, &op, &mut loosened);
                 let name = format!("{op:?}");
                 seen.insert(name.split('(').next().unwrap().into());
@@ -725,6 +763,27 @@ fn every_outcome_happens() {
         "GoalStart",
         "GoalRequire",
         "GoalNotReady(GoalLack",
+        "GoalAssess",
+        "GoalAchieve",
+        "GoalAbandon",
+        "GoalReopen",
+        "CriteriaUnmet",
+        "EvidenceNotAccepted",
+        "EvidenceLost",
+        "ChildNotAchieved",
+        "Missing(Evidence)",
+        "Unfit(Evidence)",
+        "受け入れた報告を根拠にする",
+        "外の根拠を使う",
+        "子の達成で満たす",
+        "根拠を省いて満たす",
+        "満たしていないとする",
+        "崩れた条件を評価し直す",
+        "子の達成だけで達成する",
+        "達成を取り消す",
+        "中止から戻す",
+        "候補に戻す",
+        "使った親がいる",
         "始めて版になる",
         "目標の版が増える",
         "候補を直す",
@@ -746,6 +805,7 @@ fn every_outcome_happens() {
         "成果物ごと受け入れる",
         "本人の側が代理で受け入れる",
         "使った相手がいる",
+        "根拠にした目標がある",
         "OtherReport",
         "OldVersion",
         "ChildrenOpen",

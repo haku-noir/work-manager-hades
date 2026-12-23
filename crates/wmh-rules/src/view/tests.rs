@@ -300,6 +300,18 @@ fn a_failed_read_is_passed_on() {
         ) -> Result<Option<(TextId, Vec<GoalId>)>, Self::Error> {
             Err("criterion")
         }
+        fn assessment(&self, _: CriterionId, _: u32) -> Result<Option<Assessment>, Self::Error> {
+            Err("assessment")
+        }
+        fn achievement(&self, _: GoalId) -> Result<Option<AchievementId>, Self::Error> {
+            Err("achievement")
+        }
+        fn is_lost(&self, _: Obj, _: Option<Ver>) -> Result<bool, Self::Error> {
+            Err("is_lost")
+        }
+        fn is_erased(&self, _: TextId) -> Result<bool, Self::Error> {
+            Err("is_erased")
+        }
         fn has_version(&self, _: Obj, _: Ver) -> Result<bool, Self::Error> {
             Err("has_version")
         }
@@ -382,5 +394,9 @@ fn a_failed_read_is_passed_on() {
     let first = Ver::new(1).unwrap();
     assert_eq!(over.goal_def(GoalId(id(1)), first), Err("goal_def"));
     assert_eq!(over.criterion(CriterionId(id(1)), 1), Err("criterion"));
+    assert_eq!(over.assessment(CriterionId(id(1)), 1), Err("assessment"));
+    assert_eq!(over.achievement(GoalId(id(1))), Err("achievement"));
+    assert_eq!(over.is_lost(GoalId(id(1)).into(), None), Err("is_lost"));
+    assert_eq!(over.is_erased(TextId(id(1))), Err("is_erased"));
     assert_eq!(over.into_changes(), []);
 }

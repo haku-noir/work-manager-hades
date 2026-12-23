@@ -678,7 +678,7 @@ pub fn candidate(requester: ActorId) -> GoalAdd {
     }
 }
 
-fn criterion(text: &str) -> CriterionInput {
+pub fn criterion(text: &str) -> CriterionInput {
     CriterionInput {
         text: text.into(),
         ..CriterionInput::default()
@@ -701,7 +701,7 @@ pub fn edit_goal(goal: GoalId) -> GoalEdit {
     }
 }
 
-fn with_criteria(goal: GoalId, criteria: Vec<CriterionInput>) -> Op {
+pub fn with_criteria(goal: GoalId, criteria: Vec<CriterionInput>) -> Op {
     Op::GoalEdit(GoalEdit {
         fields: GoalFields {
             criteria: Some(criteria),
@@ -715,7 +715,7 @@ pub fn start_goal(goal: GoalId) -> Op {
     Op::GoalStart(GoalStep { goal, expect: None })
 }
 
-fn require(world: &World, goal: GoalId, child: GoalId, remove: bool) -> Op {
+pub fn require(world: &World, goal: GoalId, child: GoalId, remove: bool) -> Op {
     Op::GoalRequire(GoalRequire {
         goal,
         expect: None,
@@ -725,19 +725,19 @@ fn require(world: &World, goal: GoalId, child: GoalId, remove: bool) -> Op {
     })
 }
 
-fn add(world: &mut World, request: &Request, add: GoalAdd) -> GoalId {
+pub fn add(world: &mut World, request: &Request, add: GoalAdd) -> GoalId {
     GoalId(world.run(request, &Op::GoalAdd(add)).items[0].obj.id)
 }
 
 /// 取り組み中のGoal。
-fn active(world: &mut World, owner: ActorId) -> GoalId {
+pub fn active(world: &mut World, owner: ActorId) -> GoalId {
     let id = add(world, &by(owner), candidate(owner));
     world.run(&by(owner), &start_goal(id));
     id
 }
 
 /// 今の条件の、IDと改訂番号。
-fn rows(world: &World, id: GoalId) -> Vec<(CriterionId, u32)> {
+pub fn rows(world: &World, id: GoalId) -> Vec<(CriterionId, u32)> {
     world.goal_now(&goal(world, id)).criteria
 }
 

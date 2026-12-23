@@ -6,7 +6,7 @@
 #![allow(dead_code, reason = "読み込む側ごとに、使うものが違う")]
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     convert::Infallible,
     string::{String, ToString},
     sync::OnceLock,
@@ -64,6 +64,12 @@ pub struct World {
     pub integrations: Vec<(ArtifactId, Ver, TextId)>,
     /// 条件の評価。後のものほど新しい。
     pub assessments: Vec<Assessment>,
+    /// 達成と、まだ取り消していないか。
+    pub achievements: BTreeMap<AchievementId, (GoalId, Ver, bool)>,
+    /// 本文が消された報告と文書の版、実体が失われた成果物の版。
+    pub lost: BTreeSet<(Obj, Option<Ver>)>,
+    /// 消された文章。
+    pub erased: BTreeSet<TextId>,
     /// どの種類も合わせた、実際にある版。
     pub versions: Vec<(Obj, Ver)>,
     /// 作った順の、Actor、Project、権利を任せられる対象。
@@ -194,6 +200,30 @@ impl View for World {
         Ok(self.criteria.get(&(id, revision)).cloned())
     }
 
+    fn assessment(
+        &self,
+        criterion: CriterionId,
+        revision: u32,
+    ) -> Result<Option<Assessment>, Infallible> {
+        let mut all = self.assessments.iter().rev();
+        let own = all.find(|own| (own.criterion, own.revision) == (criterion, revision));
+        Ok(own.cloned())
+    }
+
+    fn achievement(&self, goal: GoalId) -> Result<Option<AchievementId>, Infallible> {
+        let mut all = self.achievements.iter();
+        let own = all.find(|(_, own)| own.0 == goal && own.2);
+        Ok(own.map(|own| *own.0))
+    }
+
+    fn is_lost(&self, of: Obj, version: Option<Ver>) -> Result<bool, Infallible> {
+        Ok(self.lost.contains(&(of, version)))
+    }
+
+    fn is_erased(&self, id: TextId) -> Result<bool, Infallible> {
+        Ok(self.erased.contains(&id))
+    }
+
     fn has_version(&self, of: Obj, version: Ver) -> Result<bool, Infallible> {
         Ok(self.versions.contains(&(of, version)))
     }
@@ -278,6 +308,7 @@ impl View for World {
             let rests = |criterion: &(CriterionId, u32)| {
                 let mut all = self.assessments.iter().rev();
                 let last = all.find(|own| (own.criterion, own.revision) == *criterion);
+                let last = last.filter(|own| own.result == Assessed::Met);
                 last.is_some_and(|own| own.evidence.iter().any(|own| own.1 == Some(of)))
             };
             let used = def.iter().any(rests);
@@ -405,6 +436,9 @@ impl World {
             acceptances: BTreeMap::new(),
             integrations: Vec::new(),
             assessments: Vec::new(),
+            achievements: BTreeMap::new(),
+            lost: BTreeSet::new(),
+            erased: BTreeSet::new(),
             ids: Counter(1000),
             actors: Vec::new(),
             projects: Vec::new(),
@@ -553,6 +587,16 @@ impl World {
                     ..
                 }) => self.integrations.push((artifact, version, into)),
                 Change::Add(Fixed::Assessment(own)) => self.assessments.push(own),
+                Change::Add(Fixed::Achievement {
+                    id, goal, version, ..
+                }) => {
+                    let own = (goal, version, true);
+                    assert!(self.achievements.insert(id, own).is_none());
+                }
+                Change::End(End::Achievement { id, .. }) => {
+                    let own = self.achievements.get_mut(&id).unwrap();
+                    assert!(std::mem::replace(&mut own.2, false));
+                }
                 Change::Link(Edge::Project { project, obj }) => {
                     self.project_links.push((project, obj));
                 }
@@ -1398,14 +1442,85 @@ impl World {
             let top = add(&mut world, person, Some(person), &[hidden]);
             start(&mut world, person, top);
             world.run(&by(person), &close_only(hidden.into(), "codex"));
-            // 終わったGoal
-            for state in [GoalState::Achieved, GoalState::Abandoned] {
-                let id = add(&mut world, person, Some(person), &[]);
-                start(&mut world, person, id);
-                let Some(Object::Goal(own)) = world.objects.get_mut(&id.into()) else {
+            // 受け入れた報告と、受入待ちの報告
+            let done = world.put_fixed_task(person, Some(worker), TaskState::Done);
+            world.put_fixed_task(person, Some(worker), TaskState::Done);
+            world.put_fixed_task(person, Some(worker), TaskState::InReview);
+            world.put_artifact(person, &[], None);
+            // 達成したGoalと、それで「満たした」とした親、中止したGoal
+            let report = world.accepted(done).unwrap().unwrap().report;
+            let achieved = add(&mut world, person, Some(person), &[]);
+            start(&mut world, person, achieved);
+            let reads = Request {
+                given: Given {
+                    reader_arg: Some(Reader::Human),
+                    ..by(person).given
+                },
+                ..by(person)
+            };
+            let assess = |world: &mut World, goal, evidence: &[Ref]| {
+                let Object::Goal(own) = &world.objects[&Obj::from(goal)] else {
                     panic!()
                 };
-                own.now.state = state;
+                for (criterion, _) in world.goal_now(own).criteria {
+                    let own = GoalAssess {
+                        goal,
+                        expect: None,
+                        criterion,
+                        result: Assessed::Met,
+                        evidence: evidence.into(),
+                        note: None,
+                    };
+                    world.run(&reads, &Op::GoalAssess(own));
+                }
+            };
+            assess(&mut world, achieved, &[Ref::Wmh(report.into(), None, None)]);
+            let Object::Goal(own) = &world.objects[&achieved.into()] else {
+                panic!()
+            };
+            let achieve = GoalAchieve {
+                goal: achieved,
+                expect: Some(own.now.held.rev),
+                note: None,
+            };
+            world.run(&reads, &Op::GoalAchieve(achieve));
+            let parent = add(&mut world, person, Some(person), &[achieved]);
+            start(&mut world, person, parent);
+            let outside = Ref::parse("git:9f1c2d3@1111aaaa:docs/list.md").unwrap();
+            assess(&mut world, parent, &[outside]);
+            // 子の達成だけで満たせるGoal
+            let only = GoalAdd {
+                title: "題".into(),
+                fields: GoalFields {
+                    criteria: Some(
+                        [CriterionInput {
+                            id: None,
+                            text: "一".into(),
+                            requires: Some([achieved].into()),
+                        }]
+                        .into(),
+                    ),
+                    ..GoalFields::default()
+                },
+                requester: Some(person),
+                assignee: Some(person),
+                ..GoalAdd::default()
+            };
+            let outcome = world.run(&by(person), &Op::GoalAdd(only));
+            let only = GoalId(outcome.items[0].obj.id);
+            start(&mut world, person, only);
+            assess(&mut world, only, &[]);
+            for begun in [true, false] {
+                let goal = add(&mut world, person, Some(person), &[]);
+                if begun {
+                    start(&mut world, person, goal);
+                }
+                let turn = GoalTurn {
+                    goal,
+                    expect: None,
+                    reason: "理由".into(),
+                };
+                world.run(&by(person), &Op::GoalAbandon(turn));
             }
             world
         })
@@ -2560,6 +2675,9 @@ fn read_correction(
 
 /// Goalの操作を組み立てる。通りやすいように、多くは、相手を選んでから、行える人が行う。
 fn read_goal(roll: Roll, world: &World, request: &mut Request) -> Op {
+    if roll(2) == 0 {
+        return read_goal_judgement(roll, world, request);
+    }
     let nobody = Ulid::from_bits(5);
     let goals = world.objects.values().filter_map(|own| match own {
         Object::Goal(own) => Some(own.clone()),
@@ -2712,6 +2830,119 @@ fn read_goal(roll: Roll, world: &World, request: &mut Request) -> Op {
     }
 }
 
+/// 評価、達成、中止、再開。通りやすいように、多くは、できる状態のGoalを選んでから、決定権者が行う。
+fn read_goal_judgement(roll: Roll, world: &World, request: &mut Request) -> Op {
+    let nobody = Ulid::from_bits(5);
+    let kind = roll(12);
+    let some = roll(10) > 0;
+    let last = |row: &(CriterionId, u32)| world.assessment(row.0, row.1).unwrap();
+    let all_met = |own: &Goal| {
+        let mut rows = world.goal_now(own).criteria.into_iter();
+        rows.all(|row| last(&row).is_some_and(|own| own.result == Assessed::Met))
+    };
+    let fits = |own: &&Goal| match kind {
+        0..6 => own.now.state == GoalState::Active,
+        6..8 => own.now.state == GoalState::Active && all_met(own),
+        8 => matches!(own.now.state, GoalState::Candidate | GoalState::Active),
+        9 => own.now.state == GoalState::Achieved,
+        _ => matches!(own.now.state, GoalState::Achieved | GoalState::Abandoned),
+    };
+    let goals = world.objects.values().filter_map(|own| match own {
+        Object::Goal(own) => Some(own),
+        _ => None,
+    });
+    let goals: Vec<&Goal> = goals.filter(|own| !some || fits(own)).collect();
+    let own = (!goals.is_empty()).then(|| goals[roll(goals.len())]);
+    if let Some(own) = own.filter(|_| roll(10) > 0) {
+        let who = [
+            Some(own.now.held.owner),
+            Some(own.now.held.owner),
+            own.now.assignee,
+            Some(own.made.by),
+        ][roll(4)];
+        let who = who.unwrap_or(own.now.held.owner);
+        let person = world.actor(who).kind == ActorKind::Person;
+        let agent = world.actors[2 % world.actors.len()];
+        let given = &mut request.given;
+        given.actor_env = None;
+        for reader in [&mut given.reader_env, &mut given.reader_arg] {
+            if matches!(reader, Some(Reader::Human | Reader::Index)) {
+                *reader = None;
+            }
+        }
+        (given.actor_arg, request.decided_by) = match person && roll(2) == 0 {
+            true => (Some(agent), Some(who)),
+            false => (Some(who), None),
+        };
+    }
+    let goal = own.map_or(GoalId(nobody), |own| own.id);
+    let now = own.map(|own| own.now.held.rev);
+    let expect = match roll(12) {
+        0 => Some(Rev(1)),
+        1 => None,
+        _ => now,
+    };
+    let note = [None, Some("注記".into()), Some(" ".into())][roll(3)].clone();
+    match kind {
+        0..6 => {
+            let rows = own
+                .map(|own| world.goal_now(own).criteria)
+                .unwrap_or_default();
+            // 半分は、まだ「満たした」になっていない条件
+            let left: Vec<_> = rows.iter().filter(|row| last(row).is_none()).collect();
+            let row = match left.is_empty() || roll(2) == 0 {
+                true => rows.get(roll(rows.len() + 1)).or(rows.first()),
+                false => Some(left[roll(left.len())]),
+            };
+            let accepted = world.acceptances.values().filter(|own| own.1);
+            let accepted: Vec<Obj> = accepted.map(|own| own.0.report.into()).collect();
+            let others = world.records.iter().filter(|own| own.kind != Kind::Run);
+            let others: Vec<Obj> = others.copied().collect();
+            let mut evidence = Vec::new();
+            for _ in 0..[0, 1, 1, 2][roll(4)] {
+                evidence.push(match roll(8) {
+                    0..4 if !accepted.is_empty() => {
+                        Ref::Wmh(accepted[roll(accepted.len())], None, None)
+                    }
+                    4 | 5 if !others.is_empty() => {
+                        let obj = others[roll(others.len())];
+                        let version = Ver::new(1).filter(|_| obj.kind != Kind::Report);
+                        Ref::Wmh(obj, version, None)
+                    }
+                    6 => Ref::parse("git:9f1c2d3").unwrap(),
+                    _ => Ref::parse("git:9f1c2d3@1111aaaa:docs/list.md").unwrap(),
+                });
+            }
+            Op::GoalAssess(GoalAssess {
+                goal,
+                expect,
+                criterion: row.map_or(CriterionId(nobody), |row| row.0),
+                result: [
+                    Assessed::Met,
+                    Assessed::Met,
+                    Assessed::Met,
+                    Assessed::Unmet,
+                    Assessed::Unknown,
+                ][roll(5)],
+                evidence,
+                note,
+            })
+        }
+        6..8 => Op::GoalAchieve(GoalAchieve { goal, expect, note }),
+        _ => {
+            let turn = GoalTurn {
+                goal,
+                expect,
+                reason: if roll(16) == 0 { " " } else { "理由" }.into(),
+            };
+            match kind {
+                8 => Op::GoalAbandon(turn),
+                _ => Op::GoalReopen(turn),
+            }
+        }
+    }
+}
+
 /// 今の世界に合わせて、Goalの操作だけを組み立てる。
 pub fn read_only_goals(dice: &[u8], world: &World) -> (Request, Op) {
     let mut dice = dice.to_vec();
@@ -2739,7 +2970,7 @@ pub fn read_all(dice: &[u8], world: &World) -> (Request, Op) {
         (die ^ (at * 13)) % sides
     };
     let op = match last % 10 {
-        9 => read_goal(&mut roll, world, &mut request),
+        4 | 9 => read_goal(&mut roll, world, &mut request),
         _ => read_task(&mut roll, world, &mut request),
     };
     (request, op)

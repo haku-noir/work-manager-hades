@@ -133,7 +133,7 @@ pub fn people(world: &World, request: &Request) -> Option<(Actor, Actor)> {
 }
 
 /// 約束の2章の表。種類ごとに、版が要るか、付けられないか、使えないか。文字のまま見る。
-fn pinned(to: &Ref) -> bool {
+pub fn pinned(to: &Ref) -> bool {
     let text = to.to_string();
     let (body, spot) = text.split_once('#').unwrap_or((&text, "-"));
     let (product, rest) = body.split_once(':').unwrap();

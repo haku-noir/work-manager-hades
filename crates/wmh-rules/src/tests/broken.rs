@@ -26,6 +26,8 @@ struct Broken {
     goal_versions: BTreeMap<(GoalId, Ver), GoalDef>,
     criteria: BTreeMap<(CriterionId, u32), (TextId, Vec<GoalId>)>,
     refs: BTreeMap<RefId, (Obj, Role, Ref<TextId>)>,
+    assessments: Vec<Assessment>,
+    achieved: BTreeMap<GoalId, AchievementId>,
     running: Option<RunId>,
     dependencies: Vec<(TaskId, TaskId, Option<TextId>)>,
     waits: Vec<Wait>,
@@ -111,6 +113,28 @@ impl View for Broken {
         revision: u32,
     ) -> Result<Option<(TextId, Vec<GoalId>)>, Self::Error> {
         self.read(self.criteria.get(&(id, revision)).cloned())
+    }
+
+    fn assessment(
+        &self,
+        criterion: CriterionId,
+        revision: u32,
+    ) -> Result<Option<Assessment>, Self::Error> {
+        let mut all = self.assessments.iter().rev();
+        let own = all.find(|own| (own.criterion, own.revision) == (criterion, revision));
+        self.read(own.cloned())
+    }
+
+    fn achievement(&self, goal: GoalId) -> Result<Option<AchievementId>, Self::Error> {
+        self.read(self.achieved.get(&goal).copied())
+    }
+
+    fn is_lost(&self, of: Obj, _: Option<Ver>) -> Result<bool, Self::Error> {
+        self.read(self.lost && of.id.bits().is_multiple_of(2))
+    }
+
+    fn is_erased(&self, _: TextId) -> Result<bool, Self::Error> {
+        self.read(false)
     }
 
     fn has_version(&self, of: Obj, _: Ver) -> Result<bool, Self::Error> {
@@ -219,6 +243,8 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
         let above = world.above(*low).unwrap().into_iter();
         above.map(|on| (*low, on))
     });
+    let achieved = world.achievements.iter().filter(|(_, own)| own.2);
+    let achieved = achieved.map(|(id, own)| (own.0, *id));
     let mut broken = Broken {
         objects: objs.iter().map(|obj| (*obj, object(*obj))).collect(),
         admins: world.admins().unwrap(),
@@ -233,6 +259,8 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
         goal_versions: world.goal_versions.clone(),
         criteria: world.criteria.clone(),
         refs: world.refs.clone(),
+        assessments: world.assessments.clone(),
+        achieved: achieved.collect(),
         running: None,
         dependencies: world.dependencies.clone(),
         waits: world.waits.values().map(|own| own.0.clone()).collect(),
@@ -247,7 +275,8 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
         let person = |die: usize| world.actors[usize::from(fault[die]) % world.actors.len()];
         let project = |die: usize| world.projects[usize::from(fault[die]) % world.projects.len()];
         match fault[0] % 31 {
-            28 => broken.criteria.clear(),
+            28 if fault[1].is_multiple_of(2) => broken.criteria.clear(),
+            28 => broken.achieved.clear(),
             29 => broken.goal_versions.clear(),
             30 => {
                 // 改訂番号を、使い切ったものにする
@@ -437,6 +466,38 @@ fn judge_known(dice: &[u8], world: &World) -> (Request, Op) {
     (by(own.now.held.owner), op)
 }
 
+/// 決定権者が、達成したGoalを再開するか、評価のあるGoalを達成する。
+fn judge_goal_known(dice: &[u8], world: &World) -> (Request, Op) {
+    let goals = world.objects.values().filter_map(|own| match own {
+        Object::Goal(own) => Some(own),
+        _ => None,
+    });
+    let assessed = |own: &Goal| world.assessments.iter().any(|last| last.goal == own.id);
+    let goals = goals.filter(|own| match own.now.state {
+        GoalState::Achieved => true,
+        GoalState::Active => assessed(own),
+        _ => false,
+    });
+    let goals = Vec::from_iter(goals);
+    let Some(own) = goals.get(usize::from(dice[5]) % goals.len().max(1)) else {
+        return read_only_goals(dice, world);
+    };
+    let (goal, expect) = (own.id, Some(own.now.held.rev));
+    let op = match own.now.state {
+        GoalState::Active => Op::GoalAchieve(GoalAchieve {
+            goal,
+            expect,
+            note: None,
+        }),
+        _ => Op::GoalReopen(GoalTurn {
+            goal,
+            expect,
+            reason: "理由".into(),
+        }),
+    };
+    (by(own.now.held.owner), op)
+}
+
 /// 起きたことの名前を返す。
 fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'static str> {
     let mut world = match last[2] % 3 {
@@ -456,7 +517,8 @@ fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'stat
         3 | 5 => cancel_known(last, &world),
         4 => start_known(last, &world),
         6 => judge_known(last, &world),
-        8 | 9 => read_only_goals(last, &world),
+        8 => read_only_goals(last, &world),
+        9 => judge_goal_known(last, &world),
         _ => read_all(last, &world),
     };
     let broken = damage(&world, faults);
@@ -547,6 +609,8 @@ fn every_way_to_stop_happens() {
         "Taskの定義がない",
         "Goalの定義がない",
         "達成条件がない",
+        "達成したGoalに達成の記録がない",
+        "根拠の報告がない",
         "改訂番号が尽きた",
         "先のTaskがない",
         "待っている問いがない",

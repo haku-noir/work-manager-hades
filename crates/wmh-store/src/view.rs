@@ -621,6 +621,25 @@ impl View for DbView<'_> {
         Ok(text.into_iter().next().map(|text| (text, children)))
     }
 
+    /// 条件の評価は、まだ保存できない
+    fn assessment(&self, _: CriterionId, _: u32) -> Result<Option<Assessment>, StoreError> {
+        Err(StoreError::Internal("条件の評価は、まだ読めない".into()))
+    }
+
+    /// 達成は、まだ保存できない
+    fn achievement(&self, _: GoalId) -> Result<Option<AchievementId>, StoreError> {
+        Err(StoreError::Internal("達成は、まだ読めない".into()))
+    }
+
+    /// 根拠に使う操作を、まだ保存できない
+    fn is_lost(&self, _: Obj, _: Option<Ver>) -> Result<bool, StoreError> {
+        Err(StoreError::Internal("失われたかは、まだ読めない".into()))
+    }
+
+    fn is_erased(&self, _: TextId) -> Result<bool, StoreError> {
+        Err(StoreError::Internal("消されたかは、まだ読めない".into()))
+    }
+
     /// 問いは、まだ保存できない
     fn has_version(&self, of: Obj, version: Ver) -> Result<bool, StoreError> {
         let sql = match of.kind {

@@ -44,6 +44,7 @@ names! {
         Criteria = "criteria",
         Criterion = "criterion",
         Assignee = "assignee",
+        Evidence = "evidence",
     }
     /// 次にできること。
     Next {
@@ -55,6 +56,7 @@ names! {
         AcceptMeetsCurrent = "task accept --meets-current",
         GrantGive = "grant give",
         GoalEdit = "goal edit",
+        GoalAssess = "goal assess",
         RunReport = "run report",
         RunSettle = "run settle",
         CancelEndRuns = "task cancel --end-runs",
@@ -197,6 +199,14 @@ pub enum Reason {
     ChildrenOpen,
     /// エージェントが、許可なしに、自分が実行した結果か、自分が記録した報告を受け入れようとした。
     OwnResult,
+    /// 「満たした」の根拠に挙げた報告に、今も有効な受入がない。
+    EvidenceNotAccepted,
+    /// 「満たした」の根拠に挙げたものの、本文か実体が失われている。
+    EvidenceLost,
+    /// 条件に必要な子が、達成されていない。
+    ChildNotAchieved,
+    /// 「満たした」と確かめていない条件か、確かめ直す条件がある。どれかは [`Reject::criteria`] に示す。
+    CriteriaUnmet,
     /// 満たしようのない依存。先のTaskが中止されているか、取り込み先の予定がない。
     Unmeetable,
     /// もう結んである。
@@ -273,6 +283,10 @@ impl Reason {
             ),
             Self::ChildrenOpen => (Blocked, Some(4), &[]),
             Self::OwnResult => (NotPermitted, Some(22), &[Next::GrantGive]),
+            Self::EvidenceNotAccepted | Self::EvidenceLost | Self::ChildNotAchieved => {
+                (Blocked, Some(6), &[])
+            }
+            Self::CriteriaUnmet => (Blocked, Some(6), &[Next::GoalAssess]),
             Self::Unmeetable => (Blocked, Some(16), &[]),
             Self::RequesterFixed
             | Self::AlreadyTied
@@ -293,6 +307,8 @@ pub struct Reject {
     pub reason: Reason,
     /// 断る原因になった対象。
     pub refs: Vec<(Obj, Option<Ver>)>,
+    /// 満たしていない条件。[`Reason::CriteriaUnmet`] のときだけある。
+    pub criteria: Vec<CriterionId>,
 }
 
 impl Reject {
@@ -340,7 +356,21 @@ impl Reason {
         self.about(Vec::new())
     }
 
+    /// 満たしていない条件を示して断る。
+    pub(crate) fn of<E>(self, criteria: Vec<CriterionId>) -> Stop<E> {
+        Stop::Reject(Reject {
+            reason: self,
+            refs: Vec::new(),
+            criteria,
+        })
+    }
+
     pub(crate) fn about<E>(self, refs: Vec<(Obj, Option<Ver>)>) -> Stop<E> {
-        Stop::Reject(Reject { reason: self, refs })
+        let criteria = Vec::new();
+        Stop::Reject(Reject {
+            reason: self,
+            refs,
+            criteria,
+        })
     }
 }
