@@ -717,24 +717,34 @@ impl View for DbView<'_> {
         self.goal_definition(goal, Some(version))
     }
 
-    /// 問いは、まだ保存できない
-    fn question_def(&self, _: QuestionId, _: Ver) -> Result<Option<QuestionDef>, StoreError> {
-        Ok(None)
+    fn question_def(
+        &self,
+        question: QuestionId,
+        version: Ver,
+    ) -> Result<Option<QuestionDef>, StoreError> {
+        self.question_definition(question, version)
     }
 
-    /// 問いは、まだ保存できない
-    fn asked_on(&self, _: QuestionId) -> Result<Vec<Node>, StoreError> {
-        Ok(Vec::new())
+    fn asked_on(&self, question: QuestionId) -> Result<Vec<Node>, StoreError> {
+        let all = self.linked_to(question)?.into_iter();
+        let nodes = all.map(|on| match on.kind {
+            Kind::Goal => Ok(Node::Goal(GoalId(on.id))),
+            Kind::Task => Ok(Node::Task(TaskId(on.id))),
+            _ => Err(broken()),
+        });
+        nodes.collect()
     }
 
-    /// 問いは、まだ保存できない
-    fn conclusion(&self, _: QuestionId, _: Ver) -> Result<Option<Conclusion>, StoreError> {
-        Ok(None)
+    fn conclusion(
+        &self,
+        question: QuestionId,
+        version: Ver,
+    ) -> Result<Option<Conclusion>, StoreError> {
+        DbView::conclusion(self, question, version)
     }
 
-    /// 問いは、まだ保存できない
-    fn group(&self, _: GroupId) -> Result<Option<(TextId, Vec<QuestionId>)>, StoreError> {
-        Ok(None)
+    fn group(&self, id: GroupId) -> Result<Option<(TextId, Vec<QuestionId>)>, StoreError> {
+        DbView::group(self, id)
     }
 
     fn criterion(
