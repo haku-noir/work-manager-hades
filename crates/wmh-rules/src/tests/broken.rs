@@ -249,7 +249,10 @@ fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'stat
             world.apply(&outcome);
         }
     }
-    let (request, op) = read_all(last, &world);
+    let (request, op) = match last[4] % 4 {
+        0 => leaks::replace_inputs(last, &world),
+        _ => read_all(last, &world),
+    };
     let broken = damage(&world, faults);
     // 今ある対象のIDか、二つだけの新しいID
     let used = match last[1] % 2 {

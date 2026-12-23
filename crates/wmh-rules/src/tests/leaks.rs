@@ -455,6 +455,37 @@ fn open_linked(dice: &[u8], world: &World) -> (Request, Op) {
     (request, op)
 }
 
+/// 決定権者が、Taskの資料だけを置き換える操作。
+pub fn replace_inputs(dice: &[u8], world: &World) -> (Request, Op) {
+    let at = |at: usize, sides: usize| usize::from(dice[at]) % sides;
+    let tasks = world.objects.values().filter_map(|own| match own {
+        Object::Task(own) => Some((own.id, own.now.held.owner)),
+        _ => None,
+    });
+    let tasks = Vec::from_iter(tasks);
+    let (task, owner) = tasks[at(0, tasks.len())];
+    let mut request = by(owner);
+    request.given.reader_arg = Some(Reader::Ai(provider(["claude", "codex"][at(1, 2)])));
+    let path = ["docs/list.md", "docs/other.md", "x"][at(2, 3)];
+    let path = Ref::parse(&format!("git:9f1c2d3@1111aaaa:{path}")).unwrap();
+    let fields = TaskFields {
+        inputs: Some(vec![path]),
+        ..TaskFields::default()
+    };
+    let op = Op::TaskEdit(TaskEdit {
+        task,
+        expect: None,
+        title: None,
+        summary: None,
+        fields,
+        requester: None,
+        assignee: None,
+        derived_from: vec![],
+        reason: None,
+    });
+    (request, op)
+}
+
 /// 緩めるだけの `visibility` か、ほかの操作か。
 ///
 /// 厳しくする `visibility` は、読めない記録が途中にあっても断らない。結んだ記録ごとに、新しく
@@ -531,8 +562,11 @@ proptest! {
                 external: External::None,
             });
         }
-        for dice in &steps {
-            let (request, op) = read_all(dice, &world);
+        for (at, dice) in steps.iter().enumerate() {
+            let (request, op) = match at % 2 {
+                0 => read_all(dice, &world),
+                _ => replace_inputs(dice, &world),
+            };
             if is_compared(&world, &op)
                 && let Ok(outcome) = same_for_any_withheld(&mut world, &request, &op)
             {

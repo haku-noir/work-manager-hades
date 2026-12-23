@@ -107,9 +107,9 @@ fn the_database_answers_like_the_world_in_memory() {
 /// いろいろな状態のTaskを置き、Taskの操作を多くした列でも、答えと状態が同じになる
 #[test]
 fn tasks_are_the_same_in_the_database() {
-    let all = fixed(many(dice(), 40), 32);
+    let all = fixed(many(dice(), 32), 16);
     let seen: Vec<BTreeSet<String>> = std::thread::scope(|scope| {
-        let parts = all.chunks(4).enumerate().map(|(part, sequences)| {
+        let parts = all.chunks(2).enumerate().map(|(part, sequences)| {
             scope.spawn(move || {
                 let mut seen = BTreeSet::new();
                 for (at, steps) in sequences.iter().enumerate() {

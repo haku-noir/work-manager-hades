@@ -1517,6 +1517,11 @@ fn wmh_17_inputs_are_read_first() {
     let unfit = Reason::Unfit(Input::Inputs);
     for (to, expected) in [
         (format_ref(doc.into()), (Reason::Withheld, vec![doc.into()])),
+        // 版がないことは、送れない相手には知らせない
+        (
+            Ref::Wmh(doc.into(), Ver::new(9), None),
+            (Reason::Withheld, vec![doc.into()]),
+        ),
         (format_ref(nobody), (Reason::NotFound, vec![nobody])),
         (bare, (unfit, vec![])),
         (Ref::parse("wmh:doc/bad@1").unwrap(), (unfit, vec![])),
@@ -1713,10 +1718,13 @@ fn only_existing_versions_are_cited() {
     let Some(Object::Doc(own)) = world.objects.get_mut(&doc) else {
         panic!()
     };
-    own.now.version.used = 9;
+    let now = Ver::new(10);
+    own.now.version = Version { now, used: 10 };
+    world.versions.extend(now.map(|now| (doc, now)));
     let name = |obj: Obj, version: &str| format!("{obj}{version}");
     for text in [
         name(doc, "@1"),
+        name(doc, "@10"),
         name(question, "@1"),
         name(artifact.into(), "@1#line=3"),
         name(task.into(), "@1"),
@@ -1732,7 +1740,14 @@ fn only_existing_versions_are_cited() {
         let got = world.decide(&by(user), &with_inputs(task, &[&text]));
         assert!(got.is_ok(), "{text} {got:?}");
     }
-    for (obj, version) in [(goal, 1), (draft, 1), (doc, 2), (doc, 9), (question, 2)] {
+    for (obj, version) in [
+        (goal, 1),
+        (draft, 1),
+        (doc, 2),
+        (doc, 9),
+        (doc, 11),
+        (question, 2),
+    ] {
         let text = name(obj, &format!("@{version}"));
         let reject = refused(world.decide(&by(user), &with_inputs(task, &[&text])));
         let refs = vec![(obj, Ver::new(version))];

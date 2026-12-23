@@ -1382,6 +1382,12 @@ fn read_task(roll: Roll, world: &World, request: &mut Request) -> Op {
             };
             inputs.push(Ref::parse(&to).unwrap());
         }
+        if roll(6) == 0 {
+            return TaskFields {
+                inputs: Some(inputs),
+                ..TaskFields::default()
+            };
+        }
         TaskFields {
             purpose: text(roll),
             scope: text(roll),
