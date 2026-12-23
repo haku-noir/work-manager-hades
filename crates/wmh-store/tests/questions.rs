@@ -119,19 +119,67 @@ fn ask(desk: &mut Desk) -> QuestionId {
     id
 }
 
-/// 今の状態を置き換える変更。状態か版が変わるなら、履歴も付ける
+/// 今の状態を置き換える変更。状態か版が変わるなら、履歴も付ける。状態の履歴には、今の版を付ける
 fn moving(desk: &Desk, id: QuestionId, edit: impl FnOnce(&mut QuestionNow)) -> Vec<Change> {
     let old = question(desk, id).now;
     let mut now = old.clone();
     now.held.rev.0 += 1;
     edit(&mut now);
     let [from, to] = [old.state, now.state].map(State::Question);
-    let turn = turned(EventKind::State, id, from, to);
+    let turn = turned_to(id, from, to, now.version.now);
     let version = new_version(id, old.version.now, now.version.now);
     let mut all = vec![Change::Put(Row::Question(id, now))];
     all.extend((from != to).then_some(turn));
     all.extend(version);
     all
+}
+
+fn turned_to(id: QuestionId, from: State, to: State, version: Option<Ver>) -> Change {
+    Change::Event(Event {
+        from: Some(Value::State(from)),
+        to: Some(Value::State(to)),
+        ..told(EventKind::State, id, version)
+    })
+}
+
+/// 状態の履歴
+fn turn(changes: &mut [Change]) -> &mut Event {
+    let found = changes.iter_mut().find_map(|own| match own {
+        Change::Event(own) if own.kind == EventKind::State => Some(own),
+        _ => None,
+    });
+    found.unwrap()
+}
+
+/// 保留にする変更
+fn deferring(desk: &mut Desk, id: QuestionId) -> Vec<Change> {
+    let (until, text) = desk.text(id, Field::DeferredUntil);
+    let mut changes = moving(desk, id, |now| {
+        (now.state, now.deferred_until) = (QuestionState::Deferred, Some(until));
+    });
+    changes.push(text);
+    changes
+}
+
+/// 確かめを待つ記録だけを取り出す
+fn proxies(own: &mut [Change]) -> Vec<&mut Proxy> {
+    let all = own.iter_mut().filter_map(|own| match own {
+        Change::Add(Fixed::Proxy(own)) => Some(own),
+        _ => None,
+    });
+    all.collect()
+}
+
+/// 判断の行が別にない、代理の記録
+fn plain(desk: &mut Desk, id: QuestionId, at: u32, decision: Decision) -> Change {
+    let own = desk.both.id();
+    match noted(desk, id, at, decision, own) {
+        Some(Change::Add(Fixed::Proxy(row))) => Change::Add(Fixed::Proxy(Proxy {
+            record: None,
+            ..row
+        })),
+        other => panic!("{other:?}"),
+    }
 }
 
 /// 代理なら付ける、確かめを待つ記録
@@ -388,8 +436,11 @@ fn wmh_12_questions_are_asked_together_and_revised() {
         [
             Change::Link(Edge::Question { question, on }),
             Change::Event(event),
+            desk.both.touched(question),
         ]
     });
+    let untouched = "結び付きの対象の更新番号が、増えていない";
+    desk.refuse_because("更新しない問いを結ぶ", untouched, &links[0][..2]);
     desk.hand_every_part("問いを結ぶ", &links.concat());
     assert_eq!(
         desk.read(|view| view.group(group)),
@@ -433,12 +484,13 @@ fn wmh_12_questions_are_asked_together_and_revised() {
         from: Some(Value::Obj(task.into())),
         ..told(EventKind::Link, first, None)
     });
-    desk.refuse_all(
-        "履歴のない、結び付きの取り消し",
-        std::slice::from_ref(&unlink),
-    );
+    let right = [unlink, event, desk.both.touched(first)];
+    desk.refuse_because("更新しない問いを外す", untouched, &right[..2]);
+    let untold = "結び付きの変更が、履歴にない";
+    let wrong = [&right[..1], &right[2..]].concat();
+    desk.refuse_because("履歴のない、結び付きの取り消し", untold, &wrong);
     // 試験の世界は、問いの結び付きを外す変更を、まだ反映しない
-    desk.both.hand(|_| vec![unlink, event]).unwrap();
+    desk.both.hand(|_| right.to_vec()).unwrap();
     assert_eq!(desk.read(|view| view.linked_to(first)), []);
     assert_eq!(desk.read(|view| view.linked(task.into())), [second.into()]);
 }
@@ -454,12 +506,20 @@ fn wmh_14_18_only_a_conclusion_resolves() {
         assert_eq!(read, None);
         assert_ne!(question(desk, id).now.state, QuestionState::Resolved);
     };
+    let other = ask(&mut desk);
     for kind in [AnswerKind::Counter, AnswerKind::Answer] {
         let right = answering(&mut desk, id, kind);
         let mut wrong = right.clone();
+        let Change::Add(Fixed::Ref { to, .. }) = &mut wrong[1] else {
+            panic!()
+        };
+        *to = Ref::Wmh(other.into(), None, None);
+        let why = "回答が、問いの今の版、根拠、履歴に合わない";
+        desk.refuse_because("版のない根拠の回答", why, &wrong);
+        let mut wrong = right.clone();
         turn_to(&mut wrong, QuestionState::Resolved);
         let [from, to] = [QuestionState::Open, QuestionState::Resolved].map(State::Question);
-        wrong.push(turned(EventKind::State, id, from, to));
+        wrong.push(turned_to(id, from, to, Some(ver(1))));
         desk.refuse_all("回答で終結する", &wrong);
         desk.hand_every_part("答える", &right);
         none(&desk);
@@ -469,12 +529,9 @@ fn wmh_14_18_only_a_conclusion_resolves() {
     assert_eq!(kinds, [AnswerKind::Counter, AnswerKind::Answer]);
     assert_eq!(answers[0].evidence.len(), 1);
 
-    let (until, text) = desk.text(id, Field::DeferredUntil);
-    let mut changes = moving(&desk, id, |now| {
-        (now.state, now.deferred_until) = (QuestionState::Deferred, Some(until));
-    });
-    changes.push(text);
+    let changes = deferring(&mut desk, id);
     desk.hand_every_part("保留にする", &changes);
+    let until = question(&desk, id).now.deferred_until.unwrap();
     none(&desk);
     let (_, right) = concluding(&mut desk, id);
     for state in [
@@ -497,7 +554,6 @@ fn wmh_14_18_only_a_conclusion_resolves() {
     let opened = moving(&desk, id, |now| now.state = QuestionState::Open);
     desk.hand(&opened);
 
-    let other = ask(&mut desk);
     let agent = desk.both.world.actors[2];
     let (row, right) = concluding(&mut desk, id);
     let swaps: Vec<Swap> = vec![
@@ -541,6 +597,11 @@ fn wmh_14_18_only_a_conclusion_resolves() {
         ),
     ];
     refuse_each(&mut desk, &right, swaps);
+    // 確定は、確定した版を付けた、終結の履歴に残す
+    let why = "確定が、問いの今の版、宛先、根拠、履歴に合わない";
+    let mut wrong = right.clone();
+    turn(&mut wrong).version = None;
+    desk.refuse_because("版のない終結の履歴", why, &wrong);
     desk.refuse_all("確定の行だけ", &right[..4]);
     desk.hand_every_part("確定する", &right);
     let read = desk.read(|view| view.conclusion(id, ver(1))).unwrap();
@@ -583,6 +644,9 @@ fn wmh_14_18_only_a_conclusion_resolves() {
     }
     desk.refuse_all("前の版への回答", &old);
     let (second, changes) = concluding(&mut desk, id);
+    let mut wrong = changes.clone();
+    turn(&mut wrong).version = Some(ver(1));
+    desk.refuse_because("前の版を付けた終結の履歴", why, &wrong);
     desk.hand(&changes);
     let read = [1, 2].map(|at| desk.read(|view| view.conclusion(id, ver(at))).unwrap().id);
     assert_eq!(read, [row.id, second.id]);
@@ -616,13 +680,6 @@ fn wmh_21_25_proxied_conclusions_are_reviewed() {
     // 二つをまとめて確定する。記録は、問いごとに一つ
     let [(one, first), (two, second)] = [id, other].map(|id| concluding(&mut desk, id));
     let right = [first, second].concat();
-    fn proxies(own: &mut [Change]) -> Vec<&mut Proxy> {
-        let all = own.iter_mut().filter_map(|own| match own {
-            Change::Add(Fixed::Proxy(own)) => Some(own),
-            _ => None,
-        });
-        all.collect()
-    }
     let swaps: Vec<Swap> = vec![
         (
             "記録を取り違えた代理の記録",
@@ -631,10 +688,6 @@ fn wmh_21_25_proxied_conclusions_are_reviewed() {
                 let record = all[0].record;
                 all[1].record = record;
             }),
-        ),
-        (
-            "前の版の代理の記録",
-            Box::new(|own| proxies(own)[0].version = None),
         ),
         (
             "種類の違う代理の記録",
@@ -656,6 +709,33 @@ fn wmh_21_25_proxied_conclusions_are_reviewed() {
     // 認めない
     desk.both.acting = None;
     let changes = reopening(&mut desk, id, one.id, Some(first));
+    let misfit = "確定を認めない結果、理由、戻した状態が、履歴に合わない";
+    let mut wrong = changes.clone();
+    turn_to(&mut wrong, QuestionState::Withdrawn);
+    desk.refuse_because("認めずに、取り下げにする", misfit, &wrong);
+    let mut wrong = changes.clone();
+    turn(&mut wrong).reason = None;
+    desk.refuse_because("理由のない再開の履歴", misfit, &wrong);
+    let Some(Change::End(End::Proxy { reason, .. })) = wrong.last_mut() else {
+        panic!()
+    };
+    *reason = None;
+    let why = "有効な判断を認めないのに、理由がない";
+    desk.refuse_because("どこにも理由のない再開", why, &wrong);
+    let mut wrong = changes.clone();
+    wrong.retain(|own| {
+        !matches!(own, Change::Add(Fixed::QuestionVersion { .. }))
+            && !matches!(own, Change::Event(own) if own.kind == EventKind::Version)
+    });
+    put(&mut wrong, |now| {
+        now.version = Version {
+            now: Some(ver(1)),
+            used: 1,
+        }
+    });
+    turn(&mut wrong).version = Some(ver(1));
+    let why = "終結した問いと、今の版の確定が合わない";
+    desk.refuse_because("新しい版のない再開", why, &wrong);
     let elsewhere = desk.text(id, Field::Reason);
     let review = |own: &mut Vec<Change>, edit: &dyn Fn(&mut Reviewed, &mut Option<TextId>)| {
         let Some(Change::End(End::Proxy { result, reason, .. })) = own.last_mut() else {
@@ -705,18 +785,155 @@ fn wmh_21_25_proxied_conclusions_are_reviewed() {
     // 組で尋ねることを代理で記録したら、問いごとに一つ付ける
     desk.both.acting = Some((agent, admin));
     let [(one, _, a), (two, _, b)] = [0; 2].map(|_| asking(&mut desk, None));
-    let notes = [one, two].map(|id| {
-        let own = desk.both.id();
-        let Some(Change::Add(Fixed::Proxy(row))) = noted(&mut desk, id, 1, Decision::Register, own)
-        else {
-            panic!()
-        };
-        Change::Add(Fixed::Proxy(Proxy {
-            record: None,
-            ..row
-        }))
+    let notes = [one, two].map(|id| plain(&mut desk, id, 1, Decision::Register));
+    let right = [&a[..], &b[..], &notes[..]].concat();
+    let unmatched = "代理で変えた問いと、代理の記録の対象が合わない";
+    for at in [right.len() - 2, right.len() - 1] {
+        let mut wrong = right.clone();
+        wrong.remove(at);
+        desk.refuse_because("片方だけの起票の記録", unmatched, &wrong);
+    }
+    let old = "代理の記録の版が、対象の今の版でない";
+    for version in [None, Some(ver(99))] {
+        let mut wrong = right.clone();
+        proxies(&mut wrong)[0].version = version;
+        desk.refuse_because("今の版でない起票の記録", old, &wrong);
+    }
+    desk.hand(&right);
+}
+
+/// WMH-25。代理で変えた問いには、判断の種類が混ざっても、確かめを待つ記録が一つずつある
+#[test]
+fn wmh_25_every_proxied_question_is_noted_once() {
+    let mut desk = Desk::new("noted-questions");
+    let [admin, agent] = [0, 2].map(|at| desk.both.world.actors[at]);
+    let [one, two, kept] = [0; 3].map(|_| ask(&mut desk));
+    desk.both.acting = Some((agent, admin));
+    let unmatched = "代理で変えた問いと、代理の記録の対象が合わない";
+    let twice = "同じ対象に、代理の記録が二つある";
+    let unchanged = "代理の記録の対象を、変えていない";
+    let unjudged = "代理の判断に、確かめを待つ記録が一つずつない";
+
+    // 同じ問いに、質問返しと回答を一度に足す
+    let [mut both, more] =
+        [AnswerKind::Counter, AnswerKind::Answer].map(|kind| answering(&mut desk, one, kind));
+    both.extend(more);
+    desk.refuse_because("同じ問いへの二つの記録", twice, &both);
+
+    // していない判断の記録と、変えていない問いの記録
+    let edited = [desk.both.touched(one)];
+    for decision in [Decision::Answer, Decision::Conclude] {
+        let row = plain(&mut desk, one, 1, decision);
+        let wrong = [&edited[..], &[row]].concat();
+        desk.refuse_because("していない判断の記録", unjudged, &wrong);
+    }
+    let own = plain(&mut desk, one, 1, Decision::Defer);
+    let stray = plain(&mut desk, kept, 1, Decision::Audience);
+    let deferred = deferring(&mut desk, one);
+    let with = |more: &[&Change]| {
+        let more: Vec<_> = more.iter().map(|own| (*own).clone()).collect();
+        [&deferred[..], &more].concat()
+    };
+    let wrong = with(&[&own, &stray]);
+    desk.refuse_because("変えていない問いの、公開範囲の記録", unchanged, &wrong);
+    // 公開範囲を変えても、変えていない対象に付けられるのは、それだけのとき
+    let told = Change::Event(Event {
+        from: Some(Value::Audience(question(&desk, one).now.held.audience)),
+        to: Some(Value::Audience(question(&desk, one).now.held.audience)),
+        ..told(EventKind::Visibility, one, None)
     });
-    desk.hand(&[&a[..], &b[..], &notes[..]].concat());
+    let wrong = with(&[&own, &stray, &told]);
+    desk.refuse_because("公開範囲の記録を添える", unchanged, &wrong);
+    let wrong = with(&[&stray, &told]);
+    desk.refuse_because("保留した問いの記録がない", unmatched, &wrong);
+
+    // 二つをまとめて保留にする
+    let other = plain(&mut desk, two, 1, Decision::Defer);
+    let right = [deferred, deferring(&mut desk, two), vec![own, other]].concat();
+    let last = right.len() - 1;
+    desk.refuse_because("片方だけの保留の記録", unmatched, &right[..last]);
+    desk.hand_every_part("代理でまとめて保留にする", &right);
+
+    // 片方を確定し、もう片方を取り下げる
+    let (_, concluded) = concluding(&mut desk, one);
+    let withdrawn = moving(&desk, two, |now| {
+        (now.state, now.deferred_until) = (QuestionState::Withdrawn, None);
+    });
+    let own = plain(&mut desk, two, 1, Decision::Withdraw);
+    let right = [concluded, withdrawn, vec![own]].concat();
+    let last = right.len() - 1;
+    desk.refuse_because("取り下げの記録がない", unmatched, &right[..last]);
+    let mut wrong = right.clone();
+    proxies(&mut wrong)[1].own_result = true;
+    desk.refuse_because("受入でない判断の、自分の結果の印", unjudged, &wrong);
+    desk.hand_every_part("代理で、確定と取り下げを一度に行う", &right);
+}
+
+/// WMH-14、18。足した確定は、起票と一度に行っても、終結のまま版を足しても、終結の履歴と一つずつ合う
+#[test]
+fn wmh_14_18_every_conclusion_is_told() {
+    let mut desk = Desk::new("told-conclusions");
+    let why = "確定が、問いの今の版、宛先、根拠、履歴に合わない";
+    let resolved = State::Question(QuestionState::Resolved);
+    let open = State::Question(QuestionState::Open);
+
+    // 起票と確定を一度に行う
+    let (id, _, asked) = asking(&mut desk, None);
+    let (text, change) = desk.text(id, Field::Conclusion);
+    let row = Conclusion {
+        id: ConclusionId(desk.both.id()),
+        question: id,
+        version: ver(1),
+        choice: None,
+        text: Some(text),
+        scope: None,
+        evidence: Vec::new(),
+        for_old_target: false,
+        on_behalf_of: None,
+        act: desk.goal.made,
+    };
+    let one = [asked, vec![change, Change::Add(Fixed::Conclusion(row))]].concat();
+    let mut silent = one.clone();
+    put(&mut silent, |now| now.state = QuestionState::Resolved);
+    desk.refuse_because("履歴のない、起票のときの確定", why, &silent);
+    let same = turned_to(id, resolved, resolved, Some(ver(1)));
+    let wrong = [&silent[..], &[same]].concat();
+    desk.refuse_because("移らない状態の履歴", why, &wrong);
+    let made = one.iter().find_map(|own| match own {
+        Change::Make(Object::Question(own)) => Some(own.now.clone()),
+        _ => None,
+    });
+    let mut now = made.unwrap();
+    now.state = QuestionState::Resolved;
+    let right = [
+        one,
+        vec![
+            Change::Put(Row::Question(id, now)),
+            turned_to(id, open, resolved, Some(ver(1))),
+        ],
+    ]
+    .concat();
+    let last = right.len() - 1;
+    desk.refuse_all("終結の履歴を抜く", &right[..last]);
+    let again = [&right[..], &right[last..]].concat();
+    desk.refuse_all("終結の履歴を重ねる", &again);
+    let back = turned_to(id, resolved, open, Some(ver(1)));
+    let again = [&right[..], &[back], &right[last..]].concat();
+    let left = "判断の記録に、対象の移り変わりがない";
+    desk.refuse_because("確定より多い終結の履歴", left, &again);
+    desk.hand(&right);
+    assert!(desk.read(|view| view.conclusion(id, ver(1))).is_some());
+
+    // 終結のまま、次の版と、その確定を足す
+    let of = desk.read(|view| view.conclusion(id, ver(1))).unwrap().id;
+    let mut next = reopening(&mut desk, id, of, None);
+    turn_to(&mut next, QuestionState::Resolved);
+    next.retain(|own| !matches!(own, Change::Event(own) if own.kind == EventKind::State));
+    let (_, mut second) = concluding(&mut desk, id);
+    conclusion(&mut second).version = ver(2);
+    second.truncate(4);
+    let wrong = [next, second].concat();
+    desk.refuse_because("履歴のない、次の版の確定", why, &wrong);
 }
 
 /// WMH-13。問いの版、回答、確定は、書き換えることも、並びに足すこともできない

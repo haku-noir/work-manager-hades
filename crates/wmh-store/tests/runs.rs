@@ -749,7 +749,16 @@ fn inputs_are_dropped_only_when_unused() {
         to: Some(Value::Obj(child.into())),
         reason: None,
     });
-    desk.both.hand(|_| vec![change, linked]).unwrap();
+    let next = desk.put_task(|_| ());
+    let put_first = desk.move_task(&next);
+    let right = [vec![change, linked], put_first].concat();
+    let why = "結び付きの対象の更新番号が、増えていない";
+    desk.refuse_because("更新しない対象の内容の元", why, &right[..2]);
+    desk.both.hand(|_| right).unwrap();
+    desk.task = next;
+    let task = desk.put_task(|now| now.draft = Some(def(vec![kept])));
+    let put = desk.move_task(&task);
+    let all = |act, id| [vec![end(id, act), told.clone()], put.clone()].concat();
     desk.both.hand(|act| all(act, dropped)).unwrap();
     // 同じ対象を内容の元にもしていれば、資料だけが外れる
     assert_eq!(

@@ -488,6 +488,10 @@ fn wmh_6_18_goals_are_achieved_only_while_everything_stands() {
         ),
     ];
     refuse_each(&mut own.desk, &changes, swaps);
+    let empty = Change::Event(told(EventKind::State, child, None));
+    let more = [&changes[..], &[empty]].concat();
+    let why = "状態を持てない履歴か、前後のそろわない履歴";
+    own.desk.refuse_because("状態のない状態の履歴", why, &more);
     own.desk.hand_every_part("達成を取り消す", &changes);
     assert_eq!(own.desk.read(|view| view.achieved(child)), None);
     let (_, right) = achieving(&mut own.desk, top);
@@ -607,11 +611,13 @@ fn wmh_6_13_assessments_follow_the_revision() {
         let name = format!("していない判断の記録 {}", decision.name());
         own.desk.refuse_all(&name, &[&moved[..], &[row]].concat());
     }
-    let row = noted(&own.desk, top, Decision::Edit, achieved.0).unwrap();
-    own.desk.refuse_all(
-        "変えていない対象の代理の記録",
-        &[&moved[..], &[row]].concat(),
-    );
+    let unchanged = "代理の記録の対象を、変えていない";
+    for decision in [Decision::Edit, Decision::Audience] {
+        let row = noted(&own.desk, top, decision, achieved.0).unwrap();
+        let wrong = [&moved[..], &[row]].concat();
+        own.desk
+            .refuse_because("変えていない対象の代理の記録", unchanged, &wrong);
+    }
     let row = noted(&own.desk, child, Decision::Edit, achieved.0).unwrap();
     own.desk.hand(&[&moved[..], &[row]].concat());
 }
@@ -808,8 +814,11 @@ fn wmh_13_goal_definitions_never_go_back() {
     // 版のない候補を、そのまま取り組み中にする
     let mut desk = Desk::new("no-version");
     let id = desk.child();
-    let bare = moving(&desk, id, |now| now.state = GoalState::Active);
-    desk.refuse_all("版のない取り組み", &bare);
+    let bare = moving(&desk, id, |now| {
+        (now.state, now.draft) = (GoalState::Active, None);
+    });
+    let why = "目標の状態、版、下書き、条件の組が合わない";
+    desk.refuse_because("版のない取り組み", why, &bare);
 }
 
 /// WMH-25。受入と達成は、同じIDでも取り違えない
@@ -974,6 +983,13 @@ fn wmh_25_proxied_goal_judgements_are_reviewed() {
         }),
     )];
     refuse_each(&mut own.desk, &changes, swaps);
+    let mut wrong = changes.clone();
+    let Some(Change::End(End::Proxy { reason, .. })) = wrong.last_mut() else {
+        panic!()
+    };
+    *reason = None;
+    let why = "有効な判断を認めないのに、理由がない";
+    own.desk.refuse_because("理由なく認めない", why, &wrong);
     let only = changes.last().unwrap().clone();
     own.desk.refuse_all("達成を残して、認めない", &[only]);
     // 代理の記録を残して取り消すのは、本人の再開としては正しい
@@ -1159,11 +1175,26 @@ fn wmh_12_documents_are_revised_and_replaced() {
         wrong[at] = new;
         desk.refuse_all(name, &wrong);
     }
+    let misfit = "置き換えの履歴が、対象に合わない";
+    let flags = [false, true].map(|own| Some(Value::Flag(own)));
+    let (obj, state) = (Value::Obj(second.into()), Value::State(states[1]));
+    for (obj_of, from, to) in [
+        (Obj::from(first), flags[0].clone(), flags[1].clone()),
+        (first.into(), None, flags[1].clone()),
+        (first.into(), Some(state.clone()), Some(obj.clone())),
+        (first.into(), Some(obj), Some(state)),
+        (desk.task.id.into(), None, None),
+    ] {
+        let event = Event {
+            from,
+            to,
+            ..told(EventKind::Replaced, obj_of, None)
+        };
+        let event = [Change::Event(event)];
+        desk.refuse_because("状態でも置き換え先でもない値", misfit, &event);
+    }
     let kept = revising(&desk, first, |now| now.replaced_by = Some(second));
     desk.refuse_all("置き換えていないのに、後の文書がある", &kept);
-    let task = desk.task.id;
-    let stray = Change::Event(told(EventKind::Replaced, task, None));
-    desk.refuse_all("報告でも文書でもない対象の、置き換えの履歴", &[stray]);
 
     // 同じ操作で作った文書には、置き換えられない
     let mut new = doc(&desk, second);
@@ -1233,13 +1264,22 @@ fn wmh_13_versions_are_added_in_order() {
     let put = put[..1].to_vec();
     let told = |steps: [(u32, u32); 2]| steps.map(|(a, b)| step(first, a, b).unwrap()).to_vec();
     let [two, three] = rows;
+    // 最後の版は、今の版に合わせる
+    let mut last = put.clone();
+    let Change::Put(Row::Doc(_, now)) = &mut last[0] else {
+        panic!()
+    };
+    (now.version.now, now.version.used) = (Some(ver(4)), 4);
     let back = [
         three.clone(),
         two.clone(),
-        put.clone(),
+        version(&mut desk, first, 4),
+        last,
         told([(1, 3), (3, 2)]),
+        vec![step(first, 2, 4).unwrap()],
     ];
-    desk.refuse_all("番号の減る順の版", &back.concat());
+    let why = "版の番号が、使った番号か今の版に合わない";
+    desk.refuse_because("番号の減る順の版", why, &back.concat());
     let right = [two, three, put, told([(1, 2), (2, 3)])];
     desk.hand_every_part("二つの版を足す", &right.concat());
 

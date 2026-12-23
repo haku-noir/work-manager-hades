@@ -187,6 +187,15 @@ impl Desk {
         self.refuse(name, |act| stamp(changes, act));
     }
 
+    /// 断られた理由が、狙いどおりかも確かめる
+    pub fn refuse_because(&mut self, name: &str, why: &str, changes: &[Change]) {
+        let before = self.both.dump();
+        let done = self.both.hand(|act| stamp(changes, act));
+        let expected = StoreError::Internal(why.into());
+        assert_eq!(done, Err(ChangeError::Store(expected)), "{name}");
+        assert!(self.both.dump() == before, "{name}: 残った");
+    }
+
     /// 正しい変更から、一つを抜いても、一つを重ねても断る。最後に、正しい変更を当てる
     pub fn hand_every_part(&mut self, name: &str, changes: &[Change]) {
         for at in 0..changes.len() {

@@ -267,7 +267,7 @@ impl Writer<'_> {
                     "評価が、目標の条件、根拠、必要な子、履歴に合わない",
                 ));
             }
-            judged.push(Judged::new(Decision::Assess, new.id.0, obj, version));
+            judged.push(Judged::new(Decision::Assess, new.id.0, obj));
         }
         for (obj, before) in &self.before {
             let Some(Object::Goal(now)) = view.object(*obj)? else {
@@ -282,7 +282,7 @@ impl Writer<'_> {
             }
             let version = now.now.version.now;
             let rows = (own.achieved.remove(obj), own.reopened.remove(obj));
-            let judge = |decision, id| Judged::new(decision, id, *obj, version);
+            let judge = |decision, id| Judged::new(decision, id, *obj);
             let (judgement, reason) = match ((old.map(|own| own.state), now.now.state), rows) {
                 ((Some(Active), Achieved), (Some((id, at)), None))
                     if Some(at) == version && self.justified(now.id, at)? =>

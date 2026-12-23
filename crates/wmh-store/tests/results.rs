@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use wmh_rules::change::{Change, Event, EventKind, Field, State, Value};
 use wmh_rules::ids::*;
-use wmh_rules::refs::{Obj, Ref};
+use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::rows::*;
 use wmh_rules::{Reader, Source, TaskNote, View, check_task};
 
@@ -645,15 +645,15 @@ fn wmh_3_25_a_proxied_acceptance_is_reviewed_by_its_decider() {
             Box::new(|new| proxy(new).obj = own.id.into()),
         ),
         (
-            "ほかの版の代理の記録",
-            Box::new(|own| proxy(own).version = Some(ver(2))),
-        ),
-        (
             "種類の違う代理の記録",
             Box::new(|own| proxy(own).decision = Decision::Return),
         ),
     ];
     refuse_each(&mut desk, &first.changes, swaps);
+    let mut wrong = first.changes.clone();
+    proxy(&mut wrong).version = Some(ver(2));
+    let why = "代理の記録の版が、対象の今の版でない";
+    desk.refuse_because("ほかの版の代理の記録", why, &wrong);
     desk.hand_every_part("代理で受け入れる", &first.changes);
     desk.assert_kept(&["proxy_reviews"], &["ended_op", "result", "end_reason"]);
     desk.task = first.task.clone();
@@ -691,6 +691,16 @@ fn wmh_3_25_a_proxied_acceptance_is_reviewed_by_its_decider() {
         ),
     ];
     refuse_each(&mut desk, &changes, swaps);
+    let mut wrong = changes.clone();
+    because(&mut wrong[..2], None);
+    edit_proxy(&mut wrong, &|_, reason| *reason = None);
+    for change in &mut wrong {
+        if let Change::End(End::Acceptance { reason, .. }) = change {
+            *reason = None;
+        }
+    }
+    let why = "有効な判断を認めないのに、理由がない";
+    desk.refuse_because("どこにも理由のない取り消し", why, &wrong);
     desk.hand_every_part("認めない", &changes);
     assert_eq!(object(&desk, own.id), Some(Object::Report(pending.clone())));
     assert_eq!(desk.read(|view| view.accepted(id)), None);
@@ -716,8 +726,10 @@ fn wmh_3_25_a_proxied_acceptance_is_reviewed_by_its_decider() {
     };
     let (confirmed, rejected) = (Reviewed::Confirmed, Reviewed::Rejected);
     desk.refuse_all("二度の確かめ", &[confirm(first.proxy, confirmed, None)]);
-    let live = confirm(second.proxy, rejected, None);
-    desk.refuse_all("有効な受入を残して、認めない", &[live]);
+    let (reason, text) = desk.text(own.id, Field::Reason);
+    let live = [text, confirm(second.proxy, rejected, Some(reason))];
+    let why = "判断の記録に、対象の移り変わりがない";
+    desk.refuse_because("有効な受入を残して、認めない", why, &live);
 
     // 本人が取り消した後は、認めないとした印だけを付ける
     let (_, back, changes) = undoing(&mut desk, &second, false);
@@ -913,32 +925,46 @@ fn wmh_22_25_every_proxied_judgement_is_marked_once() {
     desk.hand_every_part("代理で取り消す", &changes);
     desk.task = back;
 
-    // 保存の側では中身の分からない判断は、数だけを照らす
+    // 保存の側では中身の分からない判断は、数と、変えた対象だけを照らす
     let task = desk.put_task(|_| ());
-    let moved = desk.move_task(&task);
+    let mut moved = desk.move_task(&task);
+    moved.push(desk.both.touched(desk.goal.id));
     let noted = |rows: &[(Decision, Obj, u128)]| {
         let rows = rows.iter().map(|(decision, obj, id)| {
             let mut row = proxied(&task, *decision, Ulid::from_bits(*id), act);
             (row.obj, row.record) = (*obj, None);
+            // 候補の目標には、まだ版がない
+            row.version = row.version.filter(|_| obj.kind == Kind::Task);
             Change::Add(Fixed::Proxy(row))
         });
         [moved.clone(), rows.collect()].concat()
     };
     let (edit, audience) = (Decision::Edit, Decision::Audience);
     let (own, goal) = (Obj::from(id), Obj::from(desk.goal.id));
-    for (name, rows) in [
-        ("記録のない代理の編集", &[][..]),
+    let unjudged = "代理の判断に、確かめを待つ記録が一つずつない";
+    for (name, why, rows) in [
+        (
+            "記録のない代理の編集",
+            "代理の操作と、確かめを待つ記録の有無が合わない",
+            &[][..],
+        ),
         (
             "二つの記録のある代理の編集",
+            unjudged,
             &[(edit, own, 1), (edit, goal, 2)],
         ),
         (
             "同じ対象の二つの記録",
+            "同じ対象に、代理の記録が二つある",
             &[(audience, own, 1), (audience, own, 2)],
         ),
-        ("していない受入の記録", &[(Decision::Accept, own, 1)]),
+        (
+            "していない受入の記録",
+            unjudged,
+            &[(Decision::Accept, own, 1)],
+        ),
     ] {
-        desk.refuse_all(name, &noted(rows));
+        desk.refuse_because(name, why, &noted(rows));
     }
     desk.hand(&noted(&[(edit, own, 1)]));
 

@@ -550,13 +550,16 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// 作ったときの結び付きは `created` に含まれるので、履歴がなくてよい
+    /// 結んだか外した対象の更新番号も増える（WMH-11）。作ったときの結び付きは `created` に含まれるので、
+    /// 履歴がなくてよい
     fn check_ties(&mut self) -> Result<(), StoreError> {
         for tie in &self.ties {
-            let made = self.written.get(&tie.obj).is_some_and(|own| own.made);
+            let Some(own) = self.written.get(&tie.obj) else {
+                return Err(internal("結び付きの対象の更新番号が、増えていない"));
+            };
             match self.told_ties.iter().position(|told| told == tie) {
                 Some(at) => drop(self.told_ties.swap_remove(at)),
-                None if made => {}
+                None if own.made => {}
                 None => return Err(internal("結び付きの変更が、履歴にない")),
             }
         }
@@ -1504,20 +1507,20 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// 報告では、訂正された。文書では、置き換えられたことか、前と新しい置き換え先
+    /// 報告では、訂正された。状態が移ったなら、その組も持つ。文書では、置き換えられた状態の組か、前と
+    /// 新しい置き換え先の組
     fn tell_replaced(&mut self, event: &Event) -> Result<(), StoreError> {
-        let values = [&event.from, &event.to].into_iter().flatten();
-        let mut values = values.map(|own| matches!(own, Value::Obj(_)));
-        let (first, second) = (values.next(), values.next());
-        match (event.obj.kind, first, second) {
-            (Kind::Report, None | Some(false), None | Some(false)) => {
+        let (from, to) = (&event.from, &event.to);
+        match (event.obj.kind, from, to) {
+            (Kind::Report, None, None)
+            | (Kind::Report, Some(Value::State(_)), Some(Value::State(_))) => {
                 self.replaced.push(event.obj);
             }
-            (Kind::Doc, Some(true), None | Some(true)) => {
-                let (from, to) = (event.from.clone(), event.to.clone());
-                self.successors.push((event.obj, from, to));
+            (Kind::Doc, Some(Value::State(_)), Some(Value::State(_))) => {}
+            (Kind::Doc, Some(Value::Obj(_)), None | Some(Value::Obj(_)))
+            | (Kind::Doc, None, Some(Value::Obj(_))) => {
+                self.successors.push((event.obj, from.clone(), to.clone()));
             }
-            (Kind::Doc, Some(false), Some(false)) => {}
             _ => return Err(internal("置き換えの履歴が、対象に合わない")),
         }
         Ok(())

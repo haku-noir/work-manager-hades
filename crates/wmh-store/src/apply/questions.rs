@@ -180,7 +180,7 @@ impl Writer<'_> {
     }
 
     /// 終結した問いと、今の版の確定は、一つずつ対になる。質問返し、保留、取り下げでは、確定は増えない
-    /// （WMH-14）。回答は、履歴と一つずつ合う
+    /// （WMH-14）。回答も確定も、その版を付けた履歴と一つずつ合う
     pub(super) fn judge_questions(
         &self,
         own: &mut Results,
@@ -213,10 +213,14 @@ impl Writer<'_> {
             {
                 return Err(internal("回答が、問いの今の版、根拠、履歴に合わない"));
             }
-            judged.push(Judged::new(Decision::Answer, new.id.0, obj, version));
+            judged.push(Judged::new(Decision::Answer, new.id.0, obj));
         }
         for new in std::mem::take(&mut own.concluded) {
-            let by = self.act.decided_by;
+            let (obj, by) = (Obj::from(new.question), self.act.decided_by);
+            let told = own
+                .told_conclusions
+                .iter()
+                .position(|own| *own == (obj, Some(new.version)));
             let fits = now(new.question, new.version)?.is_some_and(|own| {
                 // 決める問いを、宛先でない人が確定したら、誰に代わったかを残す
                 let other = own
@@ -224,12 +228,15 @@ impl Writer<'_> {
                     .filter(|to| own.kind == QuestionKind::Decide && *to != by);
                 new.on_behalf_of == other
             });
-            if !fits || !grounded(&new.evidence)? {
-                return Err(internal("確定が、問いの今の版、宛先、根拠に合わない"));
+            if told
+                .map(|at| own.told_conclusions.swap_remove(at))
+                .is_none()
+                || !fits
+                || !grounded(&new.evidence)?
+            {
+                return Err(internal("確定が、問いの今の版、宛先、根拠、履歴に合わない"));
             }
-            let version = Some(new.version);
-            let obj = new.question.into();
-            judged.push(Judged::new(Decision::Conclude, new.id.0, obj, version));
+            judged.push(Judged::new(Decision::Conclude, new.id.0, obj));
         }
         for (obj, before) in &self.before {
             let Some(Object::Question(now)) = view.object(*obj)? else {
@@ -248,13 +255,16 @@ impl Writer<'_> {
                 _ => None,
             };
             let Some(old) = old else { continue };
+            let open = now.now.state == QuestionState::Open;
             match own.reviewed.remove(&(Decision::Conclude, old.id.0)) {
-                None => {
-                    let version = now.now.version.now;
-                    judged.push(Judged::new(Decision::Reopen, old.id.0, *obj, version));
+                None => judged.push(Judged::new(Decision::Reopen, old.id.0, *obj)),
+                // 確定が付いたままなら上で断ったので、必ず新しい版になっている
+                Some((Reviewed::Rejected, reason)) if open && self.turned_for(*obj, reason) => {}
+                Some(_) => {
+                    return Err(internal(
+                        "確定を認めない結果、理由、戻した状態が、履歴に合わない",
+                    ));
                 }
-                Some((Reviewed::Rejected, reason)) if self.turned_for(*obj, reason) => {}
-                Some(_) => return Err(internal("確定を認めない理由か結果が、履歴に合わない")),
             }
         }
         Ok(())

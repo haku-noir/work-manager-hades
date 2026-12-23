@@ -33,8 +33,12 @@ pub(super) struct Results {
     /// 足した回答と、その履歴
     pub(super) answered: Vec<Answer>,
     pub(super) told_answers: Vec<(Obj, Option<Ver>)>,
-    /// 足した確定
+    /// 足した確定と、終結した履歴
     pub(super) concluded: Vec<Conclusion>,
+    pub(super) told_conclusions: Vec<(Obj, Option<Ver>)>,
+    /// 公開範囲の履歴のある対象と、ほかの履歴のある対象
+    spread: BTreeSet<Obj>,
+    moved: BTreeSet<Obj>,
     /// 代理の記録
     proxies: Vec<Proxy>,
     /// この操作の前まで有効だった代理の判断の行を、判断した人が確かめた結果と理由。IDは、判断の種類が
@@ -48,19 +52,17 @@ pub(super) struct Judged {
     /// 判断の記録のある行
     record: Ulid,
     obj: Obj,
-    version: Option<Ver>,
     /// 受入なら、受け入れた報告を実行した人
     executor: Option<ActorId>,
 }
 
 impl Judged {
-    pub(super) fn new(decision: Decision, record: Ulid, obj: Obj, version: Option<Ver>) -> Self {
+    pub(super) fn new(decision: Decision, record: Ulid, obj: Obj) -> Self {
         let executor = None;
         Self {
             decision,
             record,
             obj,
-            version,
             executor,
         }
     }
@@ -81,12 +83,21 @@ impl Results {
     }
 
     pub(super) fn tell(&mut self, event: &Event) {
+        let resolved = Some(Value::State(State::Question(QuestionState::Resolved)));
+        let own = (event.obj, event.version);
         match event.kind {
-            EventKind::Answer => self.told_answers.push((event.obj, event.version)),
-            EventKind::Assessment => self.told_assessed.push((event.obj, event.version)),
-            EventKind::Integration => self.told_integrated.push((event.obj, event.version)),
+            EventKind::Answer => self.told_answers.push(own),
+            EventKind::Assessment => self.told_assessed.push(own),
+            EventKind::Integration => self.told_integrated.push(own),
+            EventKind::State if event.to == resolved && event.from != resolved => {
+                self.told_conclusions.push(own);
+            }
             _ => {}
         }
+        match event.kind {
+            EventKind::Visibility => self.spread.insert(event.obj),
+            _ => self.moved.insert(event.obj),
+        };
     }
 
     /// 記録に挙げた根拠
@@ -272,6 +283,9 @@ impl Writer<'_> {
             let ended = DbView(self.tx).all(&sql, [&id.to_string(), self.op], |_| Ok(()))?;
             live = ended.is_empty().then_some(id);
         }
+        if live.is_some() && result == Reviewed::Rejected && reason.is_none() {
+            return Err(internal("有効な判断を認めないのに、理由がない"));
+        }
         self.results
             .reviewed
             .extend(live.map(|id| ((decision, id), (result, reason))));
@@ -393,10 +407,9 @@ impl Writer<'_> {
                     "受入か差し戻しが、履歴の理由か作業の状態に合わない",
                 ));
             }
-            let version = version_of(task.as_ref()).now;
             judged.extend(judgement.map(|(decision, record)| Judged {
                 executor: (decision == Decision::Accept).then_some(now.executor),
-                ..Judged::new(decision, record, now.task.into(), version)
+                ..Judged::new(decision, record, now.task.into())
             }));
         }
         self.judge_goals(&mut own, &mut judged)?;
@@ -410,12 +423,13 @@ impl Writer<'_> {
             own.achieved.len(),
             own.reopened.len(),
             own.told_answers.len(),
+            own.told_conclusions.len(),
             own.reviewed.len(),
         ];
-        if left != [0; 8] {
+        if left != [0; 9] {
             return Err(internal("判断の記録に、対象の移り変わりがない"));
         }
-        self.check_proxies(&own.proxies, &judged)
+        self.check_proxies(&own, &judged)
     }
 
     /// 受入は、報告に挙げた成果物のすべてと、判断した人が実行したか記録したものかに合う（WMH-1、22）
@@ -424,49 +438,59 @@ impl Writer<'_> {
         new.artifacts == report.artifacts && new.own_result == mine
     }
 
-    /// 代理の操作には、確かめを待つ記録が、判断ごとに一つある。代理でない操作にはない（WMH-25）。
-    /// 保存の側で見分けられない判断では、数と、対象をその操作で変えたことだけを照らす。対象ごとに記録
-    /// するのは、公開範囲と、まとめて扱う問い
-    fn check_proxies(&self, proxies: &[Proxy], judged: &[Judged]) -> Result<(), StoreError> {
-        use Decision::{Accept, Achieve, Answer, Assess, Conclude, Correct, Return};
+    /// 代理の操作には、確かめを待つ記録がある。代理でない操作にはない（WMH-25）。記録は、操作で変えた対象の
+    /// 今の版に付け、一つの対象に一つまで。二つ以上あるのは、公開範囲と、まとめて扱う問いだけ。
+    /// 保存の側で見分けられる判断なら、判断の行とも一つずつ合う
+    fn check_proxies(&self, own: &Results, judged: &[Judged]) -> Result<(), StoreError> {
+        use Decision::{Accept, Achieve, Answer, Assess, Audience, Conclude, Correct, Return};
         let known = [Accept, Return, Correct, Assess, Achieve, Answer, Conclude];
-        let fits = match (judged, proxies) {
-            (_, []) => self.act.by == self.act.decided_by,
-            _ if self.act.by == self.act.decided_by => false,
-            ([_, ..], all) => {
-                let fits = |judged: &Judged, own: &Proxy| {
-                    // 実行した本人が受入を記録したら、必ず印を付ける。本人が任せた相手かは、規則が決める
-                    let marked = match judged.executor {
-                        Some(executor) => own.own_result || self.act.by != executor,
-                        None => !own.own_result,
-                    };
-                    let row = (own.decision, own.record, own.obj, own.version);
-                    let expected = (
-                        judged.decision,
-                        Some(judged.record),
-                        judged.obj,
-                        judged.version,
-                    );
-                    row == expected && marked
-                };
-                // 判断の行はどれも違うので、数が同じで、どれにも対があれば、一つずつ合う
-                let paired = |judged| all.iter().any(|own| fits(judged, own));
-                all.len() == judged.len() && judged.iter().all(paired)
+        let (view, all) = (DbView(self.tx), &own.proxies[..]);
+        if (self.act.by == self.act.decided_by) != all.is_empty() {
+            return Err(internal("代理の操作と、確かめを待つ記録の有無が合わない"));
+        }
+        if all.is_empty() {
+            return Ok(());
+        }
+        let objs: BTreeSet<Obj> = all.iter().map(|own| own.obj).collect();
+        if objs.len() != all.len() {
+            return Err(internal("同じ対象に、代理の記録が二つある"));
+        }
+        for proxy in all {
+            // 結んだ相手だけの公開範囲が変わったときは、変わらなかった最初の対象に付ける
+            let spread = all.len() == 1 && proxy.decision == Audience && !own.spread.is_empty();
+            if !self.written.contains_key(&proxy.obj) && !spread {
+                return Err(internal("代理の記録の対象を、変えていない"));
             }
-            ([], all) => {
-                let objs: BTreeSet<Obj> = all.iter().map(|own| own.obj).collect();
-                let each = all.iter().all(|own| own.decision == Decision::Audience);
-                let asked = objs.iter().all(|obj| obj.kind == Kind::Question);
-                // 結んだ相手だけの公開範囲が変わったときは、変わらなかった最初の対象に付ける
-                let spread = each && all.len() == 1;
-                (all.len() == 1 || (each || asked) && objs.len() == all.len())
-                    && (spread || objs.iter().all(|obj| self.written.contains_key(obj)))
-                    && !all
-                        .iter()
-                        .any(|own| own.own_result || known.contains(&own.decision))
+            let now = view.object(proxy.obj)?.as_ref().and_then(facts);
+            if now.is_none_or(|now| now.1 != proxy.version) {
+                return Err(internal("代理の記録の版が、対象の今の版でない"));
             }
+        }
+        // 公開範囲が伝わっただけの問いには、付けない
+        let mut asked = self.written.keys().filter(|obj| {
+            let passed = own.spread.contains(obj) && !own.moved.contains(obj);
+            obj.kind == Kind::Question && !passed
+        });
+        if !asked.all(|obj| objs.contains(obj)) {
+            return Err(internal("代理で変えた問いと、代理の記録の対象が合わない"));
+        }
+        let fits = |judged: &Judged, own: &Proxy| {
+            // 実行した本人が受入を記録したら、必ず印を付ける。本人が任せた相手かは、規則が決める
+            let marked = match judged.executor {
+                Some(executor) => own.own_result || self.act.by != executor,
+                None => !own.own_result,
+            };
+            let row = (own.decision, own.record, own.obj);
+            row == (judged.decision, Some(judged.record), judged.obj) && marked
         };
-        match fits {
+        let paired = |judged| all.iter().any(|own| fits(judged, own));
+        let noted = |own: &Proxy| {
+            judged.iter().any(|judged| fits(judged, own))
+                || !own.own_result && !known.contains(&own.decision)
+        };
+        let several = all.iter().all(|own| own.decision == Audience)
+            || objs.iter().all(|obj| obj.kind == Kind::Question);
+        match judged.iter().all(paired) && all.iter().all(noted) && (all.len() == 1 || several) {
             true => Ok(()),
             false => Err(internal("代理の判断に、確かめを待つ記録が一つずつない")),
         }

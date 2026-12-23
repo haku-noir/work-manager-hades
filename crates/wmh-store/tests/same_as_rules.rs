@@ -1187,6 +1187,22 @@ fn wmh_25_a_proxied_visibility_is_noted_for_each_target() {
     assert_eq!(noted.count(), 2);
     both.compare();
 
+    // 結んだ問いに伝わっただけなら、問いには付けない
+    let top = both.place(|world| world.put_goal(admin, &[]));
+    let asked = both.place(|world| world.put_question(admin, admin, &[Node::Goal(top)]));
+    let before = both.world.changes.len();
+    both.step(&proxy(agent, admin), &close_only(top.into(), "codex"))
+        .unwrap();
+    let after = &both.world.changes[before..];
+    let moved = |own: &&Change| matches!(own, Change::Put(own) if own.obj() == asked.into());
+    assert_eq!(after.iter().filter(moved).count(), 1);
+    let noted = after.iter().filter_map(|own| match own {
+        Change::Add(Fixed::Proxy(own)) => Some(own.obj),
+        _ => None,
+    });
+    assert_eq!(noted.collect::<Vec<_>>(), [top.into()]);
+    both.compare();
+
     // 前から厳しい目標を指定し、結んだ作業だけが変わったら、変わらない目標に付ける
     let goal = both.place(|world| world.put_goal(admin, &[]));
     both.step(&by(admin), &close_only(goal.into(), "codex"))
