@@ -2,7 +2,9 @@
 
 use std::{format, vec};
 
-use super::{examples::*, *};
+use proptest::{collection::vec as many, prelude::*};
+
+use super::{examples::*, flow::sends, *};
 
 fn reads(mut request: Request, name: &str) -> Request {
     request.given.reader_env = Some(Reader::Ai(provider(name)));
@@ -373,4 +375,121 @@ fn wmh_17_a_run_follows_its_task() {
         readable(&world, &run, &Reader::Ai(provider("claude"))),
         Ok(true)
     );
+}
+
+// ---- 読めない対象の値 ----
+
+/// 読む相手に送れない対象の値を、送れないまま置き換える。`shut` なら、誰にも送れなくする。そうでなければ、
+/// できるだけ多くの相手に送れるようにする。
+fn disguise(world: &World, reader: &Reader, shut: bool) -> World {
+    let ai = match reader {
+        Reader::Ai(provider) if !shut => deny(provider.as_str()),
+        Reader::AnyAi if !shut => deny("other"),
+        _ => Ai::new(Permission::Deny, [].into()),
+    };
+    let external = match shut {
+        true => External::None,
+        false => External::Public,
+    };
+    let value = Audience { ai, external };
+    let mut world = world.clone();
+    for object in world.objects.values_mut() {
+        let own = match object {
+            Object::Actor(own) => world
+                .texts
+                .get_mut(&own.now.name)
+                .unwrap()
+                .audience
+                .as_mut(),
+            object => object.audience_mut(),
+        };
+        if let Some(own) = own.filter(|own| !sends(own, reader)) {
+            *own = value.clone();
+        }
+    }
+    world
+}
+
+/// 答えのうち、読む相手に見えるもの。
+fn answer(decided: Decided) -> Result<Outcome, Reject> {
+    match decided {
+        Ok(outcome) => Ok(Outcome {
+            changes: vec![],
+            ..outcome
+        }),
+        Err(Stop::Reject(reject)) => Err(reject),
+        Err(stop) => panic!("{stop:?}"),
+    }
+}
+
+/// 最初の管理者が、結んだ記録と一緒に緩める操作。
+fn open_linked(dice: &[u8], world: &World) -> (Request, Op) {
+    let at = |at: usize| usize::from(dice[at]);
+    let objs = world
+        .objects
+        .iter()
+        .filter(|own| own.1.audience().is_some());
+    let objs = Vec::from_iter(objs);
+    let mut request = by(world.actors[0]);
+    request.given.reader_arg = [Some(Reader::Ai(provider("claude"))), None][at(0) % 2].clone();
+    let targets = (0..1 + at(1) % 2).map(|own| (*objs[at(2 + own) % objs.len()].0, None));
+    let op = Op::Visibility(Visibility {
+        targets: targets.collect(),
+        ai: Some(Ai::open()),
+        external: None,
+        linked: Some(true),
+        reason: None,
+    });
+    (request, op)
+}
+
+/// 読めない対象の値を変えても、答えが変わらないことを確かめ、答えの元を返す。
+fn same_for_any_withheld(world: &mut World, request: &Request, op: &Op) -> Decided {
+    let given = &request.given;
+    let reader = given.reader_arg.as_ref().or(given.reader_env.as_ref());
+    let reader = reader.unwrap_or(&Reader::AnyAi);
+    let others = [true, false].map(|shut| disguise(world, reader, shut));
+    let decided = world.decide(request, op);
+    for mut other in others {
+        let other = answer(other.decide(request, op));
+        assert_eq!(other, answer(decided.clone()), "{op:?}");
+    }
+    decided
+}
+
+proptest! {
+    #![proptest_config(config(1_500))]
+
+    /// WMH-17：読めない対象の値を変えても、どの操作の答えも変わらない。
+    #[test]
+    fn wmh_17_no_answer_depends_on_a_withheld_value(
+        steps in many(dice(), 1..20),
+        records in any::<bool>(),
+    ) {
+        let mut world = if records { World::with_records() } else { World::with_nodes() };
+        for dice in &steps {
+            let (request, op) = read(dice, &world);
+            if let Ok(outcome) = same_for_any_withheld(&mut world, &request, &op) {
+                world.apply(&outcome);
+            }
+        }
+    }
+
+    /// WMH-17、26：値がばらばらの記録を一緒に緩めるときも、答えは変わらない。
+    #[test]
+    fn wmh_17_opening_along_links_tells_nothing_withheld(
+        values in many(0..8usize, 40),
+        dice in dice(),
+    ) {
+        let mut world = World::with_records();
+        let own = world.objects.values_mut().filter_map(Object::audience_mut);
+        for (own, at) in own.zip(values) {
+            let two = ["claude", "codex"].map(|name| (provider(name), Permission::Deny));
+            let two = Ai::new(Permission::Allow, two.into());
+            let limits = [Ai::open(), deny("codex"), deny("claude"), two];
+            own.ai = limits.get(at).cloned().unwrap_or(Ai::open());
+        }
+        let (request, op) = open_linked(&dice, &world);
+        let _ = same_for_any_withheld(&mut world, &request, &op);
+    }
 }

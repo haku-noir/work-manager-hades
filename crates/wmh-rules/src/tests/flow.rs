@@ -2,11 +2,14 @@
 //!
 //! 期待は、規則の関数を使わずに書く。
 
-use std::{collections::BTreeSet, format, vec};
+use std::{array, collections::BTreeSet, format, vec};
 
 use proptest::{collection::vec as many, prelude::*};
 
-use super::*;
+use super::{
+    visibility::{Bits, bits},
+    *,
+};
 
 pub fn allows(value: &Audience, provider: &str) -> bool {
     let own = value
@@ -83,6 +86,49 @@ pub fn version_of(object: &Object) -> Option<Ver> {
 
 fn after_of(world: &World, id: ProjectId) -> Audience {
     world.project(id).now.audience
+}
+
+/// 作るか直したProjectの値を、入力と前の状態から求めて比べる。初めの値より厳しくなったか（WMH-26、33）。
+fn closer(world: &World, old: &World, request: &Request, op: &Op, by: ActorKind) -> bool {
+    let both = |a: Bits, b: Bits| -> Bits { array::from_fn(|at| a[at] && b[at]) };
+    let told = match &request.conversation {
+        Conversation::Value(ai) if by == ActorKind::Agent => bits(&Audience {
+            ai: ai.clone(),
+            external: External::Public,
+        }),
+        _ => [true; 6],
+    };
+    let (id, first, value) = match op {
+        Op::ProjectAdd(add) => {
+            let asked = bits(&Audience {
+                ai: add.ai.clone().unwrap_or(visibility::open()),
+                external: add.external.unwrap_or(External::None),
+            });
+            let mut value = both(asked, told);
+            for origin in &add.derived_from {
+                let Ref::Wmh(obj, ..) = origin.to else {
+                    unreachable!()
+                };
+                let given = origin.audience.as_ref().map_or([true; 6], bits);
+                let own = bits(&old.project(ProjectId(obj.id)).now.audience);
+                value = both(value, both(given, own));
+            }
+            (*world.projects.last().unwrap(), asked, value)
+        }
+        Op::ProjectEdit(edit) => {
+            let own = old.project(edit.project).now;
+            let body = |id: TextId| &old.texts[&id].body;
+            let title = edit.title.as_ref().is_some_and(|to| to != body(own.title));
+            let summary = edit.summary.as_ref().filter(|to| !to.trim().is_empty());
+            let wrote = title || summary.is_some_and(|to| Some(to) != own.summary.map(body));
+            let before = bits(&own.audience);
+            let value = if wrote { both(before, told) } else { before };
+            (edit.project, before, value)
+        }
+        _ => return false,
+    };
+    assert_eq!(bits(&after_of(world, id)), value, "{op:?}");
+    value != first
 }
 
 /// 通った操作の前と後を比べる。
@@ -331,6 +377,13 @@ fn check(
         _ => vec![],
     };
     visibility::check_values(world, old, &edited, false, None);
+    assert_eq!(
+        outcome.warnings,
+        Vec::from_iter(closer(world, old, request, op, by.kind).then_some(Warning {
+            code: WarningCode::StricterApplied,
+            obj: Some((target, None)),
+        }))
+    );
     let changed_obj = changed.map(Obj::from);
     let nodes = world.nodes.iter().map(|on| Obj::from(*on));
     let runs = |obj: &Obj| obj.kind != Kind::Run;
@@ -526,6 +579,8 @@ fn every_outcome_happens() {
         "結び付きで開く",
         "下だけを閉じる",
         "代理で閉じる",
+        "理由を残す",
+        "変わらず理由を残さない",
         "Warning",
         "Spread",
         "NotReturned",

@@ -13,9 +13,9 @@ use super::{examples::*, flow::*, *};
 // ---- 別の判定 ----
 
 /// 送れるか。プロバイダの4つと、`external` の限られた相手、すべての相手。
-type Bits = [bool; 6];
+pub type Bits = [bool; 6];
 
-fn bits(value: &Audience) -> Bits {
+pub fn bits(value: &Audience) -> Bits {
     let [a, b, c, d] = ["claude", "codex", "other", "newcomer"].map(|to| allows(value, to));
     let limited = value.external != External::None;
     [a, b, c, d, limited, value.external == External::Public]
@@ -88,6 +88,12 @@ fn closure(from: &BTreeSet<Obj>, pairs: &[(Obj, Obj)]) -> BTreeSet<Obj> {
     }
 }
 
+/// `root` を結んだ記録と一緒に緩めるとき、届く対象。
+fn opened_by(pairs: &Pairs, root: Obj) -> BTreeSet<Obj> {
+    let below = closure(&BTreeSet::from([root]), &pairs.linked);
+    closure(&below, &pairs.derived)
+}
+
 fn audience(world: &World, obj: Obj) -> Option<&Audience> {
     world.objects[&obj].audience()
 }
@@ -113,47 +119,44 @@ pub fn check_values(
     for obj in old.objects.keys() {
         expected.extend(audience(old, *obj).map(|own| (*obj, bits(own))));
     }
+    // 送れなくなる分をすべて当ててから、送れるようになる分を当てる。一つの操作の値は一つなので、同じ
+    // 相手が両方に出ることはない
     for (root, after) in turns {
         let (before, after) = (bits(audience(old, *root).unwrap()), bits(after));
         let here = BTreeSet::from([*root]);
-        let below = closure(&here, &pairs.linked);
-        let closing = closure(if close { &below } else { &here }, &pairs.derived);
-        let opening = closure(&below, &pairs.derived);
-        for (obj, now) in &mut expected {
-            for to in 0..6 {
-                if before[to] && !after[to] && closing.contains(obj) {
-                    now[to] = false;
-                }
-                if limit.is_some() && !before[to] && after[to] && opening.contains(obj) {
-                    now[to] = true;
-                }
-            }
-            // 限られた相手は、すべての相手に含まれる
-            if after[4] || !before[4] {
-                now[4] |= now[5];
-            } else {
+        let below = if close {
+            closure(&here, &pairs.linked)
+        } else {
+            here
+        };
+        for lower in below {
+            let Some(own) = audience(old, lower).map(bits) else {
+                continue;
+            };
+            // 結んだ記録には、直接変えた対象で新しい分を当てる。明記したときは、もう送れなかった分も
+            let shut = |to: usize| match limit.filter(|_| lower != *root) {
+                Some(limit) => !limit[to],
+                None => before[to] && !after[to],
+            };
+            // 元にした記録には、その記録で新しく送れなくなった分だけを伝える。限られた相手に送れなければ、
+            // すべての相手にも送れない
+            let news = |to: usize| own[to] && (shut(to) || (to == 5 && shut(4)));
+            for user in closure(&BTreeSet::from([lower]), &pairs.derived) {
+                let now = expected.get_mut(&user).unwrap();
+                (0..6).filter(|to| news(*to)).for_each(|to| now[to] = false);
                 now[5] &= now[4];
             }
         }
     }
-    for (root, _) in turns {
-        // 明記した結び付きには、もう送れなかった分も当てはめる
-        let Some(limit) = limit else { break };
-        for lower in closure(&BTreeSet::from([*root]), &pairs.linked) {
-            let Some(own) = audience(old, lower).map(bits) else {
-                continue;
-            };
-            let users = closure(&BTreeSet::from([lower]), &pairs.derived);
-            for to in (0..6).filter(|to| !limit[*to] && lower != *root) {
-                expected.get_mut(&lower).unwrap()[to] = false;
-                for user in users.iter().filter(|_| own[to]) {
-                    expected.get_mut(user).unwrap()[to] = false;
-                }
-            }
+    for (root, after) in turns.iter().filter(|_| limit.is_some()) {
+        let (before, after) = (bits(audience(old, *root).unwrap()), bits(after));
+        for obj in opened_by(&pairs, *root) {
+            let now = expected.get_mut(&obj).unwrap();
+            (0..6)
+                .filter(|to| !before[*to] && after[*to])
+                .for_each(|to| now[to] = true);
+            now[4] |= now[5];
         }
-    }
-    for now in expected.values_mut() {
-        now[5] &= now[4];
     }
     for (root, after) in turns {
         expected.insert(*root, bits(after));
@@ -285,10 +288,31 @@ pub fn check(
         // 下を厳しくし得るなら、相手を厳しくする権利が要る
         assert!(targets.iter().all(|obj| narrows(old, judge.id, *obj)));
     }
-    let reason = outcome.changes.iter().find_map(|change| match change {
+    // 何かが変わり、空でない理由が渡されていれば、その文章を一つだけ残す
+    let changed = old.objects != world.objects;
+    let given = change
+        .reason
+        .as_ref()
+        .filter(|text| !text.trim().is_empty());
+    let wanted = given.filter(|_| changed);
+    let written = outcome.changes.iter().filter_map(|change| match change {
         Change::Text(text) if text.field == Field::Reason => Some(text),
         _ => None,
     });
+    let written: Vec<_> = written.collect();
+    let bodies = written.iter().map(|text| (&text.body, text.of));
+    assert!(bodies.eq(wanted.map(|body| (body, targets[0]))));
+    let reason = written.first();
+    // 初めに指定した値より厳しくはならないので、知らせることはない
+    assert_eq!(outcome.warnings, []);
+    let pairs = pairs(old);
+    for (root, after) in turns.iter().filter(|_| limit.is_some()) {
+        // WMH-17：一緒に緩めたなら、変わらなかったものも含めて、届く対象のすべてが読めた
+        if !within(after, audience(old, *root).unwrap()) {
+            let mut reached = opened_by(&pairs, *root).into_iter();
+            assert!(reached.all(|obj| sends(audience(old, obj).unwrap(), reader)));
+        }
+    }
     let mut events = Vec::new();
     let mut items = Vec::new();
     let (mut closed, mut opened, mut told) = (false, false, [false; 2]);
@@ -327,16 +351,21 @@ pub fn check(
         if opens {
             // WMH-26：人が本人として、読めるものだけを緩める
             assert!(own && person && sends(from, reader), "{obj}");
-            // 一緒に緩めたものに、まだ送れないほかの元はない
-            for (source, _) in pairs(old)
+            // 一緒に緩めたなら、指定したものも含めて、ほかの元のすべてが読めて、もう送れる
+            for (source, _) in pairs
                 .derived
                 .iter()
-                .filter(|(_, user)| user == obj && !direct)
+                .filter(|(_, user)| user == obj && limit.is_some())
             {
+                assert!(sends(audience(old, *source).unwrap(), reader), "{obj}");
                 let source = bits(audience(world, *source).unwrap());
-                let news = (0..6).filter(|at| !bits(from)[*at] && bits(to)[*at]);
-                assert!(news.into_iter().all(|at| source[at]), "{obj}");
+                let mut news = (0..6).filter(|at| !bits(from)[*at] && bits(to)[*at]);
+                assert!(news.all(|at| source[at]), "{obj}");
             }
+            let outside = old.refs.values().any(|(user, role, to)| {
+                *user == *obj && *role == Role::DerivedFrom && !matches!(to, Ref::Wmh(..))
+            });
+            assert!(limit.is_none() || !outside, "{obj}");
         }
     }
     let happened = outcome.changes.iter().filter_map(|change| match change {
@@ -387,10 +416,6 @@ pub fn check(
         .map(|obj| (*obj, Decision::Audience, None, act));
     assert!(proxies.eq(expected));
     if let Some(text) = reason {
-        assert_eq!(
-            (Some(&text.body), text.of),
-            (change.reason.as_ref(), targets[0])
-        );
         let told = match &request.conversation {
             Conversation::Value(ai) if by.kind == ActorKind::Agent => Some(ai),
             _ => None,
@@ -413,6 +438,11 @@ pub fn check(
         ("結び付きで開く", told[1]),
         ("下だけを閉じる", closed && untouched),
         ("代理で閉じる", closed && !own),
+        ("理由を残す", wanted.is_some()),
+        (
+            "変わらず理由を残さない",
+            given.is_some() && wanted.is_none(),
+        ),
     ] {
         seen.extend(happened.then(|| name.into()));
     }
@@ -441,7 +471,7 @@ fn change(obj: impl Into<Obj>, ai: Ai) -> Visibility {
     }
 }
 
-fn open() -> Ai {
+pub fn open() -> Ai {
     Ai::new(Permission::Allow, BTreeMap::new())
 }
 
@@ -939,9 +969,10 @@ fn wmh_26_another_closed_source_stops_the_opening() {
     let reject = refused(world.decide(&sees_all(user), &open_all(&[root])));
     assert_eq!((reject.code(), reject.rule()), (Code::Blocked, Some(26)));
     assert_eq!(reject.refs, [(both.into(), None)]);
-    // もう片方の元も一緒に緩めるか、そのものを指定すれば、通る
-    for targets in [&[root, secret][..], &[both]] {
-        let got = world.decide(&sees_all(user), &open_all(targets));
+    // もう片方の元も一緒に緩めるか、結び付きを付けずにそのものを指定すれば、通る
+    let alone = Op::Visibility(change(both, open()));
+    for op in [open_all(&[root, secret]), alone] {
+        let got = world.decide(&sees_all(user), &op);
         assert!(got.is_ok(), "{got:?}");
     }
     // 元が送れるようになった後なら、通る
@@ -952,4 +983,147 @@ fn wmh_26_another_closed_source_stops_the_opening() {
     later.put_outside_ref(both.into(), "kbp:source/01QAP30VM0P3WHJWZ8S2GTZJ0Y@1");
     let reject = refused(later.decide(&sees_all(user), &open_all(&[root])));
     assert_eq!(reject.refs, [(both.into(), None)]);
+}
+
+// ---- 送れない記録と、一緒に緩める確かめ ----
+
+/// 対象の `ai` だけを、操作を通さずに置き換える。
+fn set(world: &mut World, obj: impl Into<Obj>, ai: Ai) {
+    let object = world.objects.get_mut(&obj.into()).unwrap();
+    object.audience_mut().unwrap().ai = ai;
+}
+
+fn deny_all(names: &[&str]) -> Ai {
+    let own = names.iter().map(|name| (provider(name), Permission::Deny));
+    Ai::new(Permission::Allow, own.collect())
+}
+
+/// 人が、`claude` に読ませて行う。
+fn for_claude(person: ActorId) -> Request {
+    let mut request = by(person);
+    request.given.reader_arg = Some(Reader::Ai(provider("claude")));
+    request
+}
+
+/// 結んだ記録と一緒に緩める操作。
+fn open_linked(targets: &[TaskId]) -> Visibility {
+    Visibility {
+        targets: targets.iter().map(|id| ((*id).into(), None)).collect(),
+        linked: Some(true),
+        ..change(targets[0], open())
+    }
+}
+
+/// WMH-17：一緒に緩めるとき、届く先に読めない記録があれば、その値がどうでも同じに断る。
+#[test]
+fn wmh_17_a_withheld_link_is_refused_whatever_its_value() {
+    let (mut world, [user, ..]) = people();
+    let parent = world.put_task(user, None, &[]);
+    let child = world.put_task(user, Some(parent), &[]);
+    let copy = world.put_task(user, None, &[]);
+    world.put_ref(copy.into(), Role::DerivedFrom, child.into());
+    set(&mut world, parent, deny("codex"));
+    for withheld in [child, copy] {
+        for names in [&["claude"][..], &["claude", "codex"]] {
+            let mut world = world.clone();
+            set(&mut world, withheld, deny_all(names));
+            let op = Op::Visibility(open_linked(&[parent]));
+            let reject = refused(world.decide(&for_claude(user), &op));
+            let expected = (Reason::Withheld, vec![(withheld.into(), None)]);
+            assert_eq!((reject.reason, reject.refs), expected, "{names:?}");
+        }
+    }
+}
+
+/// WMH-17、26：読めないほかの元は、値を確かめられないものとして断る。答えに、その値は表れない。
+#[test]
+fn wmh_17_a_withheld_source_is_refused_whatever_its_value() {
+    let (mut world, [user, ..]) = people();
+    let [root, secret, both] = [user; 3].map(|owner| world.put_task(owner, None, &[]));
+    for source in [root, secret] {
+        world.put_ref(both.into(), Role::DerivedFrom, source.into());
+    }
+    for closed in [root, both] {
+        set(&mut world, closed, deny("codex"));
+    }
+    for names in [&["claude"][..], &["claude", "codex"]] {
+        set(&mut world, secret, deny_all(names));
+        for targets in [&[root][..], &[root, both]] {
+            let op = Op::Visibility(open_linked(targets));
+            let reject = refused(world.decide(&for_claude(user), &op));
+            let expected = (Reason::SourceStillClosed, vec![(both.into(), None)]);
+            assert_eq!((reject.reason, reject.refs), expected, "{names:?}");
+        }
+    }
+}
+
+/// WMH-26：一緒に緩めるときは、指定した対象も、まだ送れないほかの元があれば断る。`linked` を
+/// 付けずに指定すれば、そのものだけを緩める。
+#[test]
+fn wmh_26_naming_a_record_does_not_skip_its_sources() {
+    let (mut world, [user, ..]) = people();
+    let [root, secret, both, below] = [user; 4].map(|owner| world.put_task(owner, None, &[]));
+    for (low, up) in [(both, root), (both, secret), (below, both)] {
+        world.put_ref(low.into(), Role::DerivedFrom, up.into());
+    }
+    let mut outside = world.clone();
+    for (world, closed) in [
+        (&mut world, &[root, secret, both, below][..]),
+        (&mut outside, &[root, both, below]),
+    ] {
+        for obj in closed {
+            set(world, *obj, deny("codex"));
+        }
+    }
+    outside.put_outside_ref(both.into(), "kbp:source/01QAP30VM0P3WHJWZ8S2GTZJ0Y@1");
+    for world in [&mut world, &mut outside] {
+        for targets in [&[root][..], &[root, both], &[both, root], &[both]] {
+            let op = Op::Visibility(open_linked(targets));
+            let reject = refused(world.decide(&sees_all(user), &op));
+            let expected = (Reason::SourceStillClosed, vec![(both.into(), None)]);
+            assert_eq!((reject.reason, reject.refs), expected, "{targets:?}");
+        }
+        let one_by_one = Visibility {
+            linked: None,
+            ..open_linked(&[root, both])
+        };
+        world.run(&sees_all(user), &Op::Visibility(one_by_one));
+        assert!(!is_denied(world, both, "codex") && is_denied(world, below, "codex"));
+    }
+}
+
+/// WMH-26、32：結んだ記録がもう送れなければ、それを元にした記録に、人が緩めた分は残る。
+#[test]
+fn wmh_26_a_closed_link_leaves_what_a_person_opened() {
+    let (mut world, [user, ..]) = people();
+    let tree = tree(&mut world, user);
+    set(&mut world, tree.child, deny("codex"));
+    // `linked` を省いても、明記しても、二度に分けても、同じになる
+    for steps in [
+        &[None][..],
+        &[Some(true)],
+        &[Some(false), Some(true)],
+        &[Some(false), None],
+    ] {
+        let mut world = world.clone();
+        for linked in steps {
+            let op = Visibility {
+                linked: *linked,
+                ..change(tree.task, deny("codex"))
+            };
+            world.run(&sees_all(user), &Op::Visibility(op));
+        }
+        for (obj, closed) in [
+            (Obj::from(tree.task), true),
+            (tree.child.into(), true),
+            (tree.report.into(), false),
+            (tree.artifact.into(), false),
+        ] {
+            assert_eq!(is_denied(&world, obj, "codex"), closed, "{obj} {steps:?}");
+        }
+    }
+    // 結んだ記録と、直接変えた対象の両方を元にした記録には、直接変えた分が伝わる
+    world.put_ref(tree.report.into(), Role::DerivedFrom, tree.task.into());
+    world.run(&by(user), &Op::Visibility(change(tree.task, deny("codex"))));
+    assert!(is_denied(&world, tree.artifact, "codex"));
 }
