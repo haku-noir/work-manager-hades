@@ -66,6 +66,164 @@ impl DbView<'_> {
     }
 }
 
+/// 権利を任せられる対象
+impl DbView<'_> {
+    fn goal(&self, id: GoalId) -> Result<Option<Object>, StoreError> {
+        let key = id.0.to_string();
+        let sql = "SELECT * FROM goal_versions WHERE goal = ?1 AND version = 0";
+        let mut draft = self.one(sql, key.clone(), |row| {
+            Ok(GoalDef {
+                outcome: text_id(row, "outcome")?,
+                scope: text_id(row, "scope")?,
+                out_of_scope: text_id(row, "out_of_scope")?,
+                criteria: Vec::new(),
+            })
+        })?;
+        if let Some(def) = &mut draft {
+            def.criteria = self.all(
+                "SELECT criterion, revision FROM goal_version_criteria
+                 WHERE goal = ?1 AND version = 0 ORDER BY no",
+                [&key],
+                |row| Ok((CriterionId(ulid(row, "criterion")?), row.get("revision")?)),
+            )?;
+        }
+        let sql = "SELECT * FROM goals JOIN acts ON op_id = made_op WHERE id = ?1";
+        self.one(sql, key, |row| {
+            Ok(Object::Goal(Goal {
+                id,
+                made: act(row)?,
+                now: GoalNow {
+                    held: held(row)?,
+                    title: TextId(ulid(row, "title")?),
+                    summary: text_id(row, "summary")?,
+                    state: named(row, "state", GoalState::from_name)?,
+                    version: version(row)?,
+                    draft,
+                    assignee: optional_ulid(row, "assignee")?.map(ActorId),
+                },
+            }))
+        })
+    }
+
+    fn task(&self, id: TaskId) -> Result<Option<Object>, StoreError> {
+        let key = id.0.to_string();
+        let sql = "SELECT * FROM task_versions WHERE task = ?1 AND version = 0";
+        let draft = self.one(sql, key.clone(), |row| {
+            Ok(TaskDef {
+                purpose: text_id(row, "purpose")?,
+                scope: text_id(row, "scope")?,
+                out_of_scope: text_id(row, "out_of_scope")?,
+                conditions: Vec::new(),
+                inputs: Vec::new(),
+                integrate_into: text_id(row, "integrate_into")?,
+            })
+        })?;
+        let sql = "SELECT * FROM tasks JOIN acts ON op_id = made_op WHERE id = ?1";
+        self.one(sql, key, |row| {
+            Ok(Object::Task(Task {
+                id,
+                made: act(row)?,
+                now: TaskNow {
+                    held: held(row)?,
+                    title: TextId(ulid(row, "title")?),
+                    summary: text_id(row, "summary")?,
+                    state: named(row, "state", TaskState::from_name)?,
+                    version: version(row)?,
+                    draft,
+                    assignee: optional_ulid(row, "assignee")?.map(ActorId),
+                    parent: optional_ulid(row, "parent")?.map(TaskId),
+                    in_review: None,
+                },
+            }))
+        })
+    }
+
+    fn doc(&self, id: DocId) -> Result<Option<Object>, StoreError> {
+        let sql = "SELECT * FROM documents JOIN acts ON op_id = made_op WHERE id = ?1";
+        self.one(sql, id.0.to_string(), |row| {
+            Ok(Object::Doc(Doc {
+                id,
+                made: act(row)?,
+                now: DocNow {
+                    held: held(row)?,
+                    title: TextId(ulid(row, "title")?),
+                    summary: text_id(row, "summary")?,
+                    state: named(row, "state", DocState::from_name)?,
+                    version: version(row)?,
+                    replaced_by: optional_ulid(row, "replaced_by")?.map(DocId),
+                },
+            }))
+        })
+    }
+}
+
+fn text_id(row: &Row, column: &str) -> Result<Option<TextId>, StoreError> {
+    Ok(optional_ulid(row, column)?.map(TextId))
+}
+
+fn held(row: &Row) -> Result<Held, StoreError> {
+    Ok(Held {
+        requester: optional_ulid(row, "requester")?.map(ActorId),
+        owner: ActorId(ulid(row, "owner")?),
+        rev: Rev(row.get("rev")?),
+        audience: audience(row)?.ok_or_else(broken)?,
+    })
+}
+
+fn version(row: &Row) -> Result<Version, StoreError> {
+    let now: Option<u32> = row.get("version")?;
+    Ok(Version {
+        now: now.and_then(Ver::new),
+        used: row.get("used")?,
+    })
+}
+
+fn node(row: &Row, kind: &str, id: &str) -> Result<Node, StoreError> {
+    let id = ulid(row, id)?;
+    match named(row, kind, Kind::from_name)? {
+        Kind::Goal => Ok(Node::Goal(GoalId(id))),
+        Kind::Task => Ok(Node::Task(TaskId(id))),
+        Kind::Doc => Ok(Node::Doc(DocId(id))),
+        _ => Err(broken()),
+    }
+}
+
+fn grant(row: &Row) -> Result<Grant, StoreError> {
+    Ok(Grant {
+        id: GrantId(ulid(row, "id")?),
+        on: node(row, "on_kind", "on_id")?,
+        right: named(row, "power", Right::from_name)?,
+        to: ActorId(ulid(row, "to_actor")?),
+        may_delegate: row.get("may_delegate")?,
+        on_behalf_of: optional_ulid(row, "on_behalf_of")?.map(ActorId),
+        act: act(row)?,
+    })
+}
+
+fn permit(row: &Row) -> Result<Permit, StoreError> {
+    Ok(Permit {
+        id: PermitId(ulid(row, "id")?),
+        task: TaskId(ulid(row, "task")?),
+        to: ActorId(ulid(row, "to_actor")?),
+        act: act(row)?,
+    })
+}
+
+/// 対象を作った操作の記録
+pub(crate) fn made(object: &Object) -> Act {
+    match object {
+        Object::Project(own) => own.made,
+        Object::Actor(own) => own.made,
+        Object::Goal(own) => own.made,
+        Object::Question(own) => own.made,
+        Object::Task(own) => own.made,
+        Object::Run(own) => own.made,
+        Object::Report(own) => own.made,
+        Object::Artifact(own) => own.made,
+        Object::Doc(own) => own.made,
+    }
+}
+
 fn target(row: &Row) -> Result<Ref<TextId>, StoreError> {
     let text = |column| Ok::<_, StoreError>(optional_ulid(row, column)?.map(TextId));
     if let Some(whole) = text("whole_text")? {
@@ -102,9 +260,9 @@ fn target(row: &Row) -> Result<Ref<TextId>, StoreError> {
 impl View for DbView<'_> {
     type Error = StoreError;
 
+    /// どの対象にも、作ったActorがいる
     fn is_empty(&self) -> Result<bool, StoreError> {
-        let sql =
-            "SELECT NOT EXISTS (SELECT 1 FROM actors) AND NOT EXISTS (SELECT 1 FROM projects)";
+        let sql = "SELECT NOT EXISTS (SELECT 1 FROM actors)";
         Ok(self.0.query_row(sql, [], |row| row.get(0))?)
     }
 
@@ -146,6 +304,9 @@ impl View for DbView<'_> {
                     }))
                 },
             ),
+            Kind::Goal => self.goal(GoalId(obj.id)),
+            Kind::Task => self.task(TaskId(obj.id)),
+            Kind::Doc => self.doc(DocId(obj.id)),
             _ => Ok(None),
         }
     }
@@ -189,30 +350,87 @@ impl View for DbView<'_> {
         )
     }
 
-    // 権利と、権利を任せられる対象は、まだ保存できない。どれも一つもない
-
-    fn grants(&self, _: Node) -> Result<Vec<Grant>, StoreError> {
-        Ok(Vec::new())
+    fn grants(&self, on: Node) -> Result<Vec<Grant>, StoreError> {
+        let on = Obj::from(on);
+        self.all(
+            "SELECT * FROM grants JOIN acts USING (op_id)
+             WHERE on_kind = ?1 AND on_id = ?2 AND ended_op IS NULL ORDER BY id",
+            (on.kind.name(), on.id.to_string()),
+            grant,
+        )
     }
 
-    fn permits(&self, _: TaskId) -> Result<Vec<Permit>, StoreError> {
-        Ok(Vec::new())
+    fn permits(&self, task: TaskId) -> Result<Vec<Permit>, StoreError> {
+        self.all(
+            "SELECT * FROM own_result_permits JOIN acts USING (op_id)
+             WHERE task = ?1 AND ended_op IS NULL ORDER BY id",
+            [task.0.to_string()],
+            permit,
+        )
     }
 
-    fn handed(&self, _: Ulid) -> Result<Option<(Handed, bool)>, StoreError> {
-        Ok(None)
+    fn handed(&self, id: Ulid) -> Result<Option<(Handed, bool)>, StoreError> {
+        let live =
+            |row: &Row| Ok::<_, StoreError>(row.get::<_, Option<String>>("ended_op")?.is_none());
+        let sql = "SELECT * FROM grants JOIN acts USING (op_id) WHERE id = ?1";
+        let own = self.one(sql, id.to_string(), |row| {
+            Ok((Handed::Grant(grant(row)?), live(row)?))
+        })?;
+        let sql = "SELECT * FROM own_result_permits JOIN acts USING (op_id) WHERE id = ?1";
+        let other = self.one(sql, id.to_string(), |row| {
+            Ok((Handed::Permit(permit(row)?), live(row)?))
+        })?;
+        match (own, other) {
+            (Some(_), Some(_)) => Err(broken()),
+            (own, other) => Ok(own.or(other)),
+        }
     }
 
-    fn entrusted(&self, _: ActorId) -> Result<Vec<ActorId>, StoreError> {
-        Ok(Vec::new())
+    fn entrusted(&self, by: ActorId) -> Result<Vec<ActorId>, StoreError> {
+        self.all(
+            "SELECT to_actor FROM entrustments WHERE from_actor = ?1 ORDER BY rowid",
+            [by.0.to_string()],
+            |row| Ok(ActorId(ulid(row, "to_actor")?)),
+        )
     }
 
-    fn above(&self, _: Node) -> Result<Vec<Node>, StoreError> {
-        Ok(Vec::new())
+    fn above(&self, of: Node) -> Result<Vec<Node>, StoreError> {
+        let sql = match of {
+            Node::Doc(_) => return Ok(Vec::new()),
+            Node::Task(_) => {
+                "SELECT 'goal' AS kind, goal AS id FROM task_goals WHERE task = ?1
+                 UNION ALL
+                 SELECT 'task', parent FROM tasks WHERE id = ?1 AND parent IS NOT NULL"
+            }
+            Node::Goal(_) => {
+                "SELECT DISTINCT 'goal' AS kind, goals.id FROM goal_requirements
+                 JOIN goal_version_criteria own USING (criterion, revision)
+                 JOIN goals ON goals.id = own.goal AND own.version = coalesce(goals.version, 0)
+                 WHERE child = ?1"
+            }
+        };
+        self.all(sql, [Obj::from(of).id.to_string()], |row| {
+            node(row, "kind", "id")
+        })
     }
 
-    fn below(&self, _: Node) -> Result<Vec<Node>, StoreError> {
-        Ok(Vec::new())
+    fn below(&self, of: Node) -> Result<Vec<Node>, StoreError> {
+        let sql = match of {
+            Node::Doc(_) => return Ok(Vec::new()),
+            Node::Task(_) => "SELECT 'task' AS kind, id FROM tasks WHERE parent = ?1",
+            Node::Goal(_) => {
+                "SELECT 'task' AS kind, task AS id FROM task_goals WHERE goal = ?1
+                 UNION ALL
+                 SELECT DISTINCT 'goal', child FROM goals
+                 JOIN goal_version_criteria own
+                   ON own.goal = goals.id AND own.version = coalesce(goals.version, 0)
+                 JOIN goal_requirements USING (criterion, revision)
+                 WHERE goals.id = ?1"
+            }
+        };
+        self.all(sql, [Obj::from(of).id.to_string()], |row| {
+            node(row, "kind", "id")
+        })
     }
 }
 
