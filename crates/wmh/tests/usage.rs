@@ -2106,6 +2106,22 @@ fn wmh_17_refusals_on_withheld_work_are_all_alike() {
             ("history", &[]),
         ],
     );
+
+    // 受入と差し戻しは、更新番号がなければ形で断るので、付けて比べる。訂正も同じに確かめる
+    let codex = place.with(&[("WMH_FOR", "ai:codex")]);
+    let report = format!("wmh:report/{OP}");
+    for (op, args) in [
+        ("task accept", vec!["--report", &report]),
+        ("task return", vec!["--reason", "理由"]),
+        ("task correct", vec!["--reason", "理由"]),
+    ] {
+        for (version, expect) in [("", "1"), ("", "99"), ("@1", "1"), ("@9", "99")] {
+            let on = format!("{}{version}", on(0));
+            let base = [on.as_str(), "--as", &agent, "--expect", expect];
+            let error = codex.refused(op, &[&base[..], &args].concat(), None, "withheld");
+            assert_eq!(error["refs"], json!([]), "{op}");
+        }
+    }
 }
 
 /// WMH-10、17。読む相手か操作する人を替えた再送には、最初の返事を渡さない。何が違うかも示さない

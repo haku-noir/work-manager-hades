@@ -115,6 +115,27 @@ pub const OPERATIONS: &[Operation] = &[
         flags: &["show_restricted"],
     },
     Operation {
+        name: "task accept",
+        run: Run::Change(make::task_accept),
+        refs: Refs::One,
+        texts: &["report", "note"],
+        flags: &["meets_current"],
+    },
+    Operation {
+        name: "task return",
+        run: Run::Change(make::task_return),
+        refs: Refs::One,
+        texts: &["reason"],
+        flags: &[],
+    },
+    Operation {
+        name: "task correct",
+        run: Run::Change(make::task_correct),
+        refs: Refs::One,
+        texts: &["reason"],
+        flags: &[],
+    },
+    Operation {
         name: "run start",
         run: Run::Change(make::run_start),
         refs: Refs::One,
