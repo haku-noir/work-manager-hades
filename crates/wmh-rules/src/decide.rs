@@ -21,12 +21,14 @@ mod accept;
 mod achieve;
 mod actors;
 mod cancel;
+mod conclude;
 mod goals;
 mod grants;
 mod init;
 pub(crate) mod links;
 mod parts;
 mod projects;
+mod questions;
 mod runs;
 mod special;
 mod tasks;
@@ -37,11 +39,16 @@ pub use achieve::{
     CriterionStanding, GoalAchieve, GoalAssess, GoalTurn, Recheck, criteria_standing,
 };
 pub use cancel::{TaskCancel, TaskReopen};
+pub use conclude::{ConcludeItem, ConclusionInput, QuestionConclude, QuestionDefer};
 pub use goals::{CriterionInput, GoalAdd, GoalEdit, GoalFields, GoalRequire, GoalStep};
 pub use grants::{GrantGive, GrantRevoke, GrantTakeOver, Power};
 pub use init::{Init, init};
 pub use links::{
     DependKind, Review, Standing, TaskDepend, TaskWait, WaitKind, WaitStep, Waiting, standing,
+};
+pub use questions::{
+    OptionInput, QuestionAnswer, QuestionAsk, QuestionDraft, QuestionEdit, QuestionTurn,
+    shows_group_title,
 };
 pub use runs::{Ending, Reported, RunReport, RunSettle, Settled};
 pub use special::{Special, authorize};
@@ -100,6 +107,13 @@ pub enum Op {
     GoalAchieve(GoalAchieve),
     GoalAbandon(GoalTurn),
     GoalReopen(GoalTurn),
+    QuestionAsk(QuestionAsk),
+    QuestionEdit(QuestionEdit),
+    QuestionAnswer(QuestionAnswer),
+    QuestionConclude(QuestionConclude),
+    QuestionDefer(QuestionDefer),
+    QuestionWithdraw(QuestionTurn),
+    QuestionReopen(QuestionTurn),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -192,6 +206,14 @@ pub fn decide<V: View>(
         Op::GoalStart(_) | Op::GoalRequire(_) => {}
         Op::GoalAssess(assess) => citable(&assess.evidence, Input::Evidence)?,
         Op::GoalAchieve(achieve) => achieve.check()?,
+        Op::QuestionAsk(ask) => ask.check()?,
+        Op::QuestionEdit(edit) => edit.check()?,
+        Op::QuestionAnswer(answer) => answer.check()?,
+        Op::QuestionConclude(conclude) => conclude.check()?,
+        Op::QuestionDefer(defer) => filled(Some(&defer.condition), Input::Condition)?,
+        Op::QuestionWithdraw(turn) | Op::QuestionReopen(turn) => {
+            filled(Some(&turn.reason), Input::Reason)?;
+        }
         Op::GoalAbandon(turn) | Op::GoalReopen(turn) => {
             filled(Some(&turn.reason), Input::Reason)?;
         }
@@ -227,6 +249,13 @@ pub fn decide<V: View>(
         Op::GoalAchieve(achieve) => desk.achieve_goal(achieve),
         Op::GoalAbandon(turn) => desk.abandon_goal(turn),
         Op::GoalReopen(turn) => desk.reopen_goal(turn),
+        Op::QuestionAsk(ask) => desk.ask(ask),
+        Op::QuestionEdit(edit) => desk.edit_question(edit),
+        Op::QuestionAnswer(answer) => desk.answer_question(answer),
+        Op::QuestionConclude(conclude) => desk.conclude(conclude),
+        Op::QuestionDefer(defer) => desk.defer_question(defer),
+        Op::QuestionWithdraw(turn) => desk.withdraw_question(turn),
+        Op::QuestionReopen(turn) => desk.reopen_question(turn),
     })
 }
 
@@ -267,6 +296,7 @@ fn at_desk<V: View>(
         touched: Vec::new(),
         grant: None,
         record: None,
+        concluded: Vec::new(),
         own_result: false,
         warnings: Vec::new(),
         wrote: false,
@@ -336,6 +366,8 @@ struct Desk<'a, V> {
     grant: Option<Ulid>,
     /// 判断の記録がある行のID。代理の記録が指す。
     record: Option<Ulid>,
+    /// 確定した問いと、その答えの行のID。代理の記録は、問いごとに自分の答えを指す。
+    concluded: Vec<(Obj, Ulid)>,
     /// 実行した本人か、本人が任せた相手が、その結果の受入を記録したか。代理の記録に付ける。
     own_result: bool,
     warnings: Vec<Warning>,
@@ -601,12 +633,17 @@ impl<V: View> Desk<'_, V> {
             }
             for obj in &noted {
                 let version = find(&self.now, *obj)?.and_then(|own| own.item(false).version);
+                let concluded = self.concluded.iter().find(|own| own.0 == *obj);
+                let (decision, record) = match concluded {
+                    Some((_, id)) => (Decision::Conclude, Some(*id)),
+                    None => (decision, self.record),
+                };
                 self.now.push(Change::Add(Fixed::Proxy(Proxy {
                     id: ProxyId(self.ids.next()),
                     decision,
                     obj: *obj,
                     version,
-                    record: self.record,
+                    record,
                     own_result: self.own_result,
                     act: self.act,
                 })))?;

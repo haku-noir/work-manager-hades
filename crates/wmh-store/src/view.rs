@@ -717,6 +717,36 @@ impl View for DbView<'_> {
         self.goal_definition(goal, Some(version))
     }
 
+    fn question_def(
+        &self,
+        question: QuestionId,
+        version: Ver,
+    ) -> Result<Option<QuestionDef>, StoreError> {
+        self.question_definition(question, version)
+    }
+
+    fn asked_on(&self, question: QuestionId) -> Result<Vec<Node>, StoreError> {
+        let all = self.linked_to(question)?.into_iter();
+        let nodes = all.map(|on| match on.kind {
+            Kind::Goal => Ok(Node::Goal(GoalId(on.id))),
+            Kind::Task => Ok(Node::Task(TaskId(on.id))),
+            _ => Err(broken()),
+        });
+        nodes.collect()
+    }
+
+    fn conclusion(
+        &self,
+        question: QuestionId,
+        version: Ver,
+    ) -> Result<Option<Conclusion>, StoreError> {
+        DbView::conclusion(self, question, version)
+    }
+
+    fn group(&self, id: GroupId) -> Result<Option<(TextId, Vec<QuestionId>)>, StoreError> {
+        DbView::group(self, id)
+    }
+
     fn criterion(
         &self,
         id: CriterionId,

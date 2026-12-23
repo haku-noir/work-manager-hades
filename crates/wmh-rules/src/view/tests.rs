@@ -293,6 +293,18 @@ fn a_failed_read_is_passed_on() {
         fn goal_def(&self, _: GoalId, _: Ver) -> Result<Option<GoalDef>, Self::Error> {
             Err("goal_def")
         }
+        fn question_def(&self, _: QuestionId, _: Ver) -> Result<Option<QuestionDef>, Self::Error> {
+            Err("question_def")
+        }
+        fn asked_on(&self, _: QuestionId) -> Result<Vec<Node>, Self::Error> {
+            Err("asked_on")
+        }
+        fn conclusion(&self, _: QuestionId, _: Ver) -> Result<Option<Conclusion>, Self::Error> {
+            Err("conclusion")
+        }
+        fn group(&self, _: GroupId) -> Result<Option<(TextId, Vec<QuestionId>)>, Self::Error> {
+            Err("group")
+        }
         fn criterion(
             &self,
             _: CriterionId,
@@ -394,6 +406,11 @@ fn a_failed_read_is_passed_on() {
     let first = Ver::new(1).unwrap();
     assert_eq!(over.goal_def(GoalId(id(1)), first), Err("goal_def"));
     assert_eq!(over.criterion(CriterionId(id(1)), 1), Err("criterion"));
+    let asked = QuestionId(id(1));
+    assert_eq!(over.question_def(asked, first), Err("question_def"));
+    assert_eq!(over.asked_on(asked), Err("asked_on"));
+    assert_eq!(over.conclusion(asked, first), Err("conclusion"));
+    assert_eq!(over.group(GroupId(id(1))), Err("group"));
     assert_eq!(over.assessment(CriterionId(id(1)), 1), Err("assessment"));
     assert_eq!(over.achievement(GoalId(id(1))), Err("achievement"));
     assert_eq!(over.is_lost(GoalId(id(1)).into(), None), Err("is_lost"));

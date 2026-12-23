@@ -3,7 +3,7 @@
 use alloc::collections::BTreeSet;
 
 use super::*;
-use crate::rights::assigning;
+use crate::{rights::assigning, view::TextAudience};
 
 /// 結んだ相手の、増えた分と減った分。
 #[derive(Default)]
@@ -69,6 +69,75 @@ impl<V: View> Desk<'_, V> {
             Some(old) if self.now.same_text(old, text)? => Ok(Some(old)),
             _ => self.write(of, field, text, None).map(Some),
         }
+    }
+
+    pub(super) fn reference(&self, id: RefId) -> Result<Ref<TextId>, Stop<V::Error>> {
+        let to = self.now.reference(id)?;
+        to.ok_or(Stop::Broken("参照がない"))
+    }
+
+    /// 同じ相手の、同じ所を指しているか。
+    pub(super) fn is_same_ref(&self, old: RefId, new: &Ref) -> Result<bool, Stop<V::Error>> {
+        let old = self.reference(old)?;
+        let (mut ids, mut texts) = (Vec::new(), Vec::new());
+        let shape = old.map(|id| ids.push(id));
+        if shape != new.clone().map(|text| texts.push(text)) {
+            return Ok(false);
+        }
+        for (id, text) in ids.into_iter().zip(&texts) {
+            if !self.now.same_text(id, text)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// 前の参照の文章を、読む相手に送れるか。送れなければ、置き換える編集を断る。同じ内容かどうかが、
+    /// 版と更新番号の違いに表れるため（WMH-17）。
+    pub(super) fn reads(&self, of: Obj, refs: &[RefId]) -> Result<(), Stop<V::Error>> {
+        for id in refs {
+            let (to, mut texts) = (self.reference(*id)?, Vec::new());
+            let _ = to.map(|id| texts.push(id));
+            for id in texts {
+                let withheld = match self.now.text_audience(id)? {
+                    TextAudience::Missing => return Err(Stop::Broken("参照の文章がない")),
+                    TextAudience::Follows => false,
+                    TextAudience::Own(value) => !value.readable(&self.reader),
+                };
+                if withheld {
+                    return Err(Reason::Withheld.about([(of, None)].into()));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// `given` を指す参照。前と同じものは、前のまま使う。
+    pub(super) fn keep_refs(
+        &mut self,
+        of: Obj,
+        role: Role,
+        mut left: Vec<RefId>,
+        given: &[Ref],
+    ) -> Result<Vec<RefId>, Stop<V::Error>> {
+        let mut all = Vec::new();
+        for to in given {
+            let mut same = None;
+            for (at, own) in left.iter().enumerate() {
+                if self.is_same_ref(*own, to)? {
+                    same = Some(at);
+                    break;
+                }
+            }
+            all.push(match same {
+                Some(at) => left.remove(at),
+                None => {
+                    self.wrote = true;
+                    self.refer(of, role, to)?
+                }
+            });
+        }
+        Ok(all)
     }
 
     /// 結び付きを足すか外す。
@@ -194,9 +263,14 @@ pub(super) fn edited<const N: usize>(
 
 /// 依頼者は決定権者になるので、判断できる、活動中のActorに限る。
 pub(super) fn can_request<E>(who: &Actor) -> Result<(), Stop<E>> {
+    can_decide(who, Input::Requester)
+}
+
+/// `input` に渡せるのは、判断できる、活動中のActor。
+pub(super) fn can_decide<E>(who: &Actor, input: Input) -> Result<(), Stop<E>> {
     let about = [(who.id.into(), None)].into();
     match who.kind {
-        ActorKind::Automation => Err(Reason::Unfit(Input::Requester).about(about)),
+        ActorKind::Automation => Err(Reason::Unfit(input).about(about)),
         _ => can_work(who),
     }
 }

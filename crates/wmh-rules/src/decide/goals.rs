@@ -472,7 +472,8 @@ impl<V: View> Desk<'_, V> {
         Ok(writes)
     }
 
-    /// 渡された条件を、今の条件に合わせる。IDのないものは、IDで挙げていない、同じ文面の条件とする。
+    /// 渡された条件を、今の条件に合わせる。IDのないものは、IDで挙げていない条件のうち、文面と、書かれた
+    /// 必要な子が同じものとし、なければ、文面だけが同じものとする。
     fn plan(&self, old: Vec<Criterion>, given: &[CriterionInput]) -> Result<Plan, Stop<V::Error>> {
         let (mut left, mut claimed) = (old, Vec::new());
         for own in given {
@@ -485,14 +486,27 @@ impl<V: View> Desk<'_, V> {
                 None => None,
             });
         }
-        let mut plan = Plan::default();
-        for (own, mut old) in given.iter().zip(claimed) {
-            for at in 0..left.len() {
-                if own.id.is_none() && self.now.same_text(left[at].text, &own.text)? {
-                    old = Some(left.remove(at));
-                    break;
+        for by_children in [true, false] {
+            for (own, old) in given.iter().zip(&mut claimed) {
+                let children = own.requires.as_ref().filter(|_| by_children);
+                if old.is_some() || (by_children && children.is_none()) {
+                    continue;
+                }
+                let children: Option<BTreeSet<GoalId>> =
+                    children.map(|own| own.iter().copied().collect());
+                for at in 0..left.len() {
+                    let same = children
+                        .as_ref()
+                        .is_none_or(|own| *own == left[at].requires.iter().copied().collect());
+                    if same && self.now.same_text(left[at].text, &own.text)? {
+                        *old = Some(left.remove(at));
+                        break;
+                    }
                 }
             }
+        }
+        let mut plan = Plan::default();
+        for (own, old) in given.iter().zip(claimed) {
             let same = match &old {
                 Some(old) => self.now.same_text(old.text, &own.text)?,
                 None => false,

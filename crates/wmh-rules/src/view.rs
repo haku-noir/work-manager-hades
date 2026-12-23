@@ -67,6 +67,26 @@ pub trait View {
     /// 決まった版の、Goalの定義。まだ版になっていないものは、[`GoalNow::draft`] にある。
     fn goal_def(&self, goal: GoalId, version: Ver) -> Result<Option<GoalDef>, Self::Error>;
 
+    /// 問いの、その版の定義。
+    fn question_def(
+        &self,
+        question: QuestionId,
+        version: Ver,
+    ) -> Result<Option<QuestionDef>, Self::Error>;
+
+    /// 問いを結んだ、GoalとTask。
+    fn asked_on(&self, question: QuestionId) -> Result<Vec<Node>, Self::Error>;
+
+    /// 問いの、その版を確定した答え。
+    fn conclusion(
+        &self,
+        question: QuestionId,
+        version: Ver,
+    ) -> Result<Option<Conclusion>, Self::Error>;
+
+    /// 組の題と、組の問い。
+    fn group(&self, id: GroupId) -> Result<Option<(TextId, Vec<QuestionId>)>, Self::Error>;
+
     /// 達成条件の、その改訂の文面と、必要な子。
     fn criterion(
         &self,
@@ -207,6 +227,18 @@ typed! {
     goal: GoalId => Goal,
 }
 
+/// 今の問いの定義。問いには、初めから版がある。
+pub(crate) fn question_definition<V: View>(
+    view: &V,
+    own: &Question,
+) -> Result<QuestionDef, Stop<V::Error>> {
+    let def = match own.now.version.now {
+        Some(version) => view.question_def(own.id, version)?,
+        None => None,
+    };
+    def.ok_or(Stop::Broken("問いの定義がない"))
+}
+
 /// 今のGoalの定義。まだ版になっていないものがあれば、それ。
 pub(crate) fn goal_definition<V: View>(view: &V, own: &Goal) -> Result<GoalDef, Stop<V::Error>> {
     current(view, own)?.ok_or(Stop::Broken("Goalの定義がない"))
@@ -258,7 +290,8 @@ pub fn readable<V: View>(
 /// [`View::linked`]、[`View::sources`]、[`View::projects`]、
 /// [`View::tasks_of`]、[`View::running`]、[`View::dependencies`]、[`View::waits`]、[`View::accepted`]、
 /// [`View::integrated_into`]、[`View::used_corrected`]、[`View::users`]、
-/// [`View::assessment`]、[`View::achievement`]、[`View::is_lost`]、[`View::is_erased`] は、重ねる前の答えを返す。
+/// [`View::assessment`]、[`View::achievement`]、[`View::is_lost`]、[`View::is_erased`]、
+/// [`View::asked_on`]、[`View::conclusion`]、[`View::group`] は、重ねる前の答えを返す。
 pub(crate) struct Overlay<'a, V> {
     base: &'a V,
     objects: BTreeMap<Obj, Object>,
@@ -497,6 +530,34 @@ impl<V: View> View for Overlay<'_, V> {
             Some(def) => Ok(Some(def)),
             None => self.base.goal_def(of, at),
         }
+    }
+
+    fn question_def(&self, of: QuestionId, at: Ver) -> Result<Option<QuestionDef>, V::Error> {
+        let mut added = self.added(|own| match own {
+            Fixed::QuestionVersion {
+                question,
+                version,
+                def,
+                ..
+            } if (*question, *version) == (of, at) => Some(def.clone()),
+            _ => None,
+        });
+        match added.next() {
+            Some(def) => Ok(Some(def)),
+            None => self.base.question_def(of, at),
+        }
+    }
+
+    fn asked_on(&self, question: QuestionId) -> Result<Vec<Node>, V::Error> {
+        self.base.asked_on(question)
+    }
+
+    fn conclusion(&self, of: QuestionId, at: Ver) -> Result<Option<Conclusion>, V::Error> {
+        self.base.conclusion(of, at)
+    }
+
+    fn group(&self, id: GroupId) -> Result<Option<(TextId, Vec<QuestionId>)>, V::Error> {
+        self.base.group(id)
     }
 
     fn criterion(

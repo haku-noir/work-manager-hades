@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::collection::vec as many;
 use wmh_rules::change::{Change, Event, EventKind, State, Value};
-use wmh_rules::ids::{GoalId, RunId, TaskId, TextId, Ulid, Ver};
+use wmh_rules::ids::{GoalId, QuestionId, Rev, RunId, TaskId, TextId, Ulid, Ver};
 use wmh_rules::refs::{Obj, Ref};
 use wmh_rules::rows::{
-    Assessed, Availability, End, Fixed, Handed, Node, Object, ReportState, Right, Role, Row,
-    RunState, TaskState,
+    AnswerKind, Assessed, Availability, End, Fixed, Handed, Node, Object, QuestionKind,
+    ReportState, Right, Role, Row, RunState, TaskState,
 };
 use wmh_rules::{
     Ai, CriterionInput, DependKind, Ending, GoalAchieve, GoalAdd, GoalAssess, GoalEdit, GoalFields,
@@ -17,6 +17,10 @@ use wmh_rules::{
     Power, ProjectAdd, Reader, Reported, Request, RunReport, RunSettle, Settled, TaskAccept,
     TaskAdd, TaskCancel, TaskCorrect, TaskDepend, TaskEdit, TaskFields, TaskReopen, TaskReturn,
     TaskStep, TaskWait, View, Visibility, WaitKind, WaitStep, audience_of,
+};
+use wmh_rules::{
+    ConcludeItem, ConclusionInput, OptionInput, QuestionAnswer, QuestionAsk, QuestionConclude,
+    QuestionDefer, QuestionDraft, QuestionEdit, QuestionTurn,
 };
 use wmh_store::{Position, StoreError};
 
@@ -26,7 +30,7 @@ use both::Both;
 use both::desk::{Desk, accept, hand_in_result};
 use both::world::{
     add_project, by, close_only, deny, dice, fixed, from, provider, proxy, read, read_all,
-    read_only_goals, read_only_visibility,
+    read_only_goals, read_only_questions, read_only_visibility,
 };
 
 /// 権利と許可を渡し、それぞれを取り消す
@@ -714,6 +718,207 @@ fn wmh_1_3_judgements_are_the_same_in_the_database() {
     }
 }
 
+fn question_rev(both: &Both, id: QuestionId) -> Rev {
+    match &both.world.objects[&id.into()] {
+        Object::Question(own) => own.now.held.rev,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// 無作為の列ではまれにしか起きない、問いの操作
+fn pass_question_steps(both: &mut Both) {
+    let [person, lead, worker] = [0, 2, 4].map(|at| both.world.actors[at]);
+    let on = both.world.nodes[1];
+    let give = GrantGive {
+        on,
+        expect: None,
+        power: Power::Right(Right::Answer),
+        to: lead,
+        may_delegate: true,
+        on_behalf_of: None,
+    };
+    both.step(&by(person), &Op::GrantGive(give)).unwrap();
+    let say = || ConclusionInput {
+        choice: Some(1),
+        text: Some("架空の答え".into()),
+        scope: Some("架空の範囲".into()),
+        evidence: vec![Ref::parse("git:9f1c2d3@1111aaaa:docs/list.md").unwrap()],
+    };
+    let draft = |person_only| QuestionDraft {
+        kind: QuestionKind::Decide,
+        to: Some(person),
+        title: "架空の問い".into(),
+        summary: Some("架空の要点".into()),
+        text: "一".into(),
+        options: ["一", "二"]
+            .map(|label| OptionInput {
+                label: label.into(),
+                text: (label == "二").then(|| "架空の説明".into()),
+            })
+            .into(),
+        recommended: Some(1),
+        recommended_reason: Some("架空の理由".into()),
+        targets: vec![],
+        links: vec![on],
+        person_only,
+        requester: None,
+        ai: None,
+        external: None,
+        derived_from: vec![],
+        conclusion: None,
+    };
+    let ask = |both: &mut Both, request: &Request, questions: Vec<QuestionDraft>| {
+        let before: BTreeSet<Obj> = both.world.objects.keys().copied().collect();
+        let group_title = (questions.len() > 1).then(|| "架空の組".into());
+        let op = Op::QuestionAsk(QuestionAsk {
+            group_title,
+            questions,
+        });
+        both.step(request, &op).unwrap();
+        both.compare();
+        let all = both
+            .world
+            .objects
+            .keys()
+            .filter(|own| !before.contains(own));
+        all.map(|own| QuestionId(own.id)).collect::<Vec<_>>()
+    };
+    let item = |both: &Both, question: QuestionId, for_old_target| ConcludeItem {
+        question,
+        expect: Some(question_rev(both, question)),
+        answer: say(),
+        for_old_target,
+    };
+    let conclude = |items| Op::QuestionConclude(QuestionConclude { items });
+    let turn = |question| QuestionTurn {
+        question,
+        expect: None,
+        reason: "架空の理由".into(),
+    };
+    let step = |both: &mut Both, request: &Request, op: Op, refused: Option<&str>| {
+        let got = both.step(request, &op);
+        assert_eq!(got, refused.map_or(Ok(()), |own| Err(own.into())), "{op:?}");
+        both.compare();
+    };
+    let (user, proxied) = (by(person), proxy(lead, person));
+    // 組で尋ね、一つだけを一度に確定する。代理でも、問いごとに記録が残る
+    let decided = QuestionDraft {
+        conclusion: Some(say()),
+        ..draft(false)
+    };
+    let pair = ask(both, &proxied, vec![decided, draft(false)]);
+    step(both, &proxied, Op::QuestionReopen(turn(pair[0])), None);
+    // まとめて確定し、片方は、宛先が認めた相手にも取り消せない
+    let two = ask(both, &by(worker), vec![draft(false), draft(false)]);
+    let all = two.iter().map(|id| item(both, *id, false)).collect();
+    step(both, &proxied, conclude(all), None);
+    let back = Op::QuestionReopen(turn(two[0]));
+    step(both, &by(lead), back.clone(), Some("ConcludedByAsked"));
+    step(both, &proxied, back, None);
+    // 認めた相手が保留にし、確定し、再開する
+    let defer = QuestionDefer {
+        question: two[0],
+        expect: None,
+        condition: "架空の条件".into(),
+        reason: Some("架空の理由".into()),
+    };
+    step(both, &by(lead), Op::QuestionDefer(defer), None);
+    let op = conclude(vec![item(both, two[0], false)]);
+    step(both, &by(lead), op, None);
+    step(both, &by(lead), Op::QuestionReopen(turn(two[0])), None);
+    // 「本人が答える」問いは、代理では確定できない
+    let marked = ask(both, &by(worker), vec![draft(true)])[0];
+    let op = conclude(vec![item(both, marked, false)]);
+    step(both, &proxied, op.clone(), Some("AskedOnly"));
+    step(both, &user, op, None);
+    // 対象に新しい版が出たら、印がなければ確定できない
+    let about = QuestionDraft {
+        targets: vec![Ref::Wmh(two[0].into(), Ver::new(3), None)],
+        ..draft(false)
+    };
+    let about = ask(both, &by(worker), vec![about])[0];
+    let edit = QuestionEdit {
+        question: two[0],
+        expect: None,
+        title: None,
+        summary: None,
+        text: Some("二".into()),
+        options: None,
+        recommended: None,
+        recommended_reason: None,
+        targets: None,
+        links: Some(vec![]),
+        person_only: Some(true),
+        derived_from: vec![],
+    };
+    step(both, &by(worker), Op::QuestionEdit(edit), None);
+    let op = conclude(vec![item(both, about, false)]);
+    step(both, &user, op, Some("TargetChanged"));
+    let op = conclude(vec![item(both, about, true)]);
+    step(both, &proxied, op, None);
+    // 答え、取り下げ、取り下げから戻す
+    for kind in [AnswerKind::Counter, AnswerKind::Answer] {
+        let answer = QuestionAnswer {
+            question: pair[1],
+            expect: None,
+            kind,
+            text: "架空の回答".into(),
+            evidence: say().evidence,
+        };
+        step(both, &proxied, Op::QuestionAnswer(answer), None);
+    }
+    step(both, &by(lead), Op::QuestionWithdraw(turn(pair[1])), None);
+    step(both, &by(lead), Op::QuestionReopen(turn(pair[1])), None);
+}
+
+/// 問いを尋ね、直し、答え、確定し、保留し、取り下げ、再開する無作為の列でも、答えと状態が同じになる
+#[test]
+fn questions_are_the_same_in_the_database() {
+    let all = fixed(many(dice(), 30), 16);
+    let seen: Vec<BTreeSet<String>> = std::thread::scope(|scope| {
+        let parts = all.chunks(2).enumerate().map(|(part, sequences)| {
+            scope.spawn(move || {
+                let mut seen = BTreeSet::new();
+                for (at, steps) in sequences.iter().enumerate() {
+                    let mut both = Both::with_nodes(&format!("same-questions-{part}-{at}"));
+                    pass_question_steps(&mut both);
+                    for (at, dice) in steps.iter().enumerate() {
+                        // 4回に3回は、問いの操作にする
+                        let (request, op) = match at % 4 {
+                            0 => read_all(dice, &both.world),
+                            _ => read_only_questions(dice, &both.world),
+                        };
+                        let name = match both.step(&request, &op) {
+                            Ok(()) => format!("{op:?}").split('(').next().unwrap().into(),
+                            Err(reason) => reason,
+                        };
+                        seen.insert(name);
+                    }
+                    both.compare();
+                }
+                seen
+            })
+        });
+        let parts: Vec<_> = parts.collect();
+        parts.into_iter().map(|own| own.join().unwrap()).collect()
+    });
+    let seen: BTreeSet<String> = seen.into_iter().flatten().collect();
+    for name in [
+        "QuestionAsk",
+        "QuestionEdit",
+        "QuestionAnswer",
+        "QuestionConclude",
+        "QuestionDefer",
+        "QuestionWithdraw",
+        "QuestionReopen",
+        "NotConcluder",
+        "TargetChanged",
+        "AskedOnly",
+    ] {
+        assert!(seen.contains(name), "{name} {seen:?}");
+    }
+}
+
 /// Goalを作り、直し、始め、必要な子を結ぶ無作為の列でも、答えと状態が同じになる
 #[test]
 fn goals_are_the_same_in_the_database() {
@@ -729,8 +934,12 @@ fn goals_are_the_same_in_the_database() {
                     seen.extend(["GoalStart", "GoalAchieve", "CriteriaUnmet"].map(String::from));
                     for (at, dice) in steps.iter().enumerate() {
                         // 4回に3回は、Goalの操作にする
+                        // 問いは、まだ保存できないので、Taskの操作に替える
+                        let mut other = dice.clone();
+                        let last = other.last_mut().unwrap();
+                        *last = if *last % 10 == 8 { 3 } else { *last };
                         let (request, op) = match at % 4 {
-                            0 => read_all(dice, &both.world),
+                            0 => read_all(&other, &both.world),
                             _ => read_only_goals(dice, &both.world),
                         };
                         let name = match both.step(&request, &op) {

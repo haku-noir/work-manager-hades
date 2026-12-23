@@ -172,13 +172,25 @@ pub fn pinned(to: &Ref) -> bool {
 /// 今の資料の文章に、読む相手に送れないものがあるか。
 fn hides_input(world: &World, own: &Task, reader: &Reader) -> bool {
     definition(world, own).inputs.iter().any(|id| {
-        let mut hidden = false;
-        let _ = world.refs[id].2.clone().map(|id| {
+        words_in(&world.refs[id].2).into_iter().any(|id| {
             let value = world.texts[&id].audience.as_ref();
-            hidden |= value.is_some_and(|own| !sends(own, reader));
-        });
-        hidden
+            value.is_some_and(|own| !sends(own, reader))
+        })
     })
+}
+
+/// 参照の中の文章。形ごとに、直接取り出す。
+pub fn words_in(to: &Ref<TextId>) -> Vec<TextId> {
+    let (path, spot) = match to {
+        Ref::Wmh(.., spot) | Ref::Foreign(.., spot) => (None, spot),
+        Ref::Git { path, spot, .. } => (*path, spot),
+        Ref::Unknown(all) => return vec![*all],
+    };
+    let spot = match spot {
+        Some(Spot::Text(own)) => Some(*own),
+        _ => None,
+    };
+    path.into_iter().chain(spot).collect()
 }
 
 pub fn holds(world: &World, who: ActorId, right: Right, on: Node) -> bool {
