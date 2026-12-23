@@ -299,6 +299,12 @@ fn a_failed_read_is_passed_on() {
         fn asked_on(&self, _: QuestionId) -> Result<Vec<Node>, Self::Error> {
             Err("asked_on")
         }
+        fn conclusion(&self, _: QuestionId, _: Ver) -> Result<Option<Conclusion>, Self::Error> {
+            Err("conclusion")
+        }
+        fn group(&self, _: GroupId) -> Result<Option<(TextId, Vec<QuestionId>)>, Self::Error> {
+            Err("group")
+        }
         fn criterion(
             &self,
             _: CriterionId,
@@ -403,6 +409,8 @@ fn a_failed_read_is_passed_on() {
     let asked = QuestionId(id(1));
     assert_eq!(over.question_def(asked, first), Err("question_def"));
     assert_eq!(over.asked_on(asked), Err("asked_on"));
+    assert_eq!(over.conclusion(asked, first), Err("conclusion"));
+    assert_eq!(over.group(GroupId(id(1))), Err("group"));
     assert_eq!(over.assessment(CriterionId(id(1)), 1), Err("assessment"));
     assert_eq!(over.achievement(GoalId(id(1))), Err("achievement"));
     assert_eq!(over.is_lost(GoalId(id(1)).into(), None), Err("is_lost"));

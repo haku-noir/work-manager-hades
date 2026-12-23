@@ -2,8 +2,8 @@
 
 use alloc::collections::BTreeSet;
 
-use super::{parts::*, visibility::Basis, *};
-use crate::view::{question, question_definition};
+use super::{conclude::ConclusionInput, parts::*, visibility::Basis, *};
+use crate::view::{TextAudience, question, question_definition};
 
 /// 選択肢。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,6 +36,8 @@ pub struct QuestionDraft {
     pub ai: Option<Ai>,
     pub external: Option<External>,
     pub derived_from: Vec<Origin>,
+    /// もう決まっている答え。起票と確定を一度に行う。
+    pub conclusion: Option<ConclusionInput>,
 }
 
 /// 問いを尋ねる。二つ以上なら、題を付けた一つの組にする。
@@ -76,7 +78,7 @@ pub struct QuestionAnswer {
     pub evidence: Vec<Ref>,
 }
 
-/// 取り下げる。
+/// 取り下げるか、再開する。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QuestionTurn {
     pub question: QuestionId,
@@ -127,6 +129,10 @@ impl QuestionAsk {
             check_options(&own.options)?;
             check_recommended(own.recommended, own.options.len())?;
             check_links(&own.links)?;
+            if let Some(conclusion) = &own.conclusion {
+                conclusion.check()?;
+                conclusion.suits(own.options.len())?;
+            }
             citable(&own.targets, Input::Targets)
         })
     }
@@ -177,17 +183,39 @@ impl QuestionAnswer {
 }
 
 /// 未解決か、保留か。直し、答え、取り下げられるのは、その間だけ。
-fn is_unsettled(own: &Question) -> bool {
+pub(super) fn is_unsettled(own: &Question) -> bool {
     matches!(own.now.state, QuestionState::Open | QuestionState::Deferred)
 }
 
-fn turn_question(own: &mut Question, to: QuestionState) -> Event {
+/// 状態を移す。再検討の条件は、保留の間だけ持つ。
+pub(super) fn turn_question(own: &mut Question, to: QuestionState) -> Event {
     let from = core::mem::replace(&mut own.now.state, to);
+    own.now.deferred_until = None;
     let [from, to] = [from, to].map(|own| Some(Value::State(State::Question(own))));
     Event {
         from,
         to,
         ..Event::new(EventKind::State, own.id.into())
+    }
+}
+
+/// 組の題を、`reader` に見せてよいか。題は、組の問いをすべて送れる相手にだけ見せる（WMH-17）。
+pub fn shows_group_title<V: View>(
+    view: &V,
+    reader: &Reader,
+    group: GroupId,
+) -> Result<bool, Stop<V::Error>> {
+    let (title, all) = view.group(group)?.ok_or(Stop::Broken("組がない"))?;
+    for id in all {
+        let own = question(view, id)?.ok_or(Stop::Broken("組の問いがない"))?;
+        if !own.now.held.audience.readable(reader) {
+            return Ok(false);
+        }
+    }
+    match view.text_audience(title)? {
+        TextAudience::Missing => Err(Stop::Broken("組の題がない")),
+        TextAudience::Follows => Ok(true),
+        TextAudience::Own(value) => Ok(value.readable(reader)),
     }
 }
 
@@ -218,13 +246,22 @@ impl<V: View> Desk<'_, V> {
                 },
             )?;
             self.cited(&draft.targets)?;
+            if let Some(conclusion) = &draft.conclusion {
+                self.cited(&conclusion.evidence)?;
+            }
             prepared.push(Prepared {
                 draft,
                 links,
                 sources,
             });
         }
+        for draft in ask.questions.iter().filter(|own| own.conclusion.is_some()) {
+            self.answers_in_person(draft.person_only)?;
+        }
         self.needs_judgement()?;
+        for draft in &ask.questions {
+            self.may_ask_concluded(draft)?;
+        }
         for (who, input) in &people {
             can_decide(who, *input)?;
         }
@@ -249,7 +286,11 @@ impl<V: View> Desk<'_, V> {
         };
         let mut targets = Vec::new();
         for ((id, own), audience) in made.into_iter().zip(values) {
-            self.make_question(id, own, group, audience)?;
+            let conclusion = own.draft.conclusion.as_ref();
+            let made = self.make_question(id, own, group, audience)?;
+            if let Some(conclusion) = conclusion {
+                self.settle(made, conclusion, false)?;
+            }
             targets.push(id.into());
         }
         Ok((targets, Decision::Register))
@@ -280,7 +321,7 @@ impl<V: View> Desk<'_, V> {
         own: Prepared,
         group: Option<GroupId>,
         audience: Audience,
-    ) -> Result<(), Stop<V::Error>> {
+    ) -> Result<Question, Stop<V::Error>> {
         let (obj, draft) = (Obj::from(id), own.draft);
         self.derive(obj, &draft.derived_from)?;
         let title = self.write(obj, Field::Title, &draft.title, None)?;
@@ -298,7 +339,7 @@ impl<V: View> Desk<'_, V> {
         let mut version = Version::default();
         next_version(&mut version, obj)?;
         let act = self.act;
-        self.make(Object::Question(Question {
+        let made = Question {
             id,
             kind: draft.kind,
             to: draft.to,
@@ -318,14 +359,15 @@ impl<V: View> Desk<'_, V> {
                 person_only: draft.person_only,
                 deferred_until: None,
             },
-        }))?;
+        };
+        self.make(Object::Question(made.clone()))?;
         self.fix_question(id, version, def)?;
         for on in own.links {
             let question = id;
             self.now
                 .push(Change::Link(Edge::Question { question, on }))?;
         }
-        Ok(())
+        Ok(made)
     }
 
     pub(super) fn edit_question(&mut self, edit: &QuestionEdit) -> Done<V> {
@@ -423,9 +465,7 @@ impl<V: View> Desk<'_, V> {
         let id = AnswerId(self.ids.next());
         let text = self.write_apart(obj, Field::Answer, Some(&answer.text))?;
         let text = text.ok_or(Stop::Broken("答えの文がない"))?;
-        let evidence = answer.evidence.iter();
-        let evidence = evidence.map(|to| self.refer(obj, Role::Evidence, to));
-        let evidence = evidence.collect::<Result<Vec<_>, _>>()?;
+        let evidence = self.grounds(obj, &answer.evidence)?;
         self.now.push(Change::Add(Fixed::Answer(Answer {
             id,
             question: own.id,
@@ -458,7 +498,6 @@ impl<V: View> Desk<'_, V> {
         self.open(obj)?;
         let reason = self.write_reason(obj, Some(&turn.reason))?;
         let event = turn_question(&mut own, QuestionState::Withdrawn);
-        own.now.deferred_until = None;
         let version = own.now.version.now;
         self.put(Object::Question(own))?;
         self.tell_at(version, [event].into(), reason)?;
@@ -468,7 +507,7 @@ impl<V: View> Desk<'_, V> {
     // ---- 部品 ----
 
     /// 操作の相手。
-    fn question(&self, id: QuestionId) -> Result<Question, Stop<V::Error>> {
+    pub(super) fn question(&self, id: QuestionId) -> Result<Question, Stop<V::Error>> {
         let object = question(&self.now, id)?;
         let own = object.ok_or_else(|| Reason::NotFound.stop())?;
         match readable(&self.now, &Object::Question(own.clone()), &self.reader)? {
@@ -477,8 +516,18 @@ impl<V: View> Desk<'_, V> {
         }
     }
 
+    /// 根拠を挙げる。
+    pub(super) fn grounds(
+        &mut self,
+        obj: Obj,
+        evidence: &[Ref],
+    ) -> Result<Vec<RefId>, Stop<V::Error>> {
+        let all = evidence.iter();
+        all.map(|to| self.refer(obj, Role::Evidence, to)).collect()
+    }
+
     /// 質問した側か。
-    fn is_asker(&self, own: &Question) -> Result<(), Stop<V::Error>> {
+    pub(super) fn is_asker(&self, own: &Question) -> Result<(), Stop<V::Error>> {
         match own.now.held.requester == Some(self.judge.id) {
             true => Ok(()),
             false => Err(Reason::NotAsker.stop()),
@@ -487,9 +536,7 @@ impl<V: View> Desk<'_, V> {
 
     /// 宛先が、代理の記録を使わずに行っているか（WMH-21、25）。
     fn is_asked_person(&self, own: &Question) -> Result<(), Stop<V::Error>> {
-        if self.act.by != self.act.decided_by {
-            return Err(Reason::AskedOnly.stop());
-        }
+        self.answers_in_person(true)?;
         match own.to == Some(self.judge.id) {
             true => Ok(()),
             false => Err(Reason::NotAsked.stop()),
@@ -515,7 +562,7 @@ impl<V: View> Desk<'_, V> {
     }
 
     /// 定義を、その版として決める。
-    fn fix_question(
+    pub(super) fn fix_question(
         &mut self,
         question: QuestionId,
         version: Version,

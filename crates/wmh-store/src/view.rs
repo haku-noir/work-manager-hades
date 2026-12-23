@@ -667,6 +667,16 @@ impl View for DbView<'_> {
         Ok(Vec::new())
     }
 
+    /// 問いは、まだ保存できない
+    fn conclusion(&self, _: QuestionId, _: Ver) -> Result<Option<Conclusion>, StoreError> {
+        Ok(None)
+    }
+
+    /// 問いは、まだ保存できない
+    fn group(&self, _: GroupId) -> Result<Option<(TextId, Vec<QuestionId>)>, StoreError> {
+        Ok(None)
+    }
+
     fn criterion(
         &self,
         id: CriterionId,

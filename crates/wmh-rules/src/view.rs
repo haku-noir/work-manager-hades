@@ -77,6 +77,16 @@ pub trait View {
     /// 問いを結んだ、GoalとTask。
     fn asked_on(&self, question: QuestionId) -> Result<Vec<Node>, Self::Error>;
 
+    /// 問いの、その版を確定した答え。
+    fn conclusion(
+        &self,
+        question: QuestionId,
+        version: Ver,
+    ) -> Result<Option<Conclusion>, Self::Error>;
+
+    /// 組の題と、組の問い。
+    fn group(&self, id: GroupId) -> Result<Option<(TextId, Vec<QuestionId>)>, Self::Error>;
+
     /// 達成条件の、その改訂の文面と、必要な子。
     fn criterion(
         &self,
@@ -281,7 +291,7 @@ pub fn readable<V: View>(
 /// [`View::tasks_of`]、[`View::running`]、[`View::dependencies`]、[`View::waits`]、[`View::accepted`]、
 /// [`View::integrated_into`]、[`View::used_corrected`]、[`View::users`]、
 /// [`View::assessment`]、[`View::achievement`]、[`View::is_lost`]、[`View::is_erased`]、
-/// [`View::asked_on`] は、重ねる前の答えを返す。
+/// [`View::asked_on`]、[`View::conclusion`]、[`View::group`] は、重ねる前の答えを返す。
 pub(crate) struct Overlay<'a, V> {
     base: &'a V,
     objects: BTreeMap<Obj, Object>,
@@ -540,6 +550,14 @@ impl<V: View> View for Overlay<'_, V> {
 
     fn asked_on(&self, question: QuestionId) -> Result<Vec<Node>, V::Error> {
         self.base.asked_on(question)
+    }
+
+    fn conclusion(&self, of: QuestionId, at: Ver) -> Result<Option<Conclusion>, V::Error> {
+        self.base.conclusion(of, at)
+    }
+
+    fn group(&self, id: GroupId) -> Result<Option<(TextId, Vec<QuestionId>)>, V::Error> {
+        self.base.group(id)
     }
 
     fn criterion(

@@ -1,6 +1,6 @@
 //! 問いを尋ねる、直す、答える、取り下げる試験。
 
-use std::{array, collections::BTreeSet, string::ToString, vec};
+use std::{array, collections::BTreeSet, format, string::ToString, vec};
 
 use super::{
     examples::refused,
@@ -130,6 +130,59 @@ fn only_unmarks(edit: &QuestionEdit) -> bool {
             }
 }
 
+/// 起票者と依頼者。代理で起票したものは、記録した人も、判断した人も起票者とする。
+fn askers(own: &Question) -> BTreeSet<ActorId> {
+    let made = [own.made.by, own.made.decided_by];
+    made.into_iter().chain(own.now.held.requester).collect()
+}
+
+/// 5章「問いの答え」：確定できる人か。
+fn concludes(world: &World, own: &Question, who: ActorId) -> bool {
+    if own.kind == QuestionKind::Fact {
+        return own.now.held.requester == Some(who);
+    }
+    let (to, askers) = (own.to.unwrap(), askers(own));
+    if who == to || own.now.person_only || askers.contains(&who) {
+        return who == to;
+    }
+    // 質問した側が任せた分を除いて、宛先までさかのぼれるか
+    let mut rows = world.handed.clone();
+    rows.retain(|_, own| !askers.contains(&own.0.from()));
+    let linked = links_of(world, own.id).into_iter();
+    let mut all = linked.flat_map(|on| rights::above(world, on));
+    all.any(|on| rights::holds(world, &rows, who, (on, Right::Answer, Some(to)), false))
+}
+
+/// 対象のうち、尋ねた後に新しい版が出たもの。送れない対象があれば `None`。
+fn outdated(world: &World, targets: &[Ref<TextId>], reader: &Reader) -> Option<usize> {
+    let mut all = targets.iter().filter_map(|to| match to {
+        Ref::Wmh(obj, Some(asked), _) => Some((*obj, *asked)),
+        _ => None,
+    });
+    all.try_fold(0, |count, (obj, asked)| {
+        let now = flow::version_of(&world.objects[&obj]);
+        let newer = now.is_some_and(|now| now.number() > asked.number());
+        shown(world, obj, reader).then_some(count + usize::from(newer))
+    })
+}
+
+fn targets_of(world: &World, id: QuestionId) -> Vec<Ref<TextId>> {
+    let def = definition_of(world, id);
+    def.targets
+        .iter()
+        .map(|id| world.refs[id].2.clone())
+        .collect()
+}
+
+/// 答えの形が合うか。
+fn answers_well(own: &ConclusionInput, options: usize) -> bool {
+    let says = own.text.as_deref().and_then(filled).is_some();
+    (says || own.choice.is_some())
+        && own
+            .choice
+            .is_none_or(|no| (1..=options).contains(&(no as usize)))
+}
+
 /// 通るはずか。3章から5章の条件を、一つずつ見る。
 pub fn allowed(world: &World, request: &Request, op: &Op, (by, judge): &(Actor, Actor)) -> bool {
     let shows = |obj: Obj| shown(world, obj, reader_of(request));
@@ -168,6 +221,7 @@ pub fn allowed(world: &World, request: &Request, op: &Op, (by, judge): &(Actor, 
         |own: &Question| [QuestionState::Open, QuestionState::Deferred].contains(&own.now.state);
     let asks = |own: &Question| own.now.held.requester == Some(judge.id);
     let in_person = |own: &Question| own.to == Some(by.id) && by.id == judge.id;
+    let is_proxy = by.id != judge.id;
     judge.kind != ActorKind::Automation
         && match op {
             Op::QuestionAsk(ask) => {
@@ -187,8 +241,68 @@ pub fn allowed(world: &World, request: &Request, op: &Op, (by, judge): &(Actor, 
                             && named(&own.targets)
                             && tied(&own.links)
                             && origins(&own.derived_from)
+                            && own.conclusion.as_ref().is_none_or(|answer| {
+                                // 起票した人なので、宛先でなければ、決める問いは確定できない
+                                let asker = own.requester.unwrap_or(by.id);
+                                let who = match own.kind {
+                                    QuestionKind::Decide => own.to.unwrap(),
+                                    QuestionKind::Fact => asker,
+                                };
+                                let targets = own.targets.iter();
+                                let bare =
+                                    |to: &Ref| to.clone().map(|_| TextId(Ulid::from_bits(5)));
+                                let targets: Vec<_> = targets.map(bare).collect();
+                                who == judge.id
+                                    && !(own.person_only && is_proxy)
+                                    && answers_well(answer, own.options.len())
+                                    && named(&answer.evidence)
+                                    && outdated(world, &targets, reader_of(request)) == Some(0)
+                            })
                     })
             }
+            Op::QuestionConclude(conclude) => {
+                let all: BTreeSet<_> = conclude.items.iter().map(|own| own.question).collect();
+                !all.is_empty()
+                    && all.len() == conclude.items.len()
+                    && conclude.items.iter().all(|item| {
+                        find(item.question, item.expect).is_some_and(|own| {
+                            let options = definition_of(world, own.id).options.len();
+                            let targets = targets_of(world, own.id);
+                            item.expect.is_some()
+                                && answers_well(&item.answer, options)
+                                && named(&item.answer.evidence)
+                                && waits(&own)
+                                && !(own.now.person_only && is_proxy)
+                                && concludes(world, &own, judge.id)
+                                && (item.for_old_target
+                                    || outdated(world, &targets, reader_of(request)) == Some(0))
+                        })
+                    })
+            }
+            Op::QuestionDefer(defer) => find(defer.question, defer.expect).is_some_and(|own| {
+                filled(&defer.condition).is_some()
+                    && own.now.state == QuestionState::Open
+                    && concludes(world, &own, judge.id)
+            }),
+            Op::QuestionReopen(turn) => find(turn.question, turn.expect).is_some_and(|own| {
+                let last = world
+                    .conclusions
+                    .iter()
+                    .rfind(|last| last.question == own.id);
+                let may = match own.now.state {
+                    QuestionState::Open => false,
+                    QuestionState::Withdrawn => asks(&own),
+                    QuestionState::Deferred => asks(&own) || concludes(world, &own, judge.id),
+                    QuestionState::Resolved => {
+                        // 宛先本人の答えは、宛先だけが取り消せる
+                        let by_asked = last.unwrap().on_behalf_of.is_none();
+                        let decides = own.kind == QuestionKind::Decide;
+                        concludes(world, &own, judge.id)
+                            && (!decides || !by_asked || own.to == Some(judge.id))
+                    }
+                };
+                filled(&turn.reason).is_some() && may
+            }),
             Op::QuestionEdit(edit) => find(edit.question, edit.expect).is_some_and(|own| {
                 let old = content(world, &definition_of(world, own.id));
                 let now = links_of(world, own.id);
@@ -253,6 +367,31 @@ fn joined(old: &World, first: Bits, links: &BTreeSet<Node>, origins: &[Origin]) 
     closed
 }
 
+/// 根拠の参照が、渡したとおりに並ぶ。
+fn check_grounds(world: &World, obj: Obj, refs: &[RefId], given: &[Ref]) {
+    assert_eq!(refs.len(), given.len());
+    for (id, given) in refs.iter().zip(given) {
+        let (from, role, to) = world.refs[id].clone();
+        assert_eq!((from, role), (obj, Role::Evidence));
+        assert_eq!(to.map(|id| body(world, id)), *given);
+    }
+}
+
+/// 終結した問いと、今の版の答えは、一つずつ対になる（WMH-14）。
+pub fn check_settled(world: &World) {
+    for own in world.objects.values() {
+        let Object::Question(own) = own else { continue };
+        let now = world
+            .conclusions
+            .iter()
+            .filter(|last| last.question == own.id && Some(last.version) == own.now.version.now);
+        let resolved = own.now.state == QuestionState::Resolved;
+        assert_eq!(now.count(), usize::from(resolved), "{own:?}");
+        let deferred = own.now.state == QuestionState::Deferred;
+        assert_eq!(own.now.deferred_until.is_some(), deferred);
+    }
+}
+
 /// 通った操作の、前と後を比べる。
 pub fn check(
     world: &World,
@@ -280,12 +419,22 @@ pub fn check(
             .all(|(key, own)| &world.question_versions[key] == own)
     );
     let added_versions = world.question_versions.len() - old.question_versions.len();
+    let (before, concluded) = world.conclusions.split_at(old.conclusions.len());
+    assert_eq!(before, old.conclusions);
     let (before, answers) = world.answers.split_at(old.answers.len());
     assert_eq!(before, old.answers);
     // 書いた文章のうち、値を別に持つもの
     for change in &outcome.changes {
         let Change::Text(own) = change else { continue };
-        let apart = [Field::Reference, Field::Reason, Field::Answer].contains(&own.field);
+        let apart = [
+            Field::Reference,
+            Field::Reason,
+            Field::Answer,
+            Field::Conclusion,
+            Field::ConclusionScope,
+            Field::DeferredUntil,
+        ];
+        let apart = apart.contains(&own.field);
         let title = own.field == Field::GroupTitle;
         assert_eq!(own.audience.is_some(), title || (apart && agent), "{own:?}");
         if let (true, Some(value)) = (apart, &own.audience) {
@@ -308,10 +457,30 @@ pub fn check(
     let mut links: BTreeSet<_> = old.question_links.iter().copied().collect();
     let mut turned = Vec::new();
     let mut expected_answers = 0;
-    let decision;
+    let mut rows = concluded.iter();
+    // 答えの行が入力に合うかを見て、代理の記録が指すIDを返す
+    let mut concluded_as = |id: QuestionId, version, given: &ConclusionInput, old_target| {
+        let row = rows.next().unwrap();
+        let own = question(world, id);
+        let text = |id: Option<TextId>| id.map(|id| body(world, id));
+        let blank = |own: &Option<String>| own.as_deref().and_then(filled);
+        assert_eq!((row.question, row.version, row.act), (id, version, act));
+        assert_eq!((row.choice, row.for_old_target), (given.choice, old_target));
+        assert_eq!(
+            [text(row.text), text(row.scope)],
+            [blank(&given.text), blank(&given.scope)]
+        );
+        let other = own.to.filter(|to| *to != act.decided_by);
+        assert_eq!(
+            row.on_behalf_of,
+            other.filter(|_| own.kind == QuestionKind::Decide)
+        );
+        assert!(old.conclusions.iter().all(|own| own.id != row.id));
+        check_grounds(world, id.into(), &row.evidence, &given.evidence);
+        row.id.0
+    };
     match op {
         Op::QuestionAsk(ask) => {
-            decision = Decision::Register;
             assert_eq!(outcome.items.len(), ask.questions.len());
             assert_eq!(added_versions, ask.questions.len());
             let mut groups = BTreeSet::new();
@@ -354,6 +523,19 @@ pub fn check(
                         deferred_until: None,
                     },
                 };
+                let mut expected = expected;
+                let mut note = (Decision::Register, None);
+                let made = (EventKind::Created, None, None, state(QuestionState::Open));
+                history.push((item.obj, Ver::new(1), made));
+                if let Some(answer) = &own.conclusion {
+                    expected.now.state = QuestionState::Resolved;
+                    let record = concluded_as(id, Ver::new(1).unwrap(), answer, false);
+                    note = (Decision::Conclude, Some(record));
+                    let [from, to] = [QuestionState::Open, QuestionState::Resolved].map(state);
+                    history.push((item.obj, Ver::new(1), (EventKind::State, None, from, to)));
+                    seen.insert("一度に確定する".into());
+                }
+                noted.push((item.obj, Ver::new(1), note.0, note.1));
                 assert_eq!(new, expected);
                 assert_eq!(body(world, new.now.title), own.title);
                 let summary = new.now.summary.map(|id| body(world, id));
@@ -362,9 +544,6 @@ pub fn check(
                 groups.insert(new.group);
                 links.extend(ties.iter().map(|on| (id, *on)));
                 objects.insert(item.obj, Object::Question(new));
-                let made = (EventKind::Created, None, None, state(QuestionState::Open));
-                history.push((item.obj, Ver::new(1), made));
-                noted.push((item.obj, Ver::new(1), None));
             }
             // 組は、題があるときだけ作り、どの問いも同じ組に入る
             let new: Vec<_> = world
@@ -394,7 +573,6 @@ pub fn check(
             assert_eq!(groups, expected);
         }
         Op::QuestionEdit(edit) => {
-            decision = Decision::Edit;
             let (id, obj) = (edit.question, Obj::from(edit.question));
             let (was, is) = (question(old, id), question(world, id));
             let mut own = was.clone();
@@ -503,10 +681,9 @@ pub fn check(
             let version = own.now.version.now;
             history.extend(told_here.into_iter().map(|told| (obj, version, told)));
             objects.insert(obj, Object::Question(own));
-            noted.push((obj, version, None));
+            noted.push((obj, version, Decision::Edit, None));
         }
         Op::QuestionAnswer(answer) => {
-            decision = Decision::Answer;
             let (id, obj) = (answer.question, Obj::from(answer.question));
             let mut own = question(old, id);
             own.now.held.rev.0 += 1;
@@ -526,12 +703,7 @@ pub fn check(
             assert_eq!(*row, expected);
             assert!(old.answers.iter().all(|own| own.id != row.id));
             assert_eq!(body(world, row.text), answer.text);
-            assert_eq!(row.evidence.len(), answer.evidence.len());
-            for (id, given) in row.evidence.iter().zip(&answer.evidence) {
-                let (from, role, to) = world.refs[id].clone();
-                assert_eq!((from, role), (obj, Role::Evidence));
-                assert_eq!(to.map(|id| body(world, id)), *given);
-            }
+            check_grounds(world, obj, &row.evidence, &answer.evidence);
             let name = match answer.kind {
                 AnswerKind::Counter => "質問返しをする",
                 AnswerKind::Answer if own.now.person_only => "印のある問いに本人が答える",
@@ -540,11 +712,10 @@ pub fn check(
             seen.insert(name.into());
             history.push((obj, version, (EventKind::Answer, None, None, None)));
             objects.insert(obj, Object::Question(own));
-            noted.push((obj, version, Some(row.id.0)));
+            noted.push((obj, version, Decision::Answer, Some(row.id.0)));
             expected_answers = 1;
         }
         Op::QuestionWithdraw(turn) => {
-            decision = Decision::Withdraw;
             let obj = Obj::from(turn.question);
             let mut own = question(old, turn.question);
             let from = own.now.state;
@@ -559,15 +730,102 @@ pub fn check(
             );
             history.push((obj, version, turn));
             objects.insert(obj, Object::Question(own));
-            noted.push((obj, version, None));
+            noted.push((obj, version, Decision::Withdraw, None));
             let name = match from {
                 QuestionState::Deferred => "保留の問いを取り下げる",
                 _ => "問いを取り下げる",
             };
             seen.insert(name.into());
         }
+        Op::QuestionConclude(conclude) => {
+            for item in &conclude.items {
+                let obj = Obj::from(item.question);
+                let mut own = question(old, item.question);
+                let (from, version) = (own.now.state, own.now.version.now);
+                let old_target = item.for_old_target;
+                let record = concluded_as(own.id, version.unwrap(), &item.answer, old_target);
+                let reader = reader_of(request);
+                let late = outdated(old, &targets_of(old, own.id), reader);
+                let agreed = own.kind == QuestionKind::Decide && own.to != Some(act.decided_by);
+                for (name, happened) in [
+                    ("確定する", true),
+                    ("まとめて確定する", conclude.items.len() > 1),
+                    ("認めた相手が確定する", agreed),
+                    ("確かめる問いを確定する", own.kind == QuestionKind::Fact),
+                    ("印のある問いを本人が確定する", own.now.person_only),
+                    ("保留の問いを確定する", from == QuestionState::Deferred),
+                    ("古い版への答えとする", late.is_some_and(|count| count > 0)),
+                    ("送れない対象のまま確定する", late.is_none()),
+                ] {
+                    seen.extend(happened.then(|| name.into()));
+                }
+                (own.now.state, own.now.deferred_until) = (QuestionState::Resolved, None);
+                own.now.held.rev.0 += 1;
+                let turn = (
+                    EventKind::State,
+                    None,
+                    state(from),
+                    state(QuestionState::Resolved),
+                );
+                history.push((obj, version, turn));
+                objects.insert(obj, Object::Question(own));
+                noted.push((obj, version, Decision::Conclude, Some(record)));
+            }
+        }
+        Op::QuestionDefer(defer) => {
+            let obj = Obj::from(defer.question);
+            let mut own = question(old, defer.question);
+            let until = question(world, own.id).now.deferred_until;
+            assert_eq!(body(world, until.unwrap()), defer.condition);
+            (own.now.state, own.now.deferred_until) = (QuestionState::Deferred, until);
+            own.now.held.rev.0 += 1;
+            let version = own.now.version.now;
+            let [from, to] = [QuestionState::Open, QuestionState::Deferred].map(state);
+            history.push((obj, version, (EventKind::State, None, from, to)));
+            objects.insert(obj, Object::Question(own));
+            noted.push((obj, version, Decision::Defer, None));
+        }
+        Op::QuestionReopen(turn) => {
+            let (id, obj) = (turn.question, Obj::from(turn.question));
+            let mut own = question(old, id);
+            let from = own.now.state;
+            let mut record = None;
+            if from == QuestionState::Resolved {
+                let ended = old.conclusions.iter().rfind(|own| own.question == id);
+                let ended = ended.unwrap();
+                assert_eq!(Some(ended.version), own.now.version.now);
+                record = Some(ended.id.0);
+                let next = Ver::new(own.now.version.used + 1).unwrap();
+                let was = own.now.version.now.map(Value::Version);
+                own.now.version = Version {
+                    now: Some(next),
+                    used: next.number(),
+                };
+                let told = (EventKind::Version, None, was, Some(Value::Version(next)));
+                history.push((obj, Some(next), told));
+                assert_eq!(definition_of(world, id), definition_of(old, id));
+                let agreed = own.to.is_some_and(|to| to != act.decided_by);
+                let agreed = agreed && own.kind == QuestionKind::Decide;
+                seen.extend(agreed.then(|| "認めた相手が再開する".into()));
+            }
+            assert_eq!(added_versions, usize::from(record.is_some()));
+            (own.now.state, own.now.deferred_until) = (QuestionState::Open, None);
+            own.now.held.rev.0 += 1;
+            let version = own.now.version.now;
+            let told = (
+                EventKind::State,
+                None,
+                state(from),
+                state(QuestionState::Open),
+            );
+            history.push((obj, version, told));
+            objects.insert(obj, Object::Question(own));
+            noted.push((obj, version, Decision::Reopen, record));
+            seen.insert(format!("{from:?}から再開する"));
+        }
         other => panic!("{other:?}"),
     }
+    assert_eq!(rows.count(), 0);
     assert_eq!(answers.len(), expected_answers);
     let now: BTreeSet<_> = world.question_links.iter().copied().collect();
     assert_eq!((now.len(), &now), (world.question_links.len(), &links));
@@ -615,10 +873,11 @@ pub fn check(
     });
     let reasons: Vec<_> = reasons.collect();
     let given = match op {
-        Op::QuestionWithdraw(turn) => Some(&turn.reason),
+        Op::QuestionWithdraw(turn) | Op::QuestionReopen(turn) => Some(turn.reason.clone()),
+        Op::QuestionDefer(defer) => defer.reason.as_deref().and_then(filled),
         _ => None,
     };
-    assert!(reasons.iter().map(|own| &own.1).eq(given));
+    assert!(reasons.iter().map(|own| own.1.clone()).eq(given));
     let mine: BTreeSet<Obj> = noted.iter().map(|own| own.0).collect();
     let mut happened = Vec::new();
     for change in &outcome.changes {
@@ -642,8 +901,8 @@ pub fn check(
     let expected = noted
         .into_iter()
         .filter(|_| changed && act.by != act.decided_by)
-        .map(|(obj, version, record)| (obj, version, decision, record));
-    assert_eq!(proxies(outcome), expected.collect::<Vec<_>>(), "{op:?}");
+        .collect::<Vec<_>>();
+    assert_eq!(proxies(outcome), expected, "{op:?}");
 }
 
 // ---- 場面 ----
@@ -666,6 +925,7 @@ pub fn decide_by(to: ActorId) -> QuestionDraft {
         ai: None,
         external: None,
         derived_from: vec![],
+        conclusion: None,
     }
 }
 
@@ -750,7 +1010,7 @@ fn close(world: &mut World, obj: Obj, name: &str) {
     own.audience_mut().unwrap().ai = deny(name);
 }
 
-fn proxies(outcome: &Outcome) -> Vec<(Obj, Option<Ver>, Decision, Option<Ulid>)> {
+pub fn proxies(outcome: &Outcome) -> Vec<(Obj, Option<Ver>, Decision, Option<Ulid>)> {
     let all = outcome.changes.iter().filter_map(|change| match change {
         Change::Add(Fixed::Proxy(own)) => Some((own.obj, own.version, own.decision, own.record)),
         _ => None,

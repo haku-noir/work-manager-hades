@@ -176,7 +176,9 @@ pub fn check_source(world: &World, request: &Request, op: &Op, outcome: &Outcome
         Op::QuestionAsk(_) => made(Kind::Question),
         Op::QuestionEdit(own) => own.question.into(),
         Op::QuestionAnswer(own) => own.question.into(),
-        Op::QuestionWithdraw(own) => own.question.into(),
+        Op::QuestionConclude(own) => own.items[0].question.into(),
+        Op::QuestionDefer(own) => own.question.into(),
+        Op::QuestionWithdraw(own) | Op::QuestionReopen(own) => own.question.into(),
     };
     let changed = !outcome.changes.is_empty();
     let given = request.source.clone().filter(|_| changed);
@@ -204,7 +206,15 @@ pub fn check_words(outcome: &Outcome) {
     let mut added = BTreeSet::new();
     for change in &outcome.changes {
         let Change::Text(own) = change else { continue };
-        if [Note, Reason, Answer].contains(&own.field) {
+        let apart = [
+            Note,
+            Reason,
+            Answer,
+            Conclusion,
+            ConclusionScope,
+            DeferredUntil,
+        ];
+        if apart.contains(&own.field) {
             assert!(added.insert((own.id, own.of, own.field)));
         }
     }
@@ -237,6 +247,18 @@ pub fn check_words(outcome: &Outcome) {
                 | End::Achievement { reason, .. }
                 | End::Proxy { reason, .. },
             ) => name(*reason, Reason, None),
+            Change::Add(Fixed::Conclusion(own)) => {
+                let of = Some(own.question.into());
+                name(own.text, Conclusion, of);
+                name(own.scope, ConclusionScope, of);
+            }
+            Change::Put(Row::Question(id, now)) if now.state == QuestionState::Deferred => {
+                // 前からの条件は、足していない
+                let new = now
+                    .deferred_until
+                    .filter(|id| added.iter().any(|own| own.0 == *id));
+                name(new, DeferredUntil, Some((*id).into()));
+            }
             Change::End(End::Report { reason, .. }) => name(Some(*reason), Reason, None),
             Change::Event(own) => name(own.reason, Reason, None),
             _ => {}
@@ -669,6 +691,9 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                 | Op::QuestionEdit(_)
                 | Op::QuestionAnswer(_)
                 | Op::QuestionWithdraw(_)
+                | Op::QuestionConclude(_)
+                | Op::QuestionDefer(_)
+                | Op::QuestionReopen(_)
         );
         if is_task || is_run || judges || is_goal || judges_goal || asks {
             let allowed = match is_run {
@@ -719,6 +744,7 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                 }
                 tasks::check_tree(&world);
                 goals::check_circles(&world);
+                questions::check_settled(&world);
                 achieve::check_standing(&world);
                 visibility::check_sources(&world, &old, &op, &mut loosened);
                 let name = format!("{op:?}");
@@ -732,6 +758,10 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                 seen.extend(hidden(&world, &before, &outcome).then(|| "NotReturned".into()));
             }
             Err(Stop::Reject(reject)) => {
+                let concludes = matches!(op, Op::QuestionConclude(_));
+                if concludes && reject.reason == Reason::AskedOnly {
+                    seen.insert("印のある問いの代理の確定を断る".into());
+                }
                 let name = format!("{:?}", reject.reason);
                 seen.insert(name.split(' ').next().unwrap().into());
             }
@@ -1019,6 +1049,32 @@ fn every_outcome_happens() {
         "Unfit(Targets)",
         "Unfit(Links)",
         "Unfit(PersonOnly)",
+        "QuestionConclude",
+        "QuestionDefer",
+        "QuestionReopen",
+        "一度に確定する",
+        "確定する",
+        "まとめて確定する",
+        "認めた相手が確定する",
+        "確かめる問いを確定する",
+        "印のある問いを本人が確定する",
+        "印のある問いの代理の確定を断る",
+        "保留の問いを確定する",
+        "古い版への答えとする",
+        "送れない対象のまま確定する",
+        "認めた相手が再開する",
+        "Resolvedから再開する",
+        "Deferredから再開する",
+        "Withdrawnから再開する",
+        "AskerCannotConclude",
+        "NotConcluder",
+        "ConcludedByAsked",
+        "TargetChanged",
+        "Missing(Items)",
+        "Unfit(Items)",
+        "Missing(Choice)",
+        "Unfit(Choice)",
+        "Missing(Condition)",
     ];
     let expected: BTreeSet<_> = expected.map(String::from).into();
     let missing: Vec<_> = expected.difference(&seen).collect();

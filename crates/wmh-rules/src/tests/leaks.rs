@@ -398,6 +398,18 @@ fn disguise(world: &World, reader: &Reader, shut: bool) -> World {
     let value = Audience { ai, external };
     let mut world = world.clone();
     for object in world.objects.values_mut() {
+        // 問いの対象に新しい版が出たかも、表れてはならない
+        if let Object::Doc(own) = object
+            && shut
+            && !sends(&own.now.held.audience, reader)
+        {
+            let next = own
+                .now
+                .version
+                .now
+                .and_then(|own| Ver::new(own.number() + 1));
+            own.now.version.now = next;
+        }
         let own = match object {
             Object::Actor(own) => world
                 .texts
