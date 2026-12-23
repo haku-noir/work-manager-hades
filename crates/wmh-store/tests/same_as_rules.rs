@@ -12,9 +12,9 @@ use wmh_rules::rows::{
 };
 use wmh_rules::{
     Ai, DependKind, Ending, GrantGive, GrantRevoke, GrantTakeOver, Op, Origin, Permission, Power,
-    ProjectAdd, Reader, Reported, Request, RunReport, RunSettle, Settled, TaskAdd, TaskCancel,
-    TaskDepend, TaskEdit, TaskFields, TaskReopen, TaskStep, TaskWait, View, Visibility, WaitKind,
-    WaitStep, audience_of,
+    ProjectAdd, Reader, Reported, Request, RunReport, RunSettle, Settled, TaskAccept, TaskAdd,
+    TaskCancel, TaskCorrect, TaskDepend, TaskEdit, TaskFields, TaskReopen, TaskReturn, TaskStep,
+    TaskWait, View, Visibility, WaitKind, WaitStep, audience_of,
 };
 use wmh_store::{Position, StoreError};
 
@@ -124,7 +124,9 @@ fn tasks_are_the_same_in_the_database() {
                     let both = Both::with_nodes(&format!("same-tasks-{part}-{at}"));
                     let mut both = put_tasks(both);
                     pass_rare_steps(&mut both);
-                    seen.extend(["TaskReady", "TaskReopen", "RunsLeft"].map(String::from));
+                    seen.extend(
+                        ["TaskReady", "TaskReopen", "TaskDepend", "RunsLeft"].map(String::from),
+                    );
                     for (at, dice) in steps.iter().enumerate() {
                         let mut dice = dice.clone();
                         // 4回に3回は、Taskの操作にする
@@ -181,6 +183,9 @@ fn tasks_are_the_same_in_the_database() {
         "RunStart",
         "RunReport",
         "RunSettle",
+        "TaskAccept",
+        "TaskReturn",
+        "TaskCorrect",
         "RunsLeft",
         "TaskWait",
         "EndedWait",
@@ -565,6 +570,123 @@ fn wmh_2_19_runs_are_the_same_in_the_database() {
     }
 }
 
+/// WMH-1、3、22、25。受け入れ、差し戻し、受入を取り消しても、答えと状態が同じになる
+#[test]
+fn wmh_1_3_judgements_are_the_same_in_the_database() {
+    let mut both = Both::with_nodes("judgements");
+    let [person, lead, worker] = [0, 2, 4].map(|at| both.world.actors[at]);
+    let working = TaskState::InProgress;
+    let artifact = both.place(|world| world.put_artifact(person, &[], None));
+    let on = both.place(|world| world.put_fixed_task(person, Some(lead), working));
+    let user = both.place(|world| world.put_fixed_task(person, Some(worker), working));
+    let now = |both: &Both| match &both.world.objects[&on.into()] {
+        Object::Task(own) => (own.now.held.rev, own.now.in_review),
+        other => panic!("{other:?}"),
+    };
+    let report = Op::RunReport(RunReport {
+        on: Reported::Task(on),
+        expect: None,
+        result: Ending::Succeeded,
+        summary: "架空の要点".into(),
+        body: "架空の本文".into(),
+        checked: None,
+        unchecked: None,
+        artifacts: vec![(artifact, Ver::new(1).unwrap())],
+        corrects: None,
+        executor: None,
+        ai: None,
+        external: None,
+        derived_from: vec![],
+    });
+    let accept = |both: &Both, meets_current| {
+        let (rev, report) = now(both);
+        Op::TaskAccept(TaskAccept {
+            task: on,
+            expect: Some(rev),
+            report: report.unwrap(),
+            meets_current,
+            note: Some("架空の注記".into()),
+        })
+    };
+    let back = |both: &Both| {
+        Op::TaskReturn(TaskReturn {
+            task: on,
+            expect: Some(now(both).0),
+            reason: "架空の理由".into(),
+        })
+    };
+    let correct = || {
+        Op::TaskCorrect(TaskCorrect {
+            task: on,
+            expect: None,
+            reason: "架空の理由".into(),
+        })
+    };
+    let step = |both: &mut Both, request: &Request, op: &Op, refused: Option<&str>| {
+        let got = both.step(request, op);
+        assert_eq!(got, refused.map_or(Ok(()), |own| Err(own.into())), "{op:?}");
+        both.compare();
+    };
+    let depend = TaskDepend {
+        task: user,
+        expect: None,
+        on,
+        kind: DependKind::Done,
+        remove: false,
+        reason: None,
+    };
+    step(&mut both, &by(person), &Op::TaskDepend(depend), None);
+
+    // 差し戻しを、本人と代理で
+    for request in [by(person), proxy(worker, person)] {
+        step(&mut both, &by(lead), &report, None);
+        let op = back(&both);
+        step(&mut both, &request, &op, None);
+    }
+    // 受入を任されたエージェントの、自分の結果。許可があれば受け入れられる
+    step(&mut both, &by(lead), &report, None);
+    for (power, refused) in [
+        (Power::Right(Right::Accept), Some("OwnResult")),
+        (Power::OwnResults, None),
+    ] {
+        let give = GrantGive {
+            on: Node::Task(on),
+            expect: None,
+            power,
+            to: lead,
+            may_delegate: false,
+            on_behalf_of: None,
+        };
+        step(&mut both, &by(person), &Op::GrantGive(give), None);
+        let op = accept(&both, false);
+        step(&mut both, &by(lead), &op, refused);
+    }
+    // 使い始めた相手がいても、取り消せる
+    let start = Op::RunStart(TaskStep {
+        task: user,
+        expect: None,
+    });
+    step(&mut both, &by(worker), &start, None);
+    step(&mut both, &proxy(lead, person), &correct(), None);
+    assert!(both.world.used_corrected(user, on).unwrap());
+    step(&mut both, &by(person), &correct(), Some("WrongState"));
+
+    // 古い版の報告を、今の条件も満たすと示して、実行した本人が代理で受け入れる
+    step(&mut both, &by(lead), &report, None);
+    let edit = TaskEdit {
+        fields: TaskFields {
+            scope: Some("架空の範囲".into()),
+            ..TaskFields::default()
+        },
+        ..no_edit(on)
+    };
+    step(&mut both, &by(person), &Op::TaskEdit(edit), None);
+    for (meets_current, refused) in [(false, Some("OldVersion")), (true, None)] {
+        let op = accept(&both, meets_current);
+        step(&mut both, &proxy(lead, person), &op, refused);
+    }
+}
+
 /// WMH-26。GoalとProjectを結び、外しても、答えと状態が同じになる
 #[test]
 fn wmh_26_goal_and_project_ties_are_the_same_in_the_database() {
@@ -661,7 +783,7 @@ fn put_tasks(mut both: Both) -> Both {
     both
 }
 
-/// 起票してから、依頼し、中止し、再開する。動いている実行があれば、中止を断る。無作為の列では
+/// 起票してから、依頼し、依存を足し、中止し、再開する。動いている実行があれば、中止を断る。無作為の列では
 /// まれなので、必ず通る列を混ぜる
 fn pass_rare_steps(both: &mut Both) {
     let admin = by(both.world.actors[0]);
@@ -692,8 +814,20 @@ fn pass_rare_steps(both: &mut Both) {
         reason,
         detach: false,
     };
+    let Node::Task(on) = both.world.nodes[4] else {
+        panic!()
+    };
+    let depend = TaskDepend {
+        task,
+        expect,
+        on,
+        kind: DependKind::Done,
+        remove: false,
+        reason: None,
+    };
     for op in [
         Op::TaskReady(TaskStep { task, expect }),
+        Op::TaskDepend(depend),
         Op::TaskCancel(cancel.clone()),
         Op::TaskReopen(reopen),
     ] {

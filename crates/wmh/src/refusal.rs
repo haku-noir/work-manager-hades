@@ -190,6 +190,7 @@ pub fn label(input: Input) -> &'static str {
         Input::Body => "本文",
         Input::Corrects => "訂正する報告",
         Input::Executor => "実行した人",
+        Input::Expect => "読んだときの更新番号",
     }
 }
 
@@ -258,6 +259,15 @@ fn sentence(reason: Reason) -> String {
             "実行の結果は、訂正では変えられない。違っていたら、差し戻してもらってください"
         }
         Reason::AlreadyCorrected => "もう訂正してある。直すなら、その訂正を直してください",
+        Reason::OtherReport => "Taskが今指している、受入待ちの報告ではない",
+        Reason::OldVersion => {
+            "報告は、今より古い版で行われた。今の条件も満たすと示すか、差し戻してください"
+        }
+        Reason::ChildrenOpen => "完了していない子がある",
+        Reason::OwnResult => {
+            "自分が実行した結果と、自分が記録した報告は、許可がなければ受け入れられない。\
+             管理者、受入を任せられる人、上の対象の決定権者が許せる"
+        }
         Reason::Unmeetable => "満たしようのない依存",
         Reason::AlreadyTied => "もう結んである",
         Reason::NotTied => "外す結び付きがない",

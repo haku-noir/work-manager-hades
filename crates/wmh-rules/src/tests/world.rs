@@ -61,6 +61,8 @@ pub struct World {
     /// 受入と、まだ取り消していないか。
     pub acceptances: BTreeMap<AcceptanceId, (Acceptance, bool)>,
     pub integrations: Vec<(ArtifactId, Ver, TextId)>,
+    /// 条件の評価。後のものほど新しい。
+    pub assessments: Vec<Assessment>,
     /// どの種類も合わせた、実際にある版。
     pub versions: Vec<(Obj, Ver)>,
     /// 作った順の、Actor、Project、権利を任せられる対象。
@@ -239,6 +241,39 @@ impl View for World {
         }))
     }
 
+    /// 当てた変更の順番で比べる。
+    fn users(&self, of: AcceptanceId) -> Result<Vec<(Obj, Option<Ver>)>, Infallible> {
+        let Some((own, true)) = self.acceptances.get(&of) else {
+            return Ok(Vec::new());
+        };
+        let made = self.changes.iter().position(|change| match change {
+            Change::Add(Fixed::Acceptance(own)) => own.id == of,
+            _ => false,
+        });
+        let after = &self.changes[made.unwrap()..];
+        let begun = |task: TaskId| {
+            after.iter().any(|change| match change {
+                Change::Make(Object::Run(own)) => own.task == task,
+                _ => false,
+            })
+        };
+        let tasks = self.dependencies.iter().filter(|dep| dep.1 == own.task);
+        let tasks = tasks.map(|dep| dep.0).filter(|task| begun(*task));
+        let goals = self.objects.values().filter_map(|own| {
+            let Object::Goal(own) = own else { return None };
+            // この世界のGoalの定義は、いつも下書きにある
+            let def = &own.now.draft.as_ref()?.criteria;
+            let rests = |criterion: &(CriterionId, u32)| {
+                let mut all = self.assessments.iter().rev();
+                let last = all.find(|own| (own.criterion, own.revision) == *criterion);
+                last.is_some_and(|own| own.evidence.iter().any(|own| own.1 == Some(of)))
+            };
+            let used = def.iter().any(rests);
+            used.then(|| (own.id.into(), own.now.version.now))
+        });
+        Ok(tasks.map(|id| (id.into(), None)).chain(goals).collect())
+    }
+
     fn running(&self, task: TaskId) -> Result<Option<RunId>, Infallible> {
         let mut runs = self.objects.values().filter_map(|object| match object {
             Object::Run(own) if own.task == task => Some(own),
@@ -328,6 +363,7 @@ impl World {
             waits: BTreeMap::new(),
             acceptances: BTreeMap::new(),
             integrations: Vec::new(),
+            assessments: Vec::new(),
             ids: Counter(1000),
             actors: Vec::new(),
             projects: Vec::new(),
@@ -473,6 +509,7 @@ impl World {
                     into,
                     ..
                 }) => self.integrations.push((artifact, version, into)),
+                Change::Add(Fixed::Assessment(own)) => self.assessments.push(own),
                 Change::Link(Edge::Project { project, obj }) => {
                     self.project_links.push((project, obj));
                 }
@@ -561,8 +598,9 @@ impl World {
         id
     }
 
-    /// 第1版が決まったTaskを、`state` の状態で置く。下書きなら、中止から再開したもの。完了なら、
-    /// 受入待ちで置いてから、別の操作で受け入れる。
+    /// 第1版が決まったTaskを、`state` の状態で置く。下書きなら、中止から再開したもの。受入待ちなら、
+    /// 作業中で置いてから、担当（なければ決定権者）が別の操作で報告する。完了なら、さらに別の操作で
+    /// 受け入れる。
     pub fn put_fixed_task(
         &mut self,
         owner: ActorId,
@@ -572,6 +610,11 @@ impl World {
         if state == TaskState::Done {
             let id = self.put_fixed_task(owner, assignee, TaskState::InReview);
             self.finish_task(id);
+            return id;
+        }
+        if state == TaskState::InReview {
+            let id = self.put_fixed_task(owner, assignee, TaskState::InProgress);
+            self.hand_in_task(id, assignee.unwrap_or(owner));
             return id;
         }
         let id = TaskId(self.ids.next());
@@ -585,11 +628,6 @@ impl World {
         .map(|field| self.put_text(obj, field));
         let (condition, version) = ((ConditionId(self.ids.next()), condition), Ver::new(1));
         let act = self.act(owner);
-        let executor = assignee.unwrap_or(owner);
-        let in_review = (state == TaskState::InReview).then(|| {
-            let run = self.make_run((id, executor), act, RunState::Succeeded);
-            self.make_report((id, executor), run, act, ReportState::Pending, Vec::new())
-        });
         let now = TaskNow {
             held: held(owner),
             title,
@@ -602,7 +640,7 @@ impl World {
             draft: None,
             assignee,
             parent: None,
-            in_review,
+            in_review: None,
         };
         let input = "git:9f1c2d3@1111aaaa:docs/list.md";
         let input = self.put_outside_ref(obj, Role::Input, input);
@@ -629,6 +667,32 @@ impl World {
             self.apply_all(&[Change::Add(Fixed::Assignment { on, to, act })]);
         }
         id
+    }
+
+    /// `executor` が、作業中のTaskの成功を報告する。
+    fn hand_in_task(&mut self, id: TaskId, executor: ActorId) {
+        let Object::Task(mut task) = self.objects[&id.into()].clone() else {
+            panic!()
+        };
+        let act = self.act(executor);
+        let run = self.make_run((id, executor), act, RunState::Succeeded);
+        let state = ReportState::Pending;
+        task.now.in_review = Some(self.make_report((id, executor), run, act, state, Vec::new()));
+        (task.now.state, task.now.held.rev.0) = (TaskState::InReview, task.now.held.rev.0 + 1);
+        let states = [TaskState::InProgress, TaskState::InReview];
+        let [from, to] = states.map(|own| Some(Value::State(State::Task(own))));
+        self.apply_all(&[
+            Change::Event(Event {
+                kind: EventKind::State,
+                obj: id.into(),
+                version: None,
+                field: None,
+                from,
+                to,
+                reason: None,
+            }),
+            Change::Put(Row::Task(id, task.now)),
+        ]);
     }
 
     /// 受入待ちのTaskを、決定権者が受け入れる。
@@ -1148,9 +1212,57 @@ impl World {
             };
             world.run(&by(worker), &Op::RunSettle(settle));
             let stuck = world.put_fixed_task(person, Some(worker), working);
+            // 人が担当で、まだ始めていない
+            world.put_fixed_task(lead, Some(person), working);
             let on = world.put_fixed_task(person, Some(worker), TaskState::Done);
             world.put_dependency(stuck, on, true);
             world.put_artifact(person, &[], None);
+            // 受け入れたTaskを使い始めたTaskと、許可のある自分の結果、古い版で行われた報告
+            let used = world.put_fixed_task(person, Some(worker), working);
+            world.put_dependency(used, on, false);
+            world.put_running(used, worker);
+            let own = world.put_fixed_task(lead, Some(lead), TaskState::InReview);
+            let permit = GrantGive {
+                on: Node::Task(own),
+                expect: None,
+                power: Power::OwnResults,
+                to: lead,
+                may_delegate: false,
+                on_behalf_of: None,
+            };
+            world.run(&by(person), &Op::GrantGive(permit.clone()));
+            // 実行した本人が受入を任せた相手と、上のGoalの決定権者が許せる、許可のない自分の結果
+            let accept = GrantGive {
+                power: Power::Right(Right::Accept),
+                to: worker,
+                ..permit
+            };
+            world.run(&by(lead), &Op::GrantGive(accept));
+            let bare = world.put_fixed_task(lead, Some(lead), TaskState::InReview);
+            let Node::Goal(goal) = world.nodes[1] else {
+                panic!()
+            };
+            world.apply_all(&[Change::Link(Edge::TaskGoal { task: bare, goal })]);
+            let old = world.put_fixed_task(person, Some(worker), TaskState::InReview);
+            let fields = TaskFields {
+                scope: Some("範囲".into()),
+                ..TaskFields::default()
+            };
+            let edit = TaskEdit {
+                task: old,
+                expect: None,
+                title: None,
+                summary: None,
+                fields,
+                requester: None,
+                assignee: None,
+                parent: None,
+                goals: None,
+                projects: None,
+                derived_from: Vec::new(),
+                reason: None,
+            };
+            world.run(&by(person), &Op::TaskEdit(edit));
             // 終わった親と子、依存、待つ理由
             for state in [TaskState::Done, TaskState::Cancelled] {
                 let [parent, child] =
@@ -1779,7 +1891,8 @@ fn read_task(roll: Roll, world: &World, request: &mut Request) -> Op {
         let made = own.now.state == TaskState::Draft && Some(own.made.by) == judge;
         owned(own) || made || own.now.assignee == judge
     };
-    match roll(22) {
+    match roll(28) {
+        22.. => return read_judgement(roll, world, request, expect),
         17.. => {
             let origins = origins(roll);
             return read_run(roll, world, request, expect, origins);
@@ -1822,7 +1935,12 @@ fn read_task(roll: Roll, world: &World, request: &mut Request) -> Op {
             });
         }
         16 => {
-            let task = pick(roll, &owned);
+            // 半分は、もうGoalに結んであるもの
+            let tied = roll(2) == 0;
+            let task = pick(roll, &|own| {
+                let has = world.task_goals.iter().any(|tie| tie.0 == own.id);
+                owned(own) && (has || !tied)
+            });
             let goals = world.nodes.iter().filter_map(|on| match on {
                 Node::Goal(id) => Some(*id),
                 _ => None,
@@ -2151,6 +2269,85 @@ fn read_run(
     }
 }
 
+/// 受入、差し戻し、受入の訂正。通りやすいように、多くは、決定権者か、任された人が行う。
+fn read_judgement(roll: Roll, world: &World, request: &mut Request, expect: Option<Rev>) -> Op {
+    let nobody = Ulid::from_bits(5);
+    let corrects = roll(4) == 0;
+    let some = roll(10) > 0;
+    let tasks = world.objects.values().filter_map(|own| match own {
+        Object::Task(own) => Some(own),
+        _ => None,
+    });
+    let fits = |own: &&Task| match own.now.state {
+        TaskState::InReview => !corrects,
+        TaskState::Done => corrects,
+        _ => false,
+    };
+    let tasks: Vec<_> = tasks.filter(|own| !some || fits(own)).collect();
+    let own = (!tasks.is_empty()).then(|| tasks[roll(tasks.len())]);
+    let task = own.map_or(TaskId(nobody), |own| own.id);
+    if let Some(own) = own {
+        let on = Node::Task(task);
+        let accepts = world.live().filter_map(|own| match own {
+            Handed::Grant(own) if (own.on, own.right) == (on, Right::Accept) => Some(own.to),
+            _ => None,
+        });
+        let mut who = [own.now.held.owner; 3].to_vec();
+        who.extend(own.now.assignee);
+        who.extend(accepts);
+        let judge = who[roll(who.len())];
+        let agents = [2, 4].map(|at| world.actors[at % world.actors.len()]);
+        let given = &mut request.given;
+        given.actor_env = None;
+        for reader in [&mut given.reader_env, &mut given.reader_arg] {
+            if matches!(reader, Some(Reader::Human | Reader::Index)) {
+                *reader = None;
+            }
+        }
+        // 人の判断の半分は、エージェントが代わりに記録する
+        let person = world.actor(judge).kind == ActorKind::Person;
+        (given.actor_arg, request.decided_by) = match person && roll(2) == 0 {
+            true => (Some(agents[roll(2)]), Some(judge)),
+            false => (Some(judge), None),
+        };
+    }
+    let now = own.map(|own| own.now.held.rev);
+    let read = if roll(12) == 0 { expect } else { now };
+    let reason = if roll(16) == 0 { " " } else { "理由" }.into();
+    let (expect, task) = (read, task);
+    if corrects {
+        let expect = expect.filter(|_| roll(2) == 0);
+        return Op::TaskCorrect(TaskCorrect {
+            task,
+            expect,
+            reason,
+        });
+    }
+    if roll(4) == 0 {
+        return Op::TaskReturn(TaskReturn {
+            task,
+            expect,
+            reason,
+        });
+    }
+    let others = world.records.iter().rev();
+    let other = others.into_iter().find(|own| own.kind == Kind::Report);
+    let other = other.map(|own| ReportId(own.id));
+    let pending = own.and_then(|own| own.now.in_review);
+    let report = if roll(12) == 0 {
+        other
+    } else {
+        pending.or(other)
+    };
+    Op::TaskAccept(TaskAccept {
+        task,
+        expect,
+        report: report.unwrap_or(ReportId(nobody)),
+        meets_current: roll(2) == 0,
+        note: [None, Some("注記".into()), Some(" ".into())][roll(3)].clone(),
+    })
+}
+
 /// `ran` の分を、最後のエージェントが記録することにして、実行した人として示す相手を返す。
 fn record_for(
     roll: Roll,
@@ -2242,7 +2439,7 @@ fn read_correction(
 /// [`read`] に、Taskの操作を混ぜる。
 pub fn read_all(dice: &[u8], world: &World) -> (Request, Op) {
     let (mut request, op) = read(dice, world);
-    if dice.last().is_none_or(|die| die % 5 < 3) {
+    if dice.last().is_none_or(|die| die % 5 < 2) {
         return (request, op);
     }
     // 同じ目を、違う並びで使う

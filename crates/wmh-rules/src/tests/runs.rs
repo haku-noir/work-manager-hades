@@ -1133,7 +1133,7 @@ fn wmh_13_a_correction_takes_the_place_of_a_pending_report() {
         [
             (second.into(), 1, true),
             (first.into(), 2, false),
-            (task.into(), 2, false)
+            (task.into(), 3, false)
         ]
     );
     let told = outcome.changes.iter().filter_map(|change| match change {

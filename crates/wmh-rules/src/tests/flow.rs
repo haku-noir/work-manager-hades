@@ -522,8 +522,14 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                 | Op::TaskReopen(_)
         );
         let is_run = matches!(op, Op::RunStart(_) | Op::RunReport(_) | Op::RunSettle(_));
-        if is_task || is_run {
+        let judges = matches!(
+            op,
+            Op::TaskAccept(_) | Op::TaskReturn(_) | Op::TaskCorrect(_)
+        );
+        if is_task || is_run || judges {
             let allowed = match is_run {
+                _ if judges => tasks::people(&old, &request)
+                    .is_some_and(|own| accept::allowed(&old, &request, &op, &own.1)),
                 true => tasks::people(&old, &request)
                     .is_some_and(|own| runs::allowed(&old, &request, &op, own.0.id)),
                 false => tasks::allowed(&old, &request, &op),
@@ -540,9 +546,17 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                     Op::TaskCancel(_) | Op::TaskReopen(_) => {
                         cancel::check(&world, &old, &request, &op, &outcome, seen);
                     }
+                    _ if judges => accept::check(&world, &old, &request, &op, &outcome, seen),
                     _ if is_run => runs::check(&world, &old, &request, &op, &outcome, seen),
                     _ if is_task => tasks::check(&world, &old, &request, &op, &outcome, seen),
                     _ => check(&world, &old, &before, &request, &op, &outcome),
+                }
+                // 権利が変わったら、受入そのものも、誰についても確かめる
+                if matches!(
+                    op,
+                    Op::GrantGive(_) | Op::GrantRevoke(_) | Op::GrantTakeOver(_)
+                ) {
+                    accept::check_answers(&world);
                 }
                 tasks::check_tree(&world);
                 visibility::check_sources(&world, &old, &op, &mut loosened);
@@ -586,11 +600,22 @@ proptest! {
 /// 上の試験が空振りでないこと。どの操作も通り、どの断る理由も起きる。
 #[test]
 fn every_outcome_happens() {
-    let mut seen = BTreeSet::new();
-    for (at, steps) in fixed(many(dice(), 40), 2_000).iter().enumerate() {
-        let world = STARTS[at % 4]();
-        run(world, steps, &mut seen);
-    }
+    // 列は互いに関わらないので、分けて並べて流す
+    let all = fixed(many(dice(), 40), 3_200);
+    let seen: Vec<BTreeSet<String>> = std::thread::scope(|scope| {
+        let parts = all.chunks(400).map(|part| {
+            scope.spawn(move || {
+                let mut seen = BTreeSet::new();
+                for (at, steps) in part.iter().enumerate() {
+                    run(STARTS[at % 4](), steps, &mut seen);
+                }
+                seen
+            })
+        });
+        let parts: Vec<_> = parts.collect();
+        parts.into_iter().map(|own| own.join().unwrap()).collect()
+    });
+    let seen: BTreeSet<String> = seen.into_iter().flatten().collect();
     let expected = [
         "ActorAdd",
         "ActorEdit",
@@ -635,6 +660,20 @@ fn every_outcome_happens() {
         "古い版で報告する",
         "不明にする",
         "不明を確定する",
+        "TaskAccept",
+        "TaskReturn",
+        "TaskCorrect",
+        "任せた相手が受け入れる",
+        "古い版を受け入れる",
+        "許可で自分の結果を受け入れる",
+        "成果物ごと受け入れる",
+        "本人の側が代理で受け入れる",
+        "使った相手がいる",
+        "OtherReport",
+        "OldVersion",
+        "ChildrenOpen",
+        "OwnResult",
+        "Missing(Expect)",
         "訂正で置き換える",
         "訂正だけを残す",
         "訂正を直す",

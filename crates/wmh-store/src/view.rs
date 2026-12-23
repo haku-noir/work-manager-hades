@@ -705,6 +705,19 @@ impl View for DbView<'_> {
         Ok(self.0.query_row(sql, own, |row| row.get(0))?)
     }
 
+    /// 条件の評価は、まだ保存できないので、Goalは返さない
+    fn users(&self, of: AcceptanceId) -> Result<Vec<(Obj, Option<Ver>)>, StoreError> {
+        let sql = "SELECT used.task AS id FROM acceptances own JOIN acts USING (op_id)
+             JOIN task_dependencies used ON on_task = own.task
+             WHERE own.id = ?1 AND own.ended_op IS NULL AND EXISTS (
+                 SELECT 1 FROM runs JOIN acts began ON began.op_id = made_op
+                 WHERE runs.task = used.task AND began.seq > acts.seq)
+             ORDER BY used.task";
+        self.all(sql, [of.0.to_string()], |row| {
+            Ok((TaskId(ulid(row, "id")?).into(), None))
+        })
+    }
+
     fn running(&self, task: TaskId) -> Result<Option<RunId>, StoreError> {
         let sql = "SELECT id FROM runs WHERE task = ?1 AND state = 'running'";
         self.one(sql, task.0.to_string(), |row| Ok(RunId(ulid(row, "id")?)))
