@@ -18,6 +18,7 @@ use wmh_store::{ChangeError, DataRoot, Done, Input, Position, Settings, Store, S
 
 #[path = "../common/mod.rs"]
 mod common;
+pub mod desk;
 #[path = "../../../wmh-rules/src/tests/world.rs"]
 pub mod world;
 

@@ -79,8 +79,12 @@ fn write_all(
         reasoned: Vec::new(),
         handed: Vec::new(),
         told: Vec::new(),
-        versions: Vec::new(),
         before: BTreeMap::new(),
+        versions: Vec::new(),
+        turns: Vec::new(),
+        dropped: Vec::new(),
+        edited_inputs: BTreeSet::new(),
+        replaced: BTreeSet::new(),
         ties: Vec::new(),
         told_ties: Vec::new(),
     };
@@ -97,24 +101,32 @@ fn write_all(
 
 /// 返事に出す対象が、当てた後のDBと同じか
 fn same_as_saved(tx: &Transaction, item: &Item) -> Result<bool, StoreError> {
-    let (state, version, rev) = match DbView(tx).object(item.obj)? {
-        Some(Object::Actor(own)) => (State::Life(own.now.state), None, own.now.rev),
-        Some(Object::Project(own)) => (State::Life(own.now.state), None, own.now.rev),
-        Some(Object::Goal(own)) => {
-            let now = own.now;
+    let saved = DbView(tx).object(item.obj)?;
+    let saved = saved.as_ref().and_then(facts);
+    Ok(saved == Some((item.state, item.version, item.rev)))
+}
+
+/// 対象の状態、今の版、更新番号
+fn facts(object: &Object) -> Option<(State, Option<Ver>, Rev)> {
+    Some(match object {
+        Object::Actor(own) => (State::Life(own.now.state), None, own.now.rev),
+        Object::Project(own) => (State::Life(own.now.state), None, own.now.rev),
+        Object::Goal(own) => {
+            let now = &own.now;
             (State::Goal(now.state), now.version.now, now.held.rev)
         }
-        Some(Object::Task(own)) => {
-            let now = own.now;
+        Object::Task(own) => {
+            let now = &own.now;
             (State::Task(now.state), now.version.now, now.held.rev)
         }
-        Some(Object::Doc(own)) => {
-            let now = own.now;
+        Object::Doc(own) => {
+            let now = &own.now;
             (State::Doc(now.state), now.version.now, now.held.rev)
         }
-        _ => return Ok(false),
-    };
-    Ok((item.state, item.version, item.rev) == (state, version, rev))
+        Object::Run(own) => (State::Run(own.now.state), None, own.now.rev),
+        Object::Report(own) => (State::Report(own.now.state), None, own.now.rev),
+        _ => return None,
+    })
 }
 
 fn internal(why: &str) -> StoreError {
@@ -161,9 +173,17 @@ struct Writer<'a> {
     /// 渡したか取り消した行と、履歴に残したもの
     handed: Vec<RightsChange>,
     told: Vec<RightsChange>,
-    /// 決まった版の番号と、操作の前の版
+    /// 書いた対象の、操作の前の内容。新しい対象なら `None`
+    before: BTreeMap<Obj, Option<Object>>,
+    /// 決まった版の番号
     versions: Vec<(Obj, Ver)>,
-    before: BTreeMap<Obj, Version>,
+    /// 履歴に残した、状態の移り変わり
+    turns: Vec<(Obj, Option<State>, State)>,
+    /// 外した資料と、その履歴
+    dropped: Vec<(RefId, Obj)>,
+    edited_inputs: BTreeSet<Obj>,
+    /// 訂正の履歴を残した報告
+    replaced: BTreeSet<Obj>,
     /// 結んだか外した組と、履歴に残したもの
     ties: Vec<Tie>,
     told_ties: Vec<Tie>,
@@ -264,6 +284,13 @@ impl Writer<'_> {
                     params![id.0.to_string(), self.op],
                 )
             }
+            Change::End(End::Ref { id, act }) => self.drop_input(*id, act),
+            Change::End(End::Report {
+                id,
+                kind,
+                reason,
+                act,
+            }) => self.returned(*id, *kind, *reason, act),
             Change::Link(edge) => self.link(edge),
             Change::Unlink(edge) => self.unlink(edge),
             Change::End(End::Grant { id, reason, act }) => self.end("grants", id.0, *reason, act),
@@ -321,6 +348,10 @@ impl Writer<'_> {
         }
         self.check_versions()?;
         self.check_ties()?;
+        self.check_turns()?;
+        self.check_dropped()?;
+        self.check_reports()?;
+        self.check_tasks()?;
         for obj in self.written.keys().chain(&self.pointed) {
             let assignee = match view.object(*obj)? {
                 Some(Object::Goal(own)) => own.now.assignee,
@@ -339,6 +370,7 @@ impl Writer<'_> {
     fn check_versions(&self) -> Result<(), StoreError> {
         let view = DbView(self.tx);
         for (obj, before) in &self.before {
+            let before = version_of(before.as_ref());
             let after = version_of(view.object(*obj)?.as_ref());
             let added = self.versions.iter().filter(|(own, _)| own == obj);
             let added: Vec<Ver> = added.map(|(_, version)| *version).collect();
@@ -368,11 +400,117 @@ impl Writer<'_> {
         }
     }
 
-    /// 操作の前の版を覚える。対象か版を初めて書く前に呼ぶ
+    /// 状態は、履歴のとおりにだけ移る（WMH-18の記録の分）。前の状態から今の状態まで、履歴がつながる
+    fn check_turns(&self) -> Result<(), StoreError> {
+        let view = DbView(self.tx);
+        let state = |object: Option<&Object>| object.and_then(facts).map(|own| own.0);
+        for (obj, before) in &self.before {
+            let after = state(view.object(*obj)?.as_ref());
+            let turns = self.turns.iter().filter(|(own, ..)| own == obj);
+            let turns: Vec<_> = turns.map(|(_, from, to)| (*from, *to)).collect();
+            // 新しい対象の初めの状態は、`created` にある。なければ、次に変えた履歴の前の状態とする
+            let mut at = match (before, turns.first()) {
+                (Some(before), _) => state(Some(before)),
+                (None, Some((from, _))) => *from,
+                (None, None) => after,
+            };
+            for (from, to) in turns {
+                if at != from {
+                    return Err(internal("状態の履歴が、つながらない"));
+                }
+                at = Some(to);
+            }
+            if at != after {
+                return Err(internal("状態の変更が、履歴にない"));
+            }
+        }
+        match self
+            .turns
+            .iter()
+            .all(|(obj, ..)| self.before.contains_key(obj))
+        {
+            true => Ok(()),
+            false => Err(internal("履歴の状態を、変えていない")),
+        }
+    }
+
+    /// 外せるのは、その作業の、どの定義も使っていない資料だけ。資料を変えた履歴も要る
+    fn check_dropped(&self) -> Result<(), StoreError> {
+        for (id, from) in &self.dropped {
+            let sql = "SELECT EXISTS (SELECT 1 FROM task_inputs WHERE ref = ?1)";
+            let used = self
+                .tx
+                .query_row(sql, [id.0.to_string()], |row| row.get(0))?;
+            if used || !self.written.contains_key(from) || !self.edited_inputs.contains(from) {
+                return Err(internal("外した資料が、使われているか、履歴にない"));
+            }
+        }
+        Ok(())
+    }
+
+    /// 差し戻しの記録と、訂正の結び付きが、両方の側で合う
+    fn check_reports(&self) -> Result<(), StoreError> {
+        let view = DbView(self.tx);
+        for (obj, before) in &self.before {
+            let Some(Object::Report(own)) = view.object(*obj)? else {
+                continue;
+            };
+            let sql = "SELECT returned_op FROM reports WHERE id = ?1";
+            let returned: Option<String> =
+                self.tx
+                    .query_row(sql, [own.id.0.to_string()], |row| row.get(0))?;
+            if returned.is_some() != (own.now.state == ReportState::Returned) {
+                return Err(internal("差し戻しの状態と記録が合わない"));
+            }
+            if let Some(old) = own.corrects {
+                let old = view.object(old.into())?;
+                if !matches!(old, Some(Object::Report(old)) if old.now.corrected_by == Some(own.id))
+                {
+                    return Err(internal("訂正した報告に、訂正の印がない"));
+                }
+            }
+            let corrected = match before {
+                Some(Object::Report(old)) => old.now.corrected_by,
+                _ => None,
+            };
+            if corrected != own.now.corrected_by && !self.replaced.contains(obj) {
+                return Err(internal("訂正の履歴がない"));
+            }
+        }
+        Ok(())
+    }
+
+    /// 動いている実行があるのは、作業中の作業だけ（WMH-2）。受入待ちの報告は、受入待ちの作業が指す
+    /// 一つだけ
+    fn check_tasks(&self) -> Result<(), StoreError> {
+        let view = DbView(self.tx);
+        let mut tasks = BTreeSet::new();
+        for obj in self.written.keys() {
+            match view.object(*obj)? {
+                Some(Object::Task(own)) => tasks.insert(own.id),
+                Some(Object::Run(own)) => tasks.insert(own.task),
+                Some(Object::Report(own)) => tasks.insert(own.task),
+                _ => false,
+            };
+        }
+        for id in tasks {
+            let Some(Object::Task(own)) = view.object(id.into())? else {
+                return Err(internal("実行か報告の作業がない"));
+            };
+            if view.running(id)?.is_some() && own.now.state != TaskState::InProgress {
+                return Err(internal("作業中でない作業に、動いている実行がある"));
+            }
+            if view.pending(id)? != Vec::from_iter(own.now.in_review) {
+                return Err(internal("受入待ちの報告が、作業の指すものと違う"));
+            }
+        }
+        Ok(())
+    }
+
+    /// 操作の前の内容を覚える。対象か版を初めて書く前に呼ぶ
     fn remember(&mut self, obj: Obj) -> Result<(), StoreError> {
         if !self.before.contains_key(&obj) {
-            let version = version_of(DbView(self.tx).object(obj)?.as_ref());
-            self.before.insert(obj, version);
+            self.before.insert(obj, DbView(self.tx).object(obj)?);
         }
         Ok(())
     }
@@ -476,6 +614,16 @@ impl Writer<'_> {
             Object::Goal(own) => self.goal(own.id, Some(&own.made), &own.now),
             Object::Task(own) => self.task(own.id, Some(&own.made), &own.now),
             Object::Doc(own) => self.doc(own.id, Some(&own.made), &own.now),
+            Object::Run(own) => {
+                let mut columns = run_columns(&own.now)?;
+                columns.extend([
+                    ("task", own.task.0.to_string().into()),
+                    ("task_version", own.task_version.number().into()),
+                    ("executor", own.executor.0.to_string().into()),
+                ]);
+                self.save(own.id.into(), "runs", Some(&own.made), own.now.rev, columns)
+            }
+            Object::Report(own) => self.report(own),
             _ => Err(internal("まだ保存できない対象")),
         }
     }
@@ -494,6 +642,10 @@ impl Writer<'_> {
             Row::Goal(id, now) => self.goal(*id, None, now),
             Row::Task(id, now) => self.task(*id, None, now),
             Row::Doc(id, now) => self.doc(*id, None, now),
+            Row::Run(id, now) => self.save((*id).into(), "runs", None, now.rev, run_columns(now)?),
+            Row::Report(id, now) => {
+                self.save((*id).into(), "reports", None, now.rev, report_columns(now))
+            }
             _ => Err(internal("まだ保存できない対象")),
         }
     }
@@ -507,6 +659,7 @@ impl Writer<'_> {
         rev: Rev,
         mut columns: Columns,
     ) -> Result<(), StoreError> {
+        self.remember(obj)?;
         columns.push(("rev", rev.0.into()));
         columns.push(("updated_op", self.op.to_owned().into()));
         let sql = match made {
@@ -584,7 +737,6 @@ impl Writer<'_> {
 
     fn goal(&mut self, id: GoalId, made: Option<&Act>, now: &GoalNow) -> Result<(), StoreError> {
         let (obj, texts) = (Obj::from(id), (now.title, now.summary));
-        self.remember(obj)?;
         let state = (now.state.name(), now.version);
         let mut columns = self.held(obj, &now.held, texts, state);
         columns.push(("assignee", optional(now.assignee.map(|id| id.0)).into()));
@@ -629,15 +781,12 @@ impl Writer<'_> {
     }
 
     fn task(&mut self, id: TaskId, made: Option<&Act>, now: &TaskNow) -> Result<(), StoreError> {
-        if now.in_review.is_some() {
-            return Err(internal("まだ保存できない報告"));
-        }
         let (obj, texts) = (Obj::from(id), (now.title, now.summary));
-        self.remember(obj)?;
         let state = (now.state.name(), now.version);
         let mut columns = self.held(obj, &now.held, texts, state);
         columns.push(("assignee", optional(now.assignee.map(|id| id.0)).into()));
         columns.push(("parent", optional(now.parent.map(|id| id.0)).into()));
+        columns.push(("in_review", optional(now.in_review.map(|id| id.0)).into()));
         self.new_parent(obj, now.parent.map(Obj::from))?;
         self.save(obj, "tasks", made, now.held.rev, columns)?;
 
@@ -788,7 +937,6 @@ impl Writer<'_> {
 
     fn doc(&mut self, id: DocId, made: Option<&Act>, now: &DocNow) -> Result<(), StoreError> {
         let (obj, texts) = (Obj::from(id), (now.title, now.summary));
-        self.remember(obj)?;
         let state = (now.state.name(), now.version);
         let mut columns = self.held(obj, &now.held, texts, state);
         columns.push((
@@ -796,6 +944,63 @@ impl Writer<'_> {
             optional(now.replaced_by.map(|id| id.0)).into(),
         ));
         self.save(obj, "documents", made, now.held.rev, columns)
+    }
+
+    fn report(&mut self, own: &Report) -> Result<(), StoreError> {
+        if !own.artifacts.is_empty() {
+            return Err(internal("まだ保存できない成果物"));
+        }
+        let obj = Obj::from(own.id);
+        self.uses(Some(own.summary), obj, Field::Summary);
+        self.uses(Some(own.body), obj, Field::Body);
+        self.uses(own.checked, obj, Field::Checked);
+        self.uses(own.unchecked, obj, Field::Unchecked);
+        let mut columns = report_columns(&own.now);
+        columns.extend([
+            ("task", own.task.0.to_string().into()),
+            ("task_version", own.task_version.number().into()),
+            ("run", own.run.0.to_string().into()),
+            ("executor", own.executor.0.to_string().into()),
+            ("result", own.result.name().to_owned().into()),
+            ("summary", own.summary.0.to_string().into()),
+            ("body", own.body.0.to_string().into()),
+            ("checked", text_id(own.checked).into()),
+            ("unchecked", text_id(own.unchecked).into()),
+            ("corrects", optional(own.corrects.map(|id| id.0)).into()),
+        ]);
+        self.save(obj, "reports", Some(&own.made), own.now.rev, columns)
+    }
+
+    /// 差し戻しか、受入の取り消しの記録
+    fn returned(
+        &mut self,
+        id: ReportId,
+        kind: ReturnKind,
+        reason: TextId,
+        act: &Act,
+    ) -> Result<(), StoreError> {
+        self.same_act(act)?;
+        self.uses(Some(reason), id.into(), Field::Reason);
+        self.remember(id.into())?;
+        self.write(
+            "UPDATE reports SET returned_op = ?2, return_kind = ?3, return_reason = ?4
+             WHERE id = ?1",
+            params![id.0.to_string(), self.op, kind.name(), reason.0.to_string()],
+        )
+    }
+
+    /// 下書きから外した資料。ほかの役割の参照を外す操作は、まだない
+    fn drop_input(&mut self, id: RefId, act: &Act) -> Result<(), StoreError> {
+        self.same_act(act)?;
+        let found = DbView(self.tx).reference(id)?;
+        let Some((from, Role::Input, _)) = found else {
+            return Err(internal("外せる資料がない"));
+        };
+        self.dropped.push((id, from));
+        self.write(
+            "UPDATE refs SET ended_op = ?2 WHERE id = ?1 AND ended_op IS NULL",
+            params![id.0.to_string(), self.op],
+        )
     }
 
     fn criterion(
@@ -992,8 +1197,23 @@ impl Writer<'_> {
         self.pointed.insert(event.obj);
         self.reasoned
             .extend(event.reason.map(|id| (id, event.kind, event.obj)));
-        if event.kind == EventKind::Link {
-            self.tell_ties(event)?;
+        match event.kind {
+            EventKind::Link => self.tell_ties(event)?,
+            EventKind::Edited if event.field == Some(Field::Reference) => {
+                self.edited_inputs.insert(event.obj);
+            }
+            EventKind::Replaced => {
+                self.replaced.insert(event.obj);
+            }
+            _ => {}
+        }
+        if let Some(Value::State(to)) = &event.to {
+            let from = match &event.from {
+                Some(Value::State(from)) => Some(*from),
+                None if event.kind == EventKind::Created => None,
+                _ => return Err(internal("状態の履歴に、前の状態がない")),
+            };
+            self.turns.push((event.obj, from, *to));
         }
         if event.kind == EventKind::Rights {
             for (value, given) in [(&event.from, false), (&event.to, true)] {
@@ -1063,6 +1283,26 @@ impl Writer<'_> {
             ],
         )
     }
+}
+
+fn run_columns(now: &RunNow) -> Result<Columns, StoreError> {
+    let ended_at = now.ended_at.map(|at| number(at.0)).transpose()?;
+    Ok(vec![
+        ("state", now.state.name().to_owned().into()),
+        ("ended_at", ended_at.into()),
+    ])
+}
+
+fn report_columns(now: &ReportNow) -> Columns {
+    vec![
+        ("state", now.state.name().to_owned().into()),
+        (
+            "corrected_by",
+            optional(now.corrected_by.map(|id| id.0)).into(),
+        ),
+        ("ai", ai_text(&now.audience.ai).into()),
+        ("external", now.audience.external.name().to_owned().into()),
+    ]
 }
 
 /// 対象の版。版を持たないか、対象がなければ、何もない

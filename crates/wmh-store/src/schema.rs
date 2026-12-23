@@ -5,9 +5,8 @@
 
 /// 足すだけの表。行を消すのも、書き換えるのも断る。`texts` と `requests` は、消去のときだけ、
 /// 決まった列を書き換えられる
-const APPENDED: [&str; 10] = [
+const APPENDED: [&str; 9] = [
     "acts",
-    "refs",
     "events",
     "proxy_reviews",
     "entrustments",
@@ -18,9 +17,17 @@ const APPENDED: [&str; 10] = [
     "conditions",
 ];
 /// 対象の表。行は消せず、IDと、作った操作は書き換えられない
-const OBJECTS: [&str; 5] = ["actors", "projects", "goals", "tasks", "documents"];
+const OBJECTS: [&str; 7] = [
+    "actors",
+    "projects",
+    "goals",
+    "tasks",
+    "documents",
+    "runs",
+    "reports",
+];
 /// 終わりの欄（`ended_op` と `end_reason`）だけを、空いているときに一度だけ埋められる表
-const ENDED: [&str; 3] = ["grants", "own_result_permits", "task_waits"];
+const ENDED: [&str; 4] = ["refs", "grants", "own_result_permits", "task_waits"];
 /// 今の結び付きの表。外すと行を消す。前の結び付きは `events` に残る
 const LINKS: [&str; 3] = ["project_links", "task_goals", "task_dependencies"];
 /// 定義の表。版のない1行（版を0と書く）だけを、消して書き直せる
@@ -118,6 +125,7 @@ CREATE TABLE refs(
   spot_text  TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
   whole_text TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
   op_id      TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  ended_op   TEXT REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
   CHECK ((target IS NULL) = (whole_text IS NOT NULL)),
   CHECK ((unit IS NULL) = (range_from IS NULL) AND (unit IS NULL) = (range_to IS NULL)),
   CHECK (range_from <= range_to),
@@ -243,10 +251,70 @@ CREATE TABLE tasks(
                                           'cancelled')),
   assignee TEXT REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
   parent   TEXT CHECK (parent <> id) REFERENCES tasks DEFERRABLE INITIALLY DEFERRED,
+  in_review TEXT,
   <held>
-  FOREIGN KEY (id, version) REFERENCES task_versions DEFERRABLE INITIALLY DEFERRED
+  CHECK ((state = 'in_review') = (in_review IS NOT NULL)),
+  FOREIGN KEY (id, version) REFERENCES task_versions DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (in_review, id) REFERENCES reports(id, task) DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 CREATE INDEX tasks_by_parent ON tasks(parent);
+
+CREATE TABLE runs(
+  id           TEXT PRIMARY KEY CHECK (length(id) = 26),
+  task         TEXT NOT NULL,
+  task_version INTEGER NOT NULL CHECK (task_version >= 1),
+  executor     TEXT NOT NULL REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
+  state        TEXT NOT NULL CHECK (state IN ('running', 'succeeded', 'failed', 'interrupted',
+                                              'unknown')),
+  ended_at     INTEGER CHECK (ended_at >= 0),
+  rev          INTEGER NOT NULL CHECK (rev >= 1),
+  made_op      TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  updated_op   TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  CHECK (state = 'unknown' OR (state = 'running') = (ended_at IS NULL)),
+  UNIQUE (id, task, task_version, executor, state),
+  FOREIGN KEY (task, task_version) REFERENCES task_versions DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+CREATE INDEX runs_by_task ON runs(task);
+CREATE UNIQUE INDEX one_running ON runs(task) WHERE state = 'running';
+
+CREATE TABLE reports(
+  id            TEXT PRIMARY KEY CHECK (length(id) = 26),
+  task          TEXT NOT NULL REFERENCES tasks DEFERRABLE INITIALLY DEFERRED,
+  task_version  INTEGER NOT NULL,
+  run           TEXT NOT NULL,
+  executor      TEXT NOT NULL,
+  result        TEXT NOT NULL CHECK (result IN ('succeeded', 'failed', 'interrupted')),
+  summary       TEXT NOT NULL REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  body          TEXT NOT NULL REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  checked       TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  unchecked     TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  corrects      TEXT CHECK (corrects <> id),
+  state         TEXT NOT NULL CHECK (state IN ('pending', 'accepted', 'returned', 'corrected',
+                                               'recorded')),
+  corrected_by  TEXT,
+  rev           INTEGER NOT NULL CHECK (rev >= 1),
+  ai            TEXT NOT NULL CHECK (ai NOT GLOB '*[^a-z0-9_:,\"{}-]*'),
+  external      TEXT NOT NULL CHECK (external IN ('none', 'limited', 'public')),
+  returned_op   TEXT REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  return_kind   TEXT CHECK (return_kind IN ('returned', 'withdrawn')),
+  return_reason TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  made_op       TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  updated_op    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  CHECK (state <> 'corrected' OR corrected_by IS NOT NULL),
+  CHECK (state <> 'pending' OR result = 'succeeded'),
+  CHECK ((returned_op IS NULL) = (return_kind IS NULL)
+         AND (returned_op IS NULL) = (return_reason IS NULL)),
+  UNIQUE (id, task),
+  UNIQUE (id, run),
+  UNIQUE (id, corrects),
+  FOREIGN KEY (run, task, task_version, executor, result)
+    REFERENCES runs(id, task, task_version, executor, state) DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (corrects, run) REFERENCES reports(id, run) DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (corrected_by, id) REFERENCES reports(id, corrects) DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+CREATE INDEX reports_by_task ON reports(task);
+CREATE UNIQUE INDEX one_first_report ON reports(run) WHERE corrects IS NULL;
+CREATE UNIQUE INDEX one_correction ON reports(corrects);
 
 CREATE TABLE task_versions(
   task           TEXT NOT NULL REFERENCES tasks DEFERRABLE INITIALLY DEFERRED,
@@ -412,6 +480,30 @@ BEFORE UPDATE OF id, task, to_actor, op_id ON own_result_permits
 BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
 CREATE TRIGGER task_waits_fixed BEFORE UPDATE OF id, task, text, blocks, op_id ON task_waits
 BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
+CREATE TRIGGER refs_fixed
+BEFORE UPDATE OF id, from_kind, from_id, role, target, version, unit, range_from, range_to,
+                 path_text, spot_text, whole_text, op_id ON refs
+BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
+CREATE TRIGGER runs_fixed BEFORE UPDATE OF task, task_version, executor ON runs
+BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
+CREATE TRIGGER runs_result BEFORE UPDATE OF state, ended_at ON runs
+WHEN (NEW.state, NEW.ended_at) IS NOT (OLD.state, OLD.ended_at)
+ AND (NEW.state = 'running' OR OLD.state IN ('succeeded', 'failed', 'interrupted'))
+BEGIN SELECT RAISE(ABORT, '決まった結果は変えられない'); END;
+CREATE TRIGGER reports_fixed
+BEFORE UPDATE OF task, task_version, run, executor, result, summary, body, checked, unchecked,
+                 corrects ON reports
+BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
+CREATE TRIGGER reports_state BEFORE UPDATE OF state ON reports
+WHEN NEW.state <> OLD.state AND OLD.state IN ('returned', 'corrected', 'recorded')
+BEGIN SELECT RAISE(ABORT, '終わった報告の状態は変えられない'); END;
+CREATE TRIGGER reports_corrected BEFORE UPDATE OF corrected_by ON reports
+WHEN OLD.corrected_by IS NOT NULL AND NEW.corrected_by IS NOT OLD.corrected_by
+BEGIN SELECT RAISE(ABORT, '訂正は一度だけ'); END;
+CREATE TRIGGER reports_returned
+BEFORE UPDATE OF returned_op, return_kind, return_reason ON reports
+WHEN OLD.returned_op IS NOT NULL
+BEGIN SELECT RAISE(ABORT, '差し戻しは一度だけ'); END;
 CREATE TRIGGER criteria_goal BEFORE INSERT ON criteria
 WHEN EXISTS (SELECT 1 FROM criteria WHERE id = NEW.id AND goal <> NEW.goal)
 BEGIN SELECT RAISE(ABORT, 'ほかの目標の条件のID'); END;
