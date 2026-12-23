@@ -153,7 +153,8 @@ impl From<ConfigError> for Refusal {
     }
 }
 
-fn label(input: Input) -> &'static str {
+/// 項目の名前
+pub fn label(input: Input) -> &'static str {
     match input {
         Input::As => "操作する人の指定",
         Input::Source => "発端",

@@ -95,7 +95,7 @@ fn actors_match_the_examples() {
 fn task_add_matches_the_examples() {
     let place = Place::new();
     let mut world = World::new(&place);
-    world.parent_task();
+    world.tasks();
     // どれも断られるか、ほかの例に関わらない。WMH-33、40
     for name in [
         "task-add.no-actor",
@@ -246,4 +246,86 @@ fn project_and_actor_are_shown_as_in_the_example() {
     let shown = own.ok("show", &[&task], None);
     let detail = &shown["data"]["items"][0]["detail"];
     assert_eq!(detail["projects"], json!([project]));
+}
+
+#[test]
+fn projects_match_the_examples() {
+    let place = Place::new();
+    World::new(&place).project();
+    for name in ["project-list.ok", "project-add.ok", "project-edit.ok"] {
+        same(&place, &example(name));
+    }
+}
+
+/// どの例も、同じ状態から一回だけ呼んだ結果なので、変える例ごとに、状態を作り直す
+#[test]
+fn tasks_match_the_examples() {
+    let place = Place::new();
+    World::new(&place).tasks();
+    for name in [
+        // 断るものと、読むだけのもの。状態は変わらない
+        "task-ready.missing",
+        "task-take.unknown",
+        "task-take.withheld",
+        "task-depend.cancelled",
+        "task-depend.withheld",
+        "task-check.missing",
+        "task-check.notes",
+        // 互いに関わらないTaskを変えるもの
+        "task-ready.ok",
+        "task-reopen.ok",
+        "task-wait.ok",
+        "task-edit.definition",
+    ] {
+        same(&place, &example(name));
+    }
+    for name in [
+        "task-take.ok",
+        "task-depend.ok",
+        "task-wait.clear",
+        "task-edit.detach",
+    ] {
+        let place = Place::new();
+        World::new(&place).tasks();
+        same(&place, &example(name));
+    }
+}
+
+/// `task check` は、文まで例と同じ
+#[test]
+fn task_check_says_what_the_examples_say() {
+    let place = Place::new();
+    World::new(&place).tasks();
+    for name in ["task-check.missing", "task-check.notes"] {
+        let example = example(name);
+        assert_eq!(play(&place, &example), example["stdout"], "{name}");
+    }
+}
+
+#[test]
+fn cancelling_matches_the_examples() {
+    let place = Place::new();
+    let mut world = World::new(&place);
+    world.tasks();
+    world.running();
+    // WMH-2
+    same(&place, &example("task-cancel.running"));
+    // T2は、受入待ちにできないので、作業中のまま残る
+    let mut example = example("task-cancel.with-children");
+    example["stdout"]["data"]["items"][3]["state"] = "in_progress".into();
+    same(&place, &example);
+}
+
+/// WMH-5。例の利用者は、親にしようとするTaskの `plan` を持たないので、先に権利で断られる。
+/// 任せた後は、例と同じになる
+#[test]
+fn a_cycle_matches_the_example_once_entrusted() {
+    let place = Place::new();
+    let mut world = World::new(&place);
+    world.tasks();
+    let example = example("task-edit.cycle");
+    let refused = play(&place, &example);
+    assert_eq!(refused["error"]["code"], "not_permitted");
+    world.give_plan(2, "T2", 0);
+    same(&place, &example);
 }

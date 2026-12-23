@@ -5,12 +5,13 @@ use wmh_rules::ids::{ProjectId, RefId, TaskId, TextId, Ulid, Ver};
 use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::rows::{Actor, Node, Object, Task, Version};
 use wmh_rules::{
-    Ai, Audience, Conversation, Permission, Reader, View, audience_of, caller, readable,
+    Ai, Audience, Conversation, Permission, Reader, TaskNote, View, audience_of, caller,
+    check_task, readable,
 };
-use wmh_store::DbView;
+use wmh_store::{DbView, StoreError};
 
 use crate::call::Call;
-use crate::refusal::{Refusal, warning};
+use crate::refusal::{Refusal, label, warning};
 use crate::reply::{Reply, reference};
 use crate::stamp::rfc3339;
 use crate::unsupported::Part;
@@ -92,23 +93,43 @@ pub fn show(call: &Call) -> Result<Reply, Refusal> {
     })
 }
 
-/// Actorの一覧。送れないものは件数だけを示し、会話の値を厳しくするものは、名前を出さずに分ける（WMH-39）
+/// Actorの一覧。`restricted` は、分けたものがあるときだけ付ける
 pub fn actors(call: &Call) -> Result<Reply, Refusal> {
+    let all = |view: &DbView| Ok(view.actors()?.into_iter().map(Obj::from).collect());
+    let mut reply = listing(call, all)?;
+    if reply.data["restricted"] == json!([]) {
+        reply.data = json!({"items": reply.data["items"]});
+    }
+    Ok(reply)
+}
+
+pub fn projects(call: &Call) -> Result<Reply, Refusal> {
+    let all = |view: &DbView| Ok(view.all_projects()?.into_iter().map(Obj::from).collect());
+    listing(call, all)
+}
+
+/// IDの順に並んだ対象の一覧。送れないものは件数だけを示し、会話の値を厳しくするものは、題を出さずに
+/// 分ける（WMH-39）
+fn listing(
+    call: &Call,
+    all: impl FnOnce(&DbView) -> Result<Vec<Obj>, StoreError>,
+) -> Result<Reply, Refusal> {
     let limit = call.args.read("limit", |own| {
         own.parse().ok().filter(|own| (1..=MOST_PAGE).contains(own))
     })?;
     let limit = limit.unwrap_or(PAGE);
     let after = call.args.read("after", Ulid::parse)?;
+    let shows_all = call.args.value("show_restricted") == Some("yes");
     let (given, file, store) = (call.given()?, ValueFile::read(), call.store()?);
     let mut reply = Reply::new(Value::Null);
     let (mut items, mut apart, mut last) = (Vec::new(), Vec::new(), None);
     let reader = store.read(|view| {
         let reader = caller(view, &given)?.reader;
-        for id in view.actors()? {
-            if after.is_some_and(|after| id.0 <= after) {
+        for obj in all(view)? {
+            if after.is_some_and(|after| obj.id <= after) {
                 continue;
             }
-            let object = view.object(id.into())?.ok_or_else(broken)?;
+            let object = view.object(obj)?.ok_or_else(broken)?;
             let value = audience_of(view, &object)?;
             let full = items.len() + apart.len() == limit;
             match value.readable(&reader) {
@@ -116,12 +137,12 @@ pub fn actors(call: &Call) -> Result<Reply, Refusal> {
                 false if full => {}
                 false => reply.withheld += 1,
                 true => {
-                    last = Some(id.0.to_string());
-                    let own = reference(id.into(), None);
-                    if value.set_apart(&reader, &file.conversation) {
+                    last = Some(obj.id.to_string());
+                    let own = reference(obj, None);
+                    if !shows_all && value.set_apart(&reader, &file.conversation) {
                         apart.push(json!({"ref": own, "ai": ai_json(&value.ai)}));
                     } else {
-                        let asked = Ref::Wmh(id.into(), None, None);
+                        let asked = Ref::Wmh(obj, None, None);
                         items.push(open(view, &reader, &own, &asked, false)?);
                     }
                 }
@@ -130,13 +151,47 @@ pub fn actors(call: &Call) -> Result<Reply, Refusal> {
         Ok::<_, Refusal>(reader)
     })?;
     let (items, warnings) = deliver(items, &reader, &file);
-    reply.data = json!({"items": items});
-    if !apart.is_empty() {
-        reply.data["restricted"] = apart.into();
-    }
+    reply.data = json!({"items": items, "restricted": apart});
     reply.warnings = warnings;
     reply.next = last.filter(|_| reply.limited > 0);
     Ok(reply)
+}
+
+/// 依頼に足りないものと、気を付けること。規則が、送れないTaskを断り、送れない相手のことを省く（WMH-17）
+pub fn check(call: &Call) -> Result<Reply, Refusal> {
+    let asked = parse(call.args.refs().first().copied().unwrap_or_default())?;
+    let (own, version) = match asked {
+        Ref::Wmh(own, version, None) if own.kind == Kind::Task => (own, version),
+        _ => return Err(Refusal::invalid("対象は wmh:task/<ID> の形で渡す")),
+    };
+    let (given, store) = (call.given()?, call.store()?);
+    store.read(|view| {
+        let reader = caller(view, &given)?.reader;
+        let found = check_task(view, &reader, TaskId(own.id))?;
+        let Some(Object::Task(task)) = view.object(own)? else {
+            return Err(broken());
+        };
+        if version.is_some() && version != task.now.version.now {
+            return Err(Refusal::invalid("確かめられるのは、今の版だけ"));
+        }
+        let missing = found.missing.iter();
+        let missing = missing
+            .map(|own| json!({"field": own.name(), "message": format!("{}がない", label(*own))}));
+        let notes = found.notes.iter().map(|note| {
+            let message = match note {
+                TaskNote::NotForAllProviders => limits(&task.now.held.audience.ai),
+                TaskNote::NoAssignee => "担当が決まっていない".into(),
+                TaskNote::InputChanged => "参照する資料に、新しい版がある".into(),
+                TaskNote::DependencyOpen => "先のTaskを待っている".into(),
+                TaskNote::QuestionOpen => "問いの答えを待っている".into(),
+            };
+            json!({"code": note.name(), "message": message})
+        });
+        Ok(Reply::new(json!({
+            "ref": reference(own, task.now.version.now), "can_ready": found.missing.is_empty(),
+            "missing": missing.collect::<Vec<_>>(), "notes": notes.collect::<Vec<_>>(),
+        })))
+    })
 }
 
 /// 参照の形を確かめる。WMHのものなのに形が違うものと、版のない種類に版を付けたものを断る

@@ -210,21 +210,37 @@ impl Fields {
         self.read(name, |own| object(own, kind))
     }
 
-    pub fn objects(&mut self, name: &'static str, kind: Kind) -> Result<Vec<Obj>, Refusal> {
-        Ok(self.all(name, |own| object(own, kind))?.unwrap_or_default())
+    pub fn objects(&mut self, name: &'static str, kind: Kind) -> Result<Option<Vec<Obj>>, Refusal> {
+        self.all(name, |own| object(own, kind))
+    }
+
+    /// 外すことを `null` で示せる対象。省けば `None`、`null` なら `Some(None)`
+    pub fn unset_or_object(
+        &mut self,
+        name: &'static str,
+        kind: Kind,
+    ) -> Result<Option<Option<Obj>>, Refusal> {
+        self.read(name, |own| match own {
+            Value::Null => Some(None),
+            own => object(own, kind).map(Some),
+        })
+    }
+
+    /// 消すことを `null` で示せる文章。`null` は、空の文章と同じにする
+    pub fn unset_or_text(&mut self, name: &'static str) -> Result<Option<String>, Refusal> {
+        self.read(name, |own| match own {
+            Value::Null => Some(String::new()),
+            own => own.as_str().map(Into::into),
+        })
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.0.contains_key(name)
     }
 
     /// 参照する資料
     pub fn refs(&mut self, name: &'static str) -> Result<Option<Vec<Ref>>, Refusal> {
         self.all(name, |own| Ref::parse(own.as_str()?))
-    }
-
-    /// `null` なら、省いたのと同じにする
-    pub fn skip_null(&mut self, name: &'static str) -> &mut Self {
-        if self.0.get(name) == Some(&Value::Null) {
-            self.0.remove(name);
-        }
-        self
     }
 
     pub fn ai(&mut self) -> Result<Option<Ai>, Refusal> {
