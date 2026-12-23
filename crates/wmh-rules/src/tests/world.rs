@@ -281,7 +281,7 @@ impl World {
     /// 決定権者が `owner` の下書きを置く。
     pub fn put_task(&mut self, owner: ActorId, parent: Option<TaskId>, goals: &[GoalId]) -> TaskId {
         let id = TaskId(self.ids.next());
-        let title = self.put_title(id.into());
+        let title = self.put_text(id.into(), Field::Title);
         let now = TaskNow {
             held: held(owner),
             title,
@@ -314,8 +314,9 @@ impl World {
     /// `children` を必要とする条件を一つ持つ、候補を置く。
     pub fn put_goal(&mut self, owner: ActorId, children: &[GoalId]) -> GoalId {
         let id = GoalId(self.ids.next());
-        let title = self.put_title(id.into());
-        let (criterion, text) = (CriterionId(self.ids.next()), self.put_title(id.into()));
+        let title = self.put_text(id.into(), Field::Title);
+        let criterion = CriterionId(self.ids.next());
+        let text = self.put_text(id.into(), Field::Criterion);
         let now = GoalNow {
             held: held(owner),
             title,
@@ -346,7 +347,7 @@ impl World {
 
     pub fn put_doc(&mut self, owner: ActorId) -> DocId {
         let id = DocId(self.ids.next());
-        let title = self.put_title(id.into());
+        let title = self.put_text(id.into(), Field::Title);
         let now = DocNow {
             held: held(owner),
             title,
@@ -358,7 +359,7 @@ impl World {
             },
             replaced_by: None,
         };
-        let (made, body) = (self.act(owner), self.put_title(id.into()));
+        let (made, body) = (self.act(owner), self.put_text(id.into(), Field::Body));
         let first = Fixed::DocVersion {
             doc: id,
             version: Ver::new(1).unwrap(),
@@ -381,9 +382,9 @@ impl World {
         }
     }
 
-    fn put_title(&mut self, of: Obj) -> TextId {
+    fn put_text(&mut self, of: Obj, field: Field) -> TextId {
         let id = TextId(self.ids.next());
-        let (field, body) = (Field::Title, String::from("題"));
+        let body = String::from("題");
         self.apply_all(&[Change::Text(NewText {
             id,
             of,

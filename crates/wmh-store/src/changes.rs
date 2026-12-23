@@ -7,10 +7,10 @@ use wmh_rules::View;
 use wmh_rules::change::{Event, EventKind, Field};
 use wmh_rules::ids::{RefId, TextId, Ulid, Ver};
 use wmh_rules::refs::{Kind, Obj, Ref};
-use wmh_rules::rows::{Act, Object};
+use wmh_rules::rows::Act;
 
 use crate::codec::{broken, named, number, optional_ulid, read_event_value, ulid};
-use crate::view::act;
+use crate::view::{act, made};
 use crate::{DbView, StoreError};
 
 /// 読んだ所までの位置。DBの世代と、履歴の通し番号
@@ -118,11 +118,7 @@ impl DbView<'_> {
 
     /// 対象を作った操作の発端
     fn origin(&self, obj: Obj) -> Result<Option<Ref<TextId>>, StoreError> {
-        let made = match self.object(obj)?.ok_or_else(broken)? {
-            Object::Actor(own) => own.made,
-            Object::Project(own) => own.made,
-            _ => return Err(broken()),
-        };
+        let made = made(&self.object(obj)?.ok_or_else(broken)?);
         let read = |id: RefId| self.reference(id)?.ok_or_else(broken);
         Ok(made.source.map(read).transpose()?.map(|(.., to)| to))
     }

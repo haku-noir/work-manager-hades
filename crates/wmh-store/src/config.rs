@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use toml::{Table, Value};
 
+use crate::store::sync_folder;
+
 /// 3製品に共通の設定ファイル
 const COSMOS: &str = "cosmos.toml";
 const DATA_ROOT: &str = "data_root";
@@ -237,7 +239,7 @@ fn create_cosmos(config_dir: &Path, root: &DataRoot) -> Result<bool, ConfigError
             let placed = fs::hard_link(&written, config_dir.join(COSMOS));
             #[cfg(test)]
             crate::stop::at("claim:placed");
-            placed
+            placed.and_then(|()| sync_folder(config_dir))
         });
     drop(file);
     // 自分が作ったもの。残っても害はないので、消せなくても結果は変えない

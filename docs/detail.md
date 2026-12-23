@@ -437,7 +437,7 @@ ACZは、会話の値を書いたファイルを `WMH_AI` で渡す（約束4章
 |---|---|
 | 文章と参照 | `texts`、`refs` |
 | 共通 | `projects`、`project_links`、`actors`、`assignments`、`grants`、`entrustments`（一度でも任せた相手。追記だけ）、`own_result_permits`、`proxy_reviews` |
-| 目標 | `goals`、`goal_versions`、`criteria`、`goal_requirements`、`assessments`、`achievements` |
+| 目標 | `goals`、`goal_versions`、`goal_version_criteria`（版ごとの条件の並び）、`criteria`、`goal_requirements`、`assessments`、`achievements` |
 | 問い | `question_groups`、`questions`、`question_versions`、`question_options`、`question_links`、`answers`、`conclusions` |
 | 作業 | `tasks`、`task_versions`、`acceptance_conditions`、`task_goals`、`task_dependencies`、`task_waits`、`acceptances` |
 | 実行 | `runs`、`reports`、`run_artifacts` |
@@ -447,6 +447,9 @@ ACZは、会話の値を書いたファイルを `WMH_AI` で渡す（約束4章
 - **人が書いた文章は、題から理由まで、すべて `texts` にだけ置く。** ほかの表はIDで指す。行は足すだけで、書き換えるのは消去のときだけ。文章のIDも使い回さない。控えから戻した後に、同じIDが別の文章を指さないようにするため。検索、秘密の検査、消去、書き出しは、この表だけを見れば漏れがない。
 - 参照は `refs` に集め、役割（発端、根拠、入力、対象、関係、反映先、内容の元）を付ける。`links` はこの表を逆に引く。`refs` に直に置くのは、製品、種類、ID、版と、数だけの箇所（`turn`、`t`、`line`、`page`）まで。見出し、パス、形の分からない参照は人が書いた文字なので、`texts` に置いて指す。
 - 誰の操作か（操作した人、判断した人、経路、発端、時刻）は、`acts` に一つの操作につき1行だけ置く。ほかの行は、操作IDで指す。
+- 定義の版の表では、まだ版になっていない定義を、版を0とした1行に置く。置き換えられるのは、この行だけ。
+- 版ごとの並びの表では、並べるものが同じ対象のものであることも、外部キーで守る。
+- 権利と許可は、二つの表を通して、同じIDを使わない。
 - 今の状態は各表に持つ。`events` は、誰が何をしたかの追記だけの記録で、今の状態をここから計算しない。両方を一度に保存する。
 - Goal、Question、Task、報告、成果物、文書の表には、共通して、起票者、起票日時、依頼者、決定権者、発端、更新番号、公開範囲を持つ。ただし、報告の依頼者と決定権者は、Taskから求める。実行と報告の題は、Taskの題から作る。
 - `texts` の行は、公開範囲の値も持つ。対象の定義では、対象の値に従う。

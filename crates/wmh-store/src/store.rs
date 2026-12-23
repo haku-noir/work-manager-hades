@@ -177,11 +177,14 @@ impl Store {
     /// 開くとSQLiteが本体を書き換え得るので、開かずに断る
     fn check_files(&self) -> Result<(), StoreError> {
         let beside = |end| exists(&self.folder.join(format!("{DB}{end}")));
-        let journal = beside("-journal")?;
+        // 本体より先に見る。後に見ると、間にほかのプロセスが作ったDBを、壊れたものと見誤る
+        let (journal, wal) = (beside("-journal")?, beside("-wal")?);
+        #[cfg(test)]
+        crate::stop::at("read:files");
         let header = read_header(&self.db)?;
         if header.is_empty() {
             // 本体が空のまま開くと、SQLiteは、残っているWALを消す
-            return Err(if journal || beside("-wal")? {
+            return Err(if journal || wal {
                 unavailable("DBの本体がなく、書き込み途中のファイルだけが残っている")
             } else {
                 StoreError::Missing
@@ -411,7 +414,7 @@ fn set_journal_mode(conn: &Connection, mode: &str) -> Result<(), StoreError> {
 }
 
 /// 名前を変えたことを、記憶装置に届ける。Windowsでは、フォルダにこの操作がない
-fn sync_folder(folder: &Path) -> std::io::Result<()> {
+pub(crate) fn sync_folder(folder: &Path) -> std::io::Result<()> {
     if cfg!(unix) {
         File::open(folder)?.sync_all()?;
     }

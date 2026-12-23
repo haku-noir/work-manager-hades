@@ -11,7 +11,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::common::TempDir;
 use crate::lock::wait_until;
-use crate::stop::{REACHED, STOP_AT, interrupt};
+use crate::stop::{self, REACHED, STOP_AT, interrupt};
 use crate::store::{APPLICATION_ID, configure, connect};
 use crate::{
     ChangeError, CosmosFile, DataRoot, Places, SCHEMA_VERSION, Settings, Store, StoreError,
@@ -151,10 +151,8 @@ fn places(root: &Path) -> Places {
 /// 設定ファイルを作る途中で止まっても、書きかけは見えず、やり直せる
 #[test]
 fn claiming_stopped_midway_can_be_done_again() {
-    for (point, expected) in [
-        ("claim:written", CosmosFile::Created),
-        ("claim:placed", CosmosFile::Same),
-    ] {
+    let results = [CosmosFile::Created, CosmosFile::Same];
+    for (point, expected) in stop::CLAIM.into_iter().zip(results) {
         let dir = TempDir::new("claim-stop");
         let root = dir.join("root");
         let mut child = Process::start(&root, Some(point), "claim");
@@ -226,17 +224,25 @@ fn connections_use_the_required_settings() {
     assert_eq!(mode, "wal");
 }
 
+/// ファイルを見ている間に、ほかのプロセスがDBを作っても、壊れたものと見誤らない
+#[test]
+fn a_database_made_while_looking_is_not_taken_for_broken() {
+    let dir = TempDir::new("looking");
+    let root = dir.join("root");
+    fs::create_dir_all(folder(&root)).unwrap();
+    let other = root.clone();
+    interrupt("read:files", move || {
+        assert_eq!(init(&patient(&other), GENERATION), Ok(()));
+        assert!(wal(&other).exists());
+    });
+    assert_eq!(patient(&root).generation().as_deref(), Ok(GENERATION));
+}
+
 /// WMH-12。`init` の途中で止まると、確定の前なら何もなく、やり直せる。後ならすべてある
 #[test]
 fn wmh_12_init_stopped_midway_leaves_all_or_nothing() {
-    for (point, done) in [
-        ("init:locked", false),
-        ("init:created", false),
-        ("init:written", false),
-        ("init:committed", false),
-        ("init:ready", false),
-        ("init:placed", true),
-    ] {
+    for point in stop::INIT {
+        let done = point == "init:placed";
         let dir = TempDir::new("init-stop");
         let root = dir.join("root");
         let mut child = Process::init(&root, Some(point));
