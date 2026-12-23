@@ -193,18 +193,23 @@ pub fn check_task<V: View>(
             break;
         }
     }
-    let waiting = standing(view, id)?.waiting;
-    let mut waits = |note, is: fn(&Waiting) -> bool| {
-        if waiting.iter().any(|(own, _)| is(own)) {
-            notes.push(note);
+    // 送れない相手が終わったかどうかは、示さない
+    let mut waits = BTreeSet::new();
+    for (own, _) in standing(view, id)?.waiting {
+        let (on, note) = match own {
+            Waiting::Dependency(on) | Waiting::NothingToIntegrate(on) => {
+                (Obj::from(on), TaskNote::DependencyOpen)
+            }
+            Waiting::Question(on) => (on.into(), TaskNote::QuestionOpen),
+            Waiting::External(_) => continue,
+        };
+        if let Some(object) = find(view, on)?
+            && readable(view, &object, reader)?
+        {
+            waits.insert(note);
         }
-    };
-    waits(TaskNote::DependencyOpen, |own| {
-        matches!(own, Waiting::Dependency(_) | Waiting::NothingToIntegrate(_))
-    });
-    waits(TaskNote::QuestionOpen, |own| {
-        matches!(own, Waiting::Question(_))
-    });
+    }
+    notes.extend(waits);
     Ok(TaskCheck {
         missing: lack(own.now.held.requester, &def).inputs(),
         notes,

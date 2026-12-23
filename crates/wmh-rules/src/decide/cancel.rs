@@ -1,12 +1,9 @@
 //! Taskの中止と再開（WMH-2、18、20）。
 
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 
 use super::{links::children, tasks::*, *};
-use crate::{
-    rights::{may, reach},
-    view::task,
-};
+use crate::{rights::may, view::task};
 
 /// 中止する。下の終わっていないTaskも、`keep` に挙げたもののほかは、一緒に中止する。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,7 +11,7 @@ pub struct TaskCancel {
     pub task: TaskId,
     pub expect: Option<Rev>,
     pub reason: String,
-    /// 残すTask。中止するTaskの子なら、親から外れる。
+    /// 残すTask。中止するTaskの子なら、親から外れる。残すTaskの子で、読む相手に送れないものも残る。
     pub keep: Vec<TaskId>,
     /// 動いている実行を `unknown` にするか。
     pub end_runs: bool,
@@ -29,6 +26,8 @@ pub struct TaskReopen {
     /// 親から外すか。親が終わっていれば、外さないと戻せない。
     pub detach: bool,
 }
+
+type Tasks = BTreeMap<TaskId, Task>;
 
 impl<V: View> Desk<'_, V> {
     /// 確かめる権利は、指定したTaskの分だけ。下のTaskには、親の中止として及ぶ（5章）。
@@ -50,21 +49,12 @@ impl<V: View> Desk<'_, V> {
             return Err(Reason::WrongState.stop());
         }
 
-        let keep: BTreeSet<TaskId> = cancel.keep.iter().copied().collect();
-        let mut below = reach(&[id], |at| children(&self.now, at))?;
-        below.remove(&id);
-        let (mut gone, mut kept) = (Vec::from([own]), Vec::new());
-        for id in below {
-            let own = task(&self.now, id)?.ok_or(Stop::Broken("下のTaskがない"))?;
-            match keep.contains(&id) {
-                _ if is_over(&Object::Task(own.clone())) => {}
-                true => kept.push(own),
-                false => gone.push(own),
-            }
-        }
-        if let Some(id) = keep.iter().find(|id| kept.iter().all(|own| own.id != **id)) {
+        let [below, kept] = self.divide(id, &cancel.keep.iter().copied().collect())?;
+        if let Some(id) = cancel.keep.iter().find(|id| !kept.contains_key(id)) {
             return Err(Reason::Unfit(Input::Keep).about(about(*id)));
         }
+        let mut gone = Vec::from([own]);
+        gone.extend(below.into_values());
         let mut runs = Vec::new();
         for own in &gone {
             runs.extend(self.now.running(own.id)?);
@@ -94,7 +84,7 @@ impl<V: View> Desk<'_, V> {
                 self.shelve(report)?;
             }
         }
-        for mut own in kept {
+        for mut own in kept.into_values() {
             if let Some(parent) = own.now.parent.filter(|parent| ended.contains(parent)) {
                 self.leave(&mut own, parent)?;
             }
@@ -102,14 +92,37 @@ impl<V: View> Desk<'_, V> {
         Ok(([id.into()].into(), Decision::Cancel))
     }
 
+    /// 下の終わっていないTaskを、中止するものと残すものに分ける。残すのは、`keep` に挙げたものと、残す
+    /// Taskの子で、読む相手に送れないもの。挙げることも、中止したと知らせることもできないため。
+    fn divide(&self, top: TaskId, keep: &BTreeSet<TaskId>) -> Result<[Tasks; 2], Stop<V::Error>> {
+        let (mut gone, mut kept) = (Tasks::new(), Tasks::new());
+        let (mut seen, mut todo) = (BTreeSet::from([top]), Vec::from([(top, false)]));
+        while let Some((at, stays)) = todo.pop() {
+            for id in children(&self.now, at)? {
+                if !seen.insert(id) {
+                    continue;
+                }
+                let own = task(&self.now, id)?.ok_or(Stop::Broken("下のTaskがない"))?;
+                let stays = keep.contains(&id) || (stays && !self.shown(id.into())?);
+                todo.push((id, stays));
+                if !is_over(&Object::Task(own.clone())) {
+                    let side = if stays { &mut kept } else { &mut gone };
+                    side.insert(id, own);
+                }
+            }
+        }
+        Ok([gone, kept])
+    }
+
     pub(super) fn reopen_task(&mut self, reopen: &TaskReopen) -> Done<V> {
         let mut own = self.task(reopen.task)?;
         let (id, who) = (own.id, self.judge.id);
         let parent = own.now.parent;
-        let left = parent.filter(|_| reopen.detach);
-        if let Some(left) = left {
-            self.seen(left.into(), || [(left.into(), None)].into())?;
+        // 戻せるかどうかに親の状態が表れるので、外さないときも、先に親を読めるか確かめる（WMH-17）
+        if let Some(parent) = parent {
+            self.seen(parent.into(), || [(parent.into(), None)].into())?;
         }
+        let left = parent.filter(|_| reopen.detach);
         self.needs_judgement()?;
         if !may(&self.now, who, Right::Manage, Node::Task(id))? {
             return Err(Reason::NotEntrusted.stop());
@@ -129,10 +142,11 @@ impl<V: View> Desk<'_, V> {
         if own.now.state != TaskState::Cancelled {
             return Err(Reason::WrongState.stop());
         }
+        if reopen.detach && left.is_none() {
+            return Err(Reason::NotTied.stop());
+        }
         if let Some(parent) = parent.filter(|_| ended && left.is_none()) {
-            let shown = self.shown(parent.into())?;
-            let refs = shown.then(|| (parent.into(), None));
-            return Err(Reason::WrongState.about(Vec::from_iter(refs)));
+            return Err(Reason::WrongState.about([(parent.into(), None)].into()));
         }
 
         self.open(id.into())?;

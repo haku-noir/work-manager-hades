@@ -146,7 +146,7 @@ pub enum Reason {
     Unmeetable,
     /// もう結んである。
     AlreadyTied,
-    /// 外そうとした依存か待つ理由がない。
+    /// 外そうとした、依存、待つ理由、親がない。
     NotTied,
     /// 一緒に緩める記録に、まだ送れないほかの元がある。
     SourceStillClosed,

@@ -27,21 +27,22 @@ fn is_open(world: &World, id: TaskId) -> bool {
     !is_over(world, id.into())
 }
 
-/// 中止するTaskと、親から外れるTask。
-fn split(world: &World, cancel: &TaskCancel) -> (Vec<TaskId>, Vec<TaskId>) {
+/// 残るか。挙げたものと、残るものの子で、読めないもの。
+fn stays(world: &World, cancel: &TaskCancel, reader: &Reader, id: TaskId) -> bool {
+    let parent = task(world, id).now.parent.filter(|_| id != cancel.task);
+    let hidden = !shown(world, id.into(), reader);
+    let under = |parent| hidden && stays(world, cancel, reader, parent);
+    cancel.keep.contains(&id) || parent.is_some_and(under)
+}
+
+/// 中止するTaskと、残るTask。
+fn split(world: &World, cancel: &TaskCancel, reader: &Reader) -> [Vec<TaskId>; 2] {
     let all = below(world, cancel.task).into_iter();
     let (kept, mut gone): (Vec<_>, Vec<_>) = all
         .filter(|id| is_open(world, *id))
-        .partition(|id| cancel.keep.contains(id));
+        .partition(|id| stays(world, cancel, reader, *id));
     gone.push(cancel.task);
-    let leaves = |id: &TaskId| {
-        task(world, *id)
-            .now
-            .parent
-            .is_some_and(|own| gone.contains(&own))
-    };
-    let kept = kept.into_iter().filter(leaves).collect();
-    (gone, kept)
+    [gone, kept]
 }
 
 /// 3章と5章の条件。`own` は、読めて、更新番号の合う相手。
@@ -61,22 +62,21 @@ pub fn allowed(world: &World, op: &Op, own: &Task, judge: &Actor, reader: &Reade
                 && filled(&cancel.reason).is_some()
                 && is_open(world, own.id)
                 && cancel.keep.iter().all(|id| shows(id) && fits(id))
-                && (cancel.end_runs || !split(world, cancel).0.iter().any(running))
+                && (cancel.end_runs || !split(world, cancel, reader)[0].iter().any(running))
         }
         Op::TaskReopen(reopen) => {
             let ended = |id: TaskId| !is_open(world, id);
-            let leaves = |id: TaskId| {
-                shown(world, id.into(), reader)
-                    && (ended(id) || holds(world, judge.id, Right::Plan, Node::Task(id)))
-            };
+            let leaves =
+                |id: TaskId| ended(id) || holds(world, judge.id, Right::Plan, Node::Task(id));
             decides
                 && manages
                 && filled(&reopen.reason).is_some()
                 && now.state == TaskState::Cancelled
-                && now.parent.is_none_or(|id| match reopen.detach {
-                    true => leaves(id),
-                    false => !ended(id),
-                })
+                && match (now.parent, reopen.detach) {
+                    (None, detach) => !detach,
+                    (Some(id), true) => shown(world, id.into(), reader) && leaves(id),
+                    (Some(id), false) => shown(world, id.into(), reader) && !ended(id),
+                }
         }
         other => panic!("{other:?}"),
     }
@@ -107,7 +107,14 @@ pub fn check(
     let state = |own: TaskState| Some(Value::State(State::Task(own)));
     let (target, reason, decision) = match op {
         Op::TaskCancel(cancel) => {
-            let (gone, kept) = split(old, cancel);
+            let [gone, kept] = split(old, cancel, reader);
+            let unseen = |id: &TaskId| !shown(old, (*id).into(), reader);
+            let hidden = kept.iter().any(unseen);
+            let leaves = |id: &TaskId| {
+                let parent = task(old, *id).now.parent;
+                parent.is_some_and(|own| gone.contains(&own))
+            };
+            let kept: Vec<_> = kept.into_iter().filter(leaves).collect();
             for id in &gone {
                 let now = own(&mut expected, *id);
                 let from = std::mem::replace(&mut now.state, TaskState::Cancelled);
@@ -152,10 +159,8 @@ pub fn check(
             for (name, happened) in [
                 ("下も中止する", gone.len() > 1),
                 ("残して親から外す", !kept.is_empty()),
-                (
-                    "読めない下も中止する",
-                    gone.iter().any(|id| !shown(old, (*id).into(), reader)),
-                ),
+                ("読めない下も中止する", gone.iter().any(unseen)),
+                ("読めない下を残す", hidden),
             ] {
                 seen.extend(happened.then(|| name.into()));
             }
@@ -250,10 +255,11 @@ pub fn check(
 
     // WMH-25：代理の記録は、指定したTaskに一つ
     let proxies = outcome.changes.iter().filter_map(|change| match change {
-        Change::Add(Fixed::Proxy(own)) => Some((own.obj, own.decision, own.act)),
+        Change::Add(Fixed::Proxy(own)) => Some((own.obj, own.version, own.decision, own.act)),
         _ => None,
     });
-    let noted = (act.by != act.decided_by).then_some((target.into(), decision, act));
+    let version = flow::version_of(&world.objects[&target.into()]);
+    let noted = (act.by != act.decided_by).then_some((target.into(), version, decision, act));
     assert!(proxies.eq(noted));
 }
 
@@ -498,16 +504,23 @@ fn wmh_20_a_task_comes_back_under_an_open_parent_only() {
     open.run(&by(worker), &cancel(low, &[], false));
     let got = open.decide(&by(worker), &reopen(low, true));
     assert_eq!(why(got), (Reason::NotEntrusted, vec![top.into()]));
-    // 読めない親は、外すときは示して断り、外さないときは示さない
+    // 読めない親は、状態と、外すかどうかに関係なく、同じに断る
     let mut hidden = open.clone();
     deny_ai(&mut hidden, top.into(), "codex");
+    let mut ended = hidden.clone();
+    ended.run(&for_human(user), &cancel(top, &[], false));
     let mut request = by(worker);
     request.given.reader_env = Some(Reader::Ai(provider("codex")));
-    let got = hidden.decide(&request, &reopen(low, true));
-    assert_eq!(why(got), (Reason::Withheld, vec![top.into()]));
-    hidden.run(&for_human(user), &cancel(top, &[], false));
-    let got = hidden.decide(&request, &reopen(low, false));
-    assert_eq!(why(got), (Reason::WrongState, vec![]));
+    for mut world in [hidden, ended] {
+        for detach in [false, true] {
+            let got = world.decide(&request, &reopen(low, detach));
+            assert_eq!(why(got), (Reason::Withheld, vec![top.into()]));
+        }
+    }
+    // 親がなければ、外す指定は断る
+    let free = open.put_fixed_task(user, None, TaskState::Cancelled);
+    let got = open.decide(&by(user), &reopen(free, true));
+    assert_eq!(why(got), (Reason::NotTied, vec![]));
 }
 
 fn for_human(person: ActorId) -> Request {
@@ -681,4 +694,79 @@ fn wmh_22_a_tied_goal_entrusts_the_owner_below() {
     own.audience_mut().unwrap().ai = visibility::open();
     let got = world.decide(&for_codex(user), &tie(id, Some(vec![]), None));
     assert_eq!(why(got), (Reason::Withheld, vec![goal.into()]));
+}
+
+/// 3章「親と子」：残したTaskの子で、読めないものは、`keep` に挙げなくても残る。その子も同じ。
+#[test]
+fn wmh_17_what_is_hidden_under_a_kept_task_stays() {
+    let (mut world, [user, other, _, worker, _]) = team_of_five();
+    let [top, kept, hidden, deep, seen, apart] = [user, user, other, other, user, other]
+        .map(|own| world.put_fixed_task(own, None, TaskState::InProgress));
+    // top - kept - hidden - deep、hidden の下に読める seen、top の下に読めない apart
+    for (low, up) in [
+        (kept, top),
+        (hidden, kept),
+        (deep, hidden),
+        (seen, hidden),
+        (apart, top),
+    ] {
+        world.put_under(low, up);
+    }
+    for id in [hidden, deep, apart] {
+        deny_ai(&mut world, id.into(), "codex");
+    }
+    // 残るものの実行は、止まる理由にならない
+    world.put_running(deep, worker);
+    let outcome = world.run(&for_codex(user), &cancel(top, &[kept], false));
+    let gone = [top, kept, hidden, deep, seen, apart].map(|id| !is_open(&world, id));
+    assert_eq!(gone, [true, false, false, false, true, true]);
+    let parents = [kept, hidden, deep].map(|id| task(&world, id).now.parent);
+    assert_eq!(parents, [None, Some(kept), Some(hidden)]);
+    let items: Vec<_> = outcome.items.iter().map(|own| own.obj).collect();
+    assert_eq!(items, [top, seen, kept].map(Obj::from));
+}
+
+/// WMH-25：中止と再開を代理で記録すると、対象の版も残る。
+#[test]
+fn wmh_25_a_proxy_notes_the_version() {
+    let (mut world, [user, _, agent, ..]) = team_of_five();
+    let id = world.put_fixed_task(user, None, TaskState::Ready);
+    for (op, decision) in [
+        (cancel(id, &[], false), Decision::Cancel),
+        (reopen(id, false), Decision::Reopen),
+    ] {
+        let outcome = world.run(&proxy(agent, user), &op);
+        let noted = outcome.changes.iter().find_map(|change| match change {
+            Change::Add(Fixed::Proxy(own)) => Some((own.obj, own.version, own.decision)),
+            _ => None,
+        });
+        assert_eq!(noted, Some((id.into(), Ver::new(1), decision)));
+    }
+}
+
+/// 5章：Projectの結び付きは、下書きの間だけ、起票者も変えられる。
+#[test]
+fn the_maker_ties_projects_only_in_a_draft() {
+    let (mut world, [user, _, agent, ..]) = team_of_five();
+    world.run(&by(user), &Op::ProjectAdd(add_project()));
+    let project = world.projects[0];
+    let id = added(&mut world, &by(agent), whole(user));
+    assert!(!holds(&world, agent, Right::Manage, Node::Task(id)));
+    for projects in [vec![project], vec![]] {
+        world.run(&by(agent), &tie(id, None, Some(projects.clone())));
+        assert_eq!(world.project_links.len(), projects.len());
+    }
+    world.run(
+        &proxy(agent, user),
+        &Op::TaskReady(TaskStep {
+            task: id,
+            expect: None,
+        }),
+    );
+    let op = tie(id, None, Some(vec![project]));
+    assert_eq!(
+        why(world.decide(&by(agent), &op)),
+        (Reason::NotEntrusted, vec![])
+    );
+    assert!(world.decide(&proxy(agent, user), &op).is_ok());
 }

@@ -422,6 +422,27 @@ fn disguise(world: &World, reader: &Reader, shut: bool) -> World {
     world
 }
 
+/// 読む相手に送れない対象の、状態、版、受入を変える。
+fn turn_withheld(world: &World, reader: &Reader, states: &[usize]) -> World {
+    let mut other = world.clone();
+    let hides = |own: &Object| own.audience().is_some_and(|own| !sends(own, reader));
+    for (object, at) in other.objects.values_mut().zip(states.iter().cycle()) {
+        if !hides(object) {
+            continue;
+        }
+        match object {
+            Object::Task(own) => own.now.state = TaskState::ALL[*at],
+            Object::Question(own) => own.now.state = QuestionState::ALL[*at % 4],
+            Object::Doc(own) => own.now.version.now = Ver::new(*at as u32 + 1),
+            _ => {}
+        }
+    }
+    other
+        .acceptances
+        .retain(|_, (own, _)| !hides(&world.objects[&own.task.into()]));
+    other
+}
+
 /// 答えのうち、読む相手に見えるもの。
 fn answer(decided: Decided) -> Result<Outcome, Reject> {
     match decided {
@@ -574,6 +595,33 @@ proptest! {
                 && let Ok(outcome) = same_for_any_withheld(&mut world, &request, &op)
             {
                 world.apply(&outcome);
+            }
+        }
+    }
+
+    /// WMH-17：読めない相手の状態、版、受入を変えても、読めるTaskの `task check` は変わらない。
+    #[test]
+    fn wmh_17_no_check_depends_on_a_withheld_state(
+        values in many(0..4usize, 80),
+        states in many(0..6usize, 80),
+        steps in many(dice(), 0..6),
+    ) {
+        let mut world = World::with_tasks();
+        for dice in &steps {
+            let (request, op) = read_all(dice, &world);
+            if let Ok(outcome) = world.decide(&request, &op) {
+                world.apply(&outcome);
+            }
+        }
+        let own = world.objects.values_mut().filter_map(Object::audience_mut);
+        for (own, at) in own.zip(values) {
+            own.ai = [Ai::open(), Ai::open(), deny("codex"), deny("claude")][at].clone();
+        }
+        for reader in [Reader::Ai(provider("codex")), Reader::Ai(provider("claude")), Reader::AnyAi] {
+            let other = turn_withheld(&world, &reader, &states);
+            for on in &world.nodes {
+                let Node::Task(id) = on else { continue };
+                prop_assert_eq!(check_task(&world, &reader, *id), check_task(&other, &reader, *id));
             }
         }
     }

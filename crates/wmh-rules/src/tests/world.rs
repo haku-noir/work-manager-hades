@@ -278,8 +278,9 @@ impl View for World {
         Ok(match of {
             Node::Doc(_) => Vec::new(),
             Node::Task(id) => {
-                let Object::Task(own) = &self.objects[&id.into()] else {
-                    panic!("{of:?}")
+                // まだないTaskには、上もない
+                let Some(Object::Task(own)) = self.objects.get(&id.into()) else {
+                    return Ok(Vec::new());
                 };
                 let goals = self.task_goals.iter().filter(|(task, _)| *task == id);
                 let goals = goals.map(|(_, goal)| Node::Goal(*goal));
@@ -1109,7 +1110,8 @@ impl World {
                 if state == TaskState::InProgress {
                     world.put_running(child, worker);
                     let low = world.put_task(worker, Some(child), &[]);
-                    world.put_task(lead, Some(low), &[]);
+                    let hidden = world.put_task(lead, Some(low), &[]);
+                    world.run(&by(lead), &close_only(hidden.into(), "codex"));
                 }
                 if state == TaskState::Ready {
                     // 上は読めて、これだけが読めない相手がいる

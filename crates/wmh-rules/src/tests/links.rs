@@ -1,9 +1,14 @@
 //! Taskの親子、依存、待つ理由の場面と、「始められるか」の部品。
 
-use std::vec;
+use std::{collections::BTreeSet, vec};
+
+use proptest::collection::vec as many;
 
 use super::{examples::refused, tasks::*, *};
-use crate::decide::links::{Review, Waiting, standing};
+use crate::{
+    decide::links::{Review, Waiting, standing},
+    view::Overlay,
+};
 
 fn move_to(task: TaskId, parent: Option<TaskId>) -> Op {
     Op::TaskEdit(TaskEdit {
@@ -477,4 +482,57 @@ fn wmh_15_questions_and_outside_reasons() {
     world.put_dependency(task, on, false);
     let notes = check_task(&world, &Reader::AnyAi, task).unwrap().notes;
     assert_eq!(notes, [TaskNote::DependencyOpen, TaskNote::QuestionOpen]);
+}
+
+/// 操作の途中で重ねた状態は、上と下について、当てた後と同じに答える。作ったばかりのTaskも含む。
+#[test]
+fn ties_look_the_same_before_and_after_they_are_applied() {
+    let mut seen = [0; 3];
+    for steps in fixed(many(dice(), 24), 60) {
+        let mut world = World::with_tasks();
+        for mut dice in steps {
+            *dice.last_mut().unwrap() = 3;
+            let (request, op) = read_all(&dice, &world);
+            let old = world.clone();
+            let Ok(outcome) = world.decide(&request, &op) else {
+                continue;
+            };
+            world.apply(&outcome);
+            let mut over = Overlay::new(&old);
+            for change in &outcome.changes {
+                over.push(change.clone()).unwrap();
+            }
+            let sorted = |own: Vec<Node>| own.into_iter().collect::<BTreeSet<_>>();
+            for on in &world.nodes {
+                let [now, then] = [over.above(*on), world.above(*on)].map(Result::unwrap);
+                assert_eq!(
+                    (now.len(), sorted(now)),
+                    (then.len(), sorted(then)),
+                    "{op:?}"
+                );
+                let [now, then] = [over.below(*on), world.below(*on)].map(Result::unwrap);
+                assert_eq!(
+                    (now.len(), sorted(now)),
+                    (then.len(), sorted(then)),
+                    "{op:?}"
+                );
+            }
+            let made = world.nodes.len() > old.nodes.len();
+            let tied = made
+                && !world
+                    .above(*world.nodes.last().unwrap())
+                    .unwrap()
+                    .is_empty();
+            seen[0] += usize::from(tied);
+            seen[1] += usize::from(world.task_goals != old.task_goals && !made);
+            let parents = |world: &World| {
+                let tasks = world.nodes.iter().filter(|on| old.nodes.contains(on));
+                tasks
+                    .map(|on| world.above(*on).unwrap().len())
+                    .sum::<usize>()
+            };
+            seen[2] += usize::from(!made && parents(&world) != parents(&old));
+        }
+    }
+    assert!(seen.iter().all(|count| *count > 0), "{seen:?}");
 }
