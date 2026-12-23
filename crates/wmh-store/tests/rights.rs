@@ -1,12 +1,12 @@
 //! 権利の行。渡す、取り消す、残す。
 
 use serde_json::json;
-use wmh_rules::change::{Change, Outcome};
-use wmh_rules::ids::{ActorId, GrantId, OpId, RefId, Rev, TaskId, TextId, Ulid, Ver};
+use wmh_rules::change::{Change, Event, EventKind, Outcome, Value};
+use wmh_rules::ids::{ActorId, GrantId, OpId, PermitId, RefId, Rev, TaskId, TextId, Ulid, Ver};
 use wmh_rules::reject::Stop;
-use wmh_rules::rows::{End, EntrustedBy, Fixed, Grant, Handed, Node, Right, Row, TaskNow};
-use wmh_rules::{GrantGive, GrantRevoke, Ids, Op, Power, Request, View, decide};
-use wmh_store::{ChangeError, Done, Input, Reply, StoreError};
+use wmh_rules::rows::{End, EntrustedBy, Fixed, Grant, Handed, Node, Object, Right, Row, TaskNow};
+use wmh_rules::{GrantGive, GrantRevoke, GrantTakeOver, Ids, Op, Power, Request, View, decide};
+use wmh_store::{ChangeError, DbView, Done, Input, Position, Reply, StoreError};
 
 mod both;
 
@@ -98,6 +98,15 @@ fn change(both: &mut Both, op: &Op, edit: impl FnOnce(&mut Outcome)) -> Result<R
         Done::Applied(reply) => reply,
         Done::Replayed(_) => panic!("送り直していない"),
     })
+}
+
+fn event(own: &mut Outcome) -> &mut Event {
+    let mut all = own.changes.iter_mut();
+    all.find_map(|change| match change {
+        Change::Event(own) if own.kind == EventKind::Rights => Some(own),
+        _ => None,
+    })
+    .unwrap()
 }
 
 fn task(own: &mut Outcome) -> &mut TaskNow {
@@ -245,6 +254,245 @@ fn wmh_12_rights_that_do_not_fit_leave_nothing() {
     both.compare();
 }
 
+/// WMH-12。渡した・取り消した行は、履歴の対象、ID、理由と、更新した対象に、一つずつ合う
+#[test]
+fn wmh_12_rights_match_their_history() {
+    let mut both = Both::with_nodes("rights-history");
+    let admin = by(both.world.actors[0]);
+    let (on, other) = (both.world.nodes[4], both.world.nodes[1]);
+    let [agent, second] = [2, 4].map(|at| both.world.actors[at]);
+    let accept = Power::Right(Right::Accept);
+    let plan = Power::Right(Right::Plan);
+    let hand = |both: &mut Both, on, power, to| {
+        both.step(&admin, &give(on, power, to)).unwrap();
+        *both.world.handed.last_key_value().unwrap().0
+    };
+    // 取り消す権利と許可、同じ対象の別の相手のもの、別の対象のもの
+    let grant = hand(&mut both, on, accept, agent);
+    let same_on = hand(&mut both, on, accept, second);
+    let elsewhere = hand(&mut both, other, plan, agent);
+    let permit = hand(&mut both, on, Power::OwnResults, agent);
+    let same_permit = hand(&mut both, on, Power::OwnResults, second);
+    let Node::Task(task) = on else {
+        panic!("{on:?}")
+    };
+    // 別のTaskの許可は、引き取ってから渡す
+    let lead_task = both.world.nodes[2];
+    let take = Op::GrantTakeOver(GrantTakeOver {
+        on: lead_task,
+        expect: None,
+    });
+    both.step(&admin, &take).unwrap();
+    let Node::Task(lead_task) = lead_task else {
+        panic!("{lead_task:?}")
+    };
+    let other_permit = hand(&mut both, Node::Task(lead_task), Power::OwnResults, second);
+
+    let dump = |both: &Both| -> Vec<String> {
+        let conn = both.raw();
+        let mut all = conn
+            .prepare(
+                "SELECT concat_ws(' ', id, ended_op, end_reason) FROM grants
+                 UNION ALL SELECT concat_ws(' ', id, ended_op, end_reason) FROM own_result_permits
+                 UNION ALL SELECT op_id FROM requests",
+            )
+            .unwrap();
+        let rows = all.query_map([], |row| row.get(0)).unwrap();
+        rows.map(Result::unwrap).collect()
+    };
+    let before = dump(&both);
+    let check = |both: &mut Both, name: &str, op: &Op, edit: &dyn Fn(&mut Outcome)| {
+        let changed = change(both, op, edit);
+        let internal = matches!(changed, Err(ChangeError::Store(StoreError::Internal(_))));
+        assert!(internal, "{name}: {changed:?}");
+        assert_eq!(dump(both), before, "{name}");
+    };
+
+    for reason in [None, Some("架空の理由".to_owned())] {
+        let ending = |grant| {
+            Op::GrantRevoke(GrantRevoke {
+                grant,
+                expect: None,
+                reason: reason.clone(),
+            })
+        };
+        for wrong in [same_on, elsewhere] {
+            check(
+                &mut both,
+                "違う権利の取り消し",
+                &ending(grant),
+                &|own| {
+                    for change in &mut own.changes {
+                        if let Change::End(End::Grant { id, .. }) = change {
+                            *id = GrantId(wrong);
+                        }
+                    }
+                },
+            );
+        }
+        for wrong in [same_permit, other_permit] {
+            check(
+                &mut both,
+                "違う許可の取り消し",
+                &ending(permit),
+                &|own| {
+                    for change in &mut own.changes {
+                        if let Change::End(End::Permit { id, .. }) = change {
+                            *id = PermitId(wrong);
+                        }
+                    }
+                },
+            );
+        }
+    }
+    check(&mut both, "履歴にない理由", &revoke(grant), &|own| {
+        event(own).reason = None;
+    });
+
+    let giving = give(on, plan, agent);
+    check(&mut both, "違う対象の権利", &giving, &|own| {
+        for change in &mut own.changes {
+            if let Change::Add(Fixed::Grant(own)) = change {
+                own.on = other;
+            }
+        }
+    });
+    let permitting = give(on, Power::OwnResults, both.world.actors[5]);
+    check(&mut both, "違うTaskの許可", &permitting, &|own| {
+        for change in &mut own.changes {
+            if let Change::Add(Fixed::Permit(own)) = change {
+                assert_eq!(own.task, task);
+                own.task = lead_task;
+            }
+        }
+    });
+    check(&mut both, "違う対象の履歴", &giving, &|own| {
+        event(own).obj = other.into();
+    });
+    check(&mut both, "履歴のない権利", &giving, &|own| {
+        own.changes.retain(|own| !matches!(own, Change::Event(_)));
+    });
+    check(&mut both, "二つある履歴", &giving, &|own| {
+        let twice = Change::Event(event(own).clone());
+        own.changes.push(twice);
+    });
+    check(&mut both, "権利のない履歴", &giving, &|own| {
+        let grant = |own: &Change| matches!(own, Change::Add(Fixed::Grant(_)));
+        own.changes.retain(|own| !grant(own));
+        own.grant = None;
+    });
+    check(&mut both, "更新しない対象", &giving, &|own| {
+        own.changes.retain(|own| !matches!(own, Change::Put(_)));
+        own.items.clear();
+    });
+    check(&mut both, "返事にない権利", &giving, &|own| {
+        own.grant = None;
+    });
+    both.compare();
+}
+
+/// 権利と許可は、二つの表を通して、同じIDを使わない。取り消した後も同じ
+#[test]
+fn rights_and_permits_never_share_an_id() {
+    let mut both = Both::with_nodes("same-id");
+    let admin = by(both.world.actors[0]);
+    let (on, agent) = (own_task(&both), both.world.actors[2]);
+    both.step(&admin, &give(on, Power::Right(Right::Accept), agent))
+        .unwrap();
+    let grant = *both.world.handed.last_key_value().unwrap().0;
+    both.step(&admin, &give(on, Power::OwnResults, agent))
+        .unwrap();
+    let permit = *both.world.handed.last_key_value().unwrap().0;
+    let next = both.world.actors[4];
+    for ended in [false, true] {
+        if ended {
+            both.step(&admin, &revoke(grant)).unwrap();
+            both.step(&admin, &revoke(permit)).unwrap();
+        }
+        for (power, used) in [
+            (Power::OwnResults, grant),
+            (Power::Right(Right::Accept), permit),
+        ] {
+            let changed = change(&mut both, &give(on, power, next), |own| {
+                own.grant = Some(used);
+                event(own).to = Some(Value::Record(used));
+                for change in &mut own.changes {
+                    match change {
+                        Change::Add(Fixed::Grant(own)) => own.id = GrantId(used),
+                        Change::Add(Fixed::Permit(own)) => own.id = PermitId(used),
+                        _ => {}
+                    }
+                }
+            });
+            let internal = matches!(changed, Err(ChangeError::Store(StoreError::Internal(_))));
+            assert!(internal, "{ended} {power:?}: {changed:?}");
+        }
+        both.compare();
+    }
+}
+
+/// 目標の定義には、その目標の条件だけを並べられる
+#[test]
+fn a_goal_uses_only_its_own_criteria() {
+    let mut both = Both::with_nodes("other-criteria");
+    let [child, parent] = [0, 1].map(|at| both.world.nodes[at]);
+    let criteria = |node: Node| match &both.world.objects[&node.into()] {
+        Object::Goal(own) => own.now.draft.as_ref().unwrap().criteria.clone(),
+        other => panic!("{other:?}"),
+    };
+    let others = criteria(child);
+    let give = give(parent, Power::Right(Right::Plan), both.world.actors[2]);
+    let changed = change(&mut both, &give, |own| {
+        for change in &mut own.changes {
+            if let Change::Put(Row::Goal(_, now)) = change {
+                now.draft.as_mut().unwrap().criteria = others.clone();
+            }
+        }
+    });
+    let internal = matches!(changed, Err(ChangeError::Store(StoreError::Internal(_))));
+    assert!(internal, "{changed:?}");
+    both.compare();
+}
+
+/// 誰の操作か分からない行は、ないものとして飛ばさずに止める
+#[test]
+fn rows_without_their_act_are_not_skipped() {
+    let mut both = Both::with_nodes("no-act");
+    let admin = by(both.world.actors[0]);
+    let (on, agent) = (own_task(&both), both.world.actors[2]);
+    for power in [Power::Right(Right::Accept), Power::OwnResults] {
+        both.step(&admin, &give(on, power, agent)).unwrap();
+    }
+    let conn = both.raw();
+    conn.execute_batch("PRAGMA foreign_keys = OFF; DROP TRIGGER acts_no_delete; DELETE FROM acts;")
+        .unwrap();
+    let read = |name: &str, read: &dyn Fn(&DbView) -> Result<(), StoreError>| {
+        let read = both.store.read(read);
+        assert!(
+            matches!(read, Err(StoreError::Internal(_))),
+            "{name}: {read:?}"
+        );
+    };
+    for obj in both.world.objects.keys() {
+        read(&obj.to_string(), &|view| view.object(*obj).map(drop));
+    }
+    for id in both.world.handed.keys() {
+        read("handed", &|view| view.handed(*id).map(drop));
+    }
+    read("grants", &|view| view.grants(on).map(drop));
+    let Node::Task(task) = on else {
+        panic!("{on:?}")
+    };
+    read("permits", &|view| view.permits(task).map(drop));
+    read("changes", &|view| {
+        let start = Position {
+            seq: 0,
+            ..view.position()?
+        };
+        view.changes(start, None, 1).map(drop)
+    });
+}
+
 /// WMH-13。残した行は、消すことも書き換えることもできない。版のない定義だけを置き換えられる
 #[test]
 fn wmh_13_kept_rights_cannot_be_rewritten() {
@@ -304,6 +552,10 @@ fn wmh_13_kept_rights_cannot_be_rewritten() {
         "UPDATE grants SET ended_op = NULL, end_reason = NULL WHERE ended_op IS NOT NULL",
         "UPDATE own_result_permits SET ended_op = op_id WHERE ended_op IS NOT NULL",
         "UPDATE grants SET end_reason = 'x' WHERE ended_op IS NULL",
+        // 二つの表で、同じIDは使えない
+        "INSERT INTO own_result_permits(id, task, to_actor, op_id)
+         SELECT grants.id, task, permits.to_actor, permits.op_id
+         FROM grants, own_result_permits AS permits LIMIT 1",
     ] {
         assert!(conn.execute(sql, []).is_err(), "{sql}");
     }

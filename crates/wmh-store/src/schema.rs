@@ -175,7 +175,8 @@ CREATE TABLE goal_version_criteria(
   PRIMARY KEY (goal, version, no),
   UNIQUE (goal, version, criterion),
   FOREIGN KEY (goal, version) REFERENCES goal_versions DEFERRABLE INITIALLY DEFERRED,
-  FOREIGN KEY (criterion, revision) REFERENCES criteria DEFERRABLE INITIALLY DEFERRED
+  FOREIGN KEY (goal, criterion, revision) REFERENCES criteria(goal, id, revision)
+    DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 
 CREATE TABLE criteria(
@@ -184,7 +185,8 @@ CREATE TABLE criteria(
   goal     TEXT NOT NULL REFERENCES goals DEFERRABLE INITIALLY DEFERRED,
   text     TEXT NOT NULL REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
   op_id    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
-  PRIMARY KEY (id, revision)
+  PRIMARY KEY (id, revision),
+  UNIQUE (goal, id, revision)
 ) STRICT;
 
 CREATE TABLE goal_requirements(
@@ -298,6 +300,12 @@ BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
 CREATE TRIGGER own_result_permits_fixed
 BEFORE UPDATE OF id, task, to_actor, op_id ON own_result_permits
 BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
+CREATE TRIGGER grants_id BEFORE INSERT ON grants
+WHEN EXISTS (SELECT 1 FROM own_result_permits WHERE id = NEW.id)
+BEGIN SELECT RAISE(ABORT, '許可と同じID'); END;
+CREATE TRIGGER own_result_permits_id BEFORE INSERT ON own_result_permits
+WHEN EXISTS (SELECT 1 FROM grants WHERE id = NEW.id)
+BEGIN SELECT RAISE(ABORT, '権利と同じID'); END;
 ";
 
 /// 全部の表を作るSQL

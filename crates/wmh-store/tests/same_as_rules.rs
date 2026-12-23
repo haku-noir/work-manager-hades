@@ -5,12 +5,36 @@ use std::collections::BTreeSet;
 
 use proptest::collection::vec as many;
 use wmh_rules::ids::Ulid;
+use wmh_rules::rows::{Handed, Right};
+use wmh_rules::{GrantGive, GrantRevoke, Op, Power};
 use wmh_store::Position;
 
 mod both;
 
 use both::Both;
-use both::world::{dice, fixed, read};
+use both::world::{by, dice, fixed, read};
+
+/// 権利と許可を渡し、それぞれを取り消す
+fn hand_and_end(both: &mut Both) {
+    let (admin, on) = (by(both.world.actors[0]), both.world.nodes[4]);
+    for power in [Power::Right(Right::Accept), Power::OwnResults] {
+        let give = GrantGive {
+            on,
+            expect: None,
+            power,
+            to: both.world.actors[2],
+            may_delegate: false,
+            on_behalf_of: None,
+        };
+        both.step(&admin, &Op::GrantGive(give)).unwrap();
+        let revoke = GrantRevoke {
+            grant: *both.world.handed.last_key_value().unwrap().0,
+            expect: None,
+            reason: Some("架空の理由".into()),
+        };
+        both.step(&admin, &Op::GrantRevoke(revoke)).unwrap();
+    }
+}
 
 #[test]
 fn the_database_answers_like_the_world_in_memory() {
@@ -27,6 +51,10 @@ fn the_database_answers_like_the_world_in_memory() {
                         0 => Both::with_nodes(&name),
                         _ => Both::team(&name),
                     };
+                    // 無作為の列ではまれにしか起きない取り消しを、必ず通る列を混ぜる
+                    if at % 4 == 0 {
+                        hand_and_end(&mut both);
+                    }
                     for dice in steps {
                         let (request, op) = read(dice, &both.world);
                         let name = match both.step(&request, &op) {
@@ -36,8 +64,13 @@ fn the_database_answers_like_the_world_in_memory() {
                         seen.insert(name);
                     }
                     both.compare();
-                    let ended = both.world.handed.values().any(|(_, live)| !live);
-                    seen.extend(ended.then(|| "Ended".into()));
+                    for (own, live) in both.world.handed.values() {
+                        let name = match own {
+                            Handed::Grant(_) => "EndedGrant",
+                            Handed::Permit(_) => "EndedPermit",
+                        };
+                        seen.extend((!live).then(|| name.into()));
+                    }
                     let entrusted = !both.world.entrusted.is_empty();
                     seen.extend(entrusted.then(|| "Entrusted".into()));
                 }
@@ -57,7 +90,8 @@ fn the_database_answers_like_the_world_in_memory() {
         "GrantGive",
         "GrantRevoke",
         "GrantTakeOver",
-        "Ended",
+        "EndedGrant",
+        "EndedPermit",
         "Entrusted",
     ] {
         assert!(seen.contains(op), "{op}");

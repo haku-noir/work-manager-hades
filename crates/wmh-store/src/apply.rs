@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::types::Value as Cell;
 use rusqlite::{Transaction, params};
 use wmh_rules::View;
-use wmh_rules::change::{Change, Event, Field, Item, NewText, Outcome, State, Value};
+use wmh_rules::change::{Change, Event, EventKind, Field, Item, NewText, Outcome, State, Value};
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Obj, Ref, Spot};
 use wmh_rules::rows::*;
@@ -33,14 +33,12 @@ pub(crate) fn apply(tx: &Transaction, key: &Key, outcome: &Outcome) -> Result<Re
         "INSERT INTO requests(op_id, who, input, reply) VALUES (?1, ?2, ?3, ?4)",
         params![op, key.who, key.input, text],
     )?;
-    let mut written = BTreeMap::new();
+    let (mut written, mut given) = (BTreeMap::new(), Vec::new());
     if !outcome.changes.is_empty() {
-        written = write_all(tx, act, &op, &outcome.changes)?;
+        (written, given) = write_all(tx, act, &op, &outcome.changes)?;
     }
-    if let Some(id) = reply.grant
-        && !handed_now(tx, &op, id)?
-    {
-        return Err(internal("返事の権利を、渡していない"));
+    if given != Vec::from_iter(reply.grant) {
+        return Err(internal("返事の権利が、渡したものと違う"));
     }
     for item in &reply.items {
         let made = written.get(&item.obj).is_some_and(|own| own.made);
@@ -51,13 +49,13 @@ pub(crate) fn apply(tx: &Transaction, key: &Key, outcome: &Outcome) -> Result<Re
     Ok(reply)
 }
 
-/// 変更のすべてを書き、書いた対象を返す
+/// 変更のすべてを書き、書いた対象と、渡した権利と許可のIDを返す
 fn write_all(
     tx: &Transaction,
     act: &Act,
     op: &str,
     changes: &[Change],
-) -> Result<BTreeMap<Obj, Written>, StoreError> {
+) -> Result<(BTreeMap<Obj, Written>, Vec<Ulid>), StoreError> {
     tx.execute(
         "INSERT INTO acts(op_id, by_actor, decided_by, channel, source, at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -77,6 +75,8 @@ fn write_all(
         written: BTreeMap::new(),
         pointed: BTreeSet::new(),
         used: Vec::new(),
+        handed: Vec::new(),
+        told: Vec::new(),
     };
     for change in changes {
         #[cfg(test)]
@@ -101,15 +101,16 @@ fn write_all(
             return Err(internal("文章が、指す側の対象か項目に合わない"));
         }
     }
-    Ok(writer.written)
-}
-
-/// 返事に出す権利か許可が、この操作で渡したものか
-fn handed_now(tx: &Transaction, op: &str, id: Ulid) -> Result<bool, StoreError> {
-    let sql = "SELECT EXISTS (SELECT 1 FROM grants WHERE id = ?1 AND op_id = ?2
-                              UNION ALL
-                              SELECT 1 FROM own_result_permits WHERE id = ?1 AND op_id = ?2)";
-    Ok(tx.query_row(sql, (id.to_string(), op), |row| row.get(0))?)
+    let (handed, told) = (&mut writer.handed, &mut writer.told);
+    handed.sort();
+    told.sort();
+    let updated = |own: &RightsChange| writer.written.contains_key(&own.on);
+    if handed != told || !handed.iter().all(updated) {
+        return Err(internal("権利の変更が、履歴か更新した対象に合わない"));
+    }
+    let given = writer.handed.iter().filter(|own| own.given);
+    let given = given.map(|own| own.id).collect();
+    Ok((writer.written, given))
 }
 
 /// 返事に出す対象が、当てた後のDBと同じか
@@ -144,6 +145,15 @@ struct Written {
     made: bool,
 }
 
+/// 渡したか取り消した、権利か許可。表に書いたものと、履歴に残したものを、一つずつ照らす
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct RightsChange {
+    id: Ulid,
+    on: Obj,
+    given: bool,
+    reason: Option<TextId>,
+}
+
 struct Writer<'a> {
     tx: &'a Transaction<'a>,
     act: &'a Act,
@@ -153,6 +163,9 @@ struct Writer<'a> {
     pointed: BTreeSet<Obj>,
     /// 使った文章と、その文章があるはずの対象と項目。同じく、後で確かめる
     used: Vec<(TextId, Obj, Field)>,
+    /// 渡したか取り消した行と、履歴に残したもの
+    handed: Vec<RightsChange>,
+    told: Vec<RightsChange>,
 }
 
 impl Writer<'_> {
@@ -526,6 +539,12 @@ impl Writer<'_> {
         self.same_act(&grant.act)?;
         let on = Obj::from(grant.on);
         self.pointed.insert(on);
+        self.handed.push(RightsChange {
+            id: grant.id.0,
+            on,
+            given: true,
+            reason: None,
+        });
         self.write(
             "INSERT INTO grants(id, on_kind, on_id, power, to_actor, may_delegate, on_behalf_of,
                                 op_id)
@@ -545,6 +564,12 @@ impl Writer<'_> {
 
     fn permit(&mut self, permit: &Permit) -> Result<(), StoreError> {
         self.same_act(&permit.act)?;
+        self.handed.push(RightsChange {
+            id: permit.id.0,
+            on: permit.task.into(),
+            given: true,
+            reason: None,
+        });
         self.write(
             "INSERT INTO own_result_permits(id, task, to_actor, op_id) VALUES (?1, ?2, ?3, ?4)",
             params![
@@ -565,9 +590,15 @@ impl Writer<'_> {
         act: &Act,
     ) -> Result<(), StoreError> {
         self.same_act(act)?;
-        if let Some((own, _)) = DbView(self.tx).handed(id)? {
-            self.uses(reason, own.on().into(), Field::Reason);
-        }
+        let (own, _) = DbView(self.tx)
+            .handed(id)?
+            .ok_or_else(|| internal("取り消す権利がない"))?;
+        self.handed.push(RightsChange {
+            id,
+            on: own.on().into(),
+            given: false,
+            reason,
+        });
         self.write(
             &format!(
                 "UPDATE {table} SET ended_op = ?2, end_reason = ?3
@@ -642,6 +673,18 @@ impl Writer<'_> {
     fn event(&mut self, event: &Event) -> Result<(), StoreError> {
         self.pointed.insert(event.obj);
         self.uses(event.reason, event.obj, Field::Reason);
+        if event.kind == EventKind::Rights {
+            for (value, given) in [(&event.from, false), (&event.to, true)] {
+                if let Some(Value::Record(id)) = value {
+                    self.told.push(RightsChange {
+                        id: *id,
+                        on: event.obj,
+                        given,
+                        reason: event.reason,
+                    });
+                }
+            }
+        }
         for value in [&event.from, &event.to] {
             if let Some(Value::Text(id)) = value {
                 let field = event

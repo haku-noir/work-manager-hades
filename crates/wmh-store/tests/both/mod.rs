@@ -1,16 +1,17 @@
-//! メモリの世界と実際のDBの両方に、同じ操作を流して比べる。公開している入口だけを使う。
+//! メモリの世界と実際のDBの両方に、同じ操作を流して比べる。公開している入口で読めない、終わりの欄
+//! だけは、表を直に読む。
 
 #![allow(dead_code, reason = "読み込む側ごとに、使うものが違う")]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::Connection;
 use serde_json::json;
 use wmh_rules::change::{Change, Event, Outcome};
-use wmh_rules::ids::{OpId, Time};
+use wmh_rules::ids::{OpId, TextId, Time, Ulid};
 use wmh_rules::refs::Obj;
 use wmh_rules::reject::Stop;
-use wmh_rules::rows::{Act, ActorKind, Channel, Node, Object};
+use wmh_rules::rows::{Act, ActorKind, Channel, End, Node, Object};
 use wmh_rules::{Ids, Op, ProjectAdd, Reader, Request, View, decide, init};
 use wmh_store::{ChangeError, DataRoot, Done, Input, Position, Settings, Store, StoreError};
 
@@ -28,6 +29,8 @@ pub struct Both {
     ops: Counter,
     /// 当てた履歴と、その操作の記録
     events: Vec<(Event, Act)>,
+    /// 取り消した権利と許可と、取り消した操作、理由
+    ended: BTreeMap<Ulid, (OpId, Option<TextId>)>,
     dir: TempDir,
 }
 
@@ -41,6 +44,7 @@ impl Both {
             store: Store::new(&root, &Settings::default()),
             ops: Counter(1 << 64),
             events: Vec::new(),
+            ended: BTreeMap::new(),
             dir,
         };
         own.init();
@@ -137,6 +141,14 @@ impl Both {
             _ => None,
         });
         self.events.extend(events);
+        for change in &outcome.changes {
+            let (id, reason, act) = match change {
+                Change::End(End::Grant { id, reason, act }) => (id.0, reason, act),
+                Change::End(End::Permit { id, reason, act }) => (id.0, reason, act),
+                _ => continue,
+            };
+            assert_eq!(self.ended.insert(id, (act.op, *reason)), None);
+        }
     }
 
     /// 両方に流して比べる。断られたら、その理由を返す
@@ -248,5 +260,24 @@ impl Both {
             Ok::<_, StoreError>(())
         });
         compared.unwrap();
+
+        let conn = self.raw();
+        let mut ended = conn
+            .prepare(
+                "SELECT id, ended_op, end_reason FROM grants WHERE ended_op IS NOT NULL
+                 UNION ALL
+                 SELECT id, ended_op, end_reason FROM own_result_permits
+                 WHERE ended_op IS NOT NULL
+                 ORDER BY id",
+            )
+            .unwrap();
+        type Ended = (String, String, Option<String>);
+        let ended = ended.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)));
+        let ended: Vec<Ended> = ended.unwrap().map(Result::unwrap).collect();
+        let expected = self.ended.iter().map(|(id, (op, reason))| {
+            let reason = reason.map(|id| id.0.to_string());
+            (id.to_string(), op.0.to_string(), reason)
+        });
+        assert_eq!(ended, expected.collect::<Vec<_>>());
     }
 }

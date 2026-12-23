@@ -10,7 +10,10 @@ use wmh_rules::{TextAudience, View};
 use crate::StoreError;
 use crate::codec::{audience, broken, named, optional_ulid, ulid};
 
-/// 一つの時点の、DBの内容。表のまだない種類の対象は、ないものとして返す
+/// 一つの時点の、DBの内容。表のまだない種類の対象は、ないものとして返す。
+///
+/// 誰の操作かは `LEFT JOIN` で読む。`acts` の行がなければ、ないものとして飛ばさずに、[`act`] が
+/// 壊れているものとして止める
 pub struct DbView<'a>(pub(crate) &'a Connection);
 
 impl DbView<'_> {
@@ -87,7 +90,7 @@ impl DbView<'_> {
                 |row| Ok((CriterionId(ulid(row, "criterion")?), row.get("revision")?)),
             )?;
         }
-        let sql = "SELECT * FROM goals JOIN acts ON op_id = made_op WHERE id = ?1";
+        let sql = "SELECT * FROM goals LEFT JOIN acts ON op_id = made_op WHERE id = ?1";
         self.one(sql, key, |row| {
             Ok(Object::Goal(Goal {
                 id,
@@ -118,7 +121,7 @@ impl DbView<'_> {
                 integrate_into: text_id(row, "integrate_into")?,
             })
         })?;
-        let sql = "SELECT * FROM tasks JOIN acts ON op_id = made_op WHERE id = ?1";
+        let sql = "SELECT * FROM tasks LEFT JOIN acts ON op_id = made_op WHERE id = ?1";
         self.one(sql, key, |row| {
             Ok(Object::Task(Task {
                 id,
@@ -139,7 +142,7 @@ impl DbView<'_> {
     }
 
     fn doc(&self, id: DocId) -> Result<Option<Object>, StoreError> {
-        let sql = "SELECT * FROM documents JOIN acts ON op_id = made_op WHERE id = ?1";
+        let sql = "SELECT * FROM documents LEFT JOIN acts ON op_id = made_op WHERE id = ?1";
         self.one(sql, id.0.to_string(), |row| {
             Ok(Object::Doc(Doc {
                 id,
@@ -270,7 +273,7 @@ impl View for DbView<'_> {
         let id = obj.id.to_string();
         match obj.kind {
             Kind::Actor => self.one(
-                "SELECT * FROM actors JOIN acts ON op_id = made_op WHERE id = ?1",
+                "SELECT * FROM actors LEFT JOIN acts ON op_id = made_op WHERE id = ?1",
                 id,
                 |row| {
                     Ok(Object::Actor(Actor {
@@ -287,7 +290,7 @@ impl View for DbView<'_> {
                 },
             ),
             Kind::Project => self.one(
-                "SELECT * FROM projects JOIN acts ON op_id = made_op WHERE id = ?1",
+                "SELECT * FROM projects LEFT JOIN acts ON op_id = made_op WHERE id = ?1",
                 id,
                 |row| {
                     Ok(Object::Project(Project {
@@ -353,7 +356,7 @@ impl View for DbView<'_> {
     fn grants(&self, on: Node) -> Result<Vec<Grant>, StoreError> {
         let on = Obj::from(on);
         self.all(
-            "SELECT * FROM grants JOIN acts USING (op_id)
+            "SELECT * FROM grants LEFT JOIN acts USING (op_id)
              WHERE on_kind = ?1 AND on_id = ?2 AND ended_op IS NULL ORDER BY id",
             (on.kind.name(), on.id.to_string()),
             grant,
@@ -362,7 +365,7 @@ impl View for DbView<'_> {
 
     fn permits(&self, task: TaskId) -> Result<Vec<Permit>, StoreError> {
         self.all(
-            "SELECT * FROM own_result_permits JOIN acts USING (op_id)
+            "SELECT * FROM own_result_permits LEFT JOIN acts USING (op_id)
              WHERE task = ?1 AND ended_op IS NULL ORDER BY id",
             [task.0.to_string()],
             permit,
@@ -372,11 +375,11 @@ impl View for DbView<'_> {
     fn handed(&self, id: Ulid) -> Result<Option<(Handed, bool)>, StoreError> {
         let live =
             |row: &Row| Ok::<_, StoreError>(row.get::<_, Option<String>>("ended_op")?.is_none());
-        let sql = "SELECT * FROM grants JOIN acts USING (op_id) WHERE id = ?1";
+        let sql = "SELECT * FROM grants LEFT JOIN acts USING (op_id) WHERE id = ?1";
         let own = self.one(sql, id.to_string(), |row| {
             Ok((Handed::Grant(grant(row)?), live(row)?))
         })?;
-        let sql = "SELECT * FROM own_result_permits JOIN acts USING (op_id) WHERE id = ?1";
+        let sql = "SELECT * FROM own_result_permits LEFT JOIN acts USING (op_id) WHERE id = ?1";
         let other = self.one(sql, id.to_string(), |row| {
             Ok((Handed::Permit(permit(row)?), live(row)?))
         })?;
