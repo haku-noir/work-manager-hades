@@ -13,7 +13,9 @@ use wmh_rules::ids::{ActorId, OpId, RefId, Rev, TextId, Time, Ulid};
 use wmh_rules::refs::{Obj, Ref};
 use wmh_rules::reject::Stop;
 use wmh_rules::rows::{Act, ActorKind, Channel, Edge, End, Fixed, Node, Object, Role, Row};
-use wmh_rules::{Ids, Op, ProjectAdd, Reader, Request, Source, View, decide, init};
+use wmh_rules::{
+    Ids, Op, ProjectAdd, Reader, Request, Source, View, criteria_standing, decide, init,
+};
 use wmh_store::{
     ChangeError, CosmosFile, DataRoot, Done, Input, Position, Settings, Store, StoreError,
 };
@@ -72,7 +74,7 @@ pub struct Both {
     /// 当てた履歴と、その操作の記録
     events: Vec<(Event, Act)>,
     /// 終わりの欄を埋めた権利、許可、受入、代理の記録、待つ理由と、その操作、理由
-    ended: BTreeMap<Ulid, (OpId, Option<TextId>)>,
+    ended: BTreeMap<(&'static str, Ulid), (OpId, Option<TextId>)>,
     dir: TempDir,
 }
 
@@ -310,17 +312,24 @@ impl Both {
         self.world.apply(outcome);
         self.told(outcome.act, &outcome.changes);
         for change in &outcome.changes {
-            let (id, reason, act) = match change {
-                Change::End(End::Grant { id, reason, act }) => (id.0, reason, act),
-                Change::End(End::Permit { id, reason, act }) => (id.0, reason, act),
-                Change::End(End::Acceptance { id, reason, act }) => (id.0, reason, act),
-                Change::End(End::Wait { id, act }) => (id.0, &None, act),
+            let (table, id, reason, act) = match change {
+                Change::End(End::Grant { id, reason, act }) => ("grants", id.0, reason, act),
+                Change::End(End::Permit { id, reason, act }) => {
+                    ("own_result_permits", id.0, reason, act)
+                }
+                Change::End(End::Acceptance { id, reason, act }) => {
+                    ("acceptances", id.0, reason, act)
+                }
+                Change::End(End::Achievement { id, reason, act }) => {
+                    ("achievements", id.0, reason, act)
+                }
+                Change::End(End::Wait { id, act }) => ("task_waits", id.0, &None, act),
                 Change::End(End::Proxy {
                     id, reason, act, ..
-                }) => (id.0, reason, act),
+                }) => ("proxy_reviews", id.0, reason, act),
                 _ => continue,
             };
-            assert_eq!(self.ended.insert(id, (act.op, *reason)), None);
+            assert_eq!(self.ended.insert((table, id), (act.op, *reason)), None);
         }
     }
 
@@ -422,9 +431,19 @@ impl Both {
             }
             for ((id, revision), own) in &world.criteria {
                 assert_eq!(view.criterion(*id, *revision)?.as_ref(), Some(own));
+                let expected = world.assessment(*id, *revision).unwrap();
+                assert_eq!(view.assessment(*id, *revision)?, expected);
             }
             for ((goal, version), def) in &world.goal_versions {
                 assert_eq!(view.goal_def(*goal, *version)?.as_ref(), Some(def));
+            }
+            for on in &world.nodes {
+                if let Node::Goal(goal) = on {
+                    let achieved = View::achievement(view, *goal)?;
+                    assert_eq!(achieved, world.achievement(*goal).unwrap());
+                    let standing = criteria_standing(view, *goal);
+                    assert_eq!(standing, Ok(criteria_standing(world, *goal).unwrap()));
+                }
             }
             assert_eq!(view.admins()?, world.admins().unwrap());
             for (id, own) in &world.handed {
@@ -508,25 +527,34 @@ impl Both {
         let conn = self.raw();
         let mut ended = conn
             .prepare(
-                "SELECT id, ended_op, end_reason FROM grants WHERE ended_op IS NOT NULL
-                 UNION ALL
-                 SELECT id, ended_op, end_reason FROM own_result_permits
+                "SELECT 'grants' AS place, id, ended_op, end_reason FROM grants
                  WHERE ended_op IS NOT NULL
                  UNION ALL
-                 SELECT id, ended_op, end_reason FROM acceptances WHERE ended_op IS NOT NULL
+                 SELECT 'own_result_permits' AS place, id, ended_op, end_reason FROM own_result_permits
+                 WHERE ended_op IS NOT NULL
                  UNION ALL
-                 SELECT id, ended_op, end_reason FROM proxy_reviews WHERE ended_op IS NOT NULL
+                 SELECT 'acceptances' AS place, id, ended_op, end_reason FROM acceptances
+                 WHERE ended_op IS NOT NULL
                  UNION ALL
-                 SELECT id, ended_op, NULL FROM task_waits WHERE ended_op IS NOT NULL
-                 ORDER BY id",
+                 SELECT 'achievements' AS place, id, ended_op, end_reason FROM achievements
+                 WHERE ended_op IS NOT NULL
+                 UNION ALL
+                 SELECT 'proxy_reviews' AS place, id, ended_op, end_reason FROM proxy_reviews
+                 WHERE ended_op IS NOT NULL
+                 UNION ALL
+                 SELECT 'task_waits' AS place, id, ended_op, NULL FROM task_waits
+                 WHERE ended_op IS NOT NULL
+                 ORDER BY place, id",
             )
             .unwrap();
-        type Ended = (String, String, Option<String>);
-        let ended = ended.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)));
+        type Ended = (String, String, String, Option<String>);
+        let ended = ended.query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        });
         let ended: Vec<Ended> = ended.unwrap().map(Result::unwrap).collect();
-        let expected = self.ended.iter().map(|(id, (op, reason))| {
+        let expected = self.ended.iter().map(|((table, id), (op, reason))| {
             let reason = reason.map(|id| id.0.to_string());
-            (id.to_string(), op.0.to_string(), reason)
+            (table.to_string(), id.to_string(), op.0.to_string(), reason)
         });
         assert_eq!(ended, expected.collect::<Vec<_>>());
     }

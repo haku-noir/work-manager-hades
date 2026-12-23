@@ -87,11 +87,11 @@ impl GoalFields {
 }
 
 /// 今の条件。
-struct Criterion {
-    id: CriterionId,
-    revision: u32,
+pub(super) struct Criterion {
+    pub id: CriterionId,
+    pub revision: u32,
     text: TextId,
-    requires: Vec<GoalId>,
+    pub requires: Vec<GoalId>,
 }
 
 /// 直した後の条件。
@@ -130,6 +130,22 @@ struct Plan {
     named: BTreeSet<GoalId>,
 }
 
+/// 定義の条件。
+pub(super) fn criteria<V: View>(view: &V, def: &GoalDef) -> Result<Vec<Criterion>, Stop<V::Error>> {
+    let mut all = Vec::new();
+    for (id, revision) in def.criteria.iter().copied() {
+        let own = view.criterion(id, revision)?;
+        let (text, requires) = own.ok_or(Stop::Broken("達成条件がない"))?;
+        all.push(Criterion {
+            id,
+            revision,
+            text,
+            requires,
+        });
+    }
+    Ok(all)
+}
+
 /// 取り組むのに足りないもの。
 fn lack(own: &GoalNow, def: &GoalDef) -> GoalLack {
     GoalLack {
@@ -139,7 +155,7 @@ fn lack(own: &GoalNow, def: &GoalDef) -> GoalLack {
     }
 }
 
-fn turn_goal(own: &mut Goal, to: GoalState) -> Event {
+pub(super) fn turn_goal(own: &mut Goal, to: GoalState) -> Event {
     let from = core::mem::replace(&mut own.now.state, to);
     let [from, to] = [from, to].map(|own| Some(Value::State(State::Goal(own))));
     Event {
@@ -231,7 +247,7 @@ impl<V: View> Desk<'_, V> {
         let assignee = assignee.map(|id| self.other_actor(id)).transpose()?;
         let def = goal_definition(&self.now, &old)?;
         let plan = match &edit.fields.criteria {
-            Some(given) => self.plan(self.criteria(&def)?, given)?,
+            Some(given) => self.plan(criteria(&self.now, &def)?, given)?,
             None => Plan::default(),
         };
         self.children_seen(&plan)?;
@@ -373,7 +389,7 @@ impl<V: View> Desk<'_, V> {
         }
         let def = goal_definition(&self.now, &old)?;
         let mut plan = Plan::default();
-        for own in self.criteria(&def)? {
+        for own in criteria(&self.now, &def)? {
             plan.criteria.push(Planned {
                 requires: own.requires.clone(),
                 text: None,
@@ -410,14 +426,14 @@ impl<V: View> Desk<'_, V> {
     // ---- 部品 ----
 
     /// 操作の相手。
-    fn goal(&self, id: GoalId) -> Result<Goal, Stop<V::Error>> {
+    pub(super) fn goal(&self, id: GoalId) -> Result<Goal, Stop<V::Error>> {
         match self.target(Node::Goal(id))? {
             Object::Goal(own) => Ok(own),
             _ => Err(Stop::Broken("違う対象が返った")),
         }
     }
 
-    fn may_manage_goal(&self, own: &Goal) -> Result<(), Stop<V::Error>> {
+    pub(super) fn may_manage_goal(&self, own: &Goal) -> Result<(), Stop<V::Error>> {
         self.needs_judgement()?;
         match may(&self.now, self.judge.id, Right::Manage, Node::Goal(own.id))? {
             true => Ok(()),
@@ -426,7 +442,7 @@ impl<V: View> Desk<'_, V> {
     }
 
     /// 候補の間の、起票者か。
-    fn makes_goal(&self, own: &Goal) -> bool {
+    pub(super) fn makes_goal(&self, own: &Goal) -> bool {
         own.now.state == GoalState::Candidate && own.made.by == self.judge.id
     }
 
@@ -454,21 +470,6 @@ impl<V: View> Desk<'_, V> {
             self.names_requester(&old.now.held)?;
         }
         Ok(writes)
-    }
-
-    fn criteria(&self, def: &GoalDef) -> Result<Vec<Criterion>, Stop<V::Error>> {
-        let mut all = Vec::new();
-        for (id, revision) in def.criteria.iter().copied() {
-            let own = self.now.criterion(id, revision)?;
-            let (text, requires) = own.ok_or(Stop::Broken("達成条件がない"))?;
-            all.push(Criterion {
-                id,
-                revision,
-                text,
-                requires,
-            });
-        }
-        Ok(all)
     }
 
     /// 渡された条件を、今の条件に合わせる。IDのないものは、IDで挙げていない、同じ文面の条件とする。

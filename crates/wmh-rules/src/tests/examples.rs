@@ -158,7 +158,13 @@ fn wmh_40_the_given_caller_is_not_replaced() {
         (Reason::PersonByEnvironment, None),
     ] {
         let refs = Vec::new();
-        assert_eq!(Reject { reason, refs }.rule(), rule);
+        let criteria = vec![];
+        let own = Reject {
+            reason,
+            refs,
+            criteria,
+        };
+        assert_eq!(own.rule(), rule);
     }
 }
 

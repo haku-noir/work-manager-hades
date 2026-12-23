@@ -731,6 +731,28 @@ impl View for DbView<'_> {
         Ok(text.into_iter().next().map(|text| (text, children)))
     }
 
+    fn assessment(
+        &self,
+        criterion: CriterionId,
+        revision: u32,
+    ) -> Result<Option<Assessment>, StoreError> {
+        DbView::assessment(self, criterion, revision)
+    }
+
+    fn achievement(&self, goal: GoalId) -> Result<Option<AchievementId>, StoreError> {
+        DbView::achievement(self, goal)
+    }
+
+    fn is_lost(&self, of: Obj, version: Option<Ver>) -> Result<bool, StoreError> {
+        DbView::is_lost(self, of, version)
+    }
+
+    fn is_erased(&self, id: TextId) -> Result<bool, StoreError> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM texts WHERE id = ?1 AND erasures > 0)";
+        let own = [id.0.to_string()];
+        Ok(self.0.query_row(sql, own, |row| row.get(0))?)
+    }
+
     fn has_version(&self, of: Obj, version: Ver) -> Result<bool, StoreError> {
         let sql = match of.kind {
             Kind::Goal => {

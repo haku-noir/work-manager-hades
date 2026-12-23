@@ -273,6 +273,23 @@ pub fn check(
             }
         }
     }
+    // 根拠にして「満たした」としたGoal
+    for object in old.objects.values() {
+        let Object::Goal(own) = object else { continue };
+        let uses = live
+            .as_ref()
+            .is_some_and(|live| achieve::rests_on(old, own.id, live.id));
+        if decision == Decision::Correct && uses {
+            seen.insert("根拠にした目標がある".into());
+            if shown(old, own.id.into(), reader) {
+                let obj = Some((own.id.into(), own.now.version.now));
+                warned.push(Warning {
+                    code: WarningCode::UsedBy,
+                    obj,
+                });
+            }
+        }
+    }
     assert_eq!((&outcome.warnings, outcome.grant), (&warned, None));
 
     // WMH-13：履歴。理由は、報告の履歴にだけ付く
