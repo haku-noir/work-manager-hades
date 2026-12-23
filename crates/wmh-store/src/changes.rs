@@ -81,6 +81,30 @@ impl DbView<'_> {
         kinds: Option<&[EventKind]>,
         limit: u32,
     ) -> Result<Changes, StoreError> {
+        self.events(after, None, kinds, limit)
+    }
+
+    /// 一つの対象の履歴。位置と残りの扱いは、[`DbView::changes`] と同じ
+    pub fn history(
+        &self,
+        of: Obj,
+        after: Option<Position>,
+        limit: u32,
+    ) -> Result<Changes, StoreError> {
+        let first = Position {
+            seq: 0,
+            ..self.position()?
+        };
+        self.events(after.unwrap_or(first), Some(of), None, limit)
+    }
+
+    fn events(
+        &self,
+        after: Position,
+        of: Option<Obj>,
+        kinds: Option<&[EventKind]>,
+        limit: u32,
+    ) -> Result<Changes, StoreError> {
         let now = self.position()?;
         if after.generation != now.generation || after.seq > now.seq {
             return Err(StoreError::Resync);
@@ -92,17 +116,21 @@ impl DbView<'_> {
         });
         // 対応する `acts` がない履歴も選び、読むときに壊れているものとして止める
         let chosen = "FROM events LEFT JOIN acts USING (op_id)
-             WHERE events.seq > ?1 AND (?2 IS NULL OR kind IN (SELECT value FROM json_each(?2)))";
+             WHERE events.seq > ?1 AND (?2 IS NULL OR kind IN (SELECT value FROM json_each(?2)))
+             AND (?3 IS NULL OR (obj_kind = ?3 AND obj_id = ?4))";
+        let (kind, id) = (of.map(|of| of.kind.name()), of.map(|of| of.id.to_string()));
         let mut items = self.all(
-            &format!("SELECT events.seq AS place, * {chosen} ORDER BY place LIMIT ?3"),
-            (from, &kinds, limit),
+            &format!("SELECT events.seq AS place, * {chosen} ORDER BY place LIMIT ?5"),
+            (from, &kinds, kind, &id, limit),
             recorded,
         )?;
         for item in &mut items {
             item.origin = self.origin(item.event.obj)?;
         }
         let sql = format!("SELECT count(*) AS count {chosen}");
-        let total = self.all(&sql, (from, &kinds), |row| unsigned(row, "count"))?;
+        let total = self.all(&sql, (from, &kinds, kind, &id), |row| {
+            unsigned(row, "count")
+        })?;
         let remaining = total.iter().sum::<u64>() - items.len() as u64;
         let seq = match (remaining, items.last()) {
             (0, _) => now.seq,

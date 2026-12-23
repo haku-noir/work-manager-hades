@@ -108,7 +108,10 @@ impl From<StoreError> for Refusal {
                 rule: Some(38),
                 ..Self::new("unsupported", message + "。WMHを更新してください")
             },
-            StoreError::Resync => Self::new("resync", message),
+            StoreError::Resync => Self {
+                next: vec!["list", "changes"],
+                ..Self::new("resync", message + "。全体を読み直してください")
+            },
             StoreError::Unavailable(_) => Self::new("unavailable", message),
             StoreError::Internal(_) => Self::new("internal", message),
         }

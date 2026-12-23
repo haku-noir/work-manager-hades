@@ -140,6 +140,20 @@ pub const OPERATIONS: &[Operation] = &[
         flags: &[],
     },
     Operation {
+        name: "changes",
+        run: Run::Read(show::changes),
+        refs: Refs::None,
+        texts: &["after", "type", "wait", "limit"],
+        flags: &[],
+    },
+    Operation {
+        name: "history",
+        run: Run::Read(show::history),
+        refs: Refs::One,
+        texts: &["limit", "after"],
+        flags: &[],
+    },
+    Operation {
         name: "show",
         run: Run::Read(show::show),
         refs: Refs::Many,

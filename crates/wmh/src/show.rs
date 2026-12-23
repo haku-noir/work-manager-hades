@@ -16,8 +16,10 @@ use crate::reply::{Reply, reference};
 use crate::unsupported::Part;
 use crate::value_file::{ValueFile, ai_json};
 
+mod events;
 mod page;
 
+pub use events::{changes, history};
 pub use page::versions;
 use page::{Item, broken, is_limited, open};
 
@@ -95,16 +97,21 @@ pub fn projects(call: &Call) -> Result<Reply, Refusal> {
     listing(call, all)
 }
 
+/// 一度に返す件数
+fn limit(call: &Call) -> Result<usize, Refusal> {
+    let limit = call.args.read("limit", |own| {
+        own.parse().ok().filter(|own| (1..=MOST_PAGE).contains(own))
+    })?;
+    Ok(limit.unwrap_or(PAGE))
+}
+
 /// IDの順に並んだ対象の一覧。送れないものは件数だけを示し、会話の値を厳しくするものは、題を出さずに
 /// 分ける（WMH-39）
 fn listing(
     call: &Call,
     all: impl FnOnce(&DbView) -> Result<Vec<Obj>, StoreError>,
 ) -> Result<Reply, Refusal> {
-    let limit = call.args.read("limit", |own| {
-        own.parse().ok().filter(|own| (1..=MOST_PAGE).contains(own))
-    })?;
-    let limit = limit.unwrap_or(PAGE);
+    let limit = limit(call)?;
     let after = call.args.read("after", Ulid::parse)?;
     let shows_all = call.args.value("show_restricted") == Some("yes");
     let (given, file, store) = (call.given()?, ValueFile::read(), call.store()?);
@@ -209,7 +216,7 @@ fn can_show(own: &Ref) -> Result<(), Refusal> {
 fn deliver(mut items: Vec<Item>, reader: &Reader, file: &ValueFile) -> (Vec<Value>, Vec<Value>) {
     let mut warnings = Vec::new();
     let told = file.conversation != Conversation::NotGiven;
-    if matches!(reader, Reader::AnyAi | Reader::Ai(_)) && told {
+    if is_ai(reader) && told {
         let shown = items.iter();
         let shown = shown.flat_map(|own| own.values.iter().map(|ai| (own.own.as_str(), ai)));
         if shown.clone().next().is_some() && !file.append(shown) {
@@ -220,7 +227,7 @@ fn deliver(mut items: Vec<Item>, reader: &Reader, file: &ValueFile) -> (Vec<Valu
                 *own = Item::closed(asked, "unavailable");
             }
         }
-    } else if matches!(reader, Reader::AnyAi | Reader::Ai(_)) {
+    } else if is_ai(reader) {
         for own in items.iter().filter(|own| own.is_limited()) {
             let limits = own.values.iter().filter(|ai| is_limited(ai)).map(limits);
             let message = format!(
@@ -232,6 +239,10 @@ fn deliver(mut items: Vec<Item>, reader: &Reader, file: &ValueFile) -> (Vec<Valu
         }
     }
     (items.into_iter().map(|own| own.json).collect(), warnings)
+}
+
+fn is_ai(reader: &Reader) -> bool {
+    matches!(reader, Reader::AnyAi | Reader::Ai(_))
 }
 
 /// どのプロバイダに送れないか

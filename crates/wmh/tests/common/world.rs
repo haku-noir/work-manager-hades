@@ -62,7 +62,7 @@ impl World {
         let input = Input::new("init", &Value::Null);
         let mut ids = own.ids(&[Some(own.actors[0].0)]);
         let work = |view: &DbView| init(view, &mut ids, &first);
-        let generation = Ulid::from_bits(2);
+        let generation = Ulid::parse(GENERATION).unwrap();
         let made = own.store.init(
             generation,
             first.op,
@@ -362,12 +362,13 @@ impl World {
                 State::Report(ReportState::Returned),
             );
             returned.reason = Some(reason);
-            let back = turned(
+            let mut back = turned(
                 EventKind::State,
                 task,
                 State::Task(TaskState::InReview),
                 State::Task(TaskState::InProgress),
             );
+            back.version = own.now.version.now;
             vec![
                 Change::Text(text),
                 Change::Put(Row::Report(id, report.now)),
@@ -456,12 +457,13 @@ impl World {
                 State::Report(ReportState::Pending),
                 State::Report(ReportState::Accepted),
             );
-            let done = turned(
+            let mut done = turned(
                 EventKind::State,
                 task,
                 State::Task(TaskState::InReview),
                 State::Task(TaskState::Done),
             );
+            done.version = own.now.version.now;
             vec![
                 Change::Add(Fixed::Acceptance(row)),
                 Change::Put(Row::Report(id, report.now)),
@@ -691,6 +693,8 @@ pub fn task_of(key: &str) -> &'static Example {
     TASKS.iter().find(|own| own.key == key).unwrap()
 }
 
+/// 例の `changes` の位置にある、DBの世代
+pub const GENERATION: &str = "01QAP30VM0WSGZ9J9NX2JTGCT9";
 /// 例の、一覧のTaskが待つ理由
 const WAIT: &str = "01QAP71160C32NJ3VJXVS95YAM";
 

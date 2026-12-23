@@ -82,11 +82,16 @@ impl DbView<'_> {
         Ok(found?.pop())
     }
 
-    /// 代理の判断なら、判断した人が確かめた結果。まだなら `Some(None)`、代理でなければ `None`
-    pub fn reviewed(&self, op: OpId) -> Result<Option<Option<Reviewed>>, StoreError> {
+    /// 代理の判断なら、判断した人が確かめた結果。まだなら `Some(None)`、代理でなければ `None`。
+    /// 記録が対象ごとにあるときは、`obj` のものを選ぶ
+    pub fn reviewed(
+        &self,
+        op: OpId,
+        obj: Option<Obj>,
+    ) -> Result<Option<Option<Reviewed>>, StoreError> {
         let found = self.all(
-            "SELECT result FROM proxy_reviews WHERE op_id = ?1",
-            [op.0.to_string()],
+            "SELECT result FROM proxy_reviews WHERE op_id = ?1 ORDER BY obj_id IS ?2",
+            (op.0.to_string(), obj.map(|obj| obj.id.to_string())),
             |row| {
                 let result: Option<String> = row.get("result")?;
                 let read = |own: String| Reviewed::from_name(&own).ok_or_else(broken);

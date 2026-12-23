@@ -62,7 +62,7 @@ pub fn versions(object: &Object) -> Version {
     }
 }
 
-fn actor_ref(id: ActorId) -> String {
+pub fn actor_ref(id: ActorId) -> String {
     reference(id.into(), None)
 }
 
@@ -129,12 +129,8 @@ pub fn open(
         Some(own) => !view.has_version(obj, own)?,
         None => false,
     };
-    let mut page = Page {
-        view,
-        reader,
-        values: vec![ai.clone()],
-        hidden: Vec::new(),
-    };
+    let mut page = Page::new(view, reader);
+    page.add(&ai);
     let title = match &object {
         Object::Actor(own) => page.text("title", Some(own.now.name))?,
         Object::Project(own) => page.text("title", Some(own.now.title))?,
@@ -208,14 +204,23 @@ fn actor(own: &Actor) -> Value {
 }
 
 /// 1件を書き出す間の、返す文章の値と、伏せた項目
-struct Page<'a, 'b> {
+pub struct Page<'a, 'b> {
     view: &'a DbView<'b>,
     reader: &'a Reader,
-    values: Vec<Ai>,
-    hidden: Vec<&'static str>,
+    pub values: Vec<Ai>,
+    pub hidden: Vec<&'static str>,
 }
 
-impl Page<'_, '_> {
+impl<'a, 'b> Page<'a, 'b> {
+    pub fn new(view: &'a DbView<'b>, reader: &'a Reader) -> Self {
+        Self {
+            view,
+            reader,
+            values: Vec::new(),
+            hidden: Vec::new(),
+        }
+    }
+
     fn hide(&mut self, name: &'static str) {
         if !self.hidden.contains(&name) {
             self.hidden.push(name);
@@ -234,22 +239,30 @@ impl Page<'_, '_> {
         Ok(readable(self.view, &object, self.reader)?)
     }
 
-    /// 文章。その文章だけが送れなければ、伏せて項目の名前を残す
-    fn text(&mut self, name: &'static str, id: Option<TextId>) -> Result<Option<String>, Refusal> {
+    /// 文章。送れなければ、伏せて項目の名前を残す。
+    ///
+    /// 発端や理由は、見せている対象とは別の対象に書かれていることがある。いつも、それを書いた対象の値と、
+    /// 文章だけの値の両方を確かめる（WMH-17）
+    pub fn text(
+        &mut self,
+        name: &'static str,
+        id: Option<TextId>,
+    ) -> Result<Option<String>, Refusal> {
         let Some(id) = id else { return Ok(None) };
         let own = self.view.text(id)?.ok_or_else(broken)?;
-        if let Some(value) = own.audience {
-            if !value.readable(self.reader) {
-                self.hide(name);
-                return Ok(None);
-            }
-            self.add(&value.ai);
+        let object = self.view.object(own.of)?.ok_or_else(broken)?;
+        let values = [Some(audience_of(self.view, &object)?), own.audience];
+        let values: Vec<Audience> = values.into_iter().flatten().collect();
+        if values.iter().any(|value| !value.readable(self.reader)) {
+            self.hide(name);
+            return Ok(None);
         }
+        values.iter().for_each(|value| self.add(&value.ai));
         Ok(Some(own.body))
     }
 
     /// 結んだ対象への参照。相手を送れなければ、そのリンクだけを伏せる
-    fn link<T: Into<Obj>>(
+    pub fn link<T: Into<Obj>>(
         &mut self,
         name: &'static str,
         to: Option<T>,
@@ -280,6 +293,11 @@ impl Page<'_, '_> {
     /// 参照の全体。中の文字（パスや見出し）が送れなければ、伏せる
     fn reference(&mut self, name: &'static str, id: RefId) -> Result<Option<Ref>, Refusal> {
         let (.., to) = self.view.reference(id)?.ok_or_else(broken)?;
+        self.words(name, to)
+    }
+
+    /// 参照の中の文字を読む
+    pub fn words(&mut self, name: &'static str, to: Ref<TextId>) -> Result<Option<Ref>, Refusal> {
         let mut texts = Vec::new();
         let _ = to.clone().map(|id| texts.push(id));
         let mut read = Vec::new();
@@ -431,13 +449,18 @@ impl Page<'_, '_> {
 
     /// 誰の判断か。代理なら、本人が確かめたかも示す
     fn judgment(&mut self, act: Act) -> Result<Value, Refusal> {
-        let proxy = self.view.reviewed(act.op)?;
-        let proxy = proxy.map(|own| own.map_or("unreviewed", Reviewed::name));
+        let proxy = self.proxy(act, None)?;
         Ok(json!({
             "op": act.op.0.to_string(), "decided_by": actor_ref(act.decided_by),
             "recorded_by": actor_ref(act.by), "channel": act.channel.name(),
             "source": self.source(act)?, "at": rfc3339(act.at), "proxy": proxy,
         }))
+    }
+
+    /// 代理の判断を、本人が確かめたか。代理でなければ `None`（WMH-25）
+    pub fn proxy(&self, act: Act, obj: Option<Obj>) -> Result<Option<&'static str>, Refusal> {
+        let proxy = self.view.reviewed(act.op, obj)?;
+        Ok(proxy.map(|own| own.map_or("unreviewed", Reviewed::name)))
     }
 
     /// 版の付いた成果物の参照
@@ -548,22 +571,16 @@ impl Page<'_, '_> {
     }
 
     /// 操作の発端
-    fn source(&mut self, act: Act) -> Result<Option<String>, Refusal> {
+    pub fn source(&mut self, act: Act) -> Result<Option<String>, Refusal> {
         let to = act.source.map(|id| self.reference("source", id));
         Ok(to.transpose()?.flatten().map(|own| own.to_string()))
     }
 
-    /// 実行か報告の題。Taskの題に、何回目の実行かを付ける。Taskの題を返すので、Taskの値も加える
+    /// 実行か報告の題。Taskの題に、何回目の実行かを付ける。Taskを送れなければ伏せる
     fn title_of(&mut self, id: TaskId, run: RunId) -> Result<Option<String>, Refusal> {
         let Some(Object::Task(task)) = self.view.object(id.into())? else {
             return Err(broken());
         };
-        let audience = &task.now.held.audience;
-        if !audience.readable(self.reader) {
-            self.hide("title");
-            return Ok(None);
-        }
-        self.add(&audience.ai);
         let Some(title) = self.text("title", Some(task.now.title))? else {
             return Ok(None);
         };
