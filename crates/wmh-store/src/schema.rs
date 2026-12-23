@@ -5,7 +5,7 @@
 
 /// 足すだけの表。行を消すのも、書き換えるのも断る。`texts` と `requests` は、消去のときだけ、
 /// 決まった列を書き換えられる
-const APPENDED: [&str; 12] = [
+const APPENDED: [&str; 15] = [
     "acts",
     "events",
     "entrustments",
@@ -18,6 +18,9 @@ const APPENDED: [&str; 12] = [
     "artifact_versions",
     "artifact_made_from",
     "integrations",
+    "assessments",
+    "assessment_evidence",
+    "assessment_children",
 ];
 /// 対象の表。行は消せず、IDと、作った操作は書き換えられない
 const OBJECTS: [&str; 8] = [
@@ -31,12 +34,13 @@ const OBJECTS: [&str; 8] = [
     "artifacts",
 ];
 /// 終わりの欄（`ended_op` と、その理由や結果）だけを、空いているときに一度だけ埋められる表
-const ENDED: [&str; 6] = [
+const ENDED: [&str; 7] = [
     "refs",
     "grants",
     "own_result_permits",
     "task_waits",
     "acceptances",
+    "achievements",
     "proxy_reviews",
 ];
 /// 今の結び付きの表。外すと行を消す。前の結び付きは `events` に残る
@@ -51,7 +55,7 @@ const DEFINITIONS: [&str; 5] = [
 ];
 /// 並びの表と、その持ち主の行の条件。並びを先に書き、持ち主を最後に書く。持ち主ができた後は、
 /// 並びに足せない（WMH-13）
-const LISTS: [(&str, &str); 6] = [
+const LISTS: [(&str, &str); 8] = [
     (
         "goal_version_criteria",
         "goal_versions WHERE goal = NEW.goal AND version = NEW.version AND version > 0",
@@ -69,6 +73,14 @@ const LISTS: [(&str, &str); 6] = [
         "criteria WHERE id = NEW.criterion AND revision = NEW.revision",
     ),
     ("run_artifacts", "reports WHERE id = NEW.report"),
+    (
+        "assessment_evidence",
+        "assessments WHERE id = NEW.assessment",
+    ),
+    (
+        "assessment_children",
+        "assessments WHERE id = NEW.assessment",
+    ),
     (
         "artifact_made_from",
         "artifact_versions WHERE artifact = NEW.artifact AND version = NEW.version",
@@ -268,6 +280,70 @@ CREATE TABLE goal_requirements(
     DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 CREATE INDEX goal_requirements_by_child ON goal_requirements(child);
+
+CREATE TABLE assessments(
+  seq       INTEGER PRIMARY KEY,
+  id        TEXT NOT NULL UNIQUE CHECK (length(id) = 26),
+  goal      TEXT NOT NULL,
+  criterion TEXT NOT NULL,
+  revision  INTEGER NOT NULL,
+  result    TEXT NOT NULL CHECK (result IN ('met', 'unmet', 'unknown')),
+  note      TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  op_id     TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
+  UNIQUE (id, goal),
+  UNIQUE (id, criterion, revision),
+  FOREIGN KEY (goal, criterion, revision) REFERENCES criteria(goal, id, revision)
+    DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+CREATE INDEX assessments_by_criterion ON assessments(criterion, revision);
+
+CREATE TABLE assessment_evidence(
+  assessment TEXT NOT NULL,
+  goal       TEXT NOT NULL,
+  no         INTEGER NOT NULL,
+  ref        TEXT NOT NULL UNIQUE,
+  acceptance TEXT REFERENCES acceptances DEFERRABLE INITIALLY DEFERRED,
+  from_kind  TEXT NOT NULL DEFAULT 'goal' CHECK (from_kind = 'goal'),
+  role       TEXT NOT NULL DEFAULT 'evidence' CHECK (role = 'evidence'),
+  PRIMARY KEY (assessment, no),
+  FOREIGN KEY (assessment, goal) REFERENCES assessments(id, goal)
+    DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (ref, from_kind, goal, role) REFERENCES refs(id, from_kind, from_id, role)
+    DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+CREATE INDEX assessment_evidence_by_acceptance ON assessment_evidence(acceptance);
+
+CREATE TABLE assessment_children(
+  assessment  TEXT NOT NULL,
+  criterion   TEXT NOT NULL,
+  revision    INTEGER NOT NULL,
+  no          INTEGER NOT NULL,
+  child       TEXT NOT NULL,
+  achievement TEXT NOT NULL,
+  PRIMARY KEY (assessment, no),
+  UNIQUE (assessment, child),
+  FOREIGN KEY (assessment, criterion, revision) REFERENCES assessments(id, criterion, revision)
+    DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (criterion, revision, child) REFERENCES goal_requirements(criterion, revision, child)
+    DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (achievement, child) REFERENCES achievements(id, goal)
+    DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
+CREATE TABLE achievements(
+  id         TEXT PRIMARY KEY CHECK (length(id) = 26),
+  goal       TEXT NOT NULL,
+  version    INTEGER NOT NULL CHECK (version >= 1),
+  note       TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  op_id      TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
+  ended_op   TEXT CHECK (ended_op <> op_id)
+    REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
+  end_reason TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  CHECK ((ended_op IS NULL) = (end_reason IS NULL)),
+  UNIQUE (id, goal),
+  FOREIGN KEY (goal, version) REFERENCES goal_versions DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+CREATE UNIQUE INDEX one_achievement ON achievements(goal) WHERE ended_op IS NULL;
 
 CREATE TABLE tasks(
   id       TEXT PRIMARY KEY CHECK (length(id) = 26),
@@ -472,6 +548,7 @@ CREATE TABLE documents(
   state       TEXT NOT NULL CHECK (state IN ('draft', 'current', 'replaced', 'rejected')),
   replaced_by TEXT CHECK (replaced_by <> id) REFERENCES documents DEFERRABLE INITIALLY DEFERRED,
   <held>
+  CHECK ((state = 'replaced') = (replaced_by IS NOT NULL)),
   FOREIGN KEY (id, version) REFERENCES document_versions DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 
@@ -585,6 +662,9 @@ BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
 CREATE TRIGGER acceptances_fixed
 BEFORE UPDATE OF id, task, task_version, report, report_version, meets_current, own_result,
                  by_entrusted, note, op_id ON acceptances
+BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
+CREATE TRIGGER achievements_fixed
+BEFORE UPDATE OF id, goal, version, note, op_id ON achievements
 BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
 CREATE TRIGGER proxy_reviews_fixed
 BEFORE UPDATE OF id, decision, obj_kind, obj_id, version, record, own_result, op_id

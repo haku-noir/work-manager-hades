@@ -6,11 +6,10 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Results {
     versions: Vec<ArtifactVersion>,
-    /// 履歴に残した、前の版と新しい版
-    told_versions: Vec<(Obj, Option<Value>, Option<Value>)>,
     integrated: Vec<(Obj, Option<Ver>)>,
     told_integrated: Vec<(Obj, Option<Ver>)>,
-    /// 成果物から足した、作った元と、取り込んだ後の版の参照。並びと記録が挙げたものと照らす
+    /// 成果物から足した、作った元と取り込んだ後の版の参照と、目標から足した根拠。並びと記録が挙げた
+    /// ものと照らす
     refs: Vec<RefId>,
     named: Vec<RefId>,
     /// 報告ごとの、足した受入
@@ -19,28 +18,65 @@ pub(super) struct Results {
     ended: BTreeMap<Obj, (AcceptanceId, Option<TextId>)>,
     /// 報告ごとの、差し戻しか取り消しの記録
     pub(super) returned: BTreeMap<Obj, (ReturnKind, TextId)>,
+    /// 足した評価と、その履歴
+    pub(super) assessed: Vec<Assessment>,
+    pub(super) told_assessed: Vec<(Obj, Option<Ver>)>,
+    /// 目標ごとの、足した達成とその版
+    pub(super) achieved: BTreeMap<Obj, (AchievementId, Ver)>,
+    /// 目標ごとの、取り消した達成と理由
+    pub(super) reopened: BTreeMap<Obj, (AchievementId, Option<TextId>)>,
     /// 代理の記録
     proxies: Vec<Proxy>,
-    /// この操作の前まで有効だった代理の受入を、判断した人が確かめた結果と理由
-    reviewed: BTreeMap<AcceptanceId, (Reviewed, Option<TextId>)>,
+    /// この操作の前まで有効だった代理の判断の行を、判断した人が確かめた結果と理由。IDは、判断の種類が
+    /// 違えば重なりうる
+    pub(super) reviewed: BTreeMap<(Decision, Ulid), (Reviewed, Option<TextId>)>,
+}
+
+/// 保存の側で見分けられる判断と、代理なら付ける記録
+pub(super) struct Judged {
+    decision: Decision,
+    /// 判断の記録のある行
+    record: Ulid,
+    obj: Obj,
+    version: Option<Ver>,
+    /// 受入なら、受け入れた報告を実行した人
+    executor: Option<ActorId>,
+}
+
+impl Judged {
+    pub(super) fn new(decision: Decision, record: Ulid, obj: Obj, version: Option<Ver>) -> Self {
+        let executor = None;
+        Self {
+            decision,
+            record,
+            obj,
+            version,
+            executor,
+        }
+    }
 }
 
 impl Results {
     pub(super) fn refer(&mut self, id: RefId, from: Obj, role: Role) {
-        if from.kind == Kind::Artifact && matches!(role, Role::MadeFrom | Role::IntegratedAs) {
+        if matches!(
+            (from.kind, role),
+            (Kind::Artifact, Role::MadeFrom | Role::IntegratedAs) | (Kind::Goal, Role::Evidence)
+        ) {
             self.refs.push(id);
         }
     }
 
     pub(super) fn tell(&mut self, event: &Event) {
         match event.kind {
-            EventKind::Version if event.obj.kind == Kind::Artifact => {
-                let (from, to) = (event.from.clone(), event.to.clone());
-                self.told_versions.push((event.obj, from, to));
-            }
+            EventKind::Assessment => self.told_assessed.push((event.obj, event.version)),
             EventKind::Integration => self.told_integrated.push((event.obj, event.version)),
             _ => {}
         }
+    }
+
+    pub(super) fn assess(&mut self, own: &Assessment) {
+        self.named.extend(own.evidence.iter().map(|own| own.0));
+        self.assessed.push(own.clone());
     }
 
     pub(super) fn propose(&mut self, own: &Proxy) {
@@ -154,17 +190,9 @@ impl Writer<'_> {
         reason: Option<TextId>,
         act: &Act,
     ) -> Result<(), StoreError> {
-        self.same_act(act)?;
-        let own = id.0.to_string();
-        self.write(
-            "UPDATE acceptances SET ended_op = ?2, end_reason = ?3
-             WHERE id = ?1 AND ended_op IS NULL",
-            params![own, self.op, text_id(reason)],
-        )?;
-        let sql = "SELECT report FROM acceptances WHERE id = ?1";
-        let report = DbView(self.tx).all(sql, [own], |row| Ok(ReportId(ulid(row, "report")?)))?;
-        let ended = report.into_iter().map(|own| (own.into(), (id, reason)));
-        self.results.ended.extend(ended);
+        let report = self.end_judgement("acceptances", "report", id.0, reason, act)?;
+        let report = ReportId(report).into();
+        self.results.ended.insert(report, (id, reason));
         Ok(())
     }
 
@@ -183,43 +211,49 @@ impl Writer<'_> {
              WHERE id = ?1 AND ended_op IS NULL",
             params![own, self.op, result.name(), text_id(reason)],
         )?;
-        // 受入なら、この操作の前に取り消されていたかも読む
         let found = DbView(self.tx).all(
-            "SELECT decided_by, decision, obj_kind, obj_id, record, before.ended_op IS NULL AS live
-             FROM proxy_reviews own JOIN acts USING (op_id)
-             LEFT JOIN acceptances before ON before.id = record AND before.ended_op <> ?2
-             WHERE own.id = ?1",
-            [&own, self.op],
+            "SELECT decided_by, decision, obj_kind, obj_id, record
+             FROM proxy_reviews JOIN acts USING (op_id) WHERE id = ?1",
+            [&own],
             |row| {
                 let obj = Obj {
                     kind: named(row, "obj_kind", Kind::from_name)?,
                     id: ulid(row, "obj_id")?,
                 };
                 let decision = named(row, "decision", Decision::from_name)?;
-                let record = optional_ulid(row, "record")?.map(AcceptanceId);
-                let accepted = record.filter(|_| decision == Decision::Accept);
-                let live: bool = row.get("live")?;
-                let by = ActorId(ulid(row, "decided_by")?);
-                Ok((by, obj, accepted.filter(|_| live)))
+                let record = optional_ulid(row, "record")?;
+                Ok((ActorId(ulid(row, "decided_by")?), obj, decision, record))
             },
         )?;
-        let Some((by, obj, accepted)) = found.into_iter().next() else {
+        let Some((by, obj, decision, record)) = found.into_iter().next() else {
             return Err(internal("代理の記録の、元の操作がない"));
         };
         if (self.act.by, self.act.decided_by) != (by, by) {
             return Err(internal("代理の記録を、判断した人でない人が確かめた"));
         }
-        if let Some(id) = accepted {
-            self.results.reviewed.insert(id, (result, reason));
+        // 終わらせられる判断の行が、この操作の前まで有効だったか
+        let table = match decision {
+            Decision::Accept => Some("acceptances"),
+            Decision::Achieve => Some("achievements"),
+            _ => None,
+        };
+        let mut live = None;
+        if let (Some(table), Some(id)) = (table, record) {
+            let sql = format!("SELECT ended_op FROM {table} WHERE id = ?1 AND ended_op <> ?2");
+            let ended = DbView(self.tx).all(&sql, [&id.to_string(), self.op], |_| Ok(()))?;
+            live = ended.is_empty().then_some(id);
         }
-        if accepted.is_none() || result == Reviewed::Confirmed {
+        self.results
+            .reviewed
+            .extend(live.map(|id| ((decision, id), (result, reason))));
+        if live.is_none() || result == Reviewed::Confirmed {
             self.noted.extend(reason.map(|id| (id, obj)));
         }
         Ok(())
     }
 
-    /// 成果物の版は、今の状態、作った実行の報告、作った元の参照、履歴と、取り込みの記録は、参照と
-    /// 履歴と、一つずつ合う
+    /// 成果物の版は、今の状態、作った実行の報告、作った元の参照と、取り込みの記録は、参照と履歴と、
+    /// 一つずつ合う
     pub(super) fn check_artifacts(&mut self) -> Result<(), StoreError> {
         let view = DbView(self.tx);
         let mut reports = Vec::new();
@@ -228,9 +262,7 @@ impl Writer<'_> {
                 reports.push(own);
             }
         }
-        let own = &mut self.results;
-        let mut told: Vec<(Obj, Option<Value>, Option<Value>)> = Vec::new();
-        for new in &own.versions {
+        for new in &self.results.versions {
             let obj = Obj::from(new.artifact);
             // 実行が作った版は、その実行の報告と一緒に登録する。報告に挙げる新しい版は、どれもそう
             let listed = (new.artifact, new.version);
@@ -250,37 +282,12 @@ impl Writer<'_> {
                 let Some((_, _, Ref::Wmh(to, at, _))) = view.reference(*id)? else {
                     continue;
                 };
-                if to.kind != Kind::Artifact {
-                    continue;
-                }
-                let found = match at {
-                    Some(at) => view.has_version(to, at)?,
-                    None => view.object(to)?.is_some(),
-                };
-                let fresh = own
-                    .versions
-                    .iter()
-                    .any(|own| to == own.artifact.into() && at.is_none_or(|at| at == own.version));
-                if !found || fresh {
+                if to.kind == Kind::Artifact && !self.kept(to, at)? {
                     return Err(internal("成果物の版が、操作の前にない版を元にしている"));
                 }
             }
-            // 作ったときの版は `created` に含まれる
-            if let Some(Some(before)) = self.before.get(&obj) {
-                let last = told.iter().rev().find(|(own, ..)| *own == obj);
-                let from = match last {
-                    Some((_, _, to)) => to.clone(),
-                    None => version_of(Some(before)).now.map(Value::Version),
-                };
-                told.push((obj, from, Some(Value::Version(new.version))));
-            }
         }
-        // 順序は、一つの成果物の中だけで比べる
-        told.sort_by_key(|own| own.0);
-        own.told_versions.sort_by_key(|own| own.0);
-        if told != own.told_versions {
-            return Err(internal("成果物の版が、履歴に合わない"));
-        }
+        let own = &mut self.results;
         own.refs.sort();
         own.named.sort();
         own.integrated.sort();
@@ -290,7 +297,9 @@ impl Writer<'_> {
             || own.integrated != own.told_integrated
             || !own.integrated.iter().all(updated)
         {
-            return Err(internal("成果物の参照か取り込みが、記録か履歴に合わない"));
+            return Err(internal(
+                "成果物か目標の参照か、取り込みが、記録か履歴に合わない",
+            ));
         }
         Ok(())
     }
@@ -326,13 +335,16 @@ impl Writer<'_> {
                 (
                     (Accepted, Returned),
                     (None, Some((id, reason)), Some((ReturnKind::Withdrawn, told))),
-                ) if reason == Some(told) && !own.reviewed.contains_key(&id) => {
+                ) if reason == Some(told)
+                    && !own.reviewed.contains_key(&(Decision::Accept, id.0)) =>
+                {
                     let judgement = Some((Decision::Correct, id.0));
                     (judgement, reason, TaskState::InProgress)
                 }
                 // 受入待ちに戻すのは、代理の受入を、判断した人が認めないときだけ
                 ((Accepted, Pending), (None, Some((id, reason)), None))
-                    if own.reviewed.remove(&id) == Some((Reviewed::Rejected, reason)) =>
+                    if own.reviewed.remove(&(Decision::Accept, id.0))
+                        == Some((Reviewed::Rejected, reason)) =>
                 {
                     (None, reason, TaskState::InReview)
                 }
@@ -344,22 +356,33 @@ impl Writer<'_> {
                     ));
                 }
             };
-            let told = self.reasoned.iter();
-            let told = told.filter(|(_, kind, on)| (*kind, *on) == (EventKind::Acceptance, *obj));
             let task = view.object(now.task.into())?;
-            if !told.map(|(id, ..)| *id).eq(reason)
+            if !self.turned_for(*obj, reason)
                 || task.as_ref().and_then(state_of) != Some(State::Task(to))
             {
                 return Err(internal(
                     "受入か差し戻しが、履歴の理由か作業の状態に合わない",
                 ));
             }
-            judged.extend(judgement.map(|own| (own, now, version_of(task.as_ref()).now)));
+            let version = version_of(task.as_ref()).now;
+            judged.extend(judgement.map(|(decision, record)| Judged {
+                executor: (decision == Decision::Accept).then_some(now.executor),
+                ..Judged::new(decision, record, now.task.into(), version)
+            }));
         }
+        self.judge_goals(&mut own, &mut judged)?;
         own.reviewed.retain(|_, own| own.0 == Reviewed::Rejected);
-        let left = (own.accepted.len(), own.ended.len(), own.returned.len());
-        if (left, own.reviewed.len()) != ((0, 0, 0), 0) {
-            return Err(internal("受入か差し戻しの記録に、報告の移り変わりがない"));
+        let left = [
+            own.accepted.len(),
+            own.ended.len(),
+            own.returned.len(),
+            own.told_assessed.len(),
+            own.achieved.len(),
+            own.reopened.len(),
+            own.reviewed.len(),
+        ];
+        if left != [0; 7] {
+            return Err(internal("判断の記録に、対象の移り変わりがない"));
         }
         self.check_proxies(&own.proxies, &judged)
     }
@@ -371,32 +394,39 @@ impl Writer<'_> {
     }
 
     /// 代理の操作には、確かめを待つ記録が、判断ごとに一つある。代理でない操作にはない（WMH-25）。
-    /// 報告の判断のほかは、保存の側では見分けられないので、数だけを照らす。対象ごとに判断するのは、
-    /// 公開範囲だけ
-    fn check_proxies(
-        &self,
-        proxies: &[Proxy],
-        judged: &[((Decision, Ulid), Report, Option<Ver>)],
-    ) -> Result<(), StoreError> {
-        let of_report = [Decision::Accept, Decision::Return, Decision::Correct];
+    /// 保存の側で見分けられない判断では、数と、対象をその操作で変えたことだけを照らす。対象ごとに判断
+    /// するのは、公開範囲だけ
+    fn check_proxies(&self, proxies: &[Proxy], judged: &[Judged]) -> Result<(), StoreError> {
+        use Decision::{Accept, Achieve, Assess, Correct, Return};
+        let known = [Accept, Return, Correct, Assess, Achieve];
         let fits = match (judged, proxies) {
             (_, []) => self.act.by == self.act.decided_by,
             _ if self.act.by == self.act.decided_by => false,
-            ([((decision, record), report, version)], [own]) => {
-                let (accept, task) = (*decision == Decision::Accept, report.task.into());
+            ([judged], [own]) => {
                 // 実行した本人が受入を記録したら、必ず印を付ける。本人が任せた相手かは、規則が決める
-                let marked = own.own_result || self.act.by != report.executor;
-                (own.decision, own.record) == (*decision, Some(*record))
-                    && (own.obj, own.version) == (task, *version)
-                    && if accept { marked } else { !own.own_result }
+                let marked = match judged.executor {
+                    Some(executor) => own.own_result || self.act.by != executor,
+                    None => !own.own_result,
+                };
+                let row = (own.decision, own.record, own.obj, own.version);
+                let expected = (
+                    judged.decision,
+                    Some(judged.record),
+                    judged.obj,
+                    judged.version,
+                );
+                row == expected && marked
             }
             ([], all) => {
                 let objs: BTreeSet<Obj> = all.iter().map(|own| own.obj).collect();
                 let each = all.iter().all(|own| own.decision == Decision::Audience);
+                // 結んだ相手だけの公開範囲が変わったときは、変わらなかった最初の対象に付ける
+                let spread = each && all.len() == 1;
                 (all.len() == 1 || each && objs.len() == all.len())
+                    && (spread || objs.iter().all(|obj| self.written.contains_key(obj)))
                     && !all
                         .iter()
-                        .any(|own| own.own_result || of_report.contains(&own.decision))
+                        .any(|own| own.own_result || known.contains(&own.decision))
             }
             _ => false,
         };
