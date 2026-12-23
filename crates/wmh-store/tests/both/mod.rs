@@ -10,11 +10,12 @@ use rusqlite::types::Value as Cell;
 use serde_json::json;
 use wmh_rules::change::{Change, Event, EventKind, Outcome, Value};
 use wmh_rules::ids::{ActorId, OpId, RefId, Rev, TextId, Time, Ulid};
-use wmh_rules::refs::{Obj, Ref};
+use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::reject::Stop;
 use wmh_rules::rows::{Act, ActorKind, Channel, Edge, End, Fixed, Node, Object, Role, Row};
 use wmh_rules::{
-    Ids, Op, ProjectAdd, Reader, Request, Source, View, criteria_standing, decide, init,
+    Audience, External, Ids, Op, ProjectAdd, Reader, Request, Source, View, audience_of,
+    criteria_standing, decide, init,
 };
 use wmh_store::{
     ChangeError, CosmosFile, DataRoot, Done, Input, Position, Settings, Store, StoreError,
@@ -64,6 +65,9 @@ fn outcome(act: Act, changes: Vec<Change>) -> Outcome {
         warnings: Vec::new(),
     }
 }
+
+/// ある時点のDBの写し
+pub type Copied = (String, BTreeMap<Obj, Audience>);
 
 pub struct Both {
     pub world: World,
@@ -280,6 +284,58 @@ impl Both {
             );
         }
         all
+    }
+
+    /// DBが覚えている、控えの後の記録の最後の行と、今の公開範囲
+    pub fn copied(&self) -> Copied {
+        let sum = "SELECT sum FROM notes";
+        let sum = self.raw().query_row(sum, [], |row| row.get(0)).unwrap();
+        let all = self.world.objects.iter();
+        let all = all.filter(|(obj, _)| !matches!(obj.kind, Kind::Actor | Kind::Run));
+        let own = all.map(|(obj, own)| (*obj, audience_of(&self.world, own).unwrap()));
+        (sum, own.collect())
+    }
+
+    /// WMH-36、37。前の時点の写しに、その後の記録を当てると、今の値より緩くならず、番号は上限を超えない。
+    /// 当てた記録の数を返す
+    pub fn check_notes(&self, copies: &[Copied]) -> usize {
+        let path = self.dir.join("root/main/underworld/backups/notes.jsonl");
+        let text = std::fs::read_to_string(path).unwrap();
+        let line = |own: &str| {
+            let mut own = own.splitn(3, ' ');
+            let (sum, _, body) = (own.next().unwrap(), own.next(), own.next().unwrap());
+            let body: serde_json::Value = serde_json::from_str(body).unwrap();
+            (sum.to_owned(), body)
+        };
+        let lines: Vec<_> = text.lines().map(line).collect();
+        let names = ["codex", "claude", "other", "unnamed"];
+        let now = self.copied().1;
+        let mut shut = 0;
+        for (seen, old) in copies {
+            let at = lines.iter().position(|own| own.0 == *seen).unwrap();
+            for (obj, old) in old {
+                let after = lines[at + 1..].iter().map(|own| &own.1);
+                let after: Vec<_> = after.filter(|own| own["obj"] == obj.to_string()).collect();
+                shut += after.len();
+                for name in names {
+                    let reader = Reader::Ai(provider(name));
+                    let denies = |own: &serde_json::Value| {
+                        let own = &own["ai"];
+                        own["except"].get(name).unwrap_or(&own["all"]) == "deny"
+                    };
+                    let open = old.readable(&reader) && !after.iter().any(|own| denies(own));
+                    assert!(now[obj].readable(&reader) || !open, "{obj} {name}");
+                }
+                let noted = after.iter().map(|own| own["external"].as_str().unwrap());
+                let noted = noted.map(|own| External::from_name(own).unwrap());
+                assert!(noted.fold(old.external, Ord::min) <= now[obj].external);
+            }
+        }
+        let top = lines.iter().filter_map(|own| own.1["top"].as_u64()).max();
+        let revs = "SELECT max(rev) FROM (SELECT rev FROM tasks UNION SELECT rev FROM goals)";
+        let used: u32 = self.raw().query_row(revs, [], |row| row.get(0)).unwrap();
+        assert!(top.unwrap() >= used.into());
+        shut
     }
 
     /// DBを直に開く

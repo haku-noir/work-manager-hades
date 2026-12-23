@@ -15,6 +15,7 @@ use wmh_rules::{Reader, Request};
 use crate::apply::apply;
 use crate::config::{CosmosFile, DataRoot, MAX_WAIT};
 use crate::lock::Lock;
+use crate::notes::note;
 use crate::request::{Key, Record};
 use crate::schema::schema;
 use crate::{ChangeError, DbView, Done, Input, Reply, SCHEMA_VERSION, Settings, StoreError};
@@ -112,7 +113,9 @@ impl Store {
         let key = &key?;
         #[cfg(test)]
         crate::stop::at("change:decided");
-        let reply = apply(&tx, key, &outcome, None)?;
+        let reply = apply(&tx, key, &outcome, None, |effect| {
+            note(&tx, &self.folder, outcome.act.at, effect)
+        })?;
         #[cfg(test)]
         crate::stop::at("change:applied");
         tx.commit().map_err(StoreError::from)?;
@@ -252,7 +255,9 @@ impl Store {
         set_journal_mode(&conn, "memory")?;
         let tx = begin_schema(&mut conn, generation)?;
         let outcome = decide(&DbView(&tx))?;
-        let reply = apply(&tx, key, &outcome, Some(settings))?;
+        let reply = apply(&tx, key, &outcome, Some(settings), |effect| {
+            note(&tx, &self.folder, outcome.act.at, effect)
+        })?;
         #[cfg(test)]
         crate::stop::at("init:written");
         tx.commit().map_err(StoreError::from)?;

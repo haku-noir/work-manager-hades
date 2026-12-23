@@ -1264,7 +1264,9 @@ fn visibility_is_the_same_in_the_database() {
                         let own = both.place(|world| world.put_question(asker, to, on));
                         both.place(|world| world.put_in_project(other, own.into()));
                     }
+                    let mut copies = Vec::new();
                     for (at, dice) in steps.iter().enumerate() {
+                        copies.push(both.copied());
                         let (request, op) = match at % 2 {
                             0 => read_only_visibility(dice, &both.world),
                             _ => read(dice, &both.world),
@@ -1283,6 +1285,9 @@ fn visibility_is_the_same_in_the_database() {
                         }
                     }
                     both.compare();
+                    if both.check_notes(&copies) > 0 {
+                        seen.insert("Noted".into());
+                    }
                 }
                 seen
             })
@@ -1294,6 +1299,7 @@ fn visibility_is_the_same_in_the_database() {
     for name in [
         "Visibility",
         "Spread",
+        "Noted",
         "SharedReason",
         "NeedsPersonToLoosen",
         "NeedsPersonToLink",
