@@ -1,7 +1,11 @@
 //! Goalを作る、直す、始める、必要な子を結ぶ試験。別の判定は、前の世界と入力から、あるはずの世界を
 //! 作って比べる。
 
-use std::{array, collections::BTreeSet, format, vec};
+use std::{
+    array,
+    collections::{BTreeMap, BTreeSet},
+    format, vec,
+};
 
 use super::{
     examples::refused,
@@ -46,18 +50,27 @@ fn planned(old: &[Row], given: &[CriterionInput]) -> Option<Vec<Row>> {
     {
         return None;
     }
-    let mut free: Vec<&Row> = old
-        .iter()
-        .filter(|own| !named.contains(&own.0.unwrap()))
-        .collect();
-    let rows = given.iter().map(|own| {
-        let known = match own.id {
-            Some(id) => old.iter().find(|old| old.0 == Some(id)),
-            None => {
-                let at = free.iter().position(|old| old.2 == own.text);
-                at.map(|at| free.remove(at))
+    // IDを書いたもの、文面と必要な子の両方が合うもの、文面だけが合うものの順に、まだ取られていない
+    // 条件を取る
+    let mut taken: BTreeMap<usize, &Row> = BTreeMap::new();
+    for round in 0..3 {
+        for (at, own) in given.iter().enumerate() {
+            let fits = |row: &&Row| match (round, own.id, &own.requires) {
+                (0, Some(id), _) => row.0 == Some(id),
+                (1, None, Some(all)) => row.2 == own.text && row.3 == all.iter().copied().collect(),
+                (2, None, _) => row.2 == own.text,
+                _ => false,
+            };
+            let free = |row: &&Row| taken.values().all(|own| own.0 != row.0);
+            if !taken.contains_key(&at)
+                && let Some(row) = old.iter().filter(free).find(fits)
+            {
+                taken.insert(at, row);
             }
-        };
+        }
+    }
+    let rows = given.iter().enumerate().map(|(at, own)| {
+        let known = taken.get(&at);
         let before = known.map(|old| old.3.clone()).unwrap_or_default();
         let given = own.requires.as_ref();
         let children = given.map_or(before, |own| own.iter().copied().collect());
@@ -645,6 +658,20 @@ pub fn check(
             !same && old_rows.iter().any(|own| new_rows.contains(own)),
         ),
         ("同じ内容で目標を直す", same && fields != &empty),
+        (
+            "必要な子で条件を見分ける",
+            fields
+                .criteria
+                .iter()
+                .flatten()
+                .zip(&new_rows)
+                .any(|(given, row)| {
+                    let mut twins = old_rows.iter().filter(|own| own.2 == row.2);
+                    given.id.is_none()
+                        && twins.next().is_some_and(|own| own.0 != row.0)
+                        && old_rows.contains(row)
+                }),
+        ),
         ("目標を厳しくする", closed != first && before.is_some()),
     ] {
         seen.extend(happened.then(|| name.into()));
@@ -949,6 +976,46 @@ fn wmh_13_a_criterion_keeps_its_id() {
     };
     let got = world.decide(&by(user), &Op::GoalAdd(foreign));
     assert_eq!(why(got).0, Reason::Unfit(Input::Criteria));
+}
+
+/// WMH-6、13：IDを省いた条件は、文面が同じものが複数あれば、必要な子も同じものに合わせる。並べ替えても、
+/// 一部だけ残しても、改訂も評価も変わらない。
+#[test]
+fn wmh_6_13_criteria_with_the_same_text_keep_their_children() {
+    let (mut world, [user, ..]) = team_of_five();
+    let [a, b] = [0; 2].map(|_| active(&mut world, user));
+    let own = |requires: &[GoalId]| CriterionInput {
+        requires: Some(requires.into()),
+        ..criterion("同じ文面")
+    };
+    let id = active(&mut world, user);
+    let bare = criterion("同じ文面");
+    let start = with_criteria(id, vec![own(&[a]), own(&[b]), own(&[])]);
+    world.run(&by(user), &start);
+    let [of_a, of_b, of_none] = [0, 1, 2].map(|at| rows(&world, id)[at].0);
+    let named = |id| CriterionInput {
+        id: Some(id),
+        ..criterion("同じ文面")
+    };
+    for (given, expected) in [
+        (
+            vec![own(&[]), own(&[b]), own(&[a])],
+            vec![(of_none, 1), (of_b, 1), (of_a, 1)],
+        ),
+        (vec![own(&[b])], vec![(of_b, 1)]),
+        (vec![own(&[])], vec![(of_none, 1)]),
+        // 必要な子を書かないものは、残りの先頭から取る
+        (vec![bare.clone(), own(&[a])], vec![(of_b, 1), (of_a, 1)]),
+        // IDを書いたものが、先に取る
+        (vec![own(&[a]), named(of_a)], vec![(of_b, 2), (of_a, 1)]),
+        // 合うものがなければ、文面だけで合わせ、改訂が変わる
+        (vec![own(&[a, b]), own(&[a])], vec![(of_b, 2), (of_a, 1)]),
+        (vec![own(&[b, b])], vec![(of_b, 1)]),
+    ] {
+        let mut world = world.clone();
+        world.run(&by(user), &with_criteria(id, given));
+        assert_eq!(rows(&world, id), expected);
+    }
 }
 
 /// 3章の表：候補を直しても、版にはならない。始めたときに第1版になる。

@@ -198,6 +198,53 @@ pub fn check_source(world: &World, request: &Request, op: &Op, outcome: &Outcome
     assert_eq!(outcome.act.source.is_some(), !sources.is_empty(), "{op:?}");
 }
 
+/// 後から添えた文章は、どれも、その操作で足した行か履歴が指す。行が指す文章は、項目も、付ける相手も合う。
+pub fn check_words(outcome: &Outcome) {
+    use Field::*;
+    let mut added = BTreeSet::new();
+    for change in &outcome.changes {
+        let Change::Text(own) = change else { continue };
+        if [Note, Reason, Answer].contains(&own.field) {
+            assert!(added.insert((own.id, own.of, own.field)));
+        }
+    }
+    let mut named = BTreeSet::new();
+    let mut name = |text: Option<TextId>, field: Field, of: Option<Obj>| {
+        let Some(text) = text else { return };
+        let mut all = added.iter();
+        let own = all.find(|own| own.0 == text && own.2 == field);
+        let own = own.unwrap_or_else(|| panic!("{field:?} {text:?} がない"));
+        assert!(of.is_none_or(|of| of == own.1), "{field:?} {own:?}");
+        named.insert(*own);
+    };
+    for change in &outcome.changes {
+        match change {
+            Change::Add(Fixed::Assessment(own)) => name(own.note, Note, Some(own.goal.into())),
+            Change::Add(Fixed::Achievement { goal, note, .. }) => {
+                name(*note, Note, Some((*goal).into()));
+            }
+            Change::Add(Fixed::Acceptance(own)) => name(own.note, Note, Some(own.report.into())),
+            Change::Add(Fixed::DocVersion { doc, note, .. }) => {
+                name(*note, Note, Some((*doc).into()));
+            }
+            Change::Add(Fixed::Answer(own)) => {
+                name(Some(own.text), Answer, Some(own.question.into()));
+            }
+            Change::End(
+                End::Grant { reason, .. }
+                | End::Permit { reason, .. }
+                | End::Acceptance { reason, .. }
+                | End::Achievement { reason, .. }
+                | End::Proxy { reason, .. },
+            ) => name(*reason, Reason, None),
+            Change::End(End::Report { reason, .. }) => name(Some(*reason), Reason, None),
+            Change::Event(own) => name(own.reason, Reason, None),
+            _ => {}
+        }
+    }
+    assert_eq!(named, added);
+}
+
 /// 通った操作の前と後を比べる。
 fn check(
     world: &World,
@@ -572,7 +619,7 @@ fn lose(world: &mut World, dice: &[u8]) {
         let mut texts = Vec::new();
         for (_, role, to) in world.refs.values() {
             if *role == Role::Evidence {
-                let _ = to.clone().map(|text| texts.push(text));
+                texts.extend(tasks::words_in(to));
             }
         }
         world.erased.extend(texts.get(at % texts.len().max(1)));
@@ -643,6 +690,7 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
             Ok(outcome) => {
                 world.apply(&outcome);
                 check_source(&world, &request, &op, &outcome);
+                check_words(&outcome);
                 match &op {
                     Op::Visibility(change) => {
                         visibility::check(&world, &old, &request, change, &outcome, seen);
@@ -702,14 +750,27 @@ const STARTS: [fn() -> World; 6] = [
     World::with_questions,
 ];
 
-proptest! {
-    #![proptest_config(config(6_000))]
+/// 出発の世界ごとに分けて、並べて流す。
+macro_rules! every_step_keeps_the_rules {
+    ($($name:ident: $start:expr,)*) => {
+        proptest! {
+            #![proptest_config(config(1_000))]
 
-    #[test]
-    fn every_step_keeps_the_rules(steps in many(dice(), 1..40), start in 0..6usize) {
-        let world = STARTS[start]();
-        run(world, &steps, &mut BTreeSet::new());
-    }
+            $(#[test]
+            fn $name(steps in many(dice(), 1..40)) {
+                run(STARTS[$start](), &steps, &mut BTreeSet::new());
+            })*
+        }
+    };
+}
+
+every_step_keeps_the_rules! {
+    every_step_keeps_the_rules: 0,
+    every_step_on_nodes_keeps_the_rules: 1,
+    every_step_on_records_keeps_the_rules: 2,
+    every_step_on_tasks_keeps_the_rules: 3,
+    every_step_on_goals_keeps_the_rules: 4,
+    every_step_on_questions_keeps_the_rules: 5,
 }
 
 /// 上の試験が空振りでないこと。どの操作も通り、どの断る理由も起きる。
@@ -809,6 +870,7 @@ fn every_outcome_happens() {
         "候補から外す",
         "評価を引き継ぐ条件がある",
         "同じ内容で目標を直す",
+        "必要な子で条件を見分ける",
         "目標を厳しくする",
         "Missing(Criteria)",
         "Unfit(Criteria)",

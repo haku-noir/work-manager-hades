@@ -112,12 +112,10 @@ fn links_of(world: &World, id: QuestionId) -> BTreeSet<Node> {
 /// 今の対象の参照に、読む相手に送れない文章があるか。
 fn hides_target(world: &World, id: QuestionId, reader: &Reader) -> bool {
     definition_of(world, id).targets.iter().any(|id| {
-        let mut hidden = false;
-        let _ = world.refs[id].2.clone().map(|id| {
+        words_in(&world.refs[id].2).into_iter().any(|id| {
             let value = world.texts[&id].audience.as_ref();
-            hidden |= value.is_some_and(|own| !sends(own, reader));
-        });
-        hidden
+            value.is_some_and(|own| !sends(own, reader))
+        })
     })
 }
 

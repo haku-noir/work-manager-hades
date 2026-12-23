@@ -1486,6 +1486,23 @@ impl World {
                 start(&mut world, owner, goal);
             }
             add(&mut world, lead, Some(person), &[middle]);
+            // 文面が同じで、必要な子の違う条件
+            let twin = |child| CriterionInput {
+                id: None,
+                text: "一".into(),
+                requires: Some([child].into()),
+            };
+            let twins = GoalAdd {
+                title: "題".into(),
+                fields: GoalFields {
+                    criteria: Some([twin(low), twin(middle)].into()),
+                    ..GoalFields::default()
+                },
+                requester: Some(person),
+                assignee: Some(worker),
+                ..GoalAdd::default()
+            };
+            world.run(&by(person), &Op::GoalAdd(twins));
             add(&mut world, lead, None, &[]);
             // 依頼者の決まらないまま、管理者が引き取った候補
             let on = Node::Goal(add(&mut world, lead, None, &[]));
@@ -2861,8 +2878,15 @@ fn read_goal(roll: Roll, world: &World, request: &mut Request) -> Op {
             criteria.push(CriterionInput {
                 id: (roll(4) > 0).then_some(*id),
                 text: if roll(3) == 0 { text(roll) } else { same },
-                requires: (roll(3) == 0).then(|| (0..roll(3)).map(|_| pick(roll)).collect()),
+                requires: match roll(6) {
+                    0 | 1 => Some((0..roll(3)).map(|_| pick(roll)).collect()),
+                    2 | 3 => Some(world.criteria[&(*id, *revision)].1.clone()),
+                    _ => None,
+                },
             });
+        }
+        if roll(3) == 0 {
+            criteria.reverse();
         }
         if criteria.is_empty() || roll(4) == 0 {
             criteria.push(CriterionInput {
