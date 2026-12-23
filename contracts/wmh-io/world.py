@@ -45,6 +45,7 @@ add("D", "actor", 1, "ディレクター", "active", None, 1, 1, actor_kind="age
 add("L", "actor", 2, "リード", "active", None, 1, 2, actor_kind="agent", admin=False, by="U")
 add("K", "actor", 3, "実装担当", "active", None, 1, 3, actor_kind="agent", admin=False, by="L")
 add("X", "actor", 4, "索引作り", "active", None, 1, 4, actor_kind="automation", admin=False, by="U")
+add("Y", "actor", 6, "ACZの自動処理", "active", None, 1, 6, actor_kind="automation", admin=False, by="U")
 add("P", "project", 5, "写真整理アプリ", "active", None, 1, 5, "手元の写真を整理して探すアプリ")
 
 # ---- Goal ----
@@ -63,6 +64,13 @@ add("G3", "goal", 12, "家族と写真を分けて持てる", "candidate", None,
 add("G4", "goal", 13, "動画も並べる", "abandoned", 1, 4, 40, None, owner="U", by="D", source=None, assignee="L",
     projects=["P"], outcome="動画も同じ一覧に出る", scope=None, out=None,
     criteria=[("c5", "動画も撮った日で並ぶ", "unknown", [], None)])
+add("G5", "goal", 14, "印刷する写真を選べる", "achieved", 1, 5, 29, "選んだ写真を、印刷する一覧に入れられる", owner="U", by="U", source=None, assignee="L",
+    projects=["P"], outcome="選んだ写真が、印刷する一覧に残る", scope=None, out=None, achieved=29,
+    criteria=[("c6", "選んだ写真が、開き直しても一覧に残る", "met", [("N5", 1)], "L")])
+add("G6", "goal", 15, "アルバムを注文できる", "active", 1, 3, 26, "選んだ写真で、アルバムを注文する", owner="U", by="U", source=None, assignee="L",
+    projects=["P"], outcome="選んだ写真から、アルバムの注文まで進める", scope=None, out=None,
+    criteria=[("c7", "印刷する写真を選べるようになっている", "unknown", [], None)])
+REQUIRES = {"c7": ["G5"]}
 
 # ---- Task ----
 TASK = dict(goals=[], projects=["P"], parent=None, children=[], depends=[], waits=[], runs=[], review=None, accept=None,

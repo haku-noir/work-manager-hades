@@ -36,11 +36,11 @@
    "missing": [
     {
      "field": "01QAP32P70T3V33JGXVEMDPEYF",
-     "message": "撮影日のない写真も、抜けずに一覧に出る"
+     "message": "この条件を確かめていない"
     },
     {
      "field": "01QAP32P70KG5BWME6WSJNV0EY",
-     "message": "試した3人の全員が、目当ての写真を1分以内に見つける"
+     "message": "この条件を確かめていない"
     }
    ],
    "next": [

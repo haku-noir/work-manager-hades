@@ -48,7 +48,7 @@ python -I -B -X utf8 contracts/bundle.py verify
 
 1. 自分の返事が、自分の形（`*.schema.json`）と例に合う。
 2. ほかの製品を呼ぶ側は、相手の例の返事を、すべて読める。知らない項目は無視し、知らない値は「不明」とする。
-3. `kbp-io/visibility-cases.json` のすべてに、同じ答えを返す。
+3. `kbp-io/visibility-cases.json` のすべてに、同じ答えを返す。`parse` は、JSONの文字列のまま自分の読み取りに渡し、`ok` が偽なら `invalid_input` で断る。
 
 ## 直し方
 

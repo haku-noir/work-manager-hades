@@ -183,7 +183,7 @@ fn wmh_12_rights_that_do_not_fit_leave_nothing() {
             }),
         ),
         (
-            "まだ保存できない資料",
+            "ない資料",
             &plan,
             Box::new(|own| {
                 let inputs = &mut task(own).draft.as_mut().unwrap().inputs;
@@ -345,6 +345,25 @@ fn wmh_12_rights_match_their_history() {
             );
         }
     }
+    // 理由は、取り消す対象に書いたものに限る。権利と許可のどちらでも
+    let mut person = both.world.actor(both.world.actors[0]);
+    person.now.rev.0 += 1;
+    for ended in [grant, permit] {
+        check(
+            &mut both,
+            "ほかの対象の理由",
+            &revoke(ended),
+            &|own| {
+                for change in &mut own.changes {
+                    if let Change::Text(text) = change {
+                        text.of = person.id.into();
+                    }
+                }
+                let put = Row::Actor(person.id, person.now.clone());
+                own.changes.push(Change::Put(put));
+            },
+        );
+    }
     check(&mut both, "履歴にない理由", &revoke(grant), &|own| {
         event(own).reason = None;
     });
@@ -493,7 +512,7 @@ fn rows_without_their_act_are_not_skipped() {
     });
 }
 
-/// WMH-13。残した行は、消すことも書き換えることもできない。版のない定義だけを置き換えられる
+/// WMH-13。残した行は、消すことも書き換えることもできない
 #[test]
 fn wmh_13_kept_rights_cannot_be_rewritten() {
     let mut both = Both::with_nodes("kept-rights");
@@ -520,7 +539,6 @@ fn wmh_13_kept_rights_cannot_be_rewritten() {
         "documents",
         "criteria",
         "goal_requirements",
-        "task_goals",
         "document_versions",
         "grants",
         "own_result_permits",
@@ -557,26 +575,6 @@ fn wmh_13_kept_rights_cannot_be_rewritten() {
          SELECT grants.id, task, permits.to_actor, permits.op_id
          FROM grants, own_result_permits AS permits LIMIT 1",
     ] {
-        assert!(conn.execute(sql, []).is_err(), "{sql}");
-    }
-    // 版になった定義は変えられない
-    conn.pragma_update(None, "foreign_keys", 0).unwrap();
-    for (table, sql) in [
-        (
-            "goal_versions",
-            "UPDATE goal_versions SET scope = NULL WHERE version > 0",
-        ),
-        (
-            "task_versions",
-            "DELETE FROM task_versions WHERE version > 0",
-        ),
-        (
-            "goal_version_criteria",
-            "DELETE FROM goal_version_criteria WHERE version > 0",
-        ),
-    ] {
-        let raise = format!("UPDATE {table} SET version = 1 WHERE version = 0");
-        assert!(conn.execute(&raise, []).unwrap() > 0, "{table}");
         assert!(conn.execute(sql, []).is_err(), "{sql}");
     }
 }

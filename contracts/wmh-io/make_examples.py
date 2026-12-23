@@ -7,7 +7,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
-from world import (ALLOW, C1, C2, C3, CONTRACT, GRANTS, NO_CODEX, REPO, SPACE, USES, USES_N1, W, at, ref, turn, ulid)  # noqa: E402
+from world import (ALLOW, C1, C2, C3, CONTRACT, GRANTS, NO_CODEX, REPO, REQUIRES, SPACE, USES, USES_N1, W, at, ref, turn, ulid)  # noqa: E402
 
 OUT = os.path.join(HERE, "examples")
 NOW = 100           # どの例も、この時刻に呼んだものとする
@@ -74,11 +74,13 @@ def d_goal(key, o):
                 criteria=[{"id": ulid(c, 1), "text": t, "requires": [r(x) for x in req_of(c)], "result": res,
                            "evidence": [r(k, v) for k, v in ev], "note": None, "assessed_by": r(by), "needs_recheck": []}
                           for c, t, res, ev, by in o["criteria"]],
-                parents=[], projects=[r(p) for p in o["projects"]], achievement=None)
+                parents=[r(k) for k, x in W.items() if x["kind"] == "goal" and any(key in req_of(c[0]) for c in x["criteria"])],
+                projects=[r(p) for p in o["projects"]],
+                achievement=judgment(o["owner"], o["owner"], o["achieved"], proxy=None, reason=None) if o.get("achieved") else None)
 
 
-def req_of(_criterion):
-    return []
+def req_of(criterion):
+    return REQUIRES.get(criterion, [])
 
 
 def d_question(key, o):
@@ -379,7 +381,7 @@ example("changes.wait-timeout", "待っても変化がなかったとき", ["--a
 example("changes.resync", "控えから復元した後。全体を読み直す", ["--after", ulid("old-generation", 0) + ":350"],
         error=err("resync", "渡された位置は、復元する前のもの。全体を読み直してください", nxt=["list", "changes"]), actor="U", env={"WMH_FOR": "human"})
 example("project-list.ok", "Projectの一覧", [], {"items": [item("P")]}, env=CLAUDE)
-example("actor-list.ok", "Actorの一覧。種別は後から変わらない", [], {"items": [item(k) for k in ("U", "D", "L", "K", "X")]}, env=CLAUDE)
+example("actor-list.ok", "Actorの一覧。種別は後から変わらない", [], {"items": [item(k) for k in ("U", "D", "L", "K", "X", "Y")]}, env=CLAUDE)
 
 
 def grant(g):
@@ -408,6 +410,8 @@ example("goal-require.ok", "条件に、必要な子の目標を結ぶ", [r("G1"
         change=[ch("G1", version=2)])
 example("goal-assess.ok", "条件を、根拠を付けて評価する", [r("G2")], given={"criterion": ulid("c3", 1), "result": "met", "evidence": [r("R4")],
         "note": "1000枚で3回測った"}, actor="L", env=CLAUDE, change=[ch("G2")])
+example("goal-assess.by-child", "必要な子の目標がある条件。子が達成されているので、根拠を省いて「満たした」にできる", [r("G6")], given={
+    "criterion": ulid("c7", 1), "result": "met"}, actor="L", env=CLAUDE, change=[ch("G6")])
 example("goal-assess.unmet", "満たしていないとする。根拠は要らない", [r("G1")], given={"criterion": ulid("c2", 1), "result": "unmet", "note": "3人のうち1人が2分かかった"},
         actor="L", env=CLAUDE, change=[ch("G1")])
 example("goal-achieve.ok", "達成を確定する", [r("G2"), "--expect", "9"], given={}, actor="U", env=H, change=[ch("G2", "achieved")])
@@ -578,6 +582,12 @@ example("task-accept.own-result", "エージェントが、自分の結果を受
                   nxt=["grant give"], refs=[r("G1")]))
 example("grant-give.own-results-refused", "任せた相手から、自分の結果を受け入れてよいという許可は受けられない", [r("T7")], given={"right": "own-results", "to": r("L")}, actor="K",
         env=CLAUDE, error=err("not_permitted", "このTaskの受入を任せられる人でも、上のTask・Goalの決定権者でもない", rule="WMH-22"))
+example("grant-give.on-behalf-misplaced", "answer のほかの権利に、on_behalf_of を付けた", [r("T5")], given={"right": "accept", "to": r("D"), "on_behalf_of": r("U")},
+        actor="U", env=H, error=err("invalid_input", "on_behalf_of は、answer を任せるときだけ使える", missing=[("on_behalf_of", "answer のときだけ")]))
+example("grant-take-over.by-agent", "エージェントが、権利を引き取ろうとした", [r("T3")], given={}, actor="D", env=CLAUDE,
+        error=err("needs_person", "権利を引き取れるのは、管理者が本人として行うときだけ", rule="WMH-25"))
+example("visibility.agent-reaches-links", "エージェントが、自分の判断で、結んだ記録まで厳しくしようとした", [r("T2")], given={"ai": NO_CODEX, "linked": True}, actor="L", env=CLAUDE,
+        error=err("needs_person", "結んだ記録まで厳しくできるのは、人の判断のときだけ"))
 example("goal-achieve.automation", "自動処理は判断できない", [r("G2"), "--expect", "9"], given={}, actor="X", env={"WMH_FOR": "index"},
         error=err("not_permitted", "自動処理は、達成を確定できない", rule="WMH-23"))
 example("question-conclude.asker", "質問した側は、決める問いの答えを確定できない", [r("Q1"), "--expect", "1"], given={"choice": 2}, actor="K", env=CLAUDE,
@@ -614,7 +624,7 @@ example("task-edit.cycle", "親子の循環になる", [r("T1")], given={"parent
         error=err("blocked", "親にしようとしたTaskは、このTaskの下にある", rule="WMH-5", refs=[r("T2")]))
 example("goal-achieve.unmet", "満たしていない条件がある", [r("G1"), "--expect", "5"], given={}, actor="U", env=H,
         error=err("blocked", "確かめていない条件が2つある", rule="WMH-6", missing=[
-            (ulid("c1", 1), "撮影日のない写真も、抜けずに一覧に出る"), (ulid("c2", 1), "試した3人の全員が、目当ての写真を1分以内に見つける")], nxt=["goal assess"]))
+            (ulid("c1", 1), "この条件を確かめていない"), (ulid("c2", 1), "この条件を確かめていない")], nxt=["goal assess"]))
 example("doc-add.secret", "秘密らしい文字列がある。場所だけを知らせる", [], given={"title": "つなぎ方", "body": "（APIキーを含む本文）"}, actor="L", env=CLAUDE,
         error=err("blocked", "body の2行目に、APIキーの形をした文字列がある。消すか、秘密ではないと確かめてください", rule="WMH-28", nxt=["doc add --secret-checked"]))
 example("task-accept.conflict", "読んだ後に変わった", [r("T2"), "--expect", "16"], given={"report": r("R2")}, actor="L", env=CLAUDE,

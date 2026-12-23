@@ -1,0 +1,48 @@
+{
+ "name": "grant-give.on-behalf-misplaced",
+ "op": "grant give",
+ "about": "answer のほかの権利に、on_behalf_of を付けた",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "grant",
+  "give",
+  "wmh:task/01QAP4QSE0086G3SDS4SVT76BC",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00NPE7EPGSXAPNEFPQ",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "right": "accept",
+  "to": "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
+  "on_behalf_of": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK"
+ },
+ "exit": 2,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00NPE7EPGSXAPNEFPQ",
+  "error": {
+   "code": "invalid_input",
+   "message": "on_behalf_of は、answer を任せるときだけ使える",
+   "rule": null,
+   "missing": [
+    {
+     "field": "on_behalf_of",
+     "message": "answer のときだけ"
+    }
+   ],
+   "next": [],
+   "refs": []
+  }
+ }
+}

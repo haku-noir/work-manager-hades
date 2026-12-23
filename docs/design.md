@@ -183,7 +183,7 @@ work-manager-hades/
 │   ├── wmh-store/   保存と読み出し、控えと復元
 │   └── wmh/         コマンド。人向けの表示と、機械向けの入出力
 ├── docs/            設計と使い方
-├── contracts/       製品間の約束、操作の形と例、共通の試験データ（`integration-kronos` の写し）
+├── contracts/       製品間の約束、操作の形と例、共通の試験データ（`integration-guardian-kronos` の写し）
 ├── model/           状態の決まりのモデル（TLA+）
 └── tools/           検査の道具
 ```
