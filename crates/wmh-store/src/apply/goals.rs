@@ -123,17 +123,11 @@ impl Writer<'_> {
         let met = new.result == Assessed::Met;
         for (id, accepted) in &new.evidence {
             // 役割と、この目標の参照であることは、表の制約が守る
-            let Some((_, _, to)) = view.reference(*id)? else {
+            let Some(to) = self.grounded(*id)? else {
                 return Ok(false);
             };
-            if !self.pinned(&to)? {
-                return Ok(false);
-            }
             let mut live = None;
-            if let Ref::Wmh(to, at, _) = to {
-                if !self.kept(to, at)? {
-                    return Ok(false);
-                }
+            if let Ref::Wmh(to, ..) = to {
                 let sql = "SELECT id FROM acceptances
                      WHERE report = ?1 AND ended_op IS NULL AND op_id <> ?2";
                 if to.kind == Kind::Report {
@@ -162,6 +156,18 @@ impl Writer<'_> {
         let needed = view.all(sql, own, |row| ulid(row, "child"))?.len();
         let based = needed > 0 || !new.evidence.is_empty();
         Ok(!met || new.children.len() == needed && based && self.stands(new)?)
+    }
+
+    /// 根拠か対象に使える参照の指す先。後から変わらない形で、WMHの対象なら、操作の前からあるもの
+    pub(super) fn grounded(&self, id: RefId) -> Result<Option<Ref<TextId>>, StoreError> {
+        let Some((_, _, to)) = DbView(self.tx).reference(id)? else {
+            return Ok(None);
+        };
+        let kept = match to {
+            Ref::Wmh(to, at, _) => self.kept(to, at)?,
+            _ => true,
+        };
+        Ok((kept && self.pinned(&to)?).then_some(to))
     }
 
     /// 指す内容が、後から変わらない形の参照か

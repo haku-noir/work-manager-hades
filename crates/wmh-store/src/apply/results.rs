@@ -8,8 +8,8 @@ pub(super) struct Results {
     versions: Vec<ArtifactVersion>,
     integrated: Vec<(Obj, Option<Ver>)>,
     told_integrated: Vec<(Obj, Option<Ver>)>,
-    /// 成果物から足した、作った元と取り込んだ後の版の参照と、目標から足した根拠。並びと記録が挙げた
-    /// ものと照らす
+    /// 成果物から足した、作った元と取り込んだ後の版の参照と、目標と問いから足した根拠。並びと記録が
+    /// 挙げたものと照らす
     refs: Vec<RefId>,
     named: Vec<RefId>,
     /// 報告ごとの、足した受入
@@ -25,6 +25,16 @@ pub(super) struct Results {
     pub(super) achieved: BTreeMap<Obj, (AchievementId, Ver)>,
     /// 目標ごとの、取り消した達成と理由
     pub(super) reopened: BTreeMap<Obj, (AchievementId, Option<TextId>)>,
+    /// 足した問いの組と、その題
+    pub(super) groups: Vec<(GroupId, TextId)>,
+    /// 問いから足した対象の参照と、足した版に並べた参照
+    pub(super) new_targets: Vec<RefId>,
+    pub(super) targets: BTreeSet<RefId>,
+    /// 足した回答と、その履歴
+    pub(super) answered: Vec<Answer>,
+    pub(super) told_answers: Vec<(Obj, Option<Ver>)>,
+    /// 足した確定
+    pub(super) concluded: Vec<Conclusion>,
     /// 代理の記録
     proxies: Vec<Proxy>,
     /// この操作の前まで有効だった代理の判断の行を、判断した人が確かめた結果と理由。IDは、判断の種類が
@@ -60,18 +70,28 @@ impl Results {
     pub(super) fn refer(&mut self, id: RefId, from: Obj, role: Role) {
         if matches!(
             (from.kind, role),
-            (Kind::Artifact, Role::MadeFrom | Role::IntegratedAs) | (Kind::Goal, Role::Evidence)
+            (Kind::Artifact, Role::MadeFrom | Role::IntegratedAs)
+                | (Kind::Goal | Kind::Question, Role::Evidence)
         ) {
             self.refs.push(id);
+        }
+        if (from.kind, role) == (Kind::Question, Role::Target) {
+            self.new_targets.push(id);
         }
     }
 
     pub(super) fn tell(&mut self, event: &Event) {
         match event.kind {
+            EventKind::Answer => self.told_answers.push((event.obj, event.version)),
             EventKind::Assessment => self.told_assessed.push((event.obj, event.version)),
             EventKind::Integration => self.told_integrated.push((event.obj, event.version)),
             _ => {}
         }
+    }
+
+    /// 記録に挙げた根拠
+    pub(super) fn name(&mut self, evidence: &[RefId]) {
+        self.named.extend(evidence);
     }
 
     pub(super) fn assess(&mut self, own: &Assessment) {
@@ -238,6 +258,15 @@ impl Writer<'_> {
             _ => None,
         };
         let mut live = None;
+        if let (Decision::Conclude, Some(id)) = (decision, record) {
+            // 確定は、問いがその版のまま終結している間、有効
+            self.remember(obj)?;
+            let version = version_of(self.before[&obj].as_ref()).now;
+            let sql = "SELECT version FROM conclusions WHERE id = ?1 AND question = ?2";
+            let own = [id.to_string(), obj.id.to_string()];
+            let of = DbView(self.tx).all(sql, own, |row| Ok(Ver::new(row.get("version")?)))?;
+            live = (of == [version]).then_some(id);
+        }
         if let (Some(table), Some(id)) = (table, record) {
             let sql = format!("SELECT ended_op FROM {table} WHERE id = ?1 AND ended_op <> ?2");
             let ended = DbView(self.tx).all(&sql, [&id.to_string(), self.op], |_| Ok(()))?;
@@ -371,6 +400,7 @@ impl Writer<'_> {
             }));
         }
         self.judge_goals(&mut own, &mut judged)?;
+        self.judge_questions(&mut own, &mut judged)?;
         own.reviewed.retain(|_, own| own.0 == Reviewed::Rejected);
         let left = [
             own.accepted.len(),
@@ -379,9 +409,10 @@ impl Writer<'_> {
             own.told_assessed.len(),
             own.achieved.len(),
             own.reopened.len(),
+            own.told_answers.len(),
             own.reviewed.len(),
         ];
-        if left != [0; 7] {
+        if left != [0; 8] {
             return Err(internal("判断の記録に、対象の移り変わりがない"));
         }
         self.check_proxies(&own.proxies, &judged)
@@ -394,41 +425,46 @@ impl Writer<'_> {
     }
 
     /// 代理の操作には、確かめを待つ記録が、判断ごとに一つある。代理でない操作にはない（WMH-25）。
-    /// 保存の側で見分けられない判断では、数と、対象をその操作で変えたことだけを照らす。対象ごとに判断
-    /// するのは、公開範囲だけ
+    /// 保存の側で見分けられない判断では、数と、対象をその操作で変えたことだけを照らす。対象ごとに記録
+    /// するのは、公開範囲と、まとめて扱う問い
     fn check_proxies(&self, proxies: &[Proxy], judged: &[Judged]) -> Result<(), StoreError> {
-        use Decision::{Accept, Achieve, Assess, Correct, Return};
-        let known = [Accept, Return, Correct, Assess, Achieve];
+        use Decision::{Accept, Achieve, Answer, Assess, Conclude, Correct, Return};
+        let known = [Accept, Return, Correct, Assess, Achieve, Answer, Conclude];
         let fits = match (judged, proxies) {
             (_, []) => self.act.by == self.act.decided_by,
             _ if self.act.by == self.act.decided_by => false,
-            ([judged], [own]) => {
-                // 実行した本人が受入を記録したら、必ず印を付ける。本人が任せた相手かは、規則が決める
-                let marked = match judged.executor {
-                    Some(executor) => own.own_result || self.act.by != executor,
-                    None => !own.own_result,
+            ([_, ..], all) => {
+                let fits = |judged: &Judged, own: &Proxy| {
+                    // 実行した本人が受入を記録したら、必ず印を付ける。本人が任せた相手かは、規則が決める
+                    let marked = match judged.executor {
+                        Some(executor) => own.own_result || self.act.by != executor,
+                        None => !own.own_result,
+                    };
+                    let row = (own.decision, own.record, own.obj, own.version);
+                    let expected = (
+                        judged.decision,
+                        Some(judged.record),
+                        judged.obj,
+                        judged.version,
+                    );
+                    row == expected && marked
                 };
-                let row = (own.decision, own.record, own.obj, own.version);
-                let expected = (
-                    judged.decision,
-                    Some(judged.record),
-                    judged.obj,
-                    judged.version,
-                );
-                row == expected && marked
+                // 判断の行はどれも違うので、数が同じで、どれにも対があれば、一つずつ合う
+                let paired = |judged| all.iter().any(|own| fits(judged, own));
+                all.len() == judged.len() && judged.iter().all(paired)
             }
             ([], all) => {
                 let objs: BTreeSet<Obj> = all.iter().map(|own| own.obj).collect();
                 let each = all.iter().all(|own| own.decision == Decision::Audience);
+                let asked = objs.iter().all(|obj| obj.kind == Kind::Question);
                 // 結んだ相手だけの公開範囲が変わったときは、変わらなかった最初の対象に付ける
                 let spread = each && all.len() == 1;
-                (all.len() == 1 || each && objs.len() == all.len())
+                (all.len() == 1 || (each || asked) && objs.len() == all.len())
                     && (spread || objs.iter().all(|obj| self.written.contains_key(obj)))
                     && !all
                         .iter()
                         .any(|own| own.own_result || known.contains(&own.decision))
             }
-            _ => false,
         };
         match fits {
             true => Ok(()),

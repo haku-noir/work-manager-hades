@@ -17,6 +17,7 @@ use crate::request::Key;
 use crate::{CosmosFile, DbView, Reply, StoreError};
 
 mod goals;
+mod questions;
 mod results;
 
 use results::Results;
@@ -193,7 +194,10 @@ fn facts(object: &Object) -> Option<(State, Option<Ver>, Rev)> {
             let state = State::Artifact(now.availability);
             (state, now.version.now, now.held.rev)
         }
-        Object::Question(_) => return None,
+        Object::Question(own) => {
+            let now = &own.now;
+            (State::Question(now.state), now.version.now, now.held.rev)
+        }
     })
 }
 
@@ -407,7 +411,15 @@ impl Writer<'_> {
             Change::End(End::Permit { id, reason, act }) => {
                 self.end("own_result_permits", id.0, *reason, act)
             }
-            Change::Add(_) => Err(internal("まだ保存できない変更")),
+            Change::Add(Fixed::Group { id, title, act }) => self.group(*id, *title, act),
+            Change::Add(Fixed::QuestionVersion {
+                question,
+                version,
+                def,
+                act,
+            }) => self.question_version(*question, *version, def, act),
+            Change::Add(Fixed::Answer(own)) => self.answer(own),
+            Change::Add(Fixed::Conclusion(own)) => self.conclusion(own),
         }
     }
 
@@ -467,6 +479,7 @@ impl Writer<'_> {
         self.check_reports()?;
         self.check_docs()?;
         self.check_artifacts()?;
+        self.check_questions()?;
         self.check_judgements()?;
         self.check_tasks()?;
         for obj in self.written.keys().chain(&self.pointed) {
@@ -872,7 +885,7 @@ impl Writer<'_> {
             }
             Object::Report(own) => self.report(own),
             Object::Artifact(own) => self.artifact(own.id, Some((&own.made, own.kind)), &own.now),
-            _ => Err(internal("まだ保存できない対象")),
+            Object::Question(own) => self.question(own.id, Some(own), &own.now),
         }
     }
 
@@ -895,7 +908,7 @@ impl Writer<'_> {
                 self.save((*id).into(), "reports", None, now.rev, report_columns(now))
             }
             Row::Artifact(id, now) => self.artifact(*id, None, now),
-            _ => Err(internal("まだ保存できない対象")),
+            Row::Question(id, now) => self.question(*id, None, now),
         }
     }
 
@@ -1100,17 +1113,16 @@ impl Writer<'_> {
 
     fn wait(&mut self, wait: &Wait) -> Result<(), StoreError> {
         self.same_act(&wait.act)?;
-        if wait.on.is_some() {
-            return Err(internal("まだ保存できない問い"));
-        }
         self.uses(wait.text, wait.task.into(), Field::Wait);
-        let text = wait.text.map(Value::Text);
-        self.waits.push((wait.task.into(), None, text));
+        let told = awaited(wait.on, wait.text);
+        self.waits.push((wait.task.into(), None, told));
         self.write(
-            "INSERT INTO task_waits(id, task, text, blocks, op_id) VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO task_waits(id, task, question, text, blocks, op_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 wait.id.0.to_string(),
                 wait.task.0.to_string(),
+                optional(wait.on.map(|id| id.0)),
                 text_id(wait.text),
                 wait.blocks,
                 self.op
@@ -1125,10 +1137,11 @@ impl Writer<'_> {
             "UPDATE task_waits SET ended_op = ?2 WHERE id = ?1 AND ended_op IS NULL",
             params![own, self.op],
         )?;
-        let sql = "SELECT task, text FROM task_waits WHERE id = ?1";
+        let sql = "SELECT task, question, text FROM task_waits WHERE id = ?1";
         let ended = DbView(self.tx).all(sql, [own], |row| {
-            let text = optional_ulid(row, "text")?.map(|id| Value::Text(TextId(id)));
-            Ok((TaskId(ulid(row, "task")?).into(), text, None))
+            let on = optional_ulid(row, "question")?.map(QuestionId);
+            let told = awaited(on, optional_ulid(row, "text")?.map(TextId));
+            Ok((TaskId(ulid(row, "task")?).into(), told, None))
         })?;
         self.waits.extend(ended);
         Ok(())
@@ -1167,7 +1180,20 @@ impl Writer<'_> {
                     ],
                 )
             }
-            Edge::Question { .. } => Err(internal("まだ保存できない問い")),
+            Edge::Question { question, on } => {
+                let on = Obj::from(*on);
+                self.pointed.insert(on);
+                self.write(
+                    "INSERT INTO question_links(question, on_kind, on_id, op_id)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![
+                        question.0.to_string(),
+                        on.kind.name(),
+                        on.id.to_string(),
+                        self.op
+                    ],
+                )
+            }
         }
     }
 
@@ -1198,7 +1224,14 @@ impl Writer<'_> {
                  WHERE task = ?1 AND on_task = ?2 AND into_text IS ?3",
                 params![task.0.to_string(), on.0.to_string(), text_id(*into)],
             ),
-            Edge::Question { .. } => Err(internal("まだ保存できない問い")),
+            Edge::Question { question, on } => {
+                let on = Obj::from(*on);
+                self.write(
+                    "DELETE FROM question_links
+                     WHERE question = ?1 AND on_kind = ?2 AND on_id = ?3",
+                    params![question.0.to_string(), on.kind.name(), on.id.to_string()],
+                )
+            }
         }
     }
 
@@ -1609,6 +1642,12 @@ fn report_columns(now: &ReportNow) -> Columns {
     ]
 }
 
+/// 待つ理由の履歴に示すもの。問いを待つなら問い、外部の都合なら書いた文章
+fn awaited(on: Option<QuestionId>, text: Option<TextId>) -> Option<Value> {
+    let on = on.map(|id| Value::Obj(id.into()));
+    on.or(text.map(Value::Text))
+}
+
 /// 対象の版。版を持たないか、対象がなければ、何もない
 fn version_of(object: Option<&Object>) -> Version {
     match object {
@@ -1616,6 +1655,7 @@ fn version_of(object: Option<&Object>) -> Version {
         Some(Object::Task(own)) => own.now.version,
         Some(Object::Doc(own)) => own.now.version,
         Some(Object::Artifact(own)) => own.now.version,
+        Some(Object::Question(own)) => own.now.version,
         _ => Version::default(),
     }
 }

@@ -866,7 +866,8 @@ fn wmh_26_goal_and_project_ties_are_the_same_in_the_database() {
     }
 }
 
-/// `World::with_tasks` と同じTaskと、成果物のある報告を持つ、受入待ちと完了のTaskを置く
+/// `World::with_tasks` と同じTaskと、成果物のある報告を持つ、受入待ちと完了のTaskを置く。問いと、それを
+/// 待つTaskもある
 fn put_tasks(mut both: Both) -> Both {
     let [person, lead, automation, worker] = [0, 2, 3, 4].map(|at| both.world.actors[at]);
     let Node::Task(upper) = both.world.nodes[2] else {
@@ -917,6 +918,17 @@ fn put_tasks(mut both: Both) -> Both {
             wait(WaitStep::Clear(id));
         }
     }
+    let question = both.place(|world| world.put_question(lead, person, &[Node::Task(waiting)]));
+    let step = WaitStep::Add {
+        kind: WaitKind::Question,
+        on: Some(question),
+        text: None,
+        blocks: true,
+    };
+    let (task, expect) = (waiting, None);
+    let op = Op::TaskWait(TaskWait { task, expect, step });
+    both.step(&by(person), &op).unwrap();
+    both.compare();
     for (owner, done) in [(lead, false), (person, true)] {
         let working = TaskState::InProgress;
         let task = both.place(|world| world.put_fixed_task(owner, Some(worker), working));
@@ -1034,6 +1046,15 @@ fn visibility_is_the_same_in_the_database() {
                     let nodes = both.world.nodes.clone();
                     for (project, node) in [(one, 1), (one, 4), (other, 4), (other, 5)] {
                         both.place(|world| world.put_in_project(project, nodes[node].into()));
+                    }
+                    // 結んだ問いにも伝わる
+                    let [person, lead] = [0, 2].map(|at| both.world.actors[at]);
+                    for (asker, to, on) in [
+                        (lead, person, &[nodes[1], nodes[2]][..]),
+                        (person, lead, &[nodes[4]]),
+                    ] {
+                        let own = both.place(|world| world.put_question(asker, to, on));
+                        both.place(|world| world.put_in_project(other, own.into()));
                     }
                     for (at, dice) in steps.iter().enumerate() {
                         let (request, op) = match at % 2 {

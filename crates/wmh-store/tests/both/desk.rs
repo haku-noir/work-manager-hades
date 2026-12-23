@@ -725,6 +725,9 @@ fn stamp(changes: &[Change], act: Act) -> Vec<Change> {
             Change::Make(Object::Report(own)) => &mut own.made,
             Change::Make(Object::Artifact(own)) => &mut own.made,
             Change::Make(Object::Doc(own)) => &mut own.made,
+            Change::Make(Object::Question(own)) => &mut own.made,
+            Change::Add(Fixed::Answer(own)) => &mut own.act,
+            Change::Add(Fixed::Conclusion(own)) => &mut own.act,
             Change::Add(Fixed::ArtifactVersion(own)) => &mut own.act,
             Change::Add(Fixed::Integration { act: own, .. }) => own,
             Change::Add(Fixed::Acceptance(own)) => &mut own.act,
@@ -734,7 +737,9 @@ fn stamp(changes: &[Change], act: Act) -> Vec<Change> {
             Change::Add(
                 Fixed::Achievement { act: own, .. }
                 | Fixed::GoalVersion { act: own, .. }
-                | Fixed::DocVersion { act: own, .. },
+                | Fixed::DocVersion { act: own, .. }
+                | Fixed::Group { act: own, .. }
+                | Fixed::QuestionVersion { act: own, .. },
             ) => own,
             Change::End(End::Achievement { act: own, .. }) => own,
             Change::End(End::Wait { act: own, .. }) => own,

@@ -5,7 +5,7 @@
 
 /// 足すだけの表。行を消すのも、書き換えるのも断る。`texts` と `requests` は、消去のときだけ、
 /// 決まった列を書き換えられる
-const APPENDED: [&str; 15] = [
+const APPENDED: [&str; 23] = [
     "acts",
     "events",
     "entrustments",
@@ -21,9 +21,17 @@ const APPENDED: [&str; 15] = [
     "assessments",
     "assessment_evidence",
     "assessment_children",
+    "question_groups",
+    "question_versions",
+    "question_options",
+    "question_targets",
+    "answers",
+    "answer_evidence",
+    "conclusions",
+    "conclusion_evidence",
 ];
 /// 対象の表。行は消せず、IDと、作った操作は書き換えられない
-const OBJECTS: [&str; 8] = [
+const OBJECTS: [&str; 9] = [
     "actors",
     "projects",
     "goals",
@@ -32,6 +40,7 @@ const OBJECTS: [&str; 8] = [
     "runs",
     "reports",
     "artifacts",
+    "questions",
 ];
 /// 終わりの欄（`ended_op` と、その理由や結果）だけを、空いているときに一度だけ埋められる表
 const ENDED: [&str; 7] = [
@@ -44,7 +53,12 @@ const ENDED: [&str; 7] = [
     "proxy_reviews",
 ];
 /// 今の結び付きの表。外すと行を消す。前の結び付きは `events` に残る
-const LINKS: [&str; 3] = ["project_links", "task_goals", "task_dependencies"];
+const LINKS: [&str; 4] = [
+    "project_links",
+    "task_goals",
+    "task_dependencies",
+    "question_links",
+];
 /// 定義の表。版のない1行（版を0と書く）だけを、消して書き直せる
 const DEFINITIONS: [&str; 5] = [
     "goal_versions",
@@ -55,7 +69,7 @@ const DEFINITIONS: [&str; 5] = [
 ];
 /// 並びの表と、その持ち主の行の条件。並びを先に書き、持ち主を最後に書く。持ち主ができた後は、
 /// 並びに足せない（WMH-13）
-const LISTS: [(&str, &str); 8] = [
+const LISTS: [(&str, &str); 12] = [
     (
         "goal_version_criteria",
         "goal_versions WHERE goal = NEW.goal AND version = NEW.version AND version > 0",
@@ -80,6 +94,19 @@ const LISTS: [(&str, &str); 8] = [
     (
         "assessment_children",
         "assessments WHERE id = NEW.assessment",
+    ),
+    (
+        "question_options",
+        "question_versions WHERE question = NEW.question AND version = NEW.version",
+    ),
+    (
+        "question_targets",
+        "question_versions WHERE question = NEW.question AND version = NEW.version",
+    ),
+    ("answer_evidence", "answers WHERE id = NEW.answer"),
+    (
+        "conclusion_evidence",
+        "conclusions WHERE id = NEW.conclusion",
     ),
     (
         "artifact_made_from",
@@ -345,6 +372,134 @@ CREATE TABLE achievements(
 ) STRICT;
 CREATE UNIQUE INDEX one_achievement ON achievements(goal) WHERE ended_op IS NULL;
 
+CREATE TABLE question_groups(
+  id    TEXT PRIMARY KEY CHECK (length(id) = 26),
+  title TEXT NOT NULL REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  op_id TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
+  UNIQUE (id, op_id)
+) STRICT;
+
+CREATE TABLE questions(
+  id             TEXT PRIMARY KEY CHECK (length(id) = 26),
+  kind           TEXT NOT NULL CHECK (kind IN ('decide', 'fact')),
+  to_actor       TEXT REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
+  group_id       TEXT,
+  state          TEXT NOT NULL CHECK (state IN ('open', 'deferred', 'resolved', 'withdrawn')),
+  person_only    INTEGER NOT NULL CHECK (person_only IN (0, 1)),
+  deferred_until TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  <held>
+  CHECK (kind <> 'decide' OR to_actor IS NOT NULL),
+  CHECK ((state = 'deferred') = (deferred_until IS NOT NULL)),
+  CHECK (version IS NOT NULL),
+  FOREIGN KEY (group_id, made_op) REFERENCES question_groups(id, op_id)
+    DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (id, version) REFERENCES question_versions DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+CREATE INDEX questions_by_group ON questions(group_id);
+
+CREATE TABLE question_versions(
+  question           TEXT NOT NULL REFERENCES questions DEFERRABLE INITIALLY DEFERRED,
+  version            INTEGER NOT NULL CHECK (version >= 1),
+  text               TEXT NOT NULL REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  recommended        INTEGER,
+  recommended_reason TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  op_id              TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
+  PRIMARY KEY (question, version),
+  FOREIGN KEY (question, version, recommended) REFERENCES question_options
+    DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
+CREATE TABLE question_options(
+  question TEXT NOT NULL,
+  version  INTEGER NOT NULL,
+  no       INTEGER NOT NULL CHECK (no >= 1),
+  label    TEXT NOT NULL REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  text     TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  PRIMARY KEY (question, version, no),
+  FOREIGN KEY (question, version) REFERENCES question_versions DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
+CREATE TABLE question_targets(
+  question  TEXT NOT NULL,
+  version   INTEGER NOT NULL,
+  no        INTEGER NOT NULL,
+  ref       TEXT NOT NULL,
+  from_kind TEXT NOT NULL DEFAULT 'question' CHECK (from_kind = 'question'),
+  role      TEXT NOT NULL DEFAULT 'target' CHECK (role = 'target'),
+  PRIMARY KEY (question, version, no),
+  UNIQUE (question, version, ref),
+  FOREIGN KEY (question, version) REFERENCES question_versions DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (ref, from_kind, question, role) REFERENCES refs(id, from_kind, from_id, role)
+    DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
+CREATE TABLE question_links(
+  question TEXT NOT NULL REFERENCES questions DEFERRABLE INITIALLY DEFERRED,
+  on_kind  TEXT NOT NULL CHECK (on_kind IN ('goal', 'task')),
+  on_id    TEXT NOT NULL,
+  op_id    TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
+  PRIMARY KEY (question, on_kind, on_id)
+) STRICT;
+CREATE INDEX question_links_by_on ON question_links(on_kind, on_id);
+
+CREATE TABLE answers(
+  seq      INTEGER PRIMARY KEY,
+  id       TEXT NOT NULL UNIQUE CHECK (length(id) = 26),
+  question TEXT NOT NULL,
+  version  INTEGER NOT NULL,
+  kind     TEXT NOT NULL CHECK (kind IN ('answer', 'counter')),
+  text     TEXT NOT NULL REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  op_id    TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
+  UNIQUE (id, question),
+  FOREIGN KEY (question, version) REFERENCES question_versions DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+CREATE INDEX answers_by_question ON answers(question);
+
+CREATE TABLE answer_evidence(
+  answer    TEXT NOT NULL,
+  question  TEXT NOT NULL,
+  no        INTEGER NOT NULL,
+  ref       TEXT NOT NULL UNIQUE,
+  from_kind TEXT NOT NULL DEFAULT 'question' CHECK (from_kind = 'question'),
+  role      TEXT NOT NULL DEFAULT 'evidence' CHECK (role = 'evidence'),
+  PRIMARY KEY (answer, no),
+  FOREIGN KEY (answer, question) REFERENCES answers(id, question) DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (ref, from_kind, question, role) REFERENCES refs(id, from_kind, from_id, role)
+    DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
+CREATE TABLE conclusions(
+  id             TEXT PRIMARY KEY CHECK (length(id) = 26),
+  question       TEXT NOT NULL,
+  version        INTEGER NOT NULL,
+  choice         INTEGER,
+  text           TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  scope          TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
+  for_old_target INTEGER NOT NULL CHECK (for_old_target IN (0, 1)),
+  on_behalf_of   TEXT REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
+  op_id          TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
+  UNIQUE (question, version),
+  UNIQUE (id, question),
+  CHECK (choice IS NOT NULL OR text IS NOT NULL),
+  FOREIGN KEY (question, version) REFERENCES question_versions DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (question, version, choice) REFERENCES question_options
+    DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
+CREATE TABLE conclusion_evidence(
+  conclusion TEXT NOT NULL,
+  question   TEXT NOT NULL,
+  no         INTEGER NOT NULL,
+  ref        TEXT NOT NULL UNIQUE,
+  from_kind  TEXT NOT NULL DEFAULT 'question' CHECK (from_kind = 'question'),
+  role       TEXT NOT NULL DEFAULT 'evidence' CHECK (role = 'evidence'),
+  PRIMARY KEY (conclusion, no),
+  FOREIGN KEY (conclusion, question) REFERENCES conclusions(id, question)
+    DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (ref, from_kind, question, role) REFERENCES refs(id, from_kind, from_id, role)
+    DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
 CREATE TABLE tasks(
   id       TEXT PRIMARY KEY CHECK (length(id) = 26),
   state    TEXT NOT NULL CHECK (state IN ('draft', 'ready', 'in_progress', 'in_review', 'done',
@@ -510,6 +665,7 @@ CREATE INDEX task_dependencies_by_on ON task_dependencies(on_task);
 CREATE TABLE task_waits(
   id       TEXT PRIMARY KEY CHECK (length(id) = 26),
   task     TEXT NOT NULL REFERENCES tasks DEFERRABLE INITIALLY DEFERRED,
+  question TEXT REFERENCES questions DEFERRABLE INITIALLY DEFERRED,
   text     TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
   blocks   INTEGER NOT NULL CHECK (blocks IN (0, 1)),
   op_id    TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
@@ -657,6 +813,8 @@ CREATE TRIGGER requests_input BEFORE UPDATE OF input ON requests WHEN NEW.input 
 BEGIN SELECT RAISE(ABORT, '消去のほかは書き換えられない'); END;
 CREATE TRIGGER actors_kind BEFORE UPDATE OF kind ON actors
 BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
+CREATE TRIGGER questions_fixed BEFORE UPDATE OF kind, to_actor, group_id ON questions
+BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
 CREATE TRIGGER artifacts_kind BEFORE UPDATE OF kind ON artifacts
 BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
 CREATE TRIGGER acceptances_fixed
@@ -676,7 +834,7 @@ BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
 CREATE TRIGGER own_result_permits_fixed
 BEFORE UPDATE OF id, task, to_actor, op_id ON own_result_permits
 BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
-CREATE TRIGGER task_waits_fixed BEFORE UPDATE OF id, task, text, blocks, op_id ON task_waits
+CREATE TRIGGER task_waits_fixed BEFORE UPDATE OF id, task, question, text, blocks, op_id ON task_waits
 BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
 CREATE TRIGGER refs_fixed
 BEFORE UPDATE OF id, from_kind, from_id, role, target, version, unit, range_from, range_to,
