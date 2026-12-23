@@ -90,7 +90,8 @@ impl DbView<'_> {
             let names = kinds.iter().map(|kind| kind.name());
             serde_json::Value::from_iter(names).to_string()
         });
-        let chosen = "FROM events JOIN acts USING (op_id)
+        // 対応する `acts` がない履歴も選び、読むときに壊れているものとして止める
+        let chosen = "FROM events LEFT JOIN acts USING (op_id)
              WHERE seq > ?1 AND (?2 IS NULL OR kind IN (SELECT value FROM json_each(?2)))";
         let mut items = self.all(
             &format!("SELECT * {chosen} ORDER BY seq LIMIT ?3"),

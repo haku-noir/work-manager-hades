@@ -113,6 +113,29 @@ fn a_position_from_elsewhere_is_told_to_resync() {
     assert_eq!(position(&store), Position { seq: 5, ..other });
 }
 
+/// 誰の操作か分からない履歴は、飛ばすと変化を見落とすので、壊れているものとして止める
+#[test]
+fn an_event_without_its_act_is_not_skipped() {
+    let dir = TempDir::new("orphan");
+    let root = made(&dir, "root");
+    let store = five(&root);
+    let now = position(&store);
+    let conn = raw(&root);
+    conn.pragma_update(None, "foreign_keys", 0).unwrap();
+    let add = "INSERT INTO events(kind, obj_kind, obj_id, op_id)
+               SELECT kind, obj_kind, obj_id, ?1 FROM events WHERE seq = 1";
+    conn.execute(add, [OTHER_GENERATION]).unwrap();
+    applied(run(&store, &request(admin(&store)), &add_agent()));
+    for limit in [1, 50] {
+        let read = changes(&store, now, None, limit);
+        assert!(matches!(read, Err(StoreError::Internal(_))), "{read:?}");
+    }
+    // 上限の外にあるときも、残りの件数に数える
+    let start = Position { seq: 4, ..now };
+    let read = changes(&store, start, None, 1).unwrap();
+    assert_eq!((numbers(&read), read.remaining), (vec![5], 2));
+}
+
 /// 約束の `changes` は対象の発端を、`history` は操作の発端を返す。両方を渡す
 #[test]
 fn a_change_has_the_origin_of_its_object_and_of_its_operation() {

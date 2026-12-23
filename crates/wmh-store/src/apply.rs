@@ -9,8 +9,9 @@ use wmh_rules::ids::{RefId, Rev, TextId, Ulid};
 use wmh_rules::refs::{Obj, Ref, Spot};
 use wmh_rules::rows::{Act, Fixed, Object, Proxy, Role, Row};
 
-use crate::codec::{ai_text, event_value, number, read_reply, reply_text};
-use crate::{DbView, Key, Reply, StoreError};
+use crate::codec::{ai_text, event_value, number, read_reply, read_tagged, reply_text};
+use crate::request::Key;
+use crate::{DbView, Reply, StoreError};
 
 /// 返事と、変更のすべてを書く。一つでも当てられなければ、呼んだ側が全部を取り消す
 pub(crate) fn apply(tx: &Transaction, key: &Key, outcome: &Outcome) -> Result<Reply, StoreError> {
@@ -369,6 +370,13 @@ impl Writer<'_> {
                     .field
                     .ok_or_else(|| internal("項目のない文章の履歴"))?;
                 self.uses(Some(*id), event.obj, field);
+            }
+        }
+        for value in [&event.from, &event.to].into_iter().flatten() {
+            let (own, text) = event_value(Some(value));
+            let read = own.map(|own| read_tagged(event.obj.kind, &own));
+            if text.is_none() && read.flatten().as_ref() != Some(value) {
+                return Err(internal("読み戻せない履歴"));
             }
         }
         let (from_value, from_text) = event_value(event.from.as_ref());

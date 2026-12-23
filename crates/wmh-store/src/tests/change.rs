@@ -11,16 +11,16 @@ use serde_json::json;
 use wmh_rules::change::{Change, EventKind, Item, Outcome, State, Value, Warning, WarningCode};
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj, Ref};
-use wmh_rules::reject::Code;
+use wmh_rules::reject::{Code, Reason};
 use wmh_rules::rows::*;
 use wmh_rules::{
-    ActorAdd, Ai, Conversation, Given, Init, Op, Origin, Permission, ProjectAdd, ProjectEdit,
-    Provider, Reader, Request, TextAudience, View, decide,
+    ActorAdd, ActorEdit, Ai, Conversation, Given, Init, Op, Origin, Permission, ProjectAdd,
+    ProjectEdit, Provider, Reader, Request, TextAudience, View, decide,
 };
 
 use super::*;
 use crate::codec::{event_value, read_reply, read_tagged, reply_text};
-use crate::{DbView, Done, Key, Reply, Who};
+use crate::{DbView, Done, Input, Reply};
 
 /// ほかのプロセスとも重ならないID
 pub struct Fresh;
@@ -45,14 +45,9 @@ pub fn init(store: &Store, generation: &str, op: OpId) -> Changed {
         op,
         conversation: Conversation::NotGiven,
     };
-    let who = Who {
-        operation: "init",
-        actor: None,
-        decided_by: None,
-        reader: Reader::Human,
-    };
-    let key = Key::new(op, &who, &json!({"admin_name": own.admin_name}));
-    store.init(Ulid::parse(generation).unwrap(), &key, |view| {
+    let input = Input::new("init", &json!({"admin_name": own.admin_name}));
+    let generation = Ulid::parse(generation).unwrap();
+    store.init(generation, op, &Reader::Human, &input, |view| {
         wmh_rules::init(view, &mut Fresh, &own)
     })
 }
@@ -85,24 +80,26 @@ pub fn request(by: ActorId) -> Request {
     }
 }
 
-fn key(request: &Request, op: &Op) -> Key {
-    let who = Who::of("test", request);
-    Key::new(request.op, &who, &json!({"test": format!("{op:?}")}))
+fn input(op: &Op) -> Input {
+    Input::new("test", &json!({"test": format!("{op:?}")}))
 }
 
 pub fn run(store: &Store, request: &Request, op: &Op) -> Changed {
-    store.change(&key(request, op), |view| {
-        decide(view, &mut Fresh, request, op)
-    })
+    run_with(store, request, op, |_| ())
 }
 
 /// 規則の結果に手を加えてから、保存に渡す
 fn run_with(store: &Store, request: &Request, op: &Op, edit: impl FnOnce(&mut Outcome)) -> Changed {
-    store.change(&key(request, op), |view| {
+    store.change(request, &input(op), |view| {
         let mut outcome = decide(view, &mut Fresh, request, op)?;
         edit(&mut outcome);
         Ok(outcome)
     })
+}
+
+/// 送り直すだけ。もう一度判断したら、試験を落とす
+fn resend(store: &Store, request: &Request, input: &Input) -> Changed {
+    store.change(request, input, |_| panic!("もう一度判断した"))
 }
 
 pub fn applied(changed: Changed) -> Reply {
@@ -145,11 +142,9 @@ pub fn project_of(reply: &Reply) -> ProjectId {
 
 /// DBがどんな形でも、変更を試みる
 pub fn attempt(store: &Store) -> Result<(), StoreError> {
-    let mut request = request(ActorId(Fresh.next()));
-    let changed = store.change(&key(&request, &add_agent()), |view| {
-        request.given.actor_arg = Some(view.admins()?[0]);
-        decide(view, &mut Fresh, &request, &add_agent())
-    });
+    let by = store.read(|view| view.admins());
+    let by = by.map_or_else(|_| ActorId(Fresh.next()), |admins| admins[0]);
+    let changed = run(store, &request(by), &add_agent());
     match changed {
         Ok(_) => Ok(()),
         Err(ChangeError::Store(error)) => Err(error),
@@ -208,12 +203,11 @@ fn big_change(store: &Store) -> (Request, Op) {
     (request, Op::ProjectAdd(add_project(&"題".repeat(900_000))))
 }
 
-fn big_key(request: &Request) -> Key {
-    Key::new(
-        request.op,
-        &Who::of("test", request),
-        &json!({"test": "big"}),
-    )
+/// 大きな入力の照合値は、試験のビルドでは時間が掛かるので、短いもので代える
+fn run_big(store: &Store, request: &Request, op: &Op) -> Changed {
+    store.change(request, &Input::new("test", &json!("big")), |view| {
+        decide(view, &mut Fresh, request, op)
+    })
 }
 
 /// 子のプロセスで行うこと
@@ -226,9 +220,7 @@ pub fn child(store: &Store, task: &str) {
     match task {
         "big" => {
             let (request, op) = big_change(store);
-            report(store.change(&big_key(&request), |view| {
-                decide(view, &mut Fresh, &request, &op)
-            }));
+            report(run_big(store, &request, &op));
         }
         "same" => {
             let op = OpId(Ulid::parse("01QAP8QZ00SCRP5M53N7GNMYDK").unwrap());
@@ -327,7 +319,7 @@ fn saved_objects_are_read_back_as_decided() {
     let reply = save(&proxy, &edit);
     // 前から読めない対象が変わったことは、返事に示さない
     assert_eq!(reply.items.len(), 1);
-    let resent = store.change(&key(&proxy, &edit), |_| panic!("もう一度判断した"));
+    let resent = resend(&store, &proxy, &input(&edit));
     assert_eq!(resent, Ok(Done::Replayed(reply)));
 
     view(&store, |view| {
@@ -447,65 +439,123 @@ fn wmh_10_a_resend_gets_the_first_reply() {
         source: None,
         ..request.clone()
     };
-    let never = |key: &Key| store.change(key, |_| panic!("もう一度判断した"));
-    assert_eq!(
-        never(&key(&resent, &add)),
-        Ok(Done::Replayed(reply.clone()))
-    );
-    assert_eq!(never(&key(&same, &edit)), Ok(Done::Replayed(kept)));
-    let different = key(&request, &edit);
-    assert_eq!(never(&different), Err(ChangeError::OpMismatch));
+    let again = resend(&store, &resent, &input(&add));
+    assert_eq!(again, Ok(Done::Replayed(reply.clone())));
+    let again = resend(&store, &same, &input(&edit));
+    assert_eq!(again, Ok(Done::Replayed(kept)));
+    let different = resend(&store, &request, &input(&edit));
+    assert_eq!(different, Err(ChangeError::OpMismatch));
     assert_eq!(dump(&store), before);
 
     // 消去で照合値を消した後は、内容を問わず最初の返事を返す
     raw(&root)
         .execute("UPDATE requests SET input = NULL", [])
         .unwrap();
-    assert_eq!(never(&different), Ok(Done::Replayed(reply)));
+    let different = resend(&store, &request, &input(&edit));
+    assert_eq!(different, Ok(Done::Replayed(reply)));
 }
 
-/// WMH-10、17。操作する人、判断した人、読む相手、操作の名前が違えば、入力の照合値を消した後でも
-/// 断る。同じ人を環境変数で渡し直しても、同じ操作とみなす
+/// WMH-10、17、40。操作する人、判断した人、読む相手、操作の名前が違えば、入力の照合値を消した後でも
+/// 断る。渡し方が食い違っていれば、照合する前に、規則と同じ理由で断る
 #[test]
 fn wmh_10_a_resend_by_or_for_someone_else_is_refused() {
     let dir = TempDir::new("resend-who");
     let root = made(&dir, "root");
     let store = patient(&root);
-    let agent = applied(run(&store, &request(admin(&store)), &add_agent()));
+    let admin = admin(&store);
+    let agent = applied(run(&store, &request(admin), &add_agent()));
     let agent = ActorId(agent.items[0].obj.id);
-    let first = request(agent);
-    applied(run(&store, &first, &add_agent()));
+    let claude = Some(Reader::Ai(Provider::parse("claude").unwrap()));
+    let given = |by: &Request, given: Given| Request {
+        given,
+        ..by.clone()
+    };
+    let by_agent = request(agent);
+    let mut by_person = request(admin);
+    by_person.given.reader_arg = Some(Reader::Human);
+    for first in [&by_agent, &by_person] {
+        applied(run(&store, first, &add_agent()));
+    }
+    let own = input(&add_agent());
 
-    let input = json!({"test": format!("{:?}", add_agent())});
-    let mut by_env = first.clone();
-    by_env.given.actor_env = by_env.given.actor_arg.take();
-    by_env.decided_by = Some(agent);
-    let mut other_actor = first.clone();
-    other_actor.given.actor_arg = Some(admin(&store));
-    let mut other_reader = first.clone();
-    other_reader.given.reader_arg = Some(Reader::Human);
+    // 同じ人を環境変数で渡しても、判断した人に自分を挙げても、同じ操作
+    let env = |id| Given {
+        actor_env: Some(id),
+        ..Given::default()
+    };
+    let same = Request {
+        decided_by: Some(agent),
+        ..given(&by_agent, env(agent))
+    };
     let other_judge = Request {
-        decided_by: Some(admin(&store)),
-        ..first.clone()
+        decided_by: Some(admin),
+        ..by_agent.clone()
+    };
+    let other_reader = Given {
+        reader_arg: claude.clone(),
+        ..by_agent.given.clone()
+    };
+    let others = [
+        other_judge,
+        given(&by_agent, other_reader),
+        given(&by_agent, request(admin).given),
+        given(&by_person, request(admin).given),
+    ];
+    let two_readers = Given {
+        reader_env: claude,
+        ..by_person.given.clone()
+    };
+    let person_by_env = Given {
+        reader_arg: Some(Reader::Human),
+        ..env(admin)
+    };
+    let two_actors = Given {
+        actor_arg: Some(admin),
+        ..env(agent)
+    };
+    let refused = [
+        (given(&by_person, two_readers), Reason::OtherReader),
+        (
+            given(&by_person, person_by_env),
+            Reason::PersonByEnvironment,
+        ),
+        (given(&by_agent, two_actors), Reason::OtherActor),
+    ];
+    let reason = |changed: Changed| match changed {
+        Err(ChangeError::Refused(reject)) => reject.reason,
+        other => panic!("{other:?}"),
     };
     for erased in [false, true] {
         if erased {
             let erase = "UPDATE requests SET input = NULL";
             raw(&root).execute(erase, []).unwrap();
         }
-        let resend = |operation, request: &Request| {
-            let key = Key::new(first.op, &Who::of(operation, request), &input);
-            store.change(&key, |_| panic!("もう一度判断した"))
-        };
-        for same in [&first, &by_env] {
-            assert!(matches!(resend("test", same), Ok(Done::Replayed(_))));
+        for same in [&by_agent, &by_person, &same] {
+            let again = resend(&store, same, &own);
+            assert!(matches!(again, Ok(Done::Replayed(_))), "{again:?}");
         }
-        for other in [&other_actor, &other_reader, &other_judge] {
-            let refused = resend("test", other);
-            assert_eq!(refused, Err(ChangeError::OpMismatch), "{erased} {other:?}");
+        for other in &others {
+            let again = resend(&store, other, &own);
+            assert_eq!(again, Err(ChangeError::OpMismatch), "{erased} {other:?}");
         }
-        assert_eq!(resend("other", &first), Err(ChangeError::OpMismatch));
+        let renamed = Input::new("other", &json!({"test": format!("{:?}", add_agent())}));
+        let again = resend(&store, &by_agent, &renamed);
+        assert_eq!(again, Err(ChangeError::OpMismatch));
+        for (wrong, expected) in &refused {
+            assert_eq!(reason(resend(&store, wrong, &own)), *expected);
+        }
     }
+
+    // 活動を終えたActorは、再送もできない
+    let retire = Op::ActorEdit(ActorEdit {
+        actor: agent,
+        expect: None,
+        name: None,
+        admin: None,
+        state: Some(Life::Retired),
+    });
+    applied(run(&store, &request(admin), &retire));
+    assert_eq!(reason(resend(&store, &by_agent, &own)), Reason::Retired);
 }
 
 /// DBを置いた後に確かめられなければ、`busy` ではなく、確定したか分からないと返す。送り直せば決まる
@@ -595,15 +645,8 @@ fn every_kind_of_reply_is_read_back() {
 }
 
 #[test]
-fn the_order_of_fields_does_not_change_the_key() {
-    let op = OpId(Fresh.next());
-    let parse = |text: &str| {
-        Key::new(
-            op,
-            &Who::of("test", &request(ActorId(op.0))),
-            &serde_json::from_str(text).unwrap(),
-        )
-    };
+fn the_order_of_fields_does_not_change_the_input() {
+    let parse = |text: &str| Input::new("test", &serde_json::from_str(text).unwrap());
     let own = parse(r#"{"a": {"b": 1, "c": [1, 2]}, "d": null}"#);
     assert_eq!(own, parse(r#"{"d": null, "a": {"c": [1, 2], "b": 1}}"#));
     assert_ne!(own, parse(r#"{"d": null, "a": {"c": [2, 1], "b": 1}}"#));
@@ -780,6 +823,10 @@ fn wmh_12_an_outcome_that_does_not_fit_leaves_nothing() {
             }),
         ),
         (
+            "違う種類の状態の履歴",
+            Box::new(|own| event(own).to = Some(Value::State(State::Task(TaskState::Done)))),
+        ),
+        (
             "返事の違う更新番号",
             Box::new(|own| own.items[0].rev = Rev(9)),
         ),
@@ -880,9 +927,7 @@ fn stop_and_resend(root: &Path, point: &str, spilled: bool, done: bool) {
     let left = dump(&store);
     assert_eq!(left == before, !done, "{point}");
     let (request, op) = big_change(&store);
-    let changed = store.change(&big_key(&request), |view| {
-        decide(view, &mut Fresh, &request, &op)
-    });
+    let changed = run_big(&store, &request, &op);
     assert!(started.elapsed() < Duration::from_secs(30), "{point}");
     match (done, changed) {
         (true, Ok(Done::Replayed(reply))) => {

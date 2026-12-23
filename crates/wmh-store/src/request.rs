@@ -3,74 +3,65 @@
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use wmh_rules::Reader;
 use wmh_rules::change::{Item, Warning};
 use wmh_rules::ids::{ActorId, OpId, Ulid};
 use wmh_rules::reject::{Reject, Stop};
-use wmh_rules::{Reader, Request};
 
 use crate::StoreError;
 use crate::codec::{broken, read_reply};
 
-/// 誰が、誰に見せるために、何をするか。送り直すときも同じでなければならない。
-///
-/// 文章は入らないので、この照合値は、文章を消去した後も残す
+/// 操作の名前と、入力の内容の照合値。送り直すときも同じでなければならない
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Who {
-    /// 操作の名前。`project add` など
-    pub operation: &'static str,
-    /// 操作する人。最初の管理者を作るときは、まだいない
-    pub actor: Option<ActorId>,
-    /// 判断した人。省けば、操作する人と同じ
-    pub decided_by: Option<ActorId>,
-    pub reader: Reader,
+pub struct Input {
+    operation: &'static str,
+    digest: [u8; 32],
 }
 
-impl Who {
-    /// 規則に渡すものから作る。環境変数と引数のどちらで渡しても、同じになる
-    pub fn of(operation: &'static str, request: &Request) -> Self {
-        let given = &request.given;
-        let reader = given.reader_arg.as_ref().or(given.reader_env.as_ref());
+impl Input {
+    /// `operation` は `project add` など。`content` には、対象、項目、読んだときの更新番号を入れる。
+    /// 発端、経路、会話の値、秘密ではないと確かめた印は、送り直すときに変わり得るので入れない。
+    /// 項目の並び順は問わない
+    pub fn new(operation: &'static str, content: &Value) -> Self {
         Self {
             operation,
-            actor: given.actor_env.or(given.actor_arg),
-            decided_by: request.decided_by,
-            reader: reader.cloned().unwrap_or(Reader::AnyAi),
+            digest: digest(content),
         }
     }
+}
 
-    fn content(&self) -> Value {
+/// 操作IDと、二つの照合値。
+///
+/// `who` は、誰が、誰に見せるために、何をするか。文章は入らないので、文章を消去した後も残す
+pub(crate) struct Key {
+    pub op: OpId,
+    pub who: [u8; 32],
+    pub input: [u8; 32],
+}
+
+impl Key {
+    /// `actor` と `reader` は、渡し方を規則で確かめた後のもの。最初の管理者を作るときは、
+    /// 操作する人がまだいない
+    pub fn new(
+        op: OpId,
+        actor: Option<ActorId>,
+        decided_by: Option<ActorId>,
+        reader: &Reader,
+        input: &Input,
+    ) -> Self {
         let id = |id: Option<ActorId>| id.map(|id| id.0.to_string());
-        let reader = match &self.reader {
+        let reader = match reader {
             Reader::Human => "human".into(),
             Reader::Index => "index".into(),
             Reader::AnyAi => "ai".into(),
             Reader::Ai(provider) => format!("ai:{}", provider.as_str()),
         };
-        json!([
-            self.operation,
-            id(self.actor),
-            id(self.decided_by.or(self.actor)),
-            reader
-        ])
-    }
-}
-
-/// 操作IDと、二つの照合値
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Key {
-    pub(crate) op: OpId,
-    pub(crate) who: [u8; 32],
-    pub(crate) input: [u8; 32],
-}
-
-impl Key {
-    /// `input` は、入力の内容。対象、項目、読んだときの更新番号を入れる。発端、経路、会話の値、
-    /// 秘密ではないと確かめた印は、送り直すときに変わり得るので入れない。項目の並び順は問わない
-    pub fn new(op: OpId, who: &Who, input: &Value) -> Self {
+        // 判断した人を省いたのと、操作する人を挙げたのは、同じ
+        let judge = id(decided_by.or(actor));
         Self {
             op,
-            who: digest(&who.content()),
-            input: digest(input),
+            who: digest(&json!([input.operation, id(actor), judge, reader])),
+            input: input.digest,
         }
     }
 }
@@ -126,26 +117,34 @@ impl From<Stop<StoreError>> for ChangeError {
     }
 }
 
-/// 操作IDの記録との照合
-pub(crate) enum Seen {
-    New,
-    Same(Reply),
-    Different,
+/// 前に保存した操作の記録
+pub(crate) struct Record {
+    who: [u8; 32],
+    /// 消去で消した後は `None`
+    input: Option<[u8; 32]>,
+    reply: String,
 }
 
-pub(crate) fn seen(conn: &Connection, key: &Key) -> Result<Seen, StoreError> {
-    let sql = "SELECT who, input, reply FROM requests WHERE op_id = ?1";
-    let found: Option<([u8; 32], Option<[u8; 32]>, String)> = conn
-        .query_row(sql, [key.op.0.to_string()], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })
-        .optional()?;
-    Ok(match found {
-        None => Seen::New,
-        Some((who, ..)) if who != key.who => Seen::Different,
-        Some((_, Some(input), _)) if input != key.input => Seen::Different,
-        // 消去で入力の照合値を消した操作は、同じ内容かを確かめられない。何も書かないので、
-        // 最初の返事を返す
-        Some((.., reply)) => Seen::Same(read_reply(&reply).ok_or_else(broken)?),
-    })
+impl Record {
+    pub fn find(conn: &Connection, op: OpId) -> Result<Option<Self>, StoreError> {
+        let sql = "SELECT who, input, reply FROM requests WHERE op_id = ?1";
+        let found = conn.query_row(sql, [op.0.to_string()], |row| {
+            Ok(Self {
+                who: row.get(0)?,
+                input: row.get(1)?,
+                reply: row.get(2)?,
+            })
+        });
+        Ok(found.optional()?)
+    }
+
+    /// 同じ操作の再送なら、最初の返事
+    pub fn replay(&self, key: &Key) -> Result<Done, ChangeError> {
+        // 入力の照合値を消した操作は、同じ内容かを確かめられない。何も書かないので、最初の返事を返す
+        if self.who != key.who || self.input.is_some_and(|own| own != key.input) {
+            return Err(ChangeError::OpMismatch);
+        }
+        let reply = read_reply(&self.reply).ok_or_else(broken)?;
+        Ok(Done::Replayed(reply))
+    }
 }

@@ -5,13 +5,13 @@ use std::collections::BTreeSet;
 
 use proptest::collection::vec as many;
 use serde_json::json;
-use wmh_rules::change::{Change, Event};
-use wmh_rules::ids::{OpId, Ulid};
+use wmh_rules::change::{Change, Event, Outcome};
+use wmh_rules::ids::{OpId, Time, Ulid};
 use wmh_rules::refs::Obj;
 use wmh_rules::reject::Stop;
-use wmh_rules::rows::ActorKind;
+use wmh_rules::rows::{Act, ActorKind, Channel, Object};
 use wmh_rules::{Ids, Op, ProjectAdd, Reader, Request, View, decide, init};
-use wmh_store::{ChangeError, DataRoot, Done, Key, Position, Settings, Store, StoreError, Who};
+use wmh_store::{ChangeError, DataRoot, Done, Input, Position, Settings, Store, StoreError};
 
 mod common;
 #[path = "../../wmh-rules/src/tests/world.rs"]
@@ -24,6 +24,8 @@ struct Both {
     world: World,
     store: Store,
     ops: Counter,
+    /// 当てた履歴と、その操作の記録
+    events: Vec<(Event, Act)>,
     _dir: TempDir,
 }
 
@@ -36,6 +38,7 @@ impl Both {
             world: World::empty(),
             store: Store::new(&root, &Settings::default()),
             ops: Counter(1 << 64),
+            events: Vec::new(),
             _dir: dir,
         };
         own.init();
@@ -57,33 +60,43 @@ impl Both {
         let first = first("名前");
         let mut ids = Counter(self.world.ids.0);
         let expected = init(&self.world, &mut ids, &first).unwrap();
-        let who = Who {
-            operation: "init",
-            actor: None,
-            decided_by: None,
-            reader: Reader::Human,
-        };
-        let key = Key::new(first.op, &who, &json!({}));
+        let input = Input::new("init", &json!({}));
         let mut own = Counter(self.world.ids.0);
+        let (generation, reader) = (self.ops.next(), &Reader::Human);
         let done = self
             .store
-            .init(self.ops.next(), &key, |view| init(view, &mut own, &first));
+            .init(generation, first.op, reader, &input, |view| {
+                init(view, &mut own, &first)
+            });
         assert!(matches!(done, Ok(Done::Applied(_))), "{done:?}");
         self.world.ids = ids;
-        self.world.apply(&expected);
+        self.apply(&expected);
+    }
+
+    fn apply(&mut self, outcome: &Outcome) {
+        self.world.apply(outcome);
+        let events = outcome.changes.iter().filter_map(|change| match change {
+            Change::Event(event) => Some((event.clone(), outcome.act)),
+            _ => None,
+        });
+        self.events.extend(events);
     }
 
     /// 両方に流して比べる。断られたら、その理由を返す
     fn step(&mut self, request: &Request, op: &Op) -> Result<(), String> {
+        // 時刻と経路も、操作ごとに変える
+        let op_id = self.ops.next();
+        let number = op_id.bits() as u64;
         let request = Request {
-            op: OpId(self.ops.next()),
+            op: OpId(op_id),
+            at: Time(number),
+            channel: Channel::ALL[number as usize % Channel::ALL.len()],
             ..request.clone()
         };
-        let who = Who::of("test", &request);
-        let key = Key::new(request.op, &who, &json!(format!("{op:?}")));
+        let input = Input::new("test", &json!(format!("{op:?}")));
         let mut ids = Counter(self.world.ids.0);
         let mut decided = None;
-        let done = self.store.change(&key, |view| {
+        let done = self.store.change(&request, &input, |view| {
             let outcome = decide(view, &mut ids, &request, op)?;
             decided = Some(outcome.clone());
             Ok(outcome)
@@ -93,8 +106,10 @@ impl Both {
                 assert_eq!(decided.as_ref(), Some(&expected));
                 assert_eq!(reply.items, expected.items);
                 assert_eq!(reply.warnings, expected.warnings);
-                self.world.apply(&expected);
-                let again = self.store.change(&key, |_| panic!("もう一度判断した"));
+                self.apply(&expected);
+                let again = self
+                    .store
+                    .change(&request, &input, |_| panic!("もう一度判断した"));
                 assert_eq!(again, Ok(Done::Replayed(reply)));
                 Ok(())
             }
@@ -131,22 +146,27 @@ impl Both {
             // 少しずつ読んでも、履歴のすべてが、当てた順に一度ずつ返る
             let now = view.position()?;
             let mut position = Position { seq: 0, ..now };
-            let mut events: Vec<Event> = Vec::new();
+            let mut events = Vec::new();
             loop {
                 let next = view.changes(position, None, 7)?;
                 assert!(next.items.iter().all(|own| own.seq > position.seq));
-                events.extend(next.items.into_iter().map(|own| own.event));
+                for own in next.items {
+                    let made = match &world.objects[&own.event.obj] {
+                        Object::Actor(own) => own.made,
+                        Object::Project(own) => own.made,
+                        other => panic!("{other:?}"),
+                    };
+                    let origin = made.source.map(|id| world.refs[&id].2.clone());
+                    assert_eq!(own.origin, origin);
+                    events.push((own.event, own.act));
+                }
                 position = next.position;
                 if next.remaining == 0 {
                     break;
                 }
             }
             assert_eq!(position, now);
-            let expected = world.changes.iter().filter_map(|change| match change {
-                Change::Event(event) => Some(event.clone()),
-                _ => None,
-            });
-            assert_eq!(events, expected.collect::<Vec<_>>());
+            assert_eq!(events, self.events);
             Ok::<_, StoreError>(())
         });
         compared.unwrap();

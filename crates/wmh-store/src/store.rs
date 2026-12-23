@@ -8,15 +8,16 @@ use std::time::{Duration, Instant};
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use wmh_rules::change::Outcome;
-use wmh_rules::ids::Ulid;
+use wmh_rules::ids::{OpId, Ulid};
 use wmh_rules::reject::Stop;
+use wmh_rules::{Reader, Request, caller};
 
 use crate::apply::apply;
 use crate::config::{DataRoot, MAX_WAIT};
 use crate::lock::Lock;
-use crate::request::{Seen, seen};
+use crate::request::{Key, Record};
 use crate::schema::schema;
-use crate::{ChangeError, DbView, Done, Key, Reply, SCHEMA_VERSION, Settings, StoreError};
+use crate::{ChangeError, DbView, Done, Input, Reply, SCHEMA_VERSION, Settings, StoreError};
 
 /// SQLiteのファイルの先頭に書く、WMHのDBだという印（`WMHd`）。
 /// 形の版は、同じ先頭の `user_version` にも書く。どちらも、形の版が変わっても動かさない
@@ -51,20 +52,22 @@ impl Store {
     pub fn init(
         &self,
         generation: Ulid,
-        key: &Key,
+        op: OpId,
+        reader: &Reader,
+        input: &Input,
         decide: impl FnOnce(&DbView) -> Result<Outcome, Stop<StoreError>>,
     ) -> Result<Done, ChangeError> {
+        let key = &Key::new(op, None, None, reader, input);
         fs::create_dir_all(&self.folder).map_err(StoreError::from)?;
         let deadline = self.deadline();
         let _lock = Lock::acquire(&self.folder.join("lock"), deadline)?;
         #[cfg(test)]
         crate::stop::at("init:locked");
-        match self.read_until(deadline, |tx| seen(tx, key)) {
+        match self.read_until(deadline, |tx| Record::find(tx, op)) {
             Err(StoreError::Missing) => {}
             Err(error) => return Err(error.into()),
-            Ok(Seen::New) => return Err(StoreError::AlreadyExists.into()),
-            Ok(Seen::Same(reply)) => return Ok(Done::Replayed(reply)),
-            Ok(Seen::Different) => return Err(ChangeError::OpMismatch),
+            Ok(None) => return Err(StoreError::AlreadyExists.into()),
+            Ok(Some(record)) => return record.replay(key),
         }
         self.remove_unfinished()?;
         let made = self.create(&generation.to_string(), deadline, key, decide);
@@ -76,10 +79,13 @@ impl Store {
 
     /// 一つの変更。鍵と書き込みの権利を取り、`decide` が今の状態から決めた結果を、全部
     /// 保存するか、何も保存しない（WMH-12）。同じ操作の再送には、`decide` を呼ばずに
-    /// 最初の返事を返す（WMH-10）
+    /// 最初の返事を返す（WMH-10）。
+    ///
+    /// 再送でも、操作する人と読む相手の渡し方は先に規則で確かめ、断られたら返事を渡さない（WMH-40）
     pub fn change(
         &self,
-        key: &Key,
+        request: &Request,
+        input: &Input,
         decide: impl FnOnce(&DbView) -> Result<Outcome, Stop<StoreError>>,
     ) -> Result<Done, ChangeError> {
         if !exists(&self.folder)? {
@@ -95,12 +101,16 @@ impl Store {
             .map_err(StoreError::from)?;
         #[cfg(test)]
         crate::stop::at("change:begun");
-        match seen(&tx, key)? {
-            Seen::New => {}
-            Seen::Same(reply) => return Ok(Done::Replayed(reply)),
-            Seen::Different => return Err(ChangeError::OpMismatch),
+        let key = caller(&DbView(&tx), &request.given).map(|caller| {
+            let actor = caller.actor.map(|actor| actor.id);
+            Key::new(request.op, actor, request.decided_by, &caller.reader, input)
+        });
+        if let Some(record) = Record::find(&tx, request.op)? {
+            return record.replay(&key?);
         }
+        // 初めての操作では、断る理由の順を規則に任せる
         let outcome = decide(&DbView(&tx))?;
+        let key = &key?;
         #[cfg(test)]
         crate::stop::at("change:decided");
         let reply = apply(&tx, key, &outcome)?;
