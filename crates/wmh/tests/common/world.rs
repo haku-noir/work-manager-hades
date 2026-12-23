@@ -170,6 +170,8 @@ impl World {
                 requester: None,
                 assignee: None,
                 parent: None,
+                goals: None,
+                projects: None,
                 derived_from: Vec::new(),
                 reason: None,
             })

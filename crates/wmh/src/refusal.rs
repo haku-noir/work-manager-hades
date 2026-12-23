@@ -172,6 +172,7 @@ fn label(input: Input) -> &'static str {
         Input::Inputs => "参照する資料",
         Input::Reason => "理由",
         Input::On => "待つ相手",
+        Input::Keep => "残すTask",
     }
 }
 
@@ -224,6 +225,9 @@ fn sentence(reason: Reason) -> String {
         Reason::WrongState => "今の状態では、その操作ができない",
         Reason::RequesterFixed => "依頼者は、一度決めたら変えられない",
         Reason::RunActive => "動いている実行がある",
+        Reason::RunsLeft => {
+            "動いている実行がある。先に終わらせるか、分からなければ end_runs を付けてください"
+        }
         Reason::Unmeetable => "満たしようのない依存",
         Reason::AlreadyTied => "もう結んである",
         Reason::NotTied => "外す結び付きがない",
