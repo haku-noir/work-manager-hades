@@ -1,7 +1,7 @@
 //! 成果物とその版、取り込み、受入と、代理の受入の確かめ。規則にまだ操作がないので、手で作った変更を
 //! 当てる。
 
-use wmh_rules::change::{Change, EventKind, Field, State, Value};
+use wmh_rules::change::{Change, Event, EventKind, Field, State, Value};
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Obj, Ref};
 use wmh_rules::rows::*;
@@ -94,19 +94,7 @@ fn turn(own: &Artifact, to: Availability, kind: EventKind) -> (Artifact, Vec<Cha
 
 /// 差し戻して、作業に戻す
 fn send_back(desk: &mut Desk, own: &Report) {
-    let (reason, text) = desk.text(own.id, Field::Reason);
-    let (_, mut changes) = move_report(own, ReportState::Returned);
-    because(&mut changes, Some(reason));
-    let task = desk.put_task(|now| (now.state, now.in_review) = (TaskState::InProgress, None));
-    changes.extend(desk.move_task(&task));
-    let (id, kind, act) = (own.id, ReturnKind::Returned, own.made);
-    let end = End::Report {
-        id,
-        kind,
-        reason,
-        act,
-    };
-    changes.extend([text, Change::End(end)]);
+    let (task, changes) = returning(desk, own);
     desk.hand(&changes);
     desk.task = task;
 }
@@ -120,6 +108,15 @@ fn refuse_each(desk: &mut Desk, right: &[Change], swaps: Vec<Swap>) {
         swap(&mut wrong);
         assert_ne!(wrong, right, "{name}");
         desk.refuse_all(name, &wrong);
+    }
+}
+
+/// どの履歴にも、`version` を付ける
+fn about(changes: &mut [Change], version: Option<Ver>) {
+    for change in changes {
+        if let Change::Event(event) = change {
+            event.version = version;
+        }
     }
 }
 
@@ -325,6 +322,10 @@ fn a_result_is_registered_with_its_report() {
         }
     };
     let swaps: Vec<Swap> = vec![
+        (
+            "作った実行のない、報告に挙げた新しい版",
+            Box::new(|own| version_row(own).made_by = None),
+        ),
         (
             "挙げていない、実行が作った版",
             Box::new(|own| {
@@ -772,4 +773,255 @@ fn wmh_15_an_integrated_dependency_follows_the_stored_rows() {
     assert_eq!([early, task, late].map(read), [false, true, false]);
     assert_eq!(notes(&desk, late), open);
     assert_eq!(notes(&desk, task), open);
+}
+
+/// WMH-3、18。受入の行だけでは、受け入れたことにならない。版も受入もない作業は、完了にできない
+#[test]
+fn wmh_3_an_acceptance_needs_its_report_and_task() {
+    let mut desk = Desk::new("only-row");
+    let done = desk.put_task(|now| now.state = TaskState::Done);
+    let moved = desk.move_task(&done);
+    desk.refuse_all("版も受入もない完了", &moved);
+    begin(&mut desk);
+    let (own, _) = hand_in_result(&mut desk, &[]);
+    let row = accepting(&mut desk, &own).changes[..1].to_vec();
+    desk.refuse_all("受入待ちのままの受入", &row);
+    send_back(&mut desk, &own);
+    desk.refuse_all("差し戻した報告の受入の行", &row);
+
+    // 失敗した実行の報告と、初めから受け入れた報告
+    let mut run = start(&mut desk);
+    for (name, result) in [
+        ("失敗した実行の受入", RunState::Failed),
+        ("初めから受け入れた報告", RunState::Succeeded),
+    ] {
+        let mut run = run.clone();
+        let (mut own, texts) = report(&mut desk, &run, result);
+        own.now.state = ReportState::Accepted;
+        let right = accepting(&mut desk, &own);
+        let rest = right.changes.into_iter().filter(|own| {
+            let of_report = |obj: &Event| obj.kind == EventKind::Acceptance;
+            !matches!(own, Change::Put(Row::Report(..)))
+                && !matches!(own, Change::Event(own) if of_report(own))
+        });
+        let made = Change::Make(Object::Report(own));
+        let all = [texts, settle(&mut run, result), vec![made], rest.collect()];
+        desk.refuse_all(name, &all.concat());
+    }
+    let (own, texts) = report(&mut desk, &run, RunState::Failed);
+    let ended = settle(&mut run, RunState::Failed);
+    desk.hand(&[texts, ended, vec![Change::Make(Object::Report(own))]].concat());
+    let conn = desk.both.raw();
+    let sql = "DROP TRIGGER reports_state;
+               UPDATE reports SET state = 'accepted' WHERE result = 'failed';";
+    let refused = conn.execute_batch(sql).unwrap_err().to_string();
+    assert!(refused.contains("CHECK"), "{refused}");
+}
+
+/// WMH-22、25。代理の操作には、発端と、判断に合う記録が一つある。実行した本人が記録した受入には、
+/// 印を付ける
+#[test]
+fn wmh_22_25_every_proxied_judgement_is_marked_once() {
+    let mut desk = Desk::new("marked");
+    begin(&mut desk);
+    let [admin, agent, other] = [0, 2, 4].map(|at| desk.both.world.actors[at]);
+    let (id, to) = (desk.task.id, Some(agent));
+    let task = desk.put_task(|now| now.assignee = to);
+    let moved = desk.move_task(&task);
+    let on = Node::Task(id);
+    let assign = |act| [vec![Change::Add(Fixed::Assignment { on, to, act })], moved].concat();
+    desk.both.hand(assign).unwrap();
+    desk.task = task;
+    let (own, _) = hand_in_result(&mut desk, &[]);
+    assert_eq!(own.executor, agent);
+
+    // 代理の差し戻し
+    desk.both.acting = Some((agent, admin));
+    let (back, changes) = returning(&mut desk, &own);
+    desk.hand_every_part("代理で差し戻す", &changes);
+    desk.task = back;
+    desk.both.acting = None;
+    let (own, _) = hand_in_result(&mut desk, &[]);
+    let stray = proxied(&desk.task, Decision::Return, own.id.0, own.made);
+    desk.refuse_all(
+        "代理でない操作の記録",
+        &[Change::Add(Fixed::Proxy(stray.clone()))],
+    );
+
+    // 自分の結果の印
+    let flip = |own: &mut Vec<Change>| {
+        for change in own {
+            match change {
+                Change::Add(Fixed::Acceptance(own)) => own.own_result ^= true,
+                Change::Add(Fixed::Proxy(own)) => own.own_result ^= true,
+                _ => {}
+            }
+        }
+    };
+    let right = accepting(&mut desk, &own);
+    assert!(right.row.own_result);
+    let mut wrong = right.changes.clone();
+    flip(&mut wrong);
+    desk.refuse_all("記録した人が受け入れたのに、印のない受入", &wrong);
+    desk.both.acting = Some((agent, admin));
+    let right = accepting(&mut desk, &own);
+    let twice = Change::Add(Fixed::Proxy(Proxy {
+        record: Some(right.row.id.0),
+        ..stray.clone()
+    }));
+    let mut wrong = right.changes.clone();
+    let Some(Change::Add(Fixed::Proxy(row))) = wrong.last_mut() else {
+        panic!()
+    };
+    assert!(row.own_result);
+    row.own_result = false;
+    desk.refuse_all("本人が記録した印のない代理の記録", &wrong);
+    let more = [right.changes.clone(), vec![twice]].concat();
+    desk.refuse_all("同じ受入への、ほかの種類の記録", &more);
+    desk.hand(&right.changes);
+    desk.task = right.task.clone();
+
+    // 認めた受入は、同じ操作では取り消せない。別の操作なら、代理でも取り消せる
+    desk.both.acting = None;
+    let act = right.row.act;
+    let confirm = Change::End(End::Proxy {
+        id: right.proxy,
+        result: Reviewed::Confirmed,
+        reason: None,
+        act,
+    });
+    let (_, _, undo) = undoing(&mut desk, &right, false);
+    desk.refuse_all(
+        "認めながら取り消す",
+        &[undo, vec![confirm.clone()]].concat(),
+    );
+    desk.hand(&[confirm]);
+    desk.both.acting = Some((other, admin));
+    let (_, back, changes) = undoing(&mut desk, &right, false);
+    desk.hand_every_part("代理で取り消す", &changes);
+    desk.task = back;
+
+    // 保存の側では中身の分からない判断は、数だけを照らす
+    let task = desk.put_task(|_| ());
+    let moved = desk.move_task(&task);
+    let noted = |rows: &[(Decision, Obj, u128)]| {
+        let rows = rows.iter().map(|(decision, obj, id)| {
+            let mut row = proxied(&task, *decision, Ulid::from_bits(*id), act);
+            (row.obj, row.record) = (*obj, None);
+            Change::Add(Fixed::Proxy(row))
+        });
+        [moved.clone(), rows.collect()].concat()
+    };
+    let (edit, audience) = (Decision::Edit, Decision::Audience);
+    let (own, goal) = (Obj::from(id), Obj::from(desk.goal.id));
+    for (name, rows) in [
+        ("記録のない代理の編集", &[][..]),
+        (
+            "二つの記録のある代理の編集",
+            &[(edit, own, 1), (edit, goal, 2)],
+        ),
+        (
+            "同じ対象の二つの記録",
+            &[(audience, own, 1), (audience, own, 2)],
+        ),
+        ("していない受入の記録", &[(Decision::Accept, own, 1)]),
+    ] {
+        desk.refuse_all(name, &noted(rows));
+    }
+    desk.hand(&noted(&[(edit, own, 1)]));
+
+    // 発端のない代理の操作は、表が断る
+    let conn = desk.both.raw();
+    conn.pragma_update(None, "foreign_keys", 0).unwrap();
+    let sql = "INSERT INTO acts(op_id, by_actor, decided_by, channel, at)
+               SELECT 'x', by_actor, decided_by, channel, at FROM acts WHERE by_actor <> decided_by";
+    let refused = conn.execute(sql, []).unwrap_err().to_string();
+    assert!(refused.contains("CHECK"), "{refused}");
+}
+
+/// WMH-18。差し戻しも、受入の取り消しも、作業を作業中に戻す
+#[test]
+fn wmh_18_a_return_goes_back_to_work() {
+    for accepted in [false, true] {
+        let mut desk = Desk::new("back-to-work");
+        begin(&mut desk);
+        let (own, _) = hand_in_result(&mut desk, &[]);
+        let changes = if accepted {
+            let right = accept(&mut desk, &own);
+            undoing(&mut desk, &right, false).2
+        } else {
+            returning(&mut desk, &own).1
+        };
+        for state in [TaskState::Ready, TaskState::Cancelled] {
+            let mut wrong = changes.clone();
+            for change in &mut wrong {
+                match change {
+                    Change::Put(Row::Task(_, now)) => now.state = state,
+                    Change::Event(own) if own.kind == EventKind::State => {
+                        own.to = Some(Value::State(State::Task(state)));
+                    }
+                    _ => {}
+                }
+            }
+            desk.refuse_all(&format!("{accepted} {}", state.name()), &wrong);
+        }
+        desk.hand(&changes);
+    }
+}
+
+/// 履歴に付ける版は、実際にある版。受入の履歴は、報告の移り変わりを示す
+#[test]
+fn histories_name_what_exists() {
+    let mut desk = Desk::new("told-versions");
+    begin(&mut desk);
+    let (own, made) = hand_in_result(&mut desk, &[]);
+    desk.refuse_all(
+        "移り変わりのない受入の履歴",
+        &[Change::Event(told(EventKind::Acceptance, own.id, None))],
+    );
+    let mut right = accepting(&mut desk, &own).changes;
+    about(&mut right, Some(ver(99)));
+    desk.refuse_all("ない版の受入の履歴", &right);
+    about(&mut right, Some(ver(1)));
+    desk.hand(&right);
+
+    let child = desk.child().into();
+    let (_, mut right) = next_version(&mut desk, &made, child);
+    about(&mut right, Some(ver(99)));
+    desk.refuse_all("ない版の、版の履歴", &right);
+    about(&mut right, Some(ver(2)));
+    desk.hand(&right);
+}
+
+/// 作った元の版は、操作の前からある。別々の成果物の版は、履歴とどの順に並べてもよい
+#[test]
+fn versions_come_from_kept_versions_in_any_order() {
+    let mut desk = Desk::new("kept-sources");
+    let child = desk.child().into();
+    let made = [0, 1].map(|_| {
+        let (own, changes) = new_artifact(&mut desk, None);
+        desk.hand(&changes);
+        own
+    });
+    let first = &made[0];
+    let nobody = Obj::from(ArtifactId(desk.both.id()));
+    let (_, mut wrong) = next_version(&mut desk, first, child);
+    for (name, to, at) in [
+        ("まだない版を元にする", first.id.into(), Some(ver(3))),
+        ("ない成果物を元にする", nobody, None),
+    ] {
+        let Change::Add(Fixed::Ref { to: own, .. }) = &mut wrong[1] else {
+            panic!()
+        };
+        *own = Ref::Wmh(to, at, None);
+        desk.refuse_all(name, &wrong);
+    }
+    let Change::Add(Fixed::Ref { to: own, .. }) = &mut wrong[1] else {
+        panic!()
+    };
+    *own = Ref::Wmh(made[1].id.into(), Some(ver(1)), None);
+    let mut second = next_version(&mut desk, &made[1], child).1;
+    // 後の成果物の履歴を、先に置く
+    let event = second.pop().unwrap();
+    desk.hand(&[vec![event], wrong, second].concat());
 }

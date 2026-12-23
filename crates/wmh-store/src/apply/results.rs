@@ -13,13 +13,16 @@ pub(super) struct Results {
     /// 成果物から足した、作った元と、取り込んだ後の版の参照。並びと記録が挙げたものと照らす
     refs: Vec<RefId>,
     named: Vec<RefId>,
-    accepted: Vec<Acceptance>,
-    /// 取り消した受入と、その報告、理由
-    ended: Vec<(AcceptanceId, ReportId, Option<TextId>)>,
-    /// 代理で記録した受入
-    proxies: Vec<(Option<Ulid>, Obj, Option<Ver>)>,
-    /// 認めないとした受入のうち、この操作の前まで有効だったものと、理由
-    rejected: Vec<(AcceptanceId, Option<TextId>)>,
+    /// 報告ごとの、足した受入
+    accepted: BTreeMap<Obj, Acceptance>,
+    /// 報告ごとの、取り消した受入と理由
+    ended: BTreeMap<Obj, (AcceptanceId, Option<TextId>)>,
+    /// 報告ごとの、差し戻しか取り消しの記録
+    pub(super) returned: BTreeMap<Obj, (ReturnKind, TextId)>,
+    /// 代理の記録
+    proxies: Vec<Proxy>,
+    /// この操作の前まで有効だった代理の受入を、判断した人が確かめた結果と理由
+    reviewed: BTreeMap<AcceptanceId, (Reviewed, Option<TextId>)>,
 }
 
 impl Results {
@@ -41,9 +44,7 @@ impl Results {
     }
 
     pub(super) fn propose(&mut self, own: &Proxy) {
-        if own.decision == Decision::Accept {
-            self.proxies.push((own.record, own.obj, own.version));
-        }
+        self.proxies.push(own.clone());
     }
 }
 
@@ -127,7 +128,7 @@ impl Writer<'_> {
     pub(super) fn acceptance(&mut self, own: &Acceptance) -> Result<(), StoreError> {
         self.same_act(&own.act)?;
         self.uses(own.note, own.report.into(), Field::Note);
-        self.results.accepted.push(own.clone());
+        self.results.accepted.insert(own.report.into(), own.clone());
         self.write(
             "INSERT INTO acceptances(id, task, task_version, report, report_version, meets_current,
                                      own_result, by_entrusted, note, op_id)
@@ -162,7 +163,7 @@ impl Writer<'_> {
         )?;
         let sql = "SELECT report FROM acceptances WHERE id = ?1";
         let report = DbView(self.tx).all(sql, [own], |row| Ok(ReportId(ulid(row, "report")?)))?;
-        let ended = report.into_iter().map(|report| (id, report, reason));
+        let ended = report.into_iter().map(|own| (own.into(), (id, reason)));
         self.results.ended.extend(ended);
         Ok(())
     }
@@ -208,18 +209,13 @@ impl Writer<'_> {
         if (self.act.by, self.act.decided_by) != (by, by) {
             return Err(internal("代理の記録を、判断した人でない人が確かめた"));
         }
-        match accepted {
-            Some(id) if result == Reviewed::Rejected => self.results.rejected.push((id, reason)),
-            _ => self.noted.extend(reason.map(|id| (id, obj))),
+        if let Some(id) = accepted {
+            self.results.reviewed.insert(id, (result, reason));
+        }
+        if accepted.is_none() || result == Reviewed::Confirmed {
+            self.noted.extend(reason.map(|id| (id, obj)));
         }
         Ok(())
-    }
-
-    /// 報告の受入の履歴に付けた理由
-    pub(super) fn accepting_reasons(&self, report: Obj) -> Vec<TextId> {
-        let own = self.reasoned.iter();
-        let own = own.filter(|(_, kind, on)| (*kind, *on) == (EventKind::Acceptance, report));
-        own.map(|(id, ..)| *id).collect()
     }
 
     /// 成果物の版は、今の状態、作った実行の報告、作った元の参照、履歴と、取り込みの記録は、参照と
@@ -233,39 +229,55 @@ impl Writer<'_> {
             }
         }
         let own = &mut self.results;
-        let mut told = Vec::new();
+        let mut told: Vec<(Obj, Option<Value>, Option<Value>)> = Vec::new();
         for new in &own.versions {
             let obj = Obj::from(new.artifact);
-            // 実行が作った版は、その実行の報告と一緒に登録する
-            let listed = |run| {
-                let mut reports = reports.iter().filter(|own| own.run == run);
-                reports.any(|own| own.artifacts.contains(&(new.artifact, new.version)))
-            };
-            let state = view.object(obj)?.as_ref().and_then(state_of);
-            let fits = state == Some(State::Artifact(new.availability));
-            if !fits || !new.made_by.is_none_or(listed) {
+            // 実行が作った版は、その実行の報告と一緒に登録する。報告に挙げる新しい版は、どれもそう
+            let listed = (new.artifact, new.version);
+            let runs = reports.iter().filter(|own| own.artifacts.contains(&listed));
+            let runs: BTreeSet<RunId> = runs.map(|own| own.run).collect();
+            let now = view.object(obj)?.as_ref().and_then(facts);
+            let state = State::Artifact(new.availability);
+            if now.is_none_or(|own| own.1 == Some(new.version) && own.0 != state)
+                || runs != new.made_by.into_iter().collect()
+            {
                 return Err(internal(
                     "成果物の版が、今の状態か、作った実行の報告に合わない",
                 ));
             }
-            // 同じ操作で足した版どうしや、自分自身を元にしない
+            // 作った元にする成果物の版は、操作の前からあるもの
             for id in &new.made_from {
-                let fresh = match view.reference(*id)? {
-                    Some((_, _, Ref::Wmh(to, at, _))) => own.versions.iter().any(|own| {
-                        to == own.artifact.into() && at.is_none_or(|at| at == own.version)
-                    }),
-                    _ => false,
+                let Some((_, _, Ref::Wmh(to, at, _))) = view.reference(*id)? else {
+                    continue;
                 };
-                if fresh {
-                    return Err(internal("成果物の版が、同じ操作で足した版を元にしている"));
+                if to.kind != Kind::Artifact {
+                    continue;
+                }
+                let found = match at {
+                    Some(at) => view.has_version(to, at)?,
+                    None => view.object(to)?.is_some(),
+                };
+                let fresh = own
+                    .versions
+                    .iter()
+                    .any(|own| to == own.artifact.into() && at.is_none_or(|at| at == own.version));
+                if !found || fresh {
+                    return Err(internal("成果物の版が、操作の前にない版を元にしている"));
                 }
             }
             // 作ったときの版は `created` に含まれる
             if let Some(Some(before)) = self.before.get(&obj) {
-                let [from, to] = [version_of(Some(before)).now, Some(new.version)];
-                told.push((obj, from.map(Value::Version), to.map(Value::Version)));
+                let last = told.iter().rev().find(|(own, ..)| *own == obj);
+                let from = match last {
+                    Some((_, _, to)) => to.clone(),
+                    None => version_of(Some(before)).now.map(Value::Version),
+                };
+                told.push((obj, from, Some(Value::Version(new.version))));
             }
         }
+        // 順序は、一つの成果物の中だけで比べる
+        told.sort_by_key(|own| own.0);
+        own.told_versions.sort_by_key(|own| own.0);
         if told != own.told_versions {
             return Err(internal("成果物の版が、履歴に合わない"));
         }
@@ -283,59 +295,114 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// 受入の始まりは報告に挙げた版と履歴に、終わりは報告の行き先と履歴に、どちらも代理の記録に合う。
-    /// 有効な受入が、作業と報告の状態に合うことは [`Writer::check_tasks`] で照らす（WMH-3）
-    pub(super) fn check_acceptances(&self) -> Result<(), StoreError> {
-        let (view, own) = (DbView(self.tx), &self.results);
-        let accepted = State::Report(ReportState::Accepted);
-        let mut left = BTreeMap::new();
+    /// 受入、差し戻し、取り消しは、報告の移り変わりごとに、対になる行、履歴の理由、作業の行き先と、
+    /// 一つずつ合う（WMH-3、18）。余った行も断る。作業の元の状態は、報告の元の状態で決まっている
+    pub(super) fn check_judgements(&mut self) -> Result<(), StoreError> {
+        use ReportState::{Accepted, Corrected, Pending, Recorded, Returned};
+        let view = DbView(self.tx);
+        let mut own = std::mem::take(&mut self.results);
+        let mut judged = Vec::new();
         for (obj, before) in &self.before {
-            let now = view.object(*obj)?.as_ref().and_then(state_of);
-            if before.as_ref().and_then(state_of) == Some(accepted) && now != Some(accepted) {
-                left.insert(*obj, now);
-            }
-        }
-        for new in &own.accepted {
-            let obj = Obj::from(new.report);
-            let listed = match view.object(obj)? {
-                Some(Object::Report(own)) => own.artifacts == new.artifacts,
-                _ => false,
+            let (Some(Object::Report(old)), Some(Object::Report(now))) =
+                (before, view.object(*obj)?)
+            else {
+                continue;
             };
-            if !listed || !self.accepting_reasons(obj).is_empty() {
-                return Err(internal("受入が、報告か履歴に合わない"));
-            }
-        }
-        let mut rejected = own.rejected.clone();
-        for (id, report, reason) in &own.ended {
-            let obj = Obj::from(*report);
-            let fits = match left.get(&obj).copied().flatten() {
-                // 報告の側の理由も、同じ履歴と照らしてある
-                Some(State::Report(ReportState::Returned)) => true,
-                // 受入待ちに戻すのは、代理の受入を、判断した人が認めないときだけ
-                Some(State::Report(ReportState::Pending)) => {
-                    let at = rejected.iter().position(|own| *own == (*id, *reason));
-                    at.map(|at| rejected.swap_remove(at)).is_some()
+            let rows = (
+                own.accepted.remove(obj),
+                own.ended.remove(obj),
+                own.returned.remove(obj),
+            );
+            // 判断とその記録のある行、理由、作業の行き先
+            let (judgement, reason, to) = match ((old.now.state, now.now.state), rows) {
+                ((Pending, Accepted), (Some(new), None, None)) if self.accepts(&new, &now) => {
+                    (Some((Decision::Accept, new.id.0)), None, TaskState::Done)
                 }
-                _ => false,
+                ((Pending, Returned), (None, None, Some((ReturnKind::Returned, reason)))) => {
+                    let judgement = Some((Decision::Return, now.id.0));
+                    (judgement, Some(reason), TaskState::InProgress)
+                }
+                // 認めたばかりの受入は、同じ操作では取り消せない
+                (
+                    (Accepted, Returned),
+                    (None, Some((id, reason)), Some((ReturnKind::Withdrawn, told))),
+                ) if reason == Some(told) && !own.reviewed.contains_key(&id) => {
+                    let judgement = Some((Decision::Correct, id.0));
+                    (judgement, reason, TaskState::InProgress)
+                }
+                // 受入待ちに戻すのは、代理の受入を、判断した人が認めないときだけ
+                ((Accepted, Pending), (None, Some((id, reason)), None))
+                    if own.reviewed.remove(&id) == Some((Reviewed::Rejected, reason)) =>
+                {
+                    (None, reason, TaskState::InReview)
+                }
+                ((Pending, Corrected | Recorded), (None, None, None)) => continue,
+                ((old, now), (None, None, None)) if old == now => continue,
+                _ => {
+                    return Err(internal(
+                        "報告の移り変わりが、受入か差し戻しの記録に合わない",
+                    ));
+                }
             };
-            if !fits || self.accepting_reasons(obj) != Vec::from_iter(*reason) {
+            let told = self.reasoned.iter();
+            let told = told.filter(|(_, kind, on)| (*kind, *on) == (EventKind::Acceptance, *obj));
+            let task = view.object(now.task.into())?;
+            if !told.map(|(id, ..)| *id).eq(reason)
+                || task.as_ref().and_then(state_of) != Some(State::Task(to))
+            {
                 return Err(internal(
-                    "受入の取り消しが、報告、代理の記録、履歴に合わない",
+                    "受入か差し戻しが、履歴の理由か作業の状態に合わない",
                 ));
             }
+            judged.extend(judgement.map(|own| (own, now, version_of(task.as_ref()).now)));
         }
-        if !rejected.is_empty() {
-            return Err(internal("認めないとした受入を、取り消していない"));
+        own.reviewed.retain(|_, own| own.0 == Reviewed::Rejected);
+        let left = (own.accepted.len(), own.ended.len(), own.returned.len());
+        if (left, own.reviewed.len()) != ((0, 0, 0), 0) {
+            return Err(internal("受入か差し戻しの記録に、報告の移り変わりがない"));
         }
-        let proxies = own.accepted.iter().map(|own| {
-            let (record, task) = (Some(own.id.0), Obj::from(own.task));
-            (record, task, Some(own.task_version))
-        });
-        let mut proxies = proxies.collect::<Vec<_>>();
-        proxies.retain(|_| self.act.by != self.act.decided_by);
-        match own.proxies == proxies {
+        self.check_proxies(&own.proxies, &judged)
+    }
+
+    /// 受入は、報告に挙げた成果物のすべてと、判断した人が実行したか記録したものかに合う（WMH-1、22）
+    fn accepts(&self, new: &Acceptance, report: &Report) -> bool {
+        let mine = [report.executor, report.made.by].contains(&self.act.decided_by);
+        new.artifacts == report.artifacts && new.own_result == mine
+    }
+
+    /// 代理の操作には、確かめを待つ記録が、判断ごとに一つある。代理でない操作にはない（WMH-25）。
+    /// 報告の判断のほかは、保存の側では見分けられないので、数だけを照らす。対象ごとに判断するのは、
+    /// 公開範囲だけ
+    fn check_proxies(
+        &self,
+        proxies: &[Proxy],
+        judged: &[((Decision, Ulid), Report, Option<Ver>)],
+    ) -> Result<(), StoreError> {
+        let of_report = [Decision::Accept, Decision::Return, Decision::Correct];
+        let fits = match (judged, proxies) {
+            (_, []) => self.act.by == self.act.decided_by,
+            _ if self.act.by == self.act.decided_by => false,
+            ([((decision, record), report, version)], [own]) => {
+                let (accept, task) = (*decision == Decision::Accept, report.task.into());
+                // 実行した本人が受入を記録したら、必ず印を付ける。本人が任せた相手かは、規則が決める
+                let marked = own.own_result || self.act.by != report.executor;
+                (own.decision, own.record) == (*decision, Some(*record))
+                    && (own.obj, own.version) == (task, *version)
+                    && if accept { marked } else { !own.own_result }
+            }
+            ([], all) => {
+                let objs: BTreeSet<Obj> = all.iter().map(|own| own.obj).collect();
+                let each = all.iter().all(|own| own.decision == Decision::Audience);
+                (all.len() == 1 || each && objs.len() == all.len())
+                    && !all
+                        .iter()
+                        .any(|own| own.own_result || of_report.contains(&own.decision))
+            }
+            _ => false,
+        };
+        match fits {
             true => Ok(()),
-            false => Err(internal("代理の受入に、確かめを待つ記録が一つずつない")),
+            false => Err(internal("代理の判断に、確かめを待つ記録が一つずつない")),
         }
     }
 }

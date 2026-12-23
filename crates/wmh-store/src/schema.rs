@@ -86,8 +86,8 @@ const HELD: &str = "
   rev        INTEGER NOT NULL CHECK (rev >= 1),
   ai         TEXT NOT NULL CHECK (ai NOT GLOB '*[^a-z0-9_:,\"{}-]*'),
   external   TEXT NOT NULL CHECK (external IN ('none', 'limited', 'public')),
-  made_op    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
-  updated_op TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,";
+  made_op    TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
+  updated_op TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,";
 
 const TABLES: &str = "
 CREATE TABLE meta(
@@ -104,12 +104,14 @@ CREATE TABLE requests(
 ) STRICT;
 
 CREATE TABLE acts(
-  op_id      TEXT PRIMARY KEY REFERENCES requests DEFERRABLE INITIALLY DEFERRED,
+  seq        INTEGER PRIMARY KEY,
+  op_id      TEXT NOT NULL UNIQUE REFERENCES requests DEFERRABLE INITIALLY DEFERRED,
   by_actor   TEXT NOT NULL REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
   decided_by TEXT NOT NULL REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
   channel    TEXT NOT NULL CHECK (channel IN ('cli', 'screen')),
   source     TEXT REFERENCES refs DEFERRABLE INITIALLY DEFERRED,
-  at         INTEGER NOT NULL CHECK (at >= 0)
+  at         INTEGER NOT NULL CHECK (at >= 0),
+  CHECK (by_actor = decided_by OR source IS NOT NULL)
 ) STRICT;
 
 CREATE TABLE texts(
@@ -121,7 +123,7 @@ CREATE TABLE texts(
   ai       TEXT CHECK (ai NOT GLOB '*[^a-z0-9_:,\"{}-]*'),
   external TEXT CHECK (external IN ('none', 'limited', 'public')),
   erasures INTEGER NOT NULL DEFAULT 0 CHECK (erasures >= 0),
-  op_id    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  op_id    TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
   CHECK ((ai IS NULL) = (external IS NULL)),
   UNIQUE (id, of_kind, of_id, field)
 ) STRICT;
@@ -140,8 +142,8 @@ CREATE TABLE refs(
   path_text  TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
   spot_text  TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
   whole_text TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
-  op_id      TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
-  ended_op   TEXT REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  op_id      TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
+  ended_op   TEXT REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
   CHECK ((target IS NULL) = (whole_text IS NOT NULL)),
   CHECK ((unit IS NULL) = (range_from IS NULL) AND (unit IS NULL) = (range_to IS NULL)),
   CHECK (range_from <= range_to),
@@ -162,7 +164,7 @@ CREATE TABLE events(
   from_text  TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
   to_text    TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
   reason     TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
-  op_id      TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  op_id      TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
   CHECK (from_value IS NULL OR from_text IS NULL),
   CHECK (to_value IS NULL OR to_text IS NULL)
 ) STRICT;
@@ -175,8 +177,8 @@ CREATE TABLE actors(
   admin      INTEGER NOT NULL CHECK (admin = 0 OR (admin = 1 AND kind = 'person')),
   state      TEXT NOT NULL CHECK (state IN ('active', 'retired')),
   rev        INTEGER NOT NULL CHECK (rev >= 1),
-  made_op    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
-  updated_op TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED
+  made_op    TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
+  updated_op TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 
 CREATE TABLE projects(
@@ -188,8 +190,8 @@ CREATE TABLE projects(
   rev        INTEGER NOT NULL CHECK (rev >= 1),
   ai         TEXT NOT NULL CHECK (ai NOT GLOB '*[^a-z0-9_:,\"{}-]*'),
   external   TEXT NOT NULL CHECK (external IN ('none', 'limited', 'public')),
-  made_op    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
-  updated_op TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED
+  made_op    TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
+  updated_op TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 
 CREATE TABLE proxy_reviews(
@@ -200,8 +202,8 @@ CREATE TABLE proxy_reviews(
   version    INTEGER CHECK (version >= 1),
   record     TEXT CHECK (length(record) = 26),
   own_result INTEGER NOT NULL CHECK (own_result IN (0, 1)),
-  op_id      TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
-  ended_op   TEXT CHECK (ended_op <> op_id) REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  op_id      TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
+  ended_op   TEXT CHECK (ended_op <> op_id) REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
   result     TEXT CHECK (result IN ('confirmed', 'rejected')),
   end_reason TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
   CHECK ((ended_op IS NULL) = (result IS NULL)),
@@ -223,7 +225,7 @@ CREATE TABLE goal_versions(
   outcome      TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
   scope        TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
   out_of_scope TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
-  op_id        TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  op_id        TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
   PRIMARY KEY (goal, version)
 ) STRICT;
 
@@ -247,7 +249,7 @@ CREATE TABLE criteria(
   text     TEXT NOT NULL,
   of_kind  TEXT NOT NULL DEFAULT 'goal' CHECK (of_kind = 'goal'),
   field    TEXT NOT NULL DEFAULT 'criterion' CHECK (field = 'criterion'),
-  op_id    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  op_id    TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
   PRIMARY KEY (id, revision),
   UNIQUE (goal, id, revision),
   FOREIGN KEY (text, of_kind, goal, field) REFERENCES texts(id, of_kind, of_id, field)
@@ -290,8 +292,8 @@ CREATE TABLE runs(
                                               'unknown')),
   ended_at     INTEGER CHECK (ended_at >= 0),
   rev          INTEGER NOT NULL CHECK (rev >= 1),
-  made_op      TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
-  updated_op   TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  made_op      TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
+  updated_op   TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
   CHECK (state = 'unknown' OR (state = 'running') = (ended_at IS NULL)),
   UNIQUE (id, task, task_version, executor, state),
   FOREIGN KEY (task, task_version) REFERENCES task_versions DEFERRABLE INITIALLY DEFERRED
@@ -317,13 +319,13 @@ CREATE TABLE reports(
   rev           INTEGER NOT NULL CHECK (rev >= 1),
   ai            TEXT NOT NULL CHECK (ai NOT GLOB '*[^a-z0-9_:,\"{}-]*'),
   external      TEXT NOT NULL CHECK (external IN ('none', 'limited', 'public')),
-  returned_op   TEXT REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  returned_op   TEXT REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
   return_kind   TEXT CHECK (return_kind IN ('returned', 'withdrawn')),
   return_reason TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
-  made_op       TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
-  updated_op    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  made_op       TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
+  updated_op    TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
   CHECK (state <> 'corrected' OR corrected_by IS NOT NULL),
-  CHECK (state <> 'pending' OR result = 'succeeded'),
+  CHECK (state NOT IN ('pending', 'accepted') OR result = 'succeeded'),
   CHECK ((returned_op IS NULL) = (return_kind IS NULL)
          AND (returned_op IS NULL) = (return_reason IS NULL)),
   UNIQUE (id, task),
@@ -360,8 +362,8 @@ CREATE TABLE acceptances(
   own_result     INTEGER NOT NULL CHECK (own_result IN (0, 1)),
   by_entrusted   INTEGER NOT NULL CHECK (by_entrusted IN (0, 1)),
   note           TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
-  op_id          TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
-  ended_op       TEXT CHECK (ended_op <> op_id) REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  op_id          TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
+  ended_op       TEXT CHECK (ended_op <> op_id) REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
   end_reason     TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
   CHECK (report_version = task_version OR meets_current = 1),
   CHECK (ended_op IS NOT NULL OR end_reason IS NULL),
@@ -379,7 +381,7 @@ CREATE TABLE task_versions(
   scope          TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
   out_of_scope   TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
   integrate_into TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
-  op_id          TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  op_id          TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
   PRIMARY KEY (task, version)
 ) STRICT;
 
@@ -424,7 +426,7 @@ CREATE TABLE task_dependencies(
   task    TEXT NOT NULL REFERENCES tasks DEFERRABLE INITIALLY DEFERRED,
   on_task TEXT NOT NULL CHECK (on_task <> task) REFERENCES tasks DEFERRABLE INITIALLY DEFERRED,
   into_text TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
-  op_id   TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  op_id   TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
   PRIMARY KEY (task, on_task)
 ) STRICT;
 CREATE INDEX task_dependencies_by_on ON task_dependencies(on_task);
@@ -434,8 +436,8 @@ CREATE TABLE task_waits(
   task     TEXT NOT NULL REFERENCES tasks DEFERRABLE INITIALLY DEFERRED,
   text     TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
   blocks   INTEGER NOT NULL CHECK (blocks IN (0, 1)),
-  op_id    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
-  ended_op TEXT REFERENCES acts DEFERRABLE INITIALLY DEFERRED
+  op_id    TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
+  ended_op TEXT REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 CREATE INDEX task_waits_by_task ON task_waits(task);
 
@@ -444,7 +446,7 @@ CREATE TABLE assignments(
   on_kind  TEXT NOT NULL CHECK (on_kind IN ('goal', 'task')),
   on_id    TEXT NOT NULL,
   to_actor TEXT REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
-  op_id    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED
+  op_id    TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 CREATE INDEX assignments_by_on ON assignments(on_kind, on_id);
 
@@ -452,7 +454,7 @@ CREATE TABLE project_links(
   project  TEXT NOT NULL REFERENCES projects DEFERRABLE INITIALLY DEFERRED,
   obj_kind TEXT NOT NULL CHECK (obj_kind IN ('goal', 'question', 'task', 'artifact', 'doc')),
   obj_id   TEXT NOT NULL,
-  op_id    TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  op_id    TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
   PRIMARY KEY (project, obj_kind, obj_id)
 ) STRICT;
 CREATE INDEX project_links_by_obj ON project_links(obj_kind, obj_id);
@@ -460,7 +462,7 @@ CREATE INDEX project_links_by_obj ON project_links(obj_kind, obj_id);
 CREATE TABLE task_goals(
   task  TEXT NOT NULL REFERENCES tasks DEFERRABLE INITIALLY DEFERRED,
   goal  TEXT NOT NULL REFERENCES goals DEFERRABLE INITIALLY DEFERRED,
-  op_id TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  op_id TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
   PRIMARY KEY (task, goal)
 ) STRICT;
 CREATE INDEX task_goals_by_goal ON task_goals(goal);
@@ -478,7 +480,7 @@ CREATE TABLE document_versions(
   version INTEGER NOT NULL CHECK (version >= 1),
   body    TEXT NOT NULL REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
   note    TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
-  op_id   TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  op_id   TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
   PRIMARY KEY (doc, version)
 ) STRICT;
 
@@ -498,7 +500,7 @@ CREATE TABLE artifact_versions(
   digest       TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
   availability TEXT NOT NULL CHECK (availability IN ('available', 'unverified', 'lost')),
   made_by      TEXT REFERENCES runs DEFERRABLE INITIALLY DEFERRED,
-  op_id        TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  op_id        TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
   PRIMARY KEY (artifact, version)
 ) STRICT;
 
@@ -523,7 +525,7 @@ CREATE TABLE integrations(
   integrated TEXT NOT NULL UNIQUE,
   from_kind  TEXT NOT NULL DEFAULT 'artifact' CHECK (from_kind = 'artifact'),
   role       TEXT NOT NULL DEFAULT 'integrated_as' CHECK (role = 'integrated_as'),
-  op_id      TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  op_id      TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
   FOREIGN KEY (artifact, version) REFERENCES artifact_versions DEFERRABLE INITIALLY DEFERRED,
   FOREIGN KEY (integrated, from_kind, artifact, role)
     REFERENCES refs(id, from_kind, from_id, role) DEFERRABLE INITIALLY DEFERRED
@@ -538,8 +540,8 @@ CREATE TABLE grants(
   to_actor     TEXT NOT NULL REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
   may_delegate INTEGER NOT NULL CHECK (may_delegate IN (0, 1)),
   on_behalf_of TEXT REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
-  op_id        TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
-  ended_op     TEXT REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  op_id        TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
+  ended_op     TEXT REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
   end_reason   TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
   CHECK ((power = 'answer') = (on_behalf_of IS NOT NULL)),
   CHECK (ended_op IS NOT NULL OR end_reason IS NULL)
@@ -550,19 +552,20 @@ CREATE TABLE own_result_permits(
   id         TEXT PRIMARY KEY CHECK (length(id) = 26),
   task       TEXT NOT NULL REFERENCES tasks DEFERRABLE INITIALLY DEFERRED,
   to_actor   TEXT NOT NULL REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
-  op_id      TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
-  ended_op   TEXT REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
+  op_id      TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
+  ended_op   TEXT REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
   end_reason TEXT REFERENCES texts DEFERRABLE INITIALLY DEFERRED,
   CHECK (ended_op IS NOT NULL OR end_reason IS NULL)
 ) STRICT;
 CREATE INDEX own_result_permits_by_task ON own_result_permits(task);
 
 CREATE TABLE entrustments(
+  seq        INTEGER PRIMARY KEY,
   from_actor TEXT NOT NULL REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
   to_actor   TEXT NOT NULL REFERENCES actors DEFERRABLE INITIALLY DEFERRED,
   reason     TEXT NOT NULL CHECK (reason IN ('grant', 'assignment', 'below')),
-  op_id      TEXT NOT NULL REFERENCES acts DEFERRABLE INITIALLY DEFERRED,
-  PRIMARY KEY (from_actor, to_actor),
+  op_id      TEXT NOT NULL REFERENCES acts(op_id) DEFERRABLE INITIALLY DEFERRED,
+  UNIQUE (from_actor, to_actor),
   CHECK (from_actor <> to_actor)
 ) STRICT;
 

@@ -193,14 +193,10 @@ impl DbView<'_> {
         })
     }
 
-    /// `state` の報告のすべて
-    pub(crate) fn reports_in(
-        &self,
-        task: TaskId,
-        state: ReportState,
-    ) -> Result<Vec<ReportId>, StoreError> {
-        let sql = "SELECT id FROM reports WHERE task = ?1 AND state = ?2";
-        self.all(sql, (task.0.to_string(), state.name()), |row| {
+    /// 受入待ちの報告のすべて
+    pub(crate) fn pending(&self, task: TaskId) -> Result<Vec<ReportId>, StoreError> {
+        let sql = "SELECT id FROM reports WHERE task = ?1 AND state = 'pending'";
+        self.all(sql, [task.0.to_string()], |row| {
             Ok(ReportId(ulid(row, "id")?))
         })
     }
@@ -682,15 +678,16 @@ impl View for DbView<'_> {
         )
     }
 
-    /// 操作の順は、`acts` の行の順で比べる
+    /// 操作の順は、`acts` の番号で比べる
     fn used_corrected(&self, task: TaskId, on: TaskId) -> Result<bool, StoreError> {
         let sql = "SELECT EXISTS (
             SELECT 1 FROM acceptances own
             JOIN acts began ON began.op_id = own.op_id
             JOIN acts ended ON ended.op_id = own.ended_op
-            JOIN acts used ON used.op_id = (SELECT made_op FROM runs WHERE task = ?1
-                                            ORDER BY rowid DESC LIMIT 1)
-            WHERE own.task = ?2 AND began.rowid < used.rowid AND used.rowid < ended.rowid)";
+            JOIN (SELECT max(seq) AS seq FROM runs JOIN acts ON op_id = made_op
+                  WHERE task = ?1) used
+              ON began.seq < used.seq AND used.seq < ended.seq
+            WHERE own.task = ?2)";
         let own = (task.0.to_string(), on.0.to_string());
         Ok(self.0.query_row(sql, own, |row| row.get(0))?)
     }
@@ -738,7 +735,7 @@ impl View for DbView<'_> {
 
     fn entrusted(&self, by: ActorId) -> Result<Vec<ActorId>, StoreError> {
         self.all(
-            "SELECT to_actor FROM entrustments WHERE from_actor = ?1 ORDER BY rowid",
+            "SELECT to_actor FROM entrustments WHERE from_actor = ?1 ORDER BY seq",
             [by.0.to_string()],
             |row| Ok(ActorId(ulid(row, "to_actor")?)),
         )

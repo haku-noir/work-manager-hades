@@ -93,11 +93,11 @@ fn write_all(
         dropped: BTreeSet::new(),
         edited_inputs: BTreeSet::new(),
         replaced: Vec::new(),
-        returned: BTreeMap::new(),
         ties: Vec::new(),
         told_ties: Vec::new(),
         waits: Vec::new(),
         told_waits: Vec::new(),
+        about: BTreeSet::new(),
         results: Results::default(),
     };
     for change in changes {
@@ -141,7 +141,8 @@ fn turn_of(event: &Event) -> Result<Option<(Obj, Option<State>, State)>, StoreEr
         _ => false,
     };
     match (state(&event.from), state(&event.to)) {
-        (None, None) => Ok(None),
+        // 受入の履歴は、必ず報告の移り変わりを示す
+        (None, None) if event.kind != EventKind::Acceptance => Ok(None),
         (from, Some(to)) if fits && (from.is_some() || event.kind == EventKind::Created) => {
             Ok(Some((event.obj, from, to)))
         }
@@ -234,15 +235,16 @@ struct Writer<'a> {
     /// 外した資料と、その履歴
     dropped: BTreeSet<(RefId, Obj)>,
     edited_inputs: BTreeSet<Obj>,
-    /// 訂正の履歴を残した報告と、差し戻しの記録
+    /// 訂正の履歴を残した報告
     replaced: Vec<Obj>,
-    returned: BTreeMap<Obj, (ReturnKind, TextId)>,
     /// 結んだか外した組と、履歴に残したもの
     ties: Vec<Tie>,
     told_ties: Vec<Tie>,
     /// 足したか外した待つ理由と、履歴に残したもの。外した理由、足した理由の順
     waits: Vec<(Obj, Option<Value>, Option<Value>)>,
     told_waits: Vec<(Obj, Option<Value>, Option<Value>)>,
+    /// 履歴に付けた、対象の版
+    about: BTreeSet<(Obj, Ver)>,
     /// 成果物、取り込み、受入と、代理の記録
     results: Results,
 }
@@ -418,13 +420,14 @@ impl Writer<'_> {
             return Err(internal("権利の変更が、履歴か更新した対象に合わない"));
         }
         self.check_versions()?;
+        self.check_told_versions()?;
         self.check_ties()?;
         self.check_waits()?;
         self.check_turns()?;
         self.check_dropped()?;
         self.check_reports()?;
         self.check_artifacts()?;
-        self.check_acceptances()?;
+        self.check_judgements()?;
         self.check_tasks()?;
         for obj in self.written.keys().chain(&self.pointed) {
             let assignee = match view.object(*obj)? {
@@ -453,6 +456,22 @@ impl Writer<'_> {
             // 今の版が使った番号に入っていることは、表の制約が守る
             if !fresh || after.used < before.used || after.now != now {
                 return Err(internal("版の番号が、使った番号か今の版に合わない"));
+            }
+        }
+        Ok(())
+    }
+
+    /// 履歴に付ける版は、その対象に実際にある版。実行と報告では、その作業の版
+    fn check_told_versions(&self) -> Result<(), StoreError> {
+        let view = DbView(self.tx);
+        for (obj, version) in &self.about {
+            let of = match view.object(*obj)? {
+                Some(Object::Run(own)) => own.task.into(),
+                Some(Object::Report(own)) => own.task.into(),
+                _ => *obj,
+            };
+            if !view.has_version(of, *version)? {
+                return Err(internal("履歴の版が、対象にない"));
             }
         }
         Ok(())
@@ -542,7 +561,8 @@ impl Writer<'_> {
         }
     }
 
-    /// 報告は、この操作で決めた実行の結果、訂正、差し戻しの記録と、一つずつ合う
+    /// 報告は、この操作で決めた実行の結果と、訂正に、一つずつ合う。受入と差し戻しは
+    /// [`Writer::check_judgements`] で照らす
     fn check_reports(&mut self) -> Result<(), StoreError> {
         let view = DbView(self.tx);
         let (mut moved, mut reported) = (BTreeMap::new(), BTreeSet::new());
@@ -566,9 +586,12 @@ impl Writer<'_> {
                         Some(old) => corrects.insert((Obj::from(old), own.id)),
                         None => reported.insert(own.run),
                     };
-                    // 訂正と差し戻しは、前からある報告にだけ付く
-                    if own.now.corrected_by.is_some() || own.now.state == ReportState::Returned {
-                        return Err(internal("新しい報告が、訂正か差し戻しの後になっている"));
+                    // 訂正と、受入や差し戻しは、前からある報告にだけ付く
+                    let first = [ReportState::Pending, ReportState::Recorded];
+                    if own.now.corrected_by.is_some() || !first.contains(&own.now.state) {
+                        return Err(internal(
+                            "新しい報告が、訂正か受入か差し戻しの後になっている",
+                        ));
                     }
                     &own.now
                 }
@@ -587,19 +610,6 @@ impl Writer<'_> {
                 if (own.now.state, new) != (fits.0, Some(State::Report(fits.1))) {
                     return Err(internal("訂正の前後の状態が合わない"));
                 }
-            }
-            // 差し戻しは受入待ちから、取り消しは受入の後から。履歴にも、同じ理由を残す
-            let back = own.now.state == ReportState::Returned && old.state != own.now.state;
-            let kind = match old.state {
-                ReportState::Accepted => ReturnKind::Withdrawn,
-                _ => ReturnKind::Returned,
-            };
-            let told = |(own, reason): &(ReturnKind, TextId)| {
-                *own == kind && self.accepting_reasons(*obj) == [*reason]
-            };
-            let record = self.returned.get(obj);
-            if record.is_some() != back || !record.is_none_or(told) {
-                return Err(internal("差し戻しの状態、記録、履歴が合わない"));
             }
         }
         self.replaced.sort();
@@ -636,20 +646,19 @@ impl Writer<'_> {
             if view.running(id)?.is_some() && own.now.state != TaskState::InProgress {
                 return Err(internal("作業中でない作業に、動いている実行がある"));
             }
-            if view.reports_in(id, ReportState::Pending)? != Vec::from_iter(own.now.in_review) {
+            if view.pending(id)? != Vec::from_iter(own.now.in_review) {
                 return Err(internal("受入待ちの報告が、作業の指すものと違う"));
             }
-            // 有効な受入が一つまでなのは、表の制約が守る
+            // 有効な受入が一つまでなのは、表の制約が守る。受入の行は、報告の移り変わりと必ず組になるので、
+            // その作業は、ここで必ず照らされる
             let live = view.accepted(id)?;
-            let version = live.as_ref().map(|own| own.task_version);
-            let done = own
-                .now
-                .version
-                .now
-                .filter(|_| own.now.state == TaskState::Done);
-            let report = Vec::from_iter(live.map(|own| own.report));
-            if version != done || view.reports_in(id, ReportState::Accepted)? != report {
-                return Err(internal("有効な受入が、作業か報告の状態に合わない"));
+            let version = live.map(|own| own.task_version);
+            let fits = match own.now.state {
+                TaskState::Done => version.is_some() && version == own.now.version.now,
+                _ => version.is_none(),
+            };
+            if !fits {
+                return Err(internal("有効な受入が、作業の状態か版に合わない"));
             }
         }
         Ok(())
@@ -1160,7 +1169,7 @@ impl Writer<'_> {
         self.same_act(act)?;
         self.uses(Some(reason), id.into(), Field::Reason);
         self.remember(id.into())?;
-        self.returned.insert(id.into(), (kind, reason));
+        self.results.returned.insert(id.into(), (kind, reason));
         self.write(
             "UPDATE reports SET returned_op = ?2, return_kind = ?3, return_reason = ?4
              WHERE id = ?1",
@@ -1375,6 +1384,7 @@ impl Writer<'_> {
 
     fn event(&mut self, event: &Event) -> Result<(), StoreError> {
         self.pointed.insert(event.obj);
+        self.about.extend(event.version.map(|own| (event.obj, own)));
         self.reasoned
             .extend(event.reason.map(|id| (id, event.kind, event.obj)));
         match event.kind {

@@ -9,10 +9,10 @@ use rusqlite::Connection;
 use rusqlite::types::Value as Cell;
 use serde_json::json;
 use wmh_rules::change::{Change, Event, EventKind, Outcome, Value};
-use wmh_rules::ids::{ActorId, OpId, TextId, Time, Ulid};
-use wmh_rules::refs::Obj;
+use wmh_rules::ids::{ActorId, OpId, RefId, TextId, Time, Ulid};
+use wmh_rules::refs::{Obj, Ref};
 use wmh_rules::reject::Stop;
-use wmh_rules::rows::{Act, ActorKind, Channel, Edge, End, Node, Object};
+use wmh_rules::rows::{Act, ActorKind, Channel, Edge, End, Fixed, Node, Object, Role};
 use wmh_rules::{Ids, Op, ProjectAdd, Reader, Request, Source, View, decide, init};
 use wmh_store::{ChangeError, DataRoot, Done, Input, Position, Settings, Store, StoreError};
 
@@ -111,34 +111,72 @@ impl Both {
         own
     }
 
-    /// 作る操作のない対象を世界に直接置き、同じ変更を、同じ順でDBにも当てる
+    /// 作る操作のない対象を世界に直接置き、同じ変更を、同じ順でDBにも当てる。世界が二つの操作で
+    /// 置いたものは、DBにも二つの操作で当てる
     pub fn place<T>(&mut self, put: impl FnOnce(&mut World) -> T) -> T {
         let before = self.world.changes.len();
         let placed = put(&mut self.world);
-        let mut changes = self.world.changes[before..].to_vec();
-        let act = changes.iter().find_map(|change| match change {
-            Change::Make(Object::Goal(own)) => Some(own.made),
-            Change::Make(Object::Task(own)) => Some(own.made),
-            Change::Make(Object::Doc(own)) => Some(own.made),
-            Change::Make(Object::Run(own)) => Some(own.made),
+        let mut steps: Vec<(Option<Act>, Vec<Change>)> = vec![(None, Vec::new())];
+        let placing = self.world.changes[before..].iter().cloned();
+        for change in placing {
+            let act = match &change {
+                Change::Make(Object::Goal(own)) => Some(own.made),
+                Change::Make(Object::Task(own)) => Some(own.made),
+                Change::Make(Object::Doc(own)) => Some(own.made),
+                Change::Make(Object::Run(own)) => Some(own.made),
+                Change::Add(Fixed::Acceptance(own)) => Some(own.act),
+                _ => None,
+            };
+            let (now, changes) = steps.last_mut().unwrap();
+            if now.is_some() && act.is_some() && *now != act {
+                steps.push((act, vec![change]));
+            } else {
+                *now = now.or(act);
+                changes.push(change);
+            }
+        }
+        for (act, mut changes) in steps {
+            // 今ある対象を結ぶだけなら、最初の管理者の操作とし、履歴も付ける
+            let act = act.unwrap_or_else(|| {
+                let events = changes.iter().filter_map(tied).collect::<Vec<_>>();
+                changes.extend(events.into_iter().map(Change::Event));
+                self.act()
+            });
+            self.told(act, &changes);
+            self.put(act, changes).unwrap();
+        }
+        placed
+    }
+
+    /// 当てた履歴を覚える
+    fn told(&mut self, act: Act, changes: &[Change]) {
+        let events = changes.iter().filter_map(|change| match change {
+            Change::Event(event) => Some((event.clone(), act)),
             _ => None,
         });
-        // 今ある対象を結ぶだけなら、最初の管理者の操作とし、履歴も付ける
-        let act = act.unwrap_or_else(|| {
-            let events = changes.iter().filter_map(tied).collect::<Vec<_>>();
-            changes.extend(events.iter().cloned().map(Change::Event));
-            let act = self.act();
-            self.events.extend(events.into_iter().map(|own| (own, act)));
-            act
-        });
-        self.put(act, changes).unwrap();
-        placed
+        self.events.extend(events);
     }
 
     /// 手で作った変更を、DBに当て、通ればメモリの世界にも当てる。まだ規則に操作のないものを試す
     pub fn hand(&mut self, changes: impl FnOnce(Act) -> Vec<Change>) -> Result<Act, ChangeError> {
-        let act = self.act();
-        let changes = changes(act);
+        let mut act = self.act();
+        let mut source = None;
+        if act.by != act.decided_by {
+            // 代理の操作には、発端が要る
+            let (id, turn) = (
+                RefId(self.id()),
+                "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=3",
+            );
+            act.source = Some(id);
+            source = Some(Change::Add(Fixed::Ref {
+                id,
+                from: self.world.nodes[4].into(),
+                role: Role::Source,
+                to: Ref::parse(turn).unwrap().map(|own| panic!("{own}")),
+            }));
+        }
+        let mut changes = changes(act);
+        changes.extend(source);
         self.put(act, changes.clone())?;
         self.apply(&Outcome {
             act,
@@ -235,11 +273,7 @@ impl Both {
 
     fn apply(&mut self, outcome: &Outcome) {
         self.world.apply(outcome);
-        let events = outcome.changes.iter().filter_map(|change| match change {
-            Change::Event(event) => Some((event.clone(), outcome.act)),
-            _ => None,
-        });
-        self.events.extend(events);
+        self.told(outcome.act, &outcome.changes);
         for change in &outcome.changes {
             let (id, reason, act) = match change {
                 Change::End(End::Grant { id, reason, act }) => (id.0, reason, act),

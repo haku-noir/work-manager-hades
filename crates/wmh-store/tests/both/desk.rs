@@ -37,6 +37,12 @@ impl Desk {
         Self { both, task, goal }
     }
 
+    /// 操作する人と、判断した人
+    pub fn acting(&self) -> (ActorId, ActorId) {
+        let admin = self.both.world.actors[0];
+        self.both.acting.unwrap_or((admin, admin))
+    }
+
     pub fn other_task(&self) -> TaskId {
         match self.both.world.nodes[3] {
             Node::Task(id) => id,
@@ -323,11 +329,12 @@ pub fn begin(desk: &mut Desk) -> TaskDef {
 pub fn run(desk: &mut Desk) -> Run {
     let id = RunId(desk.both.id());
     let admin = desk.both.world.actors[0];
+    let executor = desk.task.now.assignee.unwrap_or(admin);
     Run {
         id,
         task: desk.task.id,
         task_version: ver(1),
-        executor: admin,
+        executor,
         made: desk.goal.made,
         now: RunNow {
             state: RunState::Running,
@@ -561,6 +568,7 @@ pub struct Accepting {
 pub fn accepting(desk: &mut Desk, own: &Report) -> Accepting {
     let (report, moved) = move_report(own, ReportState::Accepted);
     let task = desk.put_task(|now| (now.state, now.in_review) = (TaskState::Done, None));
+    let (by, decided_by) = desk.acting();
     let (id, proxy) = (AcceptanceId(desk.both.id()), ProxyId(desk.both.id()));
     let version = task.now.version.now.unwrap();
     let row = Acceptance {
@@ -570,7 +578,7 @@ pub fn accepting(desk: &mut Desk, own: &Report) -> Accepting {
         report: own.id,
         artifacts: own.artifacts.clone(),
         meets_current: own.task_version != version,
-        own_result: false,
+        own_result: [own.executor, own.made.by].contains(&decided_by),
         by_entrusted: false,
         note: None,
         act: own.made,
@@ -578,16 +586,10 @@ pub fn accepting(desk: &mut Desk, own: &Report) -> Accepting {
     let mut changes = vec![Change::Add(Fixed::Acceptance(row.clone()))];
     changes.extend(moved);
     changes.extend(desk.move_task(&task));
-    if desk.both.acting.is_some_and(|(by, decided)| by != decided) {
-        changes.push(Change::Add(Fixed::Proxy(Proxy {
-            id: proxy,
-            decision: Decision::Accept,
-            obj: task.id.into(),
-            version: Some(version),
-            record: Some(id.0),
-            own_result: true,
-            act: own.made,
-        })));
+    if by != decided_by {
+        let mut row = proxied(&task, Decision::Accept, id.0, own.made);
+        (row.id, row.own_result) = (proxy, by == own.executor);
+        changes.push(Change::Add(Fixed::Proxy(row)));
     }
     Accepting {
         row,
@@ -604,6 +606,42 @@ pub fn accept(desk: &mut Desk, own: &Report) -> Accepting {
     desk.hand(&own.changes);
     desk.task = own.task.clone();
     own
+}
+
+/// `task` についての代理の判断に付ける、確かめを待つ記録
+pub fn proxied(task: &Task, decision: Decision, record: Ulid, act: Act) -> Proxy {
+    Proxy {
+        id: ProxyId(record),
+        decision,
+        obj: task.id.into(),
+        version: task.now.version.now,
+        record: Some(record),
+        own_result: false,
+        act,
+    }
+}
+
+/// 差し戻す変更と、その後の作業
+pub fn returning(desk: &mut Desk, own: &Report) -> (Task, Vec<Change>) {
+    let (reason, text) = desk.text(own.id, Field::Reason);
+    let (_, mut changes) = move_report(own, ReportState::Returned);
+    because(&mut changes, Some(reason));
+    let task = desk.put_task(|now| (now.state, now.in_review) = (TaskState::InProgress, None));
+    changes.extend(desk.move_task(&task));
+    let (id, kind, act) = (own.id, ReturnKind::Returned, own.made);
+    let end = End::Report {
+        id,
+        kind,
+        reason,
+        act,
+    };
+    changes.extend([text, Change::End(end)]);
+    let (by, decided_by) = desk.acting();
+    if by != decided_by {
+        let row = proxied(&task, Decision::Return, id.0, act);
+        changes.push(Change::Add(Fixed::Proxy(row)));
+    }
+    (task, changes)
 }
 
 /// 受入を取り消す変更と、その後の報告と作業。`rejected` なら、代理の受入を認めずに受入待ちへ、
@@ -647,6 +685,11 @@ pub fn undoing(desk: &mut Desk, own: &Accepting, rejected: bool) -> (Report, Tas
     };
     changes.extend(moved);
     changes.extend([text, Change::End(end), Change::End(ended)]);
+    let (by, decided_by) = desk.acting();
+    if by != decided_by && !rejected {
+        let row = proxied(&task, Decision::Correct, own.row.id.0, act);
+        changes.push(Change::Add(Fixed::Proxy(row)));
+    }
     (report, task, changes)
 }
 

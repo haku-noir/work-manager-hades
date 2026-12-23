@@ -7,7 +7,7 @@ use proptest::collection::vec as many;
 use wmh_rules::change::Change;
 use wmh_rules::ids::{TaskId, TextId, Ulid, Ver};
 use wmh_rules::refs::{Obj, Ref};
-use wmh_rules::rows::{End, Handed, Node, Right, Role, TaskState};
+use wmh_rules::rows::{End, Fixed, Handed, Node, Right, Role, TaskState};
 use wmh_rules::{
     Ai, DependKind, GrantGive, GrantRevoke, GrantTakeOver, Op, Permission, Power, ProjectAdd,
     Reader, TaskAdd, TaskDepend, TaskEdit, TaskFields, TaskWait, View, Visibility, WaitKind,
@@ -19,7 +19,9 @@ mod both;
 
 use both::Both;
 use both::desk::{Desk, accept, hand_in_result};
-use both::world::{add_project, by, deny, dice, fixed, from, read, read_all, read_only_visibility};
+use both::world::{
+    add_project, by, deny, dice, fixed, from, proxy, read, read_all, read_only_visibility,
+};
 
 /// 権利と許可を渡し、それぞれを取り消す
 fn hand_and_end(both: &mut Both) {
@@ -499,6 +501,27 @@ fn wmh_26_32_visibility_follows_the_stored_rows() {
     let refused = both.step(&admin, &turn(goal.into(), open(), Some(true)));
     assert_eq!(refused, Err("SourceStillClosed".into()));
     assert_eq!(closed(&both), [true; 4]);
+}
+
+/// WMH-25。二つの対象の公開範囲を代理で変えると、確かめを待つ記録が、対象ごとに一つ残る
+#[test]
+fn wmh_25_a_proxied_visibility_is_noted_for_each_target() {
+    let mut both = Both::with_nodes("proxied-visibility");
+    let [admin, agent] = [0, 2].map(|at| both.world.actors[at]);
+    let targets = [0, 1].map(|_| both.place(|world| world.put_task(admin, None, &[])));
+    let close = Op::Visibility(Visibility {
+        targets: targets.map(|task| (task.into(), None)).into(),
+        ai: Some(deny("codex")),
+        external: None,
+        linked: None,
+        reason: None,
+    });
+    let before = both.world.changes.len();
+    both.step(&proxy(agent, admin), &close).unwrap();
+    let noted = both.world.changes[before..].iter();
+    let noted = noted.filter(|own| matches!(own, Change::Add(Fixed::Proxy(_))));
+    assert_eq!(noted.count(), 2);
+    both.compare();
 }
 
 /// 同じものを二度、内容の元に挙げても、元としては一度だけ答える
