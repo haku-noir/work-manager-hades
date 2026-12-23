@@ -1,9 +1,6 @@
 //! Taskの依存と待つ理由、循環の確かめ（WMH-5、15、16）。
 
-use super::{
-    tasks::{definition, is_over},
-    *,
-};
+use super::{parts::is_over, tasks::definition, *};
 use crate::{
     names::names,
     rights::{may, reach},
