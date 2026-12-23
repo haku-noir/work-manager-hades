@@ -602,6 +602,24 @@ impl View for DbView<'_> {
         self.task_definition(task, Some(version))
     }
 
+    fn goal_def(&self, goal: GoalId, version: Ver) -> Result<Option<GoalDef>, StoreError> {
+        self.goal_definition(goal, Some(version))
+    }
+
+    fn criterion(
+        &self,
+        id: CriterionId,
+        revision: u32,
+    ) -> Result<Option<(TextId, Vec<GoalId>)>, StoreError> {
+        let own = || (id.0.to_string(), revision);
+        let sql = "SELECT text FROM criteria WHERE id = ?1 AND revision = ?2";
+        let text = self.all(sql, own(), |row| Ok(TextId(ulid(row, "text")?)))?;
+        let sql = "SELECT child FROM goal_requirements
+             WHERE criterion = ?1 AND revision = ?2 ORDER BY no";
+        let children = self.all(sql, own(), |row| Ok(GoalId(ulid(row, "child")?)))?;
+        Ok(text.into_iter().next().map(|text| (text, children)))
+    }
+
     /// 問いは、まだ保存できない
     fn has_version(&self, of: Obj, version: Ver) -> Result<bool, StoreError> {
         let sql = match of.kind {

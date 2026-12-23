@@ -75,7 +75,9 @@ impl From<Reject> for Refusal {
         let missing = reject.missing().into_iter().map(|input| {
             let hint = match (reject.reason, input) {
                 (_, Input::As) => "--as か WMH_ACTOR が要る".into(),
-                (Reason::NotReady(_), _) => format!("{}がない", label(input)),
+                (Reason::NotReady(_) | Reason::GoalNotReady(_), _) => {
+                    format!("{}がない", label(input))
+                }
                 _ => format!("{}は必ず要る", label(input)),
             };
             (input.name(), hint)
@@ -179,6 +181,9 @@ pub fn label(input: Input) -> &'static str {
         Input::Corrects => "訂正する報告",
         Input::Executor => "実行した人",
         Input::Expect => "読んだときの更新番号",
+        Input::Criteria => "達成条件",
+        Input::Criterion => "指定した条件",
+        Input::Assignee => "担当",
     }
 }
 
@@ -189,6 +194,10 @@ fn sentence(reason: Reason) -> String {
         Reason::NotReady(lack) => {
             let lacking: Vec<_> = lack.inputs().into_iter().map(label).collect();
             return format!("{}がないため、依頼できない", lacking.join("と"));
+        }
+        Reason::GoalNotReady(lack) => {
+            let lacking: Vec<_> = lack.inputs().into_iter().map(label).collect();
+            return format!("{}がないため、目標に取り組めない", lacking.join("と"));
         }
         Reason::PersonByEnvironment => "人は環境変数で渡せない。--as で渡してください",
         Reason::OtherActor => {

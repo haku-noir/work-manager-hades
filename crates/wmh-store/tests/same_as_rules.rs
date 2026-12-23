@@ -11,10 +11,11 @@ use wmh_rules::rows::{
     End, Fixed, Handed, Node, Object, ReportState, Right, Role, RunState, TaskState,
 };
 use wmh_rules::{
-    Ai, DependKind, Ending, GrantGive, GrantRevoke, GrantTakeOver, Op, Origin, Permission, Power,
-    ProjectAdd, Reader, Reported, Request, RunReport, RunSettle, Settled, TaskAccept, TaskAdd,
-    TaskCancel, TaskCorrect, TaskDepend, TaskEdit, TaskFields, TaskReopen, TaskReturn, TaskStep,
-    TaskWait, View, Visibility, WaitKind, WaitStep, audience_of,
+    Ai, CriterionInput, DependKind, Ending, GoalAdd, GoalEdit, GoalFields, GoalRequire, GoalStep,
+    GrantGive, GrantRevoke, GrantTakeOver, Op, Origin, Permission, Power, ProjectAdd, Reader,
+    Reported, Request, RunReport, RunSettle, Settled, TaskAccept, TaskAdd, TaskCancel, TaskCorrect,
+    TaskDepend, TaskEdit, TaskFields, TaskReopen, TaskReturn, TaskStep, TaskWait, View, Visibility,
+    WaitKind, WaitStep, audience_of,
 };
 use wmh_store::{Position, StoreError};
 
@@ -24,7 +25,7 @@ use both::Both;
 use both::desk::{Desk, accept, hand_in_result};
 use both::world::{
     add_project, by, close_only, deny, dice, fixed, from, provider, proxy, read, read_all,
-    read_only_visibility,
+    read_only_goals, read_only_visibility,
 };
 
 /// 権利と許可を渡し、それぞれを取り消す
@@ -685,6 +686,128 @@ fn wmh_1_3_judgements_are_the_same_in_the_database() {
         let op = accept(&both, meets_current);
         step(&mut both, &proxy(lead, person), &op, refused);
     }
+}
+
+/// Goalを作り、直し、始め、必要な子を結ぶ無作為の列でも、答えと状態が同じになる
+#[test]
+fn goals_are_the_same_in_the_database() {
+    let all = fixed(many(dice(), 30), 16);
+    let seen: Vec<BTreeSet<String>> = std::thread::scope(|scope| {
+        let parts = all.chunks(2).enumerate().map(|(part, sequences)| {
+            scope.spawn(move || {
+                let mut seen = BTreeSet::new();
+                for (at, steps) in sequences.iter().enumerate() {
+                    let mut both = Both::with_nodes(&format!("same-goals-{part}-{at}"));
+                    pass_goal_steps(&mut both);
+                    for (at, dice) in steps.iter().enumerate() {
+                        // 4回に3回は、Goalの操作にする
+                        let (request, op) = match at % 4 {
+                            0 => read_all(dice, &both.world),
+                            _ => read_only_goals(dice, &both.world),
+                        };
+                        let name = match both.step(&request, &op) {
+                            Ok(()) => format!("{op:?}").split('(').next().unwrap().into(),
+                            Err(reason) => reason,
+                        };
+                        seen.insert(name);
+                    }
+                    both.compare();
+                }
+                seen
+            })
+        });
+        let parts: Vec<_> = parts.collect();
+        parts.into_iter().map(|own| own.join().unwrap()).collect()
+    });
+    let seen: BTreeSet<String> = seen.into_iter().flatten().collect();
+    for name in [
+        "GoalAdd",
+        "GoalEdit",
+        "GoalStart",
+        "GoalRequire",
+        "GoalNotReady(GoalLack",
+        "Unfit(Criteria)",
+        "WrongState",
+        "AlreadyTied",
+        "NotEntrusted",
+    ] {
+        assert!(seen.contains(name), "{name} {seen:?}");
+    }
+}
+
+/// WMH-5、13。作り、始め、子を結び、条件を直し、外す。無作為の列ではまれなので、必ず通る列を混ぜる
+fn pass_goal_steps(both: &mut Both) {
+    let [person, lead] = [0, 2].map(|at| both.world.actors[at]);
+    let admin = by(person);
+    let input = |id, text: &str, requires| CriterionInput {
+        id,
+        text: text.into(),
+        requires,
+    };
+    let goals = [0; 2].map(|_| {
+        let add = GoalAdd {
+            title: "架空の目標".into(),
+            fields: GoalFields {
+                outcome: Some("架空の姿".into()),
+                criteria: Some(vec![input(None, "一", None), input(None, "二", None)]),
+                ..GoalFields::default()
+            },
+            requester: Some(person),
+            assignee: Some(lead),
+            ..GoalAdd::default()
+        };
+        both.step(&proxy(lead, person), &Op::GoalAdd(add)).unwrap();
+        let Some(Node::Goal(goal)) = both.world.nodes.last().copied() else {
+            panic!("Goalではない")
+        };
+        both.step(&admin, &Op::GoalStart(GoalStep { goal, expect: None }))
+            .unwrap();
+        goal
+    });
+    let criteria = |both: &Both| match &both.world.objects[&goals[0].into()] {
+        Object::Goal(own) => both.world.goal_now(own).criteria,
+        other => panic!("{other:?}"),
+    };
+    let require = |goal, criterion, child, remove| {
+        Op::GoalRequire(GoalRequire {
+            goal,
+            expect: None,
+            criterion,
+            child,
+            remove,
+        })
+    };
+    let first = criteria(both)[0];
+    for (remove, refused) in [(false, None), (false, Some("AlreadyTied")), (true, None)] {
+        let got = both.step(&admin, &require(goals[0], first.0, goals[1], remove));
+        assert_eq!(got, refused.map_or(Ok(()), |own| Err(own.into())));
+        both.compare();
+    }
+    // 文面を直し、残し、足し、子も一緒に結ぶ
+    let edit = GoalEdit {
+        goal: goals[0],
+        expect: None,
+        title: None,
+        summary: None,
+        fields: GoalFields {
+            scope: Some("架空の範囲".into()),
+            criteria: Some(vec![
+                input(Some(first.0), "直した", Some(vec![goals[1]])),
+                input(None, "二", None),
+                input(None, "三", None),
+            ]),
+            ..GoalFields::default()
+        },
+        requester: None,
+        assignee: None,
+        projects: Some(vec![both.world.projects[0]]),
+        derived_from: vec![],
+        reason: Some("架空の理由".into()),
+    };
+    both.step(&admin, &Op::GoalEdit(edit)).unwrap();
+    both.compare();
+    let revisions: Vec<_> = criteria(both).into_iter().map(|own| own.1).collect();
+    assert_eq!(revisions, [4, 1, 1]);
 }
 
 /// WMH-26。GoalとProjectを結び、外しても、答えと状態が同じになる

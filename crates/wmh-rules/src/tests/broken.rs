@@ -23,6 +23,8 @@ struct Broken {
     tasks: Vec<TaskId>,
     projects: Vec<ProjectId>,
     versions: BTreeMap<(TaskId, Ver), TaskDef>,
+    goal_versions: BTreeMap<(GoalId, Ver), GoalDef>,
+    criteria: BTreeMap<(CriterionId, u32), (TextId, Vec<GoalId>)>,
     refs: BTreeMap<RefId, (Obj, Role, Ref<TextId>)>,
     running: Option<RunId>,
     dependencies: Vec<(TaskId, TaskId, Option<TextId>)>,
@@ -97,6 +99,18 @@ impl View for Broken {
 
     fn task_def(&self, task: TaskId, version: Ver) -> Result<Option<TaskDef>, Self::Error> {
         self.read(self.versions.get(&(task, version)).cloned())
+    }
+
+    fn goal_def(&self, goal: GoalId, version: Ver) -> Result<Option<GoalDef>, Self::Error> {
+        self.read(self.goal_versions.get(&(goal, version)).cloned())
+    }
+
+    fn criterion(
+        &self,
+        id: CriterionId,
+        revision: u32,
+    ) -> Result<Option<(TextId, Vec<GoalId>)>, Self::Error> {
+        self.read(self.criteria.get(&(id, revision)).cloned())
     }
 
     fn has_version(&self, of: Obj, _: Ver) -> Result<bool, Self::Error> {
@@ -216,6 +230,8 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
         tasks: Vec::new(),
         projects: Vec::new(),
         versions: world.task_versions.clone(),
+        goal_versions: world.goal_versions.clone(),
+        criteria: world.criteria.clone(),
         refs: world.refs.clone(),
         running: None,
         dependencies: world.dependencies.clone(),
@@ -230,7 +246,23 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
         let node = |die: usize| world.nodes[usize::from(fault[die]) % world.nodes.len()];
         let person = |die: usize| world.actors[usize::from(fault[die]) % world.actors.len()];
         let project = |die: usize| world.projects[usize::from(fault[die]) % world.projects.len()];
-        match fault[0] % 28 {
+        match fault[0] % 31 {
+            28 => broken.criteria.clear(),
+            29 => broken.goal_versions.clear(),
+            30 => {
+                // 改訂番号を、使い切ったものにする
+                let last =
+                    |def: &mut GoalDef| def.criteria.iter_mut().for_each(|own| own.1 = u32::MAX);
+                broken.goal_versions.values_mut().for_each(last);
+                for own in broken.objects.values_mut() {
+                    if let Object::Goal(own) = own {
+                        own.now.draft.iter_mut().for_each(last);
+                    }
+                }
+                let rows = broken.criteria.clone().into_iter();
+                let rows = rows.map(|((id, _), own)| ((id, u32::MAX), own));
+                broken.criteria.extend(rows);
+            }
             14 | 25 => {
                 if let Some(Object::Project(own)) = broken.objects.get_mut(&project(1).into()) {
                     own.now.parent = Some(project(2));
@@ -318,7 +350,7 @@ fn turn_known(dice: &[u8], world: &World) -> (Request, Op) {
     };
     let reports = world.records.iter().filter(|own| own.kind == Kind::Report);
     let reports = Vec::from_iter(reports);
-    let op = match reports.get(at(7, reports.len() * 2)) {
+    let op = match reports.get(at(7, (reports.len() * 2).max(1))) {
         Some(report) => Op::Visibility(Visibility {
             targets: [(**report, None)].into(),
             ai: Some(deny("codex")),
@@ -407,9 +439,10 @@ fn judge_known(dice: &[u8], world: &World) -> (Request, Op) {
 
 /// 起きたことの名前を返す。
 fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'static str> {
-    let mut world = match last[2] % 2 {
+    let mut world = match last[2] % 3 {
         0 => World::with_tasks(),
-        _ => World::with_records(),
+        1 => World::with_records(),
+        _ => World::with_goals(),
     };
     for dice in steps {
         let (request, op) = read_all(dice, &world);
@@ -417,12 +450,13 @@ fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'stat
             world.apply(&outcome);
         }
     }
-    let (request, op) = match last[4] % 8 {
+    let (request, op) = match last[4] % 10 {
         0 | 1 => leaks::replace_inputs(last, &world),
         2 => turn_known(last, &world),
         3 | 5 => cancel_known(last, &world),
         4 => start_known(last, &world),
         6 => judge_known(last, &world),
+        8 | 9 => read_only_goals(last, &world),
         _ => read_all(last, &world),
     };
     let broken = damage(&world, faults);
@@ -478,10 +512,19 @@ proptest! {
 #[test]
 fn every_way_to_stop_happens() {
     let cases = (many(dice(), 12), many(dice(), 3), dice(), any::<bool>());
-    let cases = fixed(cases, 8_000).into_iter();
-    let seen: BTreeSet<_> = cases
-        .flat_map(|(steps, faults, last, repeat)| run(&steps, &faults, &last, repeat))
-        .collect();
+    let cases = fixed(cases, 16_000);
+    // 互いに関わらないので、分けて並べて流す
+    let seen: Vec<BTreeSet<_>> = std::thread::scope(|scope| {
+        let parts = cases.chunks(2_000).map(|part| {
+            let run = |(steps, faults, last, repeat): &(Vec<_>, Vec<_>, _, _)| {
+                run(steps, faults, last, *repeat)
+            };
+            scope.spawn(move || part.iter().flat_map(run).collect())
+        });
+        let parts: Vec<_> = parts.collect();
+        parts.into_iter().map(|own| own.join().unwrap()).collect()
+    });
+    let seen: BTreeSet<_> = seen.into_iter().flatten().collect();
     let expected = [
         "通った",
         "断った",
@@ -502,6 +545,9 @@ fn every_way_to_stop_happens() {
         "決定権者がいない",
         "許した人がいない",
         "Taskの定義がない",
+        "Goalの定義がない",
+        "達成条件がない",
+        "改訂番号が尽きた",
         "先のTaskがない",
         "待っている問いがない",
         "参照がない",

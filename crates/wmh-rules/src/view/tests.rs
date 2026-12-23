@@ -260,6 +260,16 @@ fn a_failed_read_is_passed_on() {
         fn task_def(&self, _: TaskId, _: Ver) -> Result<Option<TaskDef>, Self::Error> {
             Err("task_def")
         }
+        fn goal_def(&self, _: GoalId, _: Ver) -> Result<Option<GoalDef>, Self::Error> {
+            Err("goal_def")
+        }
+        fn criterion(
+            &self,
+            _: CriterionId,
+            _: u32,
+        ) -> Result<Option<(TextId, Vec<GoalId>)>, Self::Error> {
+            Err("criterion")
+        }
         fn has_version(&self, _: Obj, _: Ver) -> Result<bool, Self::Error> {
             Err("has_version")
         }
@@ -339,5 +349,8 @@ fn a_failed_read_is_passed_on() {
     assert_eq!(over.same_words(text, text), Err("same_words"));
     assert_eq!(over.used_corrected(own, own), Err("used_corrected"));
     assert_eq!(over.users(AcceptanceId(id(1))), Err("users"));
+    let first = Ver::new(1).unwrap();
+    assert_eq!(over.goal_def(GoalId(id(1)), first), Err("goal_def"));
+    assert_eq!(over.criterion(CriterionId(id(1)), 1), Err("criterion"));
     assert_eq!(over.into_changes(), []);
 }

@@ -260,15 +260,15 @@ fn goals_of(world: &World, id: TaskId) -> BTreeSet<GoalId> {
     own.map(|own| own.1).collect()
 }
 
-fn projects_of(world: &World, id: TaskId) -> BTreeSet<ProjectId> {
-    let own = world.project_links.iter().filter(|own| own.1 == id.into());
+pub fn projects_of(world: &World, obj: Obj) -> BTreeSet<ProjectId> {
+    let own = world.project_links.iter().filter(|own| own.1 == obj);
     own.map(|own| own.0).collect()
 }
 
 /// GoalとProjectの指定が、5章に合うか。
 fn can_retie(world: &World, id: TaskId, edit: &TaskEdit, judge: ActorId, reader: &Reader) -> bool {
     let shows = |obj: Obj| shown(world, obj, reader);
-    let (goals, projects) = (goals_of(world, id), projects_of(world, id));
+    let (goals, projects) = (goals_of(world, id), projects_of(world, id.into()));
     let plans = |on: Node| holds(world, judge, Right::Plan, on);
     edit.goals.as_ref().is_none_or(|given| {
         let given: BTreeSet<_> = given.iter().copied().collect();
@@ -486,7 +486,7 @@ fn above(world: &World, on: Node) -> BTreeSet<Node> {
 }
 
 /// 任せた組のうち、残すはずのもの。エージェントどうしで、違う相手だけ。
-fn pairs(
+pub fn pairs(
     world: &World,
     from: impl IntoIterator<Item = ActorId>,
     to: impl IntoIterator<Item = ActorId> + Clone,
@@ -703,7 +703,7 @@ pub fn check(
             }
             let obj_of = |obj: Obj| Some(Value::Obj(obj));
             let goals = [old, world].map(|world| goals_of(world, id));
-            let projects = [old, world].map(|world| projects_of(world, id));
+            let projects = [old, world].map(|world| projects_of(world, id.into()));
             let given = |own: &Vec<GoalId>| own.iter().copied().collect();
             assert_eq!(
                 goals[1],

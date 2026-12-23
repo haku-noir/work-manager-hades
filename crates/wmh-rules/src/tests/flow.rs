@@ -526,8 +526,14 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
             op,
             Op::TaskAccept(_) | Op::TaskReturn(_) | Op::TaskCorrect(_)
         );
-        if is_task || is_run || judges {
+        let is_goal = matches!(
+            op,
+            Op::GoalAdd(_) | Op::GoalEdit(_) | Op::GoalStart(_) | Op::GoalRequire(_)
+        );
+        if is_task || is_run || judges || is_goal {
             let allowed = match is_run {
+                _ if is_goal => tasks::people(&old, &request)
+                    .is_some_and(|own| goals::allowed(&old, &request, &op, &own.1)),
                 _ if judges => tasks::people(&old, &request)
                     .is_some_and(|own| accept::allowed(&old, &request, &op, &own.1)),
                 true => tasks::people(&old, &request)
@@ -546,6 +552,7 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                     Op::TaskCancel(_) | Op::TaskReopen(_) => {
                         cancel::check(&world, &old, &request, &op, &outcome, seen);
                     }
+                    _ if is_goal => goals::check(&world, &old, &request, &op, &outcome, seen),
                     _ if judges => accept::check(&world, &old, &request, &op, &outcome, seen),
                     _ if is_run => runs::check(&world, &old, &request, &op, &outcome, seen),
                     _ if is_task => tasks::check(&world, &old, &request, &op, &outcome, seen),
@@ -559,6 +566,7 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                     accept::check_answers(&world);
                 }
                 tasks::check_tree(&world);
+                goals::check_circles(&world);
                 visibility::check_sources(&world, &old, &op, &mut loosened);
                 let name = format!("{op:?}");
                 seen.insert(name.split('(').next().unwrap().into());
@@ -580,18 +588,19 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
 }
 
 /// 列を始める世界。
-const STARTS: [fn() -> World; 4] = [
+const STARTS: [fn() -> World; 5] = [
     World::team,
     World::with_nodes,
     World::with_records,
     World::with_tasks,
+    World::with_goals,
 ];
 
 proptest! {
     #![proptest_config(config(5_000))]
 
     #[test]
-    fn every_step_keeps_the_rules(steps in many(dice(), 1..40), start in 0..4usize) {
+    fn every_step_keeps_the_rules(steps in many(dice(), 1..40), start in 0..5usize) {
         let world = STARTS[start]();
         run(world, &steps, &mut BTreeSet::new());
     }
@@ -601,13 +610,13 @@ proptest! {
 #[test]
 fn every_outcome_happens() {
     // 列は互いに関わらないので、分けて並べて流す
-    let all = fixed(many(dice(), 40), 3_200);
+    let all = fixed(many(dice(), 40), 6_000);
     let seen: Vec<BTreeSet<String>> = std::thread::scope(|scope| {
-        let parts = all.chunks(400).map(|part| {
+        let parts = all.chunks(750).map(|part| {
             scope.spawn(move || {
                 let mut seen = BTreeSet::new();
                 for (at, steps) in part.iter().enumerate() {
-                    run(STARTS[at % 4](), steps, &mut seen);
+                    run(STARTS[at % 5](), steps, &mut seen);
                 }
                 seen
             })
@@ -660,6 +669,23 @@ fn every_outcome_happens() {
         "古い版で報告する",
         "不明にする",
         "不明を確定する",
+        "GoalAdd",
+        "GoalEdit",
+        "GoalStart",
+        "GoalRequire",
+        "GoalNotReady(GoalLack",
+        "始めて版になる",
+        "目標の版が増える",
+        "候補を直す",
+        "目標の依頼者を決める",
+        "必要な子を結ぶ",
+        "候補から外す",
+        "評価を引き継ぐ条件がある",
+        "同じ内容で目標を直す",
+        "目標を厳しくする",
+        "Missing(Criteria)",
+        "Unfit(Criteria)",
+        "Unfit(Criterion)",
         "TaskAccept",
         "TaskReturn",
         "TaskCorrect",
