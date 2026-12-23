@@ -3,9 +3,9 @@
 use rusqlite::Row;
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj};
-use wmh_rules::rows::{Act, Handed, ReturnKind, Reviewed};
+use wmh_rules::rows::{Act, Assessed, Assessment, Handed, ReturnKind, Reviewed};
 
-use crate::codec::{broken, named, ulid};
+use crate::codec::{broken, named, optional_ulid, ulid};
 use crate::view::{act, grant, permit};
 use crate::{DbView, StoreError};
 
@@ -22,7 +22,92 @@ pub struct Integrated {
     pub at: Time,
 }
 
+/// Goalの達成の記録
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Achieved {
+    pub id: AchievementId,
+    pub version: Ver,
+    pub note: Option<TextId>,
+    pub act: Act,
+}
+
+/// 文書の版
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocText {
+    pub body: TextId,
+    pub note: Option<TextId>,
+    pub act: Act,
+}
+
 impl DbView<'_> {
+    /// 取り消していない達成
+    pub fn achieved(&self, goal: GoalId) -> Result<Option<Achieved>, StoreError> {
+        let sql = "SELECT * FROM achievements LEFT JOIN acts USING (op_id)
+             WHERE goal = ?1 AND ended_op IS NULL";
+        let found = self.all(sql, [goal.0.to_string()], |row| {
+            Ok(Achieved {
+                id: AchievementId(ulid(row, "id")?),
+                version: Ver::new(row.get("version")?).ok_or_else(broken)?,
+                note: optional_ulid(row, "note")?.map(TextId),
+                act: act(row)?,
+            })
+        });
+        Ok(found?.pop())
+    }
+
+    /// 達成条件の、その改訂への最後の評価
+    pub fn assessed(
+        &self,
+        criterion: CriterionId,
+        revision: u32,
+    ) -> Result<Option<Assessment>, StoreError> {
+        let sql = "SELECT * FROM (SELECT * FROM assessments WHERE criterion = ?1 AND revision = ?2
+                                  ORDER BY seq DESC LIMIT 1) LEFT JOIN acts USING (op_id)";
+        let found = self.all(sql, (criterion.0.to_string(), revision), |row| {
+            let id = ulid(row, "id")?;
+            let evidence = self.all(
+                "SELECT ref, acceptance FROM assessment_evidence WHERE assessment = ?1 ORDER BY no",
+                [id.to_string()],
+                |row| {
+                    let accepted = optional_ulid(row, "acceptance")?.map(AcceptanceId);
+                    Ok((RefId(ulid(row, "ref")?), accepted))
+                },
+            )?;
+            let sql = "SELECT child, achievement FROM assessment_children
+                 WHERE assessment = ?1 ORDER BY no";
+            let children = self.all(sql, [id.to_string()], |row| {
+                let achieved = AchievementId(ulid(row, "achievement")?);
+                Ok((GoalId(ulid(row, "child")?), achieved))
+            })?;
+            Ok(Assessment {
+                id: AssessmentId(id),
+                goal: GoalId(ulid(row, "goal")?),
+                criterion,
+                revision,
+                result: named(row, "result", Assessed::from_name)?,
+                evidence,
+                children,
+                note: optional_ulid(row, "note")?.map(TextId),
+                act: act(row)?,
+            })
+        });
+        Ok(found?.pop())
+    }
+
+    /// 文書の版の、本文と注記
+    pub fn doc_text(&self, doc: DocId, version: Ver) -> Result<Option<DocText>, StoreError> {
+        let sql = "SELECT * FROM document_versions LEFT JOIN acts USING (op_id)
+             WHERE doc = ?1 AND version = ?2";
+        let found = self.all(sql, (doc.0.to_string(), version.number()), |row| {
+            Ok(DocText {
+                body: TextId(ulid(row, "body")?),
+                note: optional_ulid(row, "note")?.map(TextId),
+                act: act(row)?,
+            })
+        });
+        Ok(found?.pop())
+    }
+
     /// 対象を最後に作ったか置き換えた操作の時刻。対象がなければ `None`
     pub fn updated_at(&self, obj: Obj) -> Result<Option<Time>, StoreError> {
         let table = match obj.kind {

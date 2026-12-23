@@ -1,0 +1,796 @@
+//! 条件の評価、目標の達成とその取り消し、文書の版と置き換え。規則にまだ操作がないので、手で作った
+//! 変更を当てる。
+
+use wmh_rules::View;
+use wmh_rules::change::{Change, Event, EventKind, Field, State};
+use wmh_rules::ids::*;
+use wmh_rules::refs::{Obj, Ref};
+use wmh_rules::rows::*;
+
+mod both;
+
+use both::desk::*;
+
+/// 名前と、正しい変更の変え方
+type Swap<'a> = (&'a str, Box<dyn Fn(&mut Vec<Change>) + 'a>);
+
+fn refuse_each(desk: &mut Desk, right: &[Change], swaps: Vec<Swap>) {
+    for (name, swap) in swaps {
+        let mut wrong = right.to_vec();
+        swap(&mut wrong);
+        assert_ne!(wrong, right, "{name}");
+        desk.refuse_all(name, &wrong);
+    }
+}
+
+fn goal(desk: &Desk, id: GoalId) -> Goal {
+    match &desk.both.world.objects[&id.into()] {
+        Object::Goal(own) => own.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// 今の目標を置き換える変更。状態か版が変わるなら、履歴も付ける
+fn moving(desk: &Desk, id: GoalId, edit: impl FnOnce(&mut GoalNow)) -> Vec<Change> {
+    let old = goal(desk, id);
+    let mut now = old.now.clone();
+    now.held.rev.0 += 1;
+    edit(&mut now);
+    let [from, to] = [&old.now, &now].map(|own| (own.state, own.version.now));
+    let turn = turned(EventKind::State, id, State::Goal(from.0), State::Goal(to.0));
+    let mut all = vec![Change::Put(Row::Goal(id, now))];
+    all.extend((from.0 != to.0).then_some(turn));
+    all.extend(new_version(id, from.1, to.1));
+    all
+}
+
+/// 候補を、第1版で取り組み中にする
+fn start_goal(desk: &mut Desk, id: GoalId) {
+    let def = goal(desk, id).now.draft.unwrap();
+    let act = desk.goal.made;
+    let mut changes = moving(desk, id, |now| {
+        (now.state, now.draft) = (GoalState::Active, None);
+        (now.version.now, now.version.used) = (Some(ver(1)), 1);
+    });
+    changes.insert(0, goal_version(id, 1, &def, act));
+    desk.hand_every_part("取り組む", &changes);
+}
+
+/// 代理なら付ける、確かめを待つ記録
+fn noted(desk: &Desk, id: GoalId, decision: Decision, record: Ulid) -> Option<Change> {
+    let (by, decided_by) = desk.acting();
+    (by != decided_by).then(|| {
+        let version = goal(desk, id).now.version.now;
+        let row = proxied(&desk.task, decision, record, desk.goal.made);
+        Change::Add(Fixed::Proxy(Proxy {
+            obj: id.into(),
+            version,
+            ..row
+        }))
+    })
+}
+
+/// 評価の、条件と結果と根拠
+struct Judge {
+    criterion: (CriterionId, u32),
+    result: Assessed,
+    evidence: Vec<(Ref<TextId>, Option<AcceptanceId>)>,
+    children: Vec<(GoalId, AchievementId)>,
+}
+
+/// 評価する変更。注記、根拠の参照、評価、今の状態、履歴の順
+fn assessing(desk: &mut Desk, id: GoalId, own: Judge) -> Vec<Change> {
+    let (note, text) = desk.text(id, Field::Note);
+    let mut changes = vec![text];
+    let mut evidence = Vec::new();
+    for (to, accepted) in own.evidence {
+        let (id, from, role) = (RefId(desk.both.id()), id.into(), Role::Evidence);
+        changes.push(Change::Add(Fixed::Ref { id, from, role, to }));
+        evidence.push((id, accepted));
+    }
+    let row = Assessment {
+        id: AssessmentId(desk.both.id()),
+        goal: id,
+        criterion: own.criterion.0,
+        revision: own.criterion.1,
+        result: own.result,
+        evidence,
+        children: own.children,
+        note: Some(note),
+        act: desk.goal.made,
+    };
+    let version = goal(desk, id).now.version.now;
+    let proxy = noted(desk, id, Decision::Assess, row.id.0);
+    changes.push(Change::Add(Fixed::Assessment(row)));
+    changes.extend(moving(desk, id, |_| ()));
+    changes.push(Change::Event(told(EventKind::Assessment, id, version)));
+    changes.extend(proxy);
+    changes
+}
+
+fn assess(desk: &mut Desk, id: GoalId, own: Judge) {
+    let changes = assessing(desk, id, own);
+    desk.hand(&changes);
+}
+
+/// 達成する変更
+fn achieving(desk: &mut Desk, id: GoalId) -> (AchievementId, Vec<Change>) {
+    let own = AchievementId(desk.both.id());
+    let version = goal(desk, id).now.version.now.unwrap();
+    let row = Fixed::Achievement {
+        id: own,
+        goal: id,
+        version,
+        note: None,
+        act: desk.goal.made,
+    };
+    let mut changes = vec![Change::Add(row)];
+    changes.extend(moving(desk, id, |now| now.state = GoalState::Achieved));
+    changes.extend(noted(desk, id, Decision::Achieve, own.0));
+    (own, changes)
+}
+
+/// 達成を取り消す変更。`rejected` があれば、その代理の記録を認めない
+fn reopening(
+    desk: &mut Desk,
+    id: GoalId,
+    achieved: AchievementId,
+    rejected: Option<ProxyId>,
+) -> Vec<Change> {
+    let (reason, text) = desk.text(id, Field::Reason);
+    let act = desk.goal.made;
+    let mut changes = moving(desk, id, |now| now.state = GoalState::Active);
+    because(&mut changes, Some(reason));
+    let reason = Some(reason);
+    let end = End::Achievement {
+        id: achieved,
+        reason,
+        act,
+    };
+    changes.extend([text, Change::End(end)]);
+    changes.extend(match rejected {
+        Some(id) => Some(Change::End(End::Proxy {
+            id,
+            result: Reviewed::Rejected,
+            reason,
+            act,
+        })),
+        None => noted(desk, id, Decision::Reopen, achieved.0),
+    });
+    changes
+}
+
+fn row(changes: &mut [Change]) -> &mut Assessment {
+    let found = changes.iter_mut().find_map(|own| match own {
+        Change::Add(Fixed::Assessment(own)) => Some(own),
+        _ => None,
+    });
+    found.unwrap()
+}
+
+/// 条件を一つ持つ子と、その子を必要とする条件とほかの条件を持つ親を、取り組み中にする。受け入れた
+/// 報告も一つある
+struct Family {
+    desk: Desk,
+    child: GoalId,
+    top: GoalId,
+    /// 子の条件、子を必要とする親の条件、親のほかの条件
+    criteria: [(CriterionId, u32); 3],
+    accepted: Accepting,
+}
+
+impl Family {
+    fn new(name: &str) -> Self {
+        let mut desk = Desk::new(name);
+        begin(&mut desk);
+        let (own, _) = hand_in_result(&mut desk, &[]);
+        let accepted = accept(&mut desk, &own);
+        let (child, top) = (desk.child(), desk.goal.id);
+        let other = CriterionId(desk.both.id());
+        let mut changes = desk.criterion(other, 1, &[]);
+        changes.extend(moving(&desk, top, |now| {
+            let def = now.draft.as_mut().unwrap();
+            def.criteria.push((other, 1));
+        }));
+        desk.hand(&changes);
+        let of = |id| goal(&desk, id).now.draft.unwrap().criteria;
+        let criteria = [of(child)[0], of(top)[0], (other, 1)];
+        start_goal(&mut desk, child);
+        start_goal(&mut desk, top);
+        Self {
+            desk,
+            child,
+            top,
+            criteria,
+            accepted,
+        }
+    }
+
+    /// 受け入れた報告を根拠に「満たした」とする
+    fn by_report(&self, criterion: usize) -> Judge {
+        let report = Obj::from(self.accepted.report.id);
+        Judge {
+            criterion: self.criteria[criterion],
+            result: Assessed::Met,
+            evidence: vec![(Ref::Wmh(report, None, None), Some(self.accepted.row.id))],
+            children: Vec::new(),
+        }
+    }
+
+    /// 子の達成によって「満たした」とする
+    fn by_child(&self, achieved: AchievementId) -> Judge {
+        Judge {
+            criterion: self.criteria[1],
+            result: Assessed::Met,
+            evidence: Vec::new(),
+            children: vec![(self.child, achieved)],
+        }
+    }
+
+    fn achieve_child(&mut self) -> AchievementId {
+        let own = self.by_report(0);
+        assess(&mut self.desk, self.child, own);
+        let (achieved, changes) = achieving(&mut self.desk, self.child);
+        self.desk.hand(&changes);
+        achieved
+    }
+}
+
+fn thread() -> Ref<TextId> {
+    let own = Ref::parse("acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=3");
+    own.unwrap().map(|own| panic!("{own}"))
+}
+
+/// WMH-6、12。評価は、今の版の条件に、その時に有効な根拠と、必要な子の達成を付けて残す
+#[test]
+fn wmh_6_assessments_rest_on_what_stands() {
+    let mut own = Family::new("assessments");
+    let (child, top) = (own.child, own.top);
+    let doc = own.desk.both.world.nodes[5].into();
+    let judge = own.by_report(0);
+    let right = assessing(&mut own.desk, child, judge);
+    let stray = AcceptanceId(own.desk.both.id());
+    let to = |own: &mut Vec<Change>, new: Ref<TextId>| {
+        let Change::Add(Fixed::Ref { to, .. }) = &mut own[1] else {
+            panic!()
+        };
+        *to = new;
+    };
+    let [_, other, _] = own.criteria;
+    let swaps: Vec<Swap> = vec![
+        (
+            "ほかの目標の条件",
+            Box::new(|own| row(own).criterion = other.0),
+        ),
+        ("ない改訂", Box::new(|own| row(own).revision = 2)),
+        (
+            "受入を挙げない報告",
+            Box::new(|own| row(own).evidence[0].1 = None),
+        ),
+        (
+            "ほかの受入",
+            Box::new(|own| row(own).evidence[0].1 = Some(stray)),
+        ),
+        (
+            "根拠のない「満たした」",
+            Box::new(|own| {
+                row(own).evidence.clear();
+                own.remove(1);
+            }),
+        ),
+        (
+            "挙げていない根拠の参照",
+            Box::new(|own| row(own).evidence.clear()),
+        ),
+        ("報告でない根拠の受入", Box::new(|own| to(own, thread()))),
+        (
+            "ない版の根拠",
+            Box::new(|own| {
+                to(own, Ref::Wmh(doc, Some(ver(9)), None));
+                row(own).evidence[0].1 = None;
+            }),
+        ),
+        (
+            "根拠でない参照",
+            Box::new(|own| {
+                let Change::Add(Fixed::Ref { role, .. }) = &mut own[1] else {
+                    panic!()
+                };
+                *role = Role::Related;
+            }),
+        ),
+        (
+            "版の違う履歴",
+            Box::new(|own| {
+                *own.last_mut().unwrap() = Change::Event(told(EventKind::Assessment, child, None));
+            }),
+        ),
+    ];
+    refuse_each(&mut own.desk, &right, swaps);
+    own.desk.hand_every_part("評価する", &right);
+    let read = own.desk.read(|view| view.assessed(own.criteria[0].0, 1));
+    let read = read.unwrap();
+    let mut expected = right.clone();
+    let expected = row(&mut expected);
+    expected.act = read.act;
+    assert_eq!(&read, expected);
+    let users = own.desk.read(|view| view.users(own.accepted.row.id));
+    assert_eq!(users, [(child.into(), Some(ver(1)))]);
+
+    // 同じ操作で受け入れた報告は、まだ根拠にならない
+    let (_, back, changes) = undoing(&mut own.desk, &own.accepted, false);
+    own.desk.hand(&changes);
+    own.desk.task = back;
+    let (report, _) = hand_in_result(&mut own.desk, &[]);
+    own.accepted = accepting(&mut own.desk, &report);
+    let judge = own.by_report(0);
+    let same = assessing(&mut own.desk, child, judge);
+    let same = [own.accepted.changes.clone(), same].concat();
+    own.desk.refuse_all("同じ操作の受入", &same);
+    own.desk.hand(&own.accepted.changes);
+    own.desk.task = own.accepted.task.clone();
+
+    // 受け入れていない報告は、「満たした」の根拠にならない。満たしていないとするなら、挙げられる
+    let (_, back, changes) = undoing(&mut own.desk, &own.accepted, false);
+    own.desk.hand(&changes);
+    own.desk.task = back;
+    assert_eq!(own.desk.read(|view| view.users(own.accepted.row.id)), []);
+    let mut judge = own.by_report(0);
+    let ended = own.by_report(0);
+    let right = assessing(&mut own.desk, child, ended);
+    own.desk.refuse_all("取り消した受入", &right);
+    judge.evidence[0].1 = None;
+    let mut right = assessing(&mut own.desk, child, judge);
+    own.desk.refuse_all("受け入れていない報告", &right);
+    row(&mut right).result = Assessed::Unmet;
+    own.desk.hand(&right);
+
+    // 必要な子
+    let (accepting, _) = hand_in_result(&mut own.desk, &[]);
+    own.accepted = accept(&mut own.desk, &accepting);
+    let mut early = own.by_child(AchievementId(stray.0));
+    early.children.clear();
+    let early = assessing(&mut own.desk, top, early);
+    own.desk.refuse_all("達成していない子のある条件", &early);
+    let judge = own.by_report(0);
+    assess(&mut own.desk, child, judge);
+    let (achieved, changes) = achieving(&mut own.desk, child);
+    let judge = own.by_child(achieved);
+    let same = assessing(&mut own.desk, top, judge);
+    let same = [changes.clone(), same].concat();
+    own.desk.refuse_all("同じ操作の達成", &same);
+    own.desk.hand(&changes);
+    let judge = own.by_child(achieved);
+    let right = assessing(&mut own.desk, top, judge);
+    let swaps: Vec<Swap> = vec![
+        (
+            "子の抜けた「満たした」",
+            Box::new(|own| row(own).children.clear()),
+        ),
+        (
+            "ほかの目標の達成",
+            Box::new(|own| row(own).children[0].0 = top),
+        ),
+        (
+            "ない達成",
+            Box::new(|own| row(own).children[0].1 = AchievementId(stray.0)),
+        ),
+        (
+            "子を二度挙げる",
+            Box::new(|own| {
+                let twice = row(own).children[0];
+                row(own).children.push(twice);
+            }),
+        ),
+    ];
+    refuse_each(&mut own.desk, &right, swaps);
+    own.desk.hand_every_part("子で評価する", &right);
+    // 終わった目標は、評価できない
+    let judge = own.by_report(0);
+    let late = assessing(&mut own.desk, child, judge);
+    own.desk.refuse_all("達成した目標の評価", &late);
+}
+
+/// WMH-6、18。達成するのは、今の版のすべての条件の、最後の評価が「満たした」で、根拠も子の達成も
+/// 崩れていないときだけ
+#[test]
+fn wmh_6_18_goals_are_achieved_only_while_everything_stands() {
+    let mut own = Family::new("achieving");
+    let (child, top) = (own.child, own.top);
+    let first = own.achieve_child();
+    let judge = own.by_child(first);
+    assess(&mut own.desk, top, judge);
+    let (_, right) = achieving(&mut own.desk, top);
+    own.desk.refuse_all("評価していない条件", &right);
+    let other = || Judge {
+        criterion: own.criteria[2],
+        result: Assessed::Met,
+        evidence: vec![(thread(), None)],
+        children: Vec::new(),
+    };
+    let (met, unmet) = (
+        other(),
+        Judge {
+            result: Assessed::Unmet,
+            ..other()
+        },
+    );
+    let again = other();
+    assess(&mut own.desk, top, met);
+    assess(&mut own.desk, top, unmet);
+    let (_, right) = achieving(&mut own.desk, top);
+    own.desk.refuse_all("満たしていないとした条件", &right);
+    assess(&mut own.desk, top, again);
+
+    // 子の達成が取り消されると、達成し直しても、評価し直すまで崩れたまま
+    let changes = reopening(&mut own.desk, child, first, None);
+    let (elsewhere, text) = own.desk.text(child, Field::Reason);
+    let swaps: Vec<Swap> = vec![
+        (
+            "履歴に理由のない取り消し",
+            Box::new(|own| because(&mut own[..2], None)),
+        ),
+        (
+            "履歴と違う理由の取り消し",
+            Box::new(|own| {
+                because(&mut own[..2], Some(elsewhere));
+                own.push(text.clone());
+            }),
+        ),
+        (
+            "候補に戻す",
+            Box::new(|own| {
+                let Change::Put(Row::Goal(_, now)) = &mut own[0] else {
+                    panic!()
+                };
+                now.state = GoalState::Candidate;
+                let Change::Event(event) = &mut own[1] else {
+                    panic!()
+                };
+                let to = State::Goal(GoalState::Candidate);
+                event.to = Some(wmh_rules::change::Value::State(to));
+            }),
+        ),
+    ];
+    refuse_each(&mut own.desk, &changes, swaps);
+    own.desk.hand_every_part("達成を取り消す", &changes);
+    let (_, right) = achieving(&mut own.desk, top);
+    own.desk.refuse_all("達成を取り消した子", &right);
+    let (second, changes) = achieving(&mut own.desk, child);
+    own.desk.hand(&changes);
+    own.desk.refuse_all("達成し直した子", &right);
+    let stale = own.by_child(first);
+    let stale = assessing(&mut own.desk, top, stale);
+    own.desk.refuse_all("前の達成による評価", &stale);
+    let judge = own.by_child(second);
+    assess(&mut own.desk, top, judge);
+    let judge = own.by_report(2);
+    assess(&mut own.desk, top, judge);
+
+    let (achieved, right) = achieving(&mut own.desk, top);
+    let swaps: Vec<Swap> = vec![
+        (
+            "ほかの目標の達成の記録",
+            Box::new(|own| {
+                let Change::Add(Fixed::Achievement { goal, .. }) = &mut own[0] else {
+                    panic!()
+                };
+                *goal = child;
+            }),
+        ),
+        (
+            "ない版の達成",
+            Box::new(|own| {
+                let Change::Add(Fixed::Achievement { version, .. }) = &mut own[0] else {
+                    panic!()
+                };
+                *version = ver(2);
+            }),
+        ),
+    ];
+    refuse_each(&mut own.desk, &right, swaps);
+    own.desk.refuse_all("達成の行だけ", &right[..1]);
+    own.desk.hand_every_part("達成する", &right);
+    let read = own.desk.read(|view| view.achieved(top)).unwrap();
+    assert_eq!((read.id, read.version), (achieved, ver(1)));
+    // 達成した後は、版も、ほかの状態にも変えられない
+    let away = moving(&own.desk, top, |now| now.state = GoalState::Abandoned);
+    own.desk.refuse_all("達成したまま中止する", &away);
+    let def = own
+        .desk
+        .read(|view| view.goal_definition(top, Some(ver(1))));
+    let mut next = moving(&own.desk, top, |now| {
+        (now.version.now, now.version.used) = (Some(ver(2)), 2);
+    });
+    next.push(goal_version(top, 2, &def.unwrap(), own.desk.goal.made));
+    own.desk.refuse_all("達成した目標の新しい版", &next);
+    let changes = reopening(&mut own.desk, top, first, None);
+    own.desk.refuse_all("前に取り消した達成", &changes);
+    let changes = reopening(&mut own.desk, top, achieved, None);
+    own.desk.hand(&changes);
+
+    // 根拠の受入が取り消された
+    let (_, back, changes) = undoing(&mut own.desk, &own.accepted, false);
+    own.desk.hand(&changes);
+    own.desk.task = back;
+    let (_, right) = achieving(&mut own.desk, top);
+    own.desk.refuse_all("受入の取り消された根拠", &right);
+}
+
+/// WMH-6。根拠の本文か実体が失われた条件では、達成できない
+#[test]
+fn wmh_6_lost_evidence_does_not_stand() {
+    for lost in ["report", "doc", "artifact"] {
+        let mut own = Family::new("lost");
+        let child = own.child;
+        let artifact = own.accepted.report.artifacts[0].0;
+        let doc = own.desk.both.world.nodes[5].into();
+        let mut judge = own.by_report(0);
+        match lost {
+            "doc" => judge.evidence = vec![(Ref::Wmh(doc, Some(ver(1)), None), None)],
+            "artifact" => {
+                let to = Ref::Wmh(artifact.into(), Some(ver(1)), None);
+                judge.evidence = vec![(to, None)];
+            }
+            _ => {}
+        }
+        assess(&mut own.desk, child, judge);
+        let (_, right) = achieving(&mut own.desk, child);
+        let conn = own.desk.both.raw();
+        let erase = |of: &str| {
+            let sql = format!("UPDATE texts SET body = 'x', erasures = erasures + 1 WHERE {of}");
+            assert_eq!(conn.execute(&sql, []).unwrap(), 1, "{sql}");
+        };
+        let report = own.accepted.report.id.0;
+        match lost {
+            "report" => erase(&format!("field = 'body' AND of_id = '{report}'")),
+            "doc" => erase("field = 'body' AND of_kind = 'doc'"),
+            _ => {
+                let Object::Artifact(old) = &own.desk.both.world.objects[&artifact.into()] else {
+                    panic!()
+                };
+                let mut now = old.now.clone();
+                (now.availability, now.held.rev.0) = (Availability::Lost, 2);
+                let states = [old.now.availability, now.availability].map(State::Artifact);
+                let told = turned(EventKind::Lost, artifact, states[0], states[1]);
+                let put = Change::Put(Row::Artifact(artifact, now));
+                own.desk.hand(&[put, told]);
+            }
+        }
+        drop(conn);
+        own.desk.refuse_all(lost, &right);
+    }
+}
+
+/// WMH-25。代理の評価、達成、取り消しは、判断した人が確かめるまで待つ。達成を認めなければ、取り組み中に
+/// 戻る
+#[test]
+fn wmh_25_proxied_goal_judgements_are_reviewed() {
+    let mut own = Family::new("proxied-goals");
+    let child = own.child;
+    let [admin, agent] = [0, 2].map(|at| own.desk.both.world.actors[at]);
+    own.desk.both.acting = Some((agent, admin));
+    let judge = own.by_report(0);
+    let changes = assessing(&mut own.desk, child, judge);
+    own.desk.hand_every_part("代理で評価する", &changes);
+    let (first, right) = achieving(&mut own.desk, child);
+    fn proxy(changes: &mut [Change]) -> &mut Proxy {
+        match changes.last_mut() {
+            Some(Change::Add(Fixed::Proxy(own))) => own,
+            other => panic!("{other:?}"),
+        }
+    }
+    let task = own.desk.task.id;
+    let swaps: Vec<Swap> = vec![
+        (
+            "種類の違う代理の記録",
+            Box::new(|own| proxy(own).decision = Decision::Assess),
+        ),
+        (
+            "記録を指さない代理の記録",
+            Box::new(|own| proxy(own).record = None),
+        ),
+        (
+            "ほかの対象の代理の記録",
+            Box::new(|own| proxy(own).obj = task.into()),
+        ),
+        (
+            "自分の結果の印",
+            Box::new(|own| proxy(own).own_result = true),
+        ),
+    ];
+    refuse_each(&mut own.desk, &right, swaps);
+    own.desk.hand_every_part("代理で達成する", &right);
+
+    // 認めない
+    own.desk.both.acting = None;
+    let id = ProxyId(first.0);
+    let changes = reopening(&mut own.desk, child, first, Some(id));
+    let swaps: Vec<Swap> = vec![(
+        "認めながら取り消す",
+        Box::new(|own| {
+            let Some(Change::End(End::Proxy { result, .. })) = own.last_mut() else {
+                panic!()
+            };
+            *result = Reviewed::Confirmed;
+        }),
+    )];
+    refuse_each(&mut own.desk, &changes, swaps);
+    let only = changes.last().unwrap().clone();
+    own.desk.refuse_all("達成を残して、認めない", &[only]);
+    // 代理の記録を残して取り消すのは、本人の再開としては正しい
+    let count = changes.len();
+    own.desk.hand(&changes[..count]);
+    assert_eq!(goal(&own.desk, child).now.state, GoalState::Active);
+
+    // もう一度代理で達成し、認めてから、代理で再開する。前の達成には結び付けられない
+    own.desk.both.acting = Some((agent, admin));
+    let (second, mut right) = achieving(&mut own.desk, child);
+    proxy(&mut right).record = Some(first.0);
+    own.desk.refuse_all("取り消した達成の代理の記録", &right);
+    proxy(&mut right).record = Some(second.0);
+    own.desk.hand(&right);
+    own.desk.both.acting = None;
+    let act = own.desk.goal.made;
+    let confirm = |id| {
+        let (result, reason) = (Reviewed::Confirmed, None);
+        Change::End(End::Proxy {
+            id,
+            result,
+            reason,
+            act,
+        })
+    };
+    own.desk.hand(&[confirm(ProxyId(second.0))]);
+    assert_eq!(goal(&own.desk, child).now.state, GoalState::Achieved);
+    own.desk.both.acting = Some((agent, admin));
+    let mut changes = reopening(&mut own.desk, child, second, None);
+    // 記録のIDは、試験の中で重ならないようにする
+    proxy(&mut changes).id = ProxyId(own.desk.both.id());
+    own.desk.hand_every_part("代理で再開する", &changes);
+}
+
+/// WMH-13。評価と達成は、書き換えることも、並びに足すこともできない
+#[test]
+fn wmh_13_goal_judgements_cannot_be_rewritten() {
+    let mut own = Family::new("kept-goals");
+    let achieved = own.achieve_child();
+    let judge = own.by_child(achieved);
+    assess(&mut own.desk, own.top, judge);
+    let desk = &mut own.desk;
+    let lists = ["assessment_evidence", "assessment_children"];
+    desk.assert_kept(&["assessments"], &[]);
+    desk.assert_kept(&lists, &[]);
+    desk.assert_kept(&["achievements"], &["ended_op", "end_reason"]);
+    let conn = desk.both.raw();
+    conn.pragma_update(None, "foreign_keys", 0).unwrap();
+    for sql in [
+        "INSERT INTO assessment_evidence(assessment, goal, no, ref)
+         SELECT assessment, goal, 9, 'x' FROM assessment_evidence",
+        "INSERT INTO assessment_children(assessment, criterion, revision, no, child, achievement)
+         SELECT assessment, criterion, revision, 9, 'x', achievement FROM assessment_children",
+    ] {
+        let refused = conn.execute(sql, []).unwrap_err().to_string();
+        assert!(refused.contains("残した行"), "{refused}");
+    }
+    drop(conn);
+    let changes = reopening(desk, own.child, achieved, None);
+    desk.hand(&changes);
+    desk.assert_kept(&["achievements"], &[]);
+}
+
+fn doc(desk: &Desk, id: DocId) -> Doc {
+    match &desk.both.world.objects[&id.into()] {
+        Object::Doc(own) => own.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// 文書を置き換える変更。今の状態、履歴の順
+fn revising(desk: &Desk, id: DocId, edit: impl FnOnce(&mut DocNow)) -> Vec<Change> {
+    let old = doc(desk, id);
+    let mut now = old.now.clone();
+    now.held.rev.0 += 1;
+    edit(&mut now);
+    let kind = match now.state {
+        DocState::Replaced => EventKind::Replaced,
+        _ => EventKind::State,
+    };
+    let told = turned(kind, id, State::Doc(old.now.state), State::Doc(now.state));
+    let changed = (old.now.state, old.now.replaced_by) != (now.state, now.replaced_by);
+    let version = new_version(id, old.now.version.now, now.version.now);
+    let mut all = vec![Change::Put(Row::Doc(id, now))];
+    all.extend(changed.then_some(told));
+    all.extend(version);
+    all
+}
+
+/// WMH-12、13。文書は、版を足し、後の文書に置き換えられる。版も置き換えも、履歴と一つずつ合う
+#[test]
+fn wmh_12_documents_are_revised_and_replaced() {
+    let mut desk = Desk::new("documents");
+    let lead = desk.both.world.actors[2];
+    let [second, third] = [0; 2].map(|_| desk.both.place(|world| world.put_doc(lead)));
+    let first = match desk.both.world.nodes[5] {
+        Node::Doc(id) => id,
+        other => panic!("{other:?}"),
+    };
+    let act = desk.goal.made;
+    let ((body, one), (note, two)) = (desk.text(first, Field::Body), desk.text(first, Field::Note));
+    let mut changes = revising(&desk, first, |now| {
+        now.state = DocState::Current;
+        (now.version.now, now.version.used) = (Some(ver(2)), 2);
+    });
+    changes.extend([one, two]);
+    changes.push(Change::Add(Fixed::DocVersion {
+        doc: first,
+        version: ver(2),
+        body,
+        note: Some(note),
+        act,
+    }));
+    desk.hand_every_part("文書の版を足す", &changes);
+    let read = desk.read(|view| view.doc_text(first, ver(2))).unwrap();
+    assert_eq!((read.body, read.note), (body, Some(note)));
+
+    let by = |next| {
+        move |now: &mut DocNow| {
+            (now.state, now.replaced_by) = (DocState::Replaced, next);
+        }
+    };
+    let right = revising(&desk, first, by(Some(second)));
+    let nobody = DocId(desk.both.id());
+    let swap = |own: &mut Vec<Change>, edit: &dyn Fn(&mut DocNow)| {
+        let Change::Put(Row::Doc(_, now)) = &mut own[0] else {
+            panic!()
+        };
+        edit(now);
+    };
+    let event = |own: &mut Vec<Change>, edit: &dyn Fn(&mut Event)| {
+        let Change::Event(event) = &mut own[1] else {
+            panic!()
+        };
+        edit(event);
+    };
+    let swaps: Vec<Swap> = vec![
+        (
+            "後の文書のない置き換え",
+            Box::new(|own| swap(own, &|now| now.replaced_by = None)),
+        ),
+        (
+            "ない文書への置き換え",
+            Box::new(|own| {
+                swap(own, &|now| now.replaced_by = Some(nobody));
+            }),
+        ),
+        (
+            "自分への置き換え",
+            Box::new(|own| swap(own, &|now| now.replaced_by = Some(first))),
+        ),
+        (
+            "種類の違う履歴",
+            Box::new(|own| event(own, &|own| own.kind = EventKind::State)),
+        ),
+    ];
+    refuse_each(&mut desk, &right, swaps);
+    let kept = revising(&desk, first, |now| now.replaced_by = Some(second));
+    desk.refuse_all("置き換えていないのに、後の文書がある", &kept[..1]);
+    desk.hand_every_part("置き換える", &right);
+
+    // たどると元に戻る
+    let back = revising(&desk, second, by(Some(first)));
+    desk.refuse_all("互いを置き換える", &back);
+    let on = revising(&desk, second, by(Some(third)));
+    desk.hand(&on);
+    let round = revising(&desk, third, by(Some(first)));
+    desk.refuse_all("一回りする置き換え", &round);
+    // 後の文書を替える
+    let again = revising(&desk, first, by(Some(third)));
+    desk.refuse_all("履歴のない、後の文書の替え", &again[..1]);
+    desk.hand(&again);
+    // 置き換えを取り消す
+    let back = revising(&desk, first, |now| {
+        (now.state, now.replaced_by) = (DocState::Current, None);
+    });
+    desk.hand_every_part("現行に戻す", &back);
+}

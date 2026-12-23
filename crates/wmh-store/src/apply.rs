@@ -16,6 +16,7 @@ use crate::codec::{
 use crate::request::Key;
 use crate::{CosmosFile, DbView, Reply, StoreError};
 
+mod goals;
 mod results;
 
 use results::Results;
@@ -95,6 +96,7 @@ fn write_all(
         before: BTreeMap::new(),
         first: BTreeMap::new(),
         versions: Vec::new(),
+        told_versions: Vec::new(),
         turns: Vec::new(),
         dropped: BTreeSet::new(),
         edited_inputs: BTreeSet::new(),
@@ -135,15 +137,16 @@ fn turn_of(event: &Event) -> Result<Option<(Obj, Option<State>, State)>, StoreEr
         Some(Value::State(own)) => Some(*own),
         _ => None,
     };
-    // 成果物が失われたことだけは、`lost` で残す
+    // 成果物が失われたことは `lost`、文書が置き換えられたことは `replaced` で残す
     let lost = state(&event.to) == Some(State::Artifact(Availability::Lost));
+    let gone = state(&event.to) == Some(State::Doc(DocState::Replaced));
     let fits = match event.kind {
         EventKind::Created => event.from.is_none(),
-        EventKind::State => !matches!(event.obj.kind, Kind::Run | Kind::Report) && !lost,
+        EventKind::State => !matches!(event.obj.kind, Kind::Run | Kind::Report) && !lost && !gone,
         EventKind::Lost => lost,
         EventKind::Run => event.obj.kind == Kind::Run,
         EventKind::Acceptance => event.obj.kind == Kind::Report,
-        EventKind::Replaced => matches!(event.obj.kind, Kind::Report | Kind::Doc),
+        EventKind::Replaced => event.obj.kind == Kind::Report || gone,
         _ => false,
     };
     match (state(&event.from), state(&event.to)) {
@@ -236,12 +239,14 @@ struct Writer<'a> {
     first: BTreeMap<Obj, State>,
     /// 決まった版の番号
     versions: Vec<(Obj, Ver)>,
+    /// 履歴に残した、前の版と新しい版
+    told_versions: Vec<(Obj, Option<Value>, Option<Value>)>,
     /// 履歴に残した、状態の移り変わり
     turns: Vec<(Obj, Option<State>, State)>,
     /// 外した資料と、その履歴
     dropped: BTreeSet<(RefId, Obj)>,
     edited_inputs: BTreeSet<Obj>,
-    /// 訂正の履歴を残した報告
+    /// 訂正か置き換えの履歴を残した、報告と文書
     replaced: Vec<Obj>,
     /// 結んだか外した組と、履歴に残したもの
     ties: Vec<Tie>,
@@ -251,7 +256,7 @@ struct Writer<'a> {
     told_waits: Vec<(Obj, Option<Value>, Option<Value>)>,
     /// 履歴に付けた、対象の版
     about: BTreeSet<(Obj, Ver)>,
-    /// 成果物、取り込み、受入と、代理の記録
+    /// 成果物、取り込みと、受入や達成などの判断、代理の記録
     results: Results,
 }
 
@@ -369,13 +374,24 @@ impl Writer<'_> {
                 reason,
                 act,
             }) => self.review(*id, *result, *reason, act),
+            Change::Add(Fixed::Assessment(own)) => self.assessment(own),
+            Change::Add(Fixed::Achievement {
+                id,
+                goal,
+                version,
+                note,
+                act,
+            }) => self.achievement(*id, (*goal, *version), *note, act),
+            Change::End(End::Achievement { id, reason, act }) => {
+                self.end_achievement(*id, *reason, act)
+            }
             Change::Link(edge) => self.link(edge),
             Change::Unlink(edge) => self.unlink(edge),
             Change::End(End::Grant { id, reason, act }) => self.end("grants", id.0, *reason, act),
             Change::End(End::Permit { id, reason, act }) => {
                 self.end("own_result_permits", id.0, *reason, act)
             }
-            Change::Add(_) | Change::End(_) => Err(internal("まだ保存できない変更")),
+            Change::Add(_) => Err(internal("まだ保存できない変更")),
         }
     }
 
@@ -431,7 +447,9 @@ impl Writer<'_> {
         self.check_waits()?;
         self.check_turns()?;
         self.check_dropped()?;
+        self.replaced.sort();
         self.check_reports()?;
+        self.check_docs()?;
         self.check_artifacts()?;
         self.check_judgements()?;
         self.check_tasks()?;
@@ -449,7 +467,8 @@ impl Writer<'_> {
     }
 
     /// 版の番号は使い回さない（WMH-13、36）。使った番号の上限は減らず、新しい版は、操作の前の上限より
-    /// 大きい番号で、今の版になる。版を足さなければ、今の版は変わらない
+    /// 大きい番号で、今の版になる。版を足さなければ、今の版は変わらない。履歴とも一つずつ合う。作った
+    /// ときの版は `created` に含まれるので、履歴がなくてよい
     fn check_versions(&self) -> Result<(), StoreError> {
         let view = DbView(self.tx);
         for (obj, before) in &self.before {
@@ -463,8 +482,25 @@ impl Writer<'_> {
             if !fresh || after.used < before.used || after.now != now {
                 return Err(internal("版の番号が、使った番号か今の版に合わない"));
             }
+            let mut last = before.now;
+            let expected = added.iter().map(|own| {
+                let from = last.replace(*own).map(Value::Version);
+                (from, Some(Value::Version(*own)))
+            });
+            let expected: Vec<_> = expected.collect();
+            let told = self.told_versions.iter().filter(|(own, ..)| own == obj);
+            let told: Vec<_> = told
+                .map(|(_, from, to)| (from.clone(), to.clone()))
+                .collect();
+            if told != expected && (self.before[obj].is_some() || !told.is_empty()) {
+                return Err(internal("版が、履歴に合わない"));
+            }
         }
-        Ok(())
+        let known = |(obj, ..): &(Obj, _, _)| self.before.contains_key(obj);
+        match self.told_versions.iter().all(known) {
+            true => Ok(()),
+            false => Err(internal("履歴の版を、足していない")),
+        }
     }
 
     /// 履歴に付ける版は、その対象に実際にある版。版を持たない対象の履歴には付けない
@@ -564,7 +600,7 @@ impl Writer<'_> {
 
     /// 報告は、この操作で決めた実行の結果と、訂正に、一つずつ合う。受入と差し戻しは
     /// [`Writer::check_judgements`] で照らす
-    fn check_reports(&mut self) -> Result<(), StoreError> {
+    fn check_reports(&self) -> Result<(), StoreError> {
         let view = DbView(self.tx);
         let (mut moved, mut reported) = (BTreeMap::new(), BTreeSet::new());
         let (mut corrects, mut marked) = (BTreeSet::new(), BTreeSet::new());
@@ -613,8 +649,9 @@ impl Writer<'_> {
                 }
             }
         }
-        self.replaced.sort();
-        if corrects != marked || !marked.iter().map(|(old, _)| old).eq(&self.replaced) {
+        let told = self.replaced.iter();
+        let told = told.filter(|obj| obj.kind == Kind::Report);
+        if corrects != marked || !marked.iter().map(|(old, _)| old).eq(told) {
             return Err(internal("訂正の印、訂正した報告、履歴が合わない"));
         }
         let succeeded = |(id, state): (&RunId, &RunState)| {
@@ -696,6 +733,36 @@ impl Writer<'_> {
             }
         }
         Ok(())
+    }
+
+    /// 履歴に付けた理由
+    fn reasons_of(&self, kind: EventKind, on: Obj) -> impl Iterator<Item = TextId> {
+        let own = self.reasoned.iter();
+        let own = own.filter(move |own| (own.1, own.2) == (kind, on));
+        own.map(|own| own.0)
+    }
+
+    /// 判断の行の終わりの欄を埋め、`of` の列の対象のIDを返す
+    fn end_judgement(
+        &self,
+        table: &str,
+        of: &str,
+        id: Ulid,
+        reason: Option<TextId>,
+        act: &Act,
+    ) -> Result<Ulid, StoreError> {
+        self.same_act(act)?;
+        let own = id.to_string();
+        let sql = format!(
+            "UPDATE {table} SET ended_op = ?2, end_reason = ?3 WHERE id = ?1 AND ended_op IS NULL"
+        );
+        self.write(&sql, params![own, self.op, text_id(reason)])?;
+        let sql = format!("SELECT {of} AS id FROM {table} WHERE id = ?1");
+        let found = DbView(self.tx).all(&sql, [own], |row| ulid(row, "id"))?;
+        found
+            .into_iter()
+            .next()
+            .ok_or_else(|| internal("終わらせた行がない"))
     }
 
     fn uses(&mut self, id: Option<TextId>, of: Obj, field: Field) {
@@ -1397,8 +1464,10 @@ impl Writer<'_> {
             EventKind::Edited if event.field == Some(Field::Reference) => {
                 self.edited_inputs.insert(event.obj);
             }
-            EventKind::Replaced if event.obj.kind == Kind::Report => {
-                self.replaced.push(event.obj);
+            EventKind::Replaced => self.replaced.push(event.obj),
+            EventKind::Version => {
+                let (from, to) = (event.from.clone(), event.to.clone());
+                self.told_versions.push((event.obj, from, to));
             }
             _ => {}
         }

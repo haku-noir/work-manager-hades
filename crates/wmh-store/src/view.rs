@@ -705,16 +705,31 @@ impl View for DbView<'_> {
         Ok(self.0.query_row(sql, own, |row| row.get(0))?)
     }
 
-    /// 条件の評価は、まだ保存できないので、Goalは返さない
     fn users(&self, of: AcceptanceId) -> Result<Vec<(Obj, Option<Ver>)>, StoreError> {
-        let sql = "SELECT used.task AS id FROM acceptances own JOIN acts USING (op_id)
+        let sql = "SELECT 'task' AS kind, used.task AS id, NULL AS version
+             FROM acceptances own JOIN acts USING (op_id)
              JOIN task_dependencies used ON on_task = own.task
              WHERE own.id = ?1 AND own.ended_op IS NULL AND EXISTS (
                  SELECT 1 FROM runs JOIN acts began ON began.op_id = made_op
                  WHERE runs.task = used.task AND began.seq > acts.seq)
-             ORDER BY used.task";
+             UNION
+             SELECT 'goal', goals.id, goals.version
+             FROM acceptances own JOIN assessment_evidence used ON used.acceptance = own.id
+             JOIN goals ON goals.id = used.goal
+             JOIN goal_version_criteria now
+               ON now.goal = goals.id AND now.version = coalesce(goals.version, 0)
+             WHERE own.id = ?1 AND own.ended_op IS NULL AND used.assessment = (
+                 SELECT id FROM assessments last
+                 WHERE last.criterion = now.criterion AND last.revision = now.revision
+                 ORDER BY seq DESC LIMIT 1)
+             ORDER BY kind DESC, id";
         self.all(sql, [of.0.to_string()], |row| {
-            Ok((TaskId(ulid(row, "id")?).into(), None))
+            let obj = Obj {
+                kind: named(row, "kind", Kind::from_name)?,
+                id: ulid(row, "id")?,
+            };
+            let version: Option<u32> = row.get("version")?;
+            Ok((obj, version.and_then(Ver::new)))
         })
     }
 
