@@ -9,5 +9,11 @@ publish.workspace = true
 
 [dependencies]
 clap.workspace = true
+getrandom.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+wmh-rules = { path = "../wmh-rules" }
 wmh-store = { path = "../wmh-store" }
+
+[dev-dependencies]
+regex.workspace = true

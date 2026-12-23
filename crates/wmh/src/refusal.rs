@@ -1,0 +1,260 @@
+//! 断る理由と、その文。文には、対象の題や中身、渡された値を入れない（WMH-17）。
+
+use wmh_rules::change::WarningCode;
+use wmh_rules::reject::{Input, Reason, Reject, Stop};
+use wmh_store::{ChangeError, ConfigError, StoreError};
+
+use crate::reply::reference;
+
+#[derive(Debug)]
+pub struct Refusal {
+    pub code: &'static str,
+    pub message: String,
+    /// `docs/detail.md` の9章の番号
+    pub rule: Option<u8>,
+    /// 足りない項目の名前と、説明
+    pub missing: Vec<(&'static str, String)>,
+    pub next: Vec<&'static str>,
+    pub refs: Vec<String>,
+    /// 領域が決まる前に断ったか。返事の `space` を `null` にする
+    pub before_space: bool,
+}
+
+impl Refusal {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            rule: None,
+            missing: Vec::new(),
+            next: Vec::new(),
+            refs: Vec::new(),
+            before_space: false,
+        }
+    }
+
+    pub fn invalid(message: impl Into<String>) -> Self {
+        Self::new("invalid_input", message)
+    }
+
+    /// 場所か設定が決まらない。直せば、同じ操作IDで送り直せる
+    pub fn no_place(message: impl Into<String>) -> Self {
+        Self {
+            before_space: true,
+            ..Self::new("unavailable", message)
+        }
+    }
+
+    /// 必ず要る項目がない
+    pub fn lacking(field: &'static str, message: &str, hint: impl Into<String>) -> Self {
+        Self {
+            missing: vec![(field, hint.into())],
+            ..Self::invalid(message)
+        }
+    }
+
+    pub fn exit_code(&self) -> u8 {
+        match self.code {
+            "invalid_input" | "unsupported" => 2,
+            "busy" | "unavailable" => 3,
+            "internal" => 4,
+            _ => 1,
+        }
+    }
+}
+
+impl From<Reason> for Refusal {
+    fn from(reason: Reason) -> Self {
+        let refs = Vec::new();
+        Reject { reason, refs }.into()
+    }
+}
+
+impl From<Reject> for Refusal {
+    fn from(reject: Reject) -> Self {
+        let missing = reject.missing().into_iter().map(|input| {
+            let hint = match (reject.reason, input) {
+                (_, Input::As) => "--as か WMH_ACTOR が要る".into(),
+                (Reason::NotReady(_), _) => format!("{}がない", label(input)),
+                _ => format!("{}は必ず要る", label(input)),
+            };
+            (input.name(), hint)
+        });
+        Self {
+            rule: reject.rule(),
+            missing: missing.collect(),
+            next: reject.next().iter().map(|next| next.name()).collect(),
+            refs: reject
+                .refs
+                .iter()
+                .map(|(obj, at)| reference(*obj, *at))
+                .collect(),
+            ..Self::new(reject.code().name(), sentence(reject.reason))
+        }
+    }
+}
+
+impl From<StoreError> for Refusal {
+    fn from(error: StoreError) -> Self {
+        let message = error.to_string();
+        match error {
+            StoreError::Busy => Self::new("busy", message),
+            StoreError::Missing => Self {
+                next: vec!["init"],
+                ..Self::new("unavailable", message)
+            },
+            StoreError::AlreadyExists => Self::new("blocked", message),
+            StoreError::NewerSchema { .. } => Self {
+                rule: Some(38),
+                ..Self::new("unsupported", message + "。WMHを更新してください")
+            },
+            StoreError::Resync => Self::new("resync", message),
+            StoreError::Unavailable(_) => Self::new("unavailable", message),
+            StoreError::Internal(_) => Self::new("internal", message),
+        }
+    }
+}
+
+impl From<Stop<StoreError>> for Refusal {
+    fn from(stop: Stop<StoreError>) -> Self {
+        ChangeError::from(stop).into()
+    }
+}
+
+impl From<ChangeError> for Refusal {
+    fn from(error: ChangeError) -> Self {
+        match error {
+            ChangeError::Refused(reject) => reject.into(),
+            ChangeError::Store(error) => error.into(),
+            ChangeError::OpMismatch => Self {
+                rule: Some(10),
+                ..Self::new("op_mismatch", "この操作IDは、別の内容で使われている")
+            },
+        }
+    }
+}
+
+impl From<ConfigError> for Refusal {
+    fn from(error: ConfigError) -> Self {
+        match error {
+            ConfigError::OtherPlace(root) => Self {
+                next: vec!["init"],
+                ..Self::new(
+                    "blocked",
+                    format!(
+                        "データの根元は、設定ファイルで {} に決まっている。\
+                         3製品で同じ場所を使うため、別の場所には作れない",
+                        root.display()
+                    ),
+                )
+            },
+            other => Self::no_place(other.to_string()),
+        }
+    }
+}
+
+fn label(input: Input) -> &'static str {
+    match input {
+        Input::As => "操作する人の指定",
+        Input::Source => "発端",
+        Input::Name => "名前",
+        Input::AdminName => "管理者の名前",
+        Input::Title => "題",
+        Input::DerivedFrom => "内容の元の、公開範囲の値",
+        Input::Right => "権利",
+        Input::MayDelegate => "さらに任せてよいか",
+        Input::OnBehalfOf => "誰宛ての問いか",
+        Input::Target => "対象",
+        Input::Ai => "公開範囲",
+        Input::Requester => "依頼者",
+        Input::Purpose => "目的",
+        Input::Conditions => "受入条件",
+        Input::Inputs => "参照する資料",
+        Input::Reason => "理由",
+        Input::On => "待つ相手",
+    }
+}
+
+fn sentence(reason: Reason) -> String {
+    let text = match reason {
+        Reason::Missing(input) => return format!("{}がない", label(input)),
+        Reason::Unfit(input) => return format!("{}が、対象かほかの項目に合わない", label(input)),
+        Reason::NotReady(lack) => {
+            let lacking: Vec<_> = lack.inputs().into_iter().map(label).collect();
+            return format!("{}がないため、依頼できない", lacking.join("と"));
+        }
+        Reason::PersonByEnvironment => "人は環境変数で渡せない。--as で渡してください",
+        Reason::OtherActor => {
+            "操作する人は、環境変数で渡されている。引数では、ほかの人に替えられない"
+        }
+        Reason::OtherReader => {
+            "読む相手は、環境変数で渡されている。引数では、ほかの相手に替えられない"
+        }
+        Reason::ReaderNotAllowed => "操作する人の種別では、その読む相手を使えない",
+        Reason::Retired => "活動を終えたActorは、操作も判断もできない",
+        Reason::ProxyNotAllowed => {
+            "代わりに記録できるのは、エージェントが、人の判断を記録するときだけ"
+        }
+        Reason::ConversationUnreadable => "会話の値のファイルが読めない",
+        Reason::NotFound => "対象が存在しない",
+        Reason::Withheld => "読む相手に送れない対象がある",
+        Reason::MalformedOrigin => "内容の元の参照の形が正しくない",
+        Reason::OriginNotAllowed => {
+            "Actorと実行は、内容の元に挙げられない。実行の内容は、報告を挙げてください"
+        }
+        Reason::NoAudience => "この種類の対象は、公開範囲を持たない",
+        Reason::NeedsPerson => "人が本人として行う操作",
+        Reason::NeedsPersonToLoosen => "公開範囲を緩められるのは、人が本人として行うときだけ",
+        Reason::NeedsPersonToLink => "結んだ記録にも当てはめると書けるのは、人が判断したときだけ",
+        Reason::NeedsPersonToCopy => "控えをほかの場所へ書けるのは、人が本人として行うときだけ",
+        Reason::NeedsPersonForAll => "すべての本文を扱う操作は、人が本人として行うときだけできる",
+        Reason::PermitRecorder => {
+            "自分の結果への許可は、許される本人と、本人が任せた相手には記録できない"
+        }
+        Reason::AutomationCannotDecide => "自動処理は判断できない",
+        Reason::NotAdmin => "管理者だけができる",
+        Reason::NotEntrusted => "その権利を任されていない",
+        Reason::NotOwner => "今の決定権者だけができる",
+        Reason::NotAssignee => "担当ではない",
+        Reason::PermitNotAllowed => "自分の結果への許可を出せる人ではない",
+        Reason::Changed { .. } => "読んだ後に、ほかの操作で変わった。読み直してください",
+        Reason::AdminNotPerson => "管理者は人に限る",
+        Reason::LastAdmin => "管理者がいなくなる。先に、ほかの人を管理者にしてください",
+        Reason::Cycle => "親子か依存が循環する",
+        Reason::WrongState => "今の状態では、その操作ができない",
+        Reason::RequesterFixed => "依頼者は、一度決めたら変えられない",
+        Reason::RunActive => "動いている実行がある",
+        Reason::Unmeetable => "満たしようのない依存",
+        Reason::AlreadyTied => "もう結んである",
+        Reason::NotTied => "外す結び付きがない",
+        Reason::SourceStillClosed => "一緒に緩める記録に、まだ送れないほかの元がある",
+        Reason::NotEmpty => "領域には、もう対象がある",
+        Reason::RetiredActor => "活動を終えたActorには任せられない",
+        Reason::AlreadyHolds => "その権利を、もともと持っている相手",
+        Reason::AlreadyGiven => "同じものを、もう任せている",
+        Reason::AlreadyEnded => "もう取り消してある",
+        Reason::NothingToErase => "消す文章がない",
+        Reason::PermitNotNeeded => "その相手には、許可が要らないか、許可を出せない",
+    };
+    text.into()
+}
+
+/// 変更の操作の知らせ。再送でも同じ文になるよう、版の番号やプロバイダの名前を入れない
+pub fn warning(code: WarningCode) -> &'static str {
+    match code {
+        WarningCode::OlderVersion => "報告が、今より古い版で行われている",
+        WarningCode::UsedBy => "これを使っている対象がある。見直してください",
+        WarningCode::NotAccepted => "受け入れていない版を取り込んだ",
+        WarningCode::StricterApplied => "会話の値か元に合わせて、公開範囲を厳しくした",
+        WarningCode::CiteSource => {
+            "制限のある内容。元にして書くときは、derived_from に挙げてください"
+        }
+        WarningCode::ValueFileFailed => {
+            "会話の値のファイルに書き足せない。制限のあるものは返さない"
+        }
+        WarningCode::BackupNoteFailed => {
+            "厳しくしたことか消したことを、控えの場所の記録に書けなかった。次の操作で足す"
+        }
+        WarningCode::RevokeSecret => "消しても届かない所がある。秘密そのものを無効にしてください",
+    }
+}

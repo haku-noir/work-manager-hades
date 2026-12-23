@@ -1,0 +1,249 @@
+//! 約束の例（`contracts/wmh-io/examples/`）を、そのまま呼んで比べる。
+//!
+//! 文は、空でないことだけを見る。新しく作られるもののIDと、一時フォルダの場所は、比べる前にそろえる。
+
+mod common;
+
+use std::fs::{self, File};
+
+use common::world::World;
+use common::{Place, contract, no_codex};
+use serde_json::{Value, json};
+
+fn example(name: &str) -> Value {
+    contract(&format!("wmh-io/examples/{name}.json"))
+}
+
+/// 例の中の文字を、すべての場所で置き換える
+fn replaced(example: &Value, pairs: &[(&str, &str)]) -> Value {
+    let mut text = example.to_string();
+    for (from, to) in pairs {
+        assert!(text.contains(from), "{from}");
+        text = text.replace(from, to);
+    }
+    serde_json::from_str(&text).unwrap()
+}
+
+/// 例のとおりに呼ぶ。返事の形、終了コード、標準エラーは、いつも確かめる
+fn play(place: &Place, example: &Value) -> Value {
+    let env = example["env"].as_object().unwrap().iter();
+    let env: Vec<_> = env
+        .map(|(name, own)| (name.as_str(), own.as_str().unwrap()))
+        .collect();
+    let argv = example["argv"].as_array().unwrap()[1..].iter();
+    let argv: Vec<&str> = argv.map(|own| own.as_str().unwrap()).collect();
+    let input = Some(&example["input"]).filter(|own| !own.is_null());
+    let input = input.map(Value::to_string);
+    let op = example["op"].as_str().unwrap();
+    place.with(&env).reply(op, &argv, input.as_deref())
+}
+
+/// 文と、作られたもののIDをそろえる
+fn even(mut reply: Value) -> Value {
+    let mask = |own: &mut Value| {
+        assert_ne!(own.as_str().unwrap(), "");
+        *own = Value::Null;
+    };
+    if let Some(error) = reply.get_mut("error") {
+        mask(&mut error["message"]);
+        let missing = error["missing"].as_array_mut().unwrap();
+        missing.iter_mut().for_each(|own| mask(&mut own["message"]));
+    }
+    for warning in reply["warnings"].as_array_mut().into_iter().flatten() {
+        mask(&mut warning["message"]);
+    }
+    for item in reply["data"]["items"].as_array_mut().into_iter().flatten() {
+        if item["made"] == true {
+            let own = item["ref"].as_str().unwrap();
+            let (kind, id) = own.split_once('/').unwrap();
+            let version = id.split_once('@').map(|(_, own)| own);
+            item["ref"] = json!([kind, version]);
+        }
+    }
+    if reply["data"]["admin"].is_string() {
+        reply["data"]["admin"] = Value::Null;
+    }
+    reply
+}
+
+fn same(place: &Place, example: &Value) {
+    let got = play(place, example);
+    assert_eq!(
+        even(got),
+        even(example["stdout"].clone()),
+        "{}",
+        example["name"]
+    );
+}
+
+#[test]
+fn actors_match_the_examples() {
+    for name in [
+        "actor-list.ok",
+        "actor-add.ok",
+        "actor-edit.retire",
+        // WMH-24
+        "actor-edit.last-admin",
+    ] {
+        let place = Place::new();
+        World::new(&place);
+        same(&place, &example(name));
+    }
+}
+
+#[test]
+fn task_add_matches_the_examples() {
+    let place = Place::new();
+    let mut world = World::new(&place);
+    world.parent_task();
+    // どれも断られるか、ほかの例に関わらない。WMH-33、40
+    for name in [
+        "task-add.no-actor",
+        "task-add.no-title",
+        "task-add.person-by-env",
+        "task-add.other-actor",
+        "task-add.value-file-unreadable",
+        "task-add.draft",
+        "task-add.child",
+    ] {
+        same(&place, &example(name));
+    }
+}
+
+/// 例の開始は、まだ扱えない。扱えないと断り、何も作らない
+#[test]
+fn task_add_with_start_is_not_supported_yet() {
+    let place = Place::new();
+    World::new(&place);
+    let before = fs::read(place.db()).unwrap();
+    let got = play(&place, &example("task-add.start"));
+    assert_eq!(got["error"]["code"], "unsupported");
+    assert_eq!(fs::read(place.db()).unwrap(), before);
+}
+
+/// 鍵を、ほかのプロセスが持ち続けている
+#[test]
+fn busy_matches_the_example() {
+    let place = Place::new();
+    World::new(&place);
+    fs::create_dir_all(place.dir.join("conf")).unwrap();
+    fs::write(place.dir.join("conf/wmh.toml"), "lock_wait_seconds = 0\n").unwrap();
+    let lock = File::open(place.db().with_file_name("lock")).unwrap();
+    lock.lock().unwrap();
+    let mut example = example("task-add.busy");
+    example["env"]["WMH_CONFIG"] = place.path("conf").into();
+    same(&place, &example);
+}
+
+#[test]
+fn init_matches_the_examples() {
+    let place = Place::new();
+    let ours = place.path("ours").replace('\\', "/");
+    let other = place.path("other").replace('\\', "/");
+    let made = replaced(&example("init.ok"), &[("D:/cosmos", &ours)]);
+    let refused = replaced(
+        &example("init.other-place"),
+        &[("D:/cosmos", &other), ("E:/cosmos", &ours)],
+    );
+    same(&place, &made);
+    same(&place, &refused);
+    assert!(!place.dir.join("other").exists());
+}
+
+/// 文書はまだ開けないので、同じ公開範囲のTaskに替えて呼ぶ。対象の中身のほかを比べる（WMH-17、34、40）
+#[test]
+fn reading_for_ai_matches_the_examples() {
+    let place = Place::new();
+    let world = World::new(&place);
+    let me = format!("wmh:actor/{}", world.actors[0].0);
+    let person = place.with(&[("WMH_FOR", "human")]);
+    let make = |ai: Value| {
+        let task = json!({"title": "架空の題", "purpose": "目的", "conditions": ["条件"], "ready": true, "ai": ai});
+        person.make("task add", &["--as", &me], task)
+    };
+    let (open, limited) = (make(json!({"all": "allow"})), make(no_codex()));
+    let file = place.dir.join("run/thread-K/ai.jsonl");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let written = |lines: &Value| {
+        let lines = lines.as_array().unwrap().iter();
+        lines.map(|own| format!("{own}\n")).collect::<String>()
+    };
+    for name in [
+        "show.conversation-value",
+        "show.conversation-value-failed",
+        "show.no-value-file",
+        "show.narrower-reader",
+        "show.index-keeps-value-file",
+        "show.other-reader",
+    ] {
+        let mut example = example(name);
+        for (doc, task) in [
+            ("wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV", &open),
+            ("wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE", &limited),
+        ] {
+            if example.to_string().contains(doc) {
+                example = replaced(&example, &[(doc, task)]);
+            }
+        }
+        let lines = &example["ai_file"];
+        let unwritable = name.ends_with("failed");
+        if !lines.is_null() {
+            fs::write(&file, written(&lines["before"])).unwrap();
+            set_readonly(&file, unwritable);
+        }
+        let without_contents = |mut reply: Value| {
+            for item in reply["data"]["items"].as_array_mut().into_iter().flatten() {
+                let keep = ["ref", "status", "ai", "external", "changed"];
+                item.as_object_mut()
+                    .unwrap()
+                    .retain(|key, _| keep.contains(&key.as_str()));
+            }
+            even(reply)
+        };
+        let got = play(&place, &example);
+        assert_eq!(
+            without_contents(got),
+            without_contents(example["stdout"].clone()),
+            "{name}"
+        );
+        if !lines.is_null() {
+            let read = fs::read_to_string(&file).unwrap();
+            assert_eq!(read, written(&lines["after"]), "{name}");
+            set_readonly(&file, false);
+        }
+    }
+}
+
+#[allow(
+    clippy::permissions_set_readonly_false,
+    reason = "試験が作ったファイルだけ"
+)]
+fn set_readonly(file: &std::path::Path, own: bool) {
+    let mut permissions = fs::metadata(file).unwrap().permissions();
+    permissions.set_readonly(own);
+    fs::set_permissions(file, permissions).unwrap();
+}
+
+/// 開ける二つ（ProjectとActor）だけを頼み、例の同じ件と比べる
+#[test]
+fn project_and_actor_are_shown_as_in_the_example() {
+    let place = Place::new();
+    let mut world = World::new(&place);
+    let project = format!("wmh:project/{}", world.project().0);
+    let mut example = example("show.others");
+    example["argv"].as_array_mut().unwrap().drain(2..5);
+    example["stdout"]["data"]["items"]
+        .as_array_mut()
+        .unwrap()
+        .drain(..3);
+    same(&place, &example);
+
+    // 結んだProjectは、Taskの側に出る
+    let me = format!("wmh:actor/{}", world.actors[0].0);
+    let task = json!({"title": "題", "projects": [project]});
+    let own = place.with(&[]);
+    let task = own.make("task add", &["--as", &me], task);
+    let shown = own.ok("show", &[&task], None);
+    let detail = &shown["data"]["items"][0]["detail"];
+    assert_eq!(detail["projects"], json!([project]));
+}
