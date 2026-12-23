@@ -316,11 +316,22 @@ fn wmh_6_assessments_rest_on_what_stands() {
     assert_eq!(&read, expected);
     let users = own.desk.read(|view| view.users(own.accepted.row.id));
     assert_eq!(users, [(child.into(), Some(ver(1)))]);
+    // 使っているのは、最後の評価だけ
+    let unknown = Judge {
+        result: Assessed::Unknown,
+        evidence: Vec::new(),
+        ..own.by_report(0)
+    };
+    assess(&mut own.desk, child, unknown);
+    assert_eq!(own.desk.read(|view| view.users(own.accepted.row.id)), []);
+    let judge = own.by_report(0);
+    assess(&mut own.desk, child, judge);
 
     // 同じ操作で受け入れた報告は、まだ根拠にならない
     let (_, back, changes) = undoing(&mut own.desk, &own.accepted, false);
     own.desk.hand(&changes);
     own.desk.task = back;
+    assert_eq!(own.desk.read(|view| view.users(own.accepted.row.id)), []);
     let (report, _) = hand_in_result(&mut own.desk, &[]);
     own.accepted = accepting(&mut own.desk, &report);
     let judge = own.by_report(0);
@@ -454,6 +465,7 @@ fn wmh_6_18_goals_are_achieved_only_while_everything_stands() {
     ];
     refuse_each(&mut own.desk, &changes, swaps);
     own.desk.hand_every_part("達成を取り消す", &changes);
+    assert_eq!(own.desk.read(|view| view.achieved(child)), None);
     let (_, right) = achieving(&mut own.desk, top);
     own.desk.refuse_all("達成を取り消した子", &right);
     let (second, changes) = achieving(&mut own.desk, child);
@@ -515,6 +527,64 @@ fn wmh_6_18_goals_are_achieved_only_while_everything_stands() {
     own.desk.task = back;
     let (_, right) = achieving(&mut own.desk, top);
     own.desk.refuse_all("受入の取り消された根拠", &right);
+}
+
+/// WMH-6、13。文面の変わった条件は、評価し直すまで満たしていない。変わらない条件の評価は、次の版に
+/// 引き継ぐ
+#[test]
+fn wmh_6_13_assessments_follow_the_revision() {
+    let mut own = Family::new("revisions");
+    let (child, top) = (own.child, own.top);
+    let achieved = own.achieve_child();
+    let judge = own.by_child(achieved);
+    assess(&mut own.desk, top, judge);
+    let judge = own.by_report(2);
+    assess(&mut own.desk, top, judge);
+
+    // ほかの条件だけを直して、第2版にする
+    let old = own.criteria[2];
+    let def = own
+        .desk
+        .read(|view| view.goal_definition(top, Some(ver(1))));
+    let mut def = def.unwrap();
+    def.criteria[1].1 = 2;
+    let mut changes = own.desk.criterion(old.0, 2, &[]);
+    changes.push(goal_version(top, 2, &def, own.desk.goal.made));
+    changes.extend(moving(&own.desk, top, |now| {
+        (now.version.now, now.version.used) = (Some(ver(2)), 2);
+    }));
+    own.desk.hand(&changes);
+    let (_, right) = achieving(&mut own.desk, top);
+    own.desk.refuse_all("直した後に評価していない条件", &right);
+    let judge = own.by_report(2);
+    let stale = assessing(&mut own.desk, top, judge);
+    own.desk.refuse_all("今の版にない改訂の評価", &stale);
+    let mut right = right;
+    let Change::Add(Fixed::Achievement { version, .. }) = &mut right[0] else {
+        panic!()
+    };
+    *version = ver(1);
+    own.desk.refuse_all("前の版の達成", &right);
+
+    own.criteria[2].1 = 2;
+    let judge = own.by_report(2);
+    assess(&mut own.desk, top, judge);
+    let (_, right) = achieving(&mut own.desk, top);
+    own.desk.hand(&right);
+    let read = own.desk.read(|view| view.achieved(top)).unwrap();
+    assert_eq!(read.version, ver(2));
+
+    // 代理で題だけを直す操作に、していない判断の記録は付けられない
+    let [admin, agent] = [0, 2].map(|at| own.desk.both.world.actors[at]);
+    own.desk.both.acting = Some((agent, admin));
+    let moved = moving(&own.desk, child, |_| ());
+    for decision in [Decision::Assess, Decision::Achieve] {
+        let row = noted(&own.desk, child, decision, achieved.0).unwrap();
+        let name = format!("していない判断の記録 {}", decision.name());
+        own.desk.refuse_all(&name, &[&moved[..], &[row]].concat());
+    }
+    let row = noted(&own.desk, child, Decision::Edit, achieved.0).unwrap();
+    own.desk.hand(&[&moved[..], &[row]].concat());
 }
 
 /// WMH-6。根拠の本文か実体が失われた条件では、達成できない
@@ -773,8 +843,35 @@ fn wmh_12_documents_are_revised_and_replaced() {
         ),
     ];
     refuse_each(&mut desk, &right, swaps);
+    // 移り変わりのない `replaced` を添えて、置き換えの履歴を装う
+    let bare = Change::Event(told(EventKind::Replaced, first, None));
+    let mut wrong = right.clone();
+    event(&mut wrong, &|own| own.kind = EventKind::State);
+    wrong.push(bare.clone());
+    desk.refuse_all("状態の履歴で残した置き換え", &wrong);
     let kept = revising(&desk, first, |now| now.replaced_by = Some(second));
-    desk.refuse_all("置き換えていないのに、後の文書がある", &kept[..1]);
+    let kept = [kept[0].clone(), bare];
+    desk.refuse_all("置き換えていないのに、後の文書がある", &kept);
+
+    // 同じ操作で作った文書には、置き換えられない
+    let mut new = doc(&desk, second);
+    new.id = DocId(desk.both.id());
+    let ((title, one), (body, two)) = (
+        desk.text(new.id, Field::Title),
+        desk.text(new.id, Field::Body),
+    );
+    (new.now.title, new.now.held.rev) = (title, Rev(1));
+    let version = Change::Add(Fixed::DocVersion {
+        doc: new.id,
+        version: ver(1),
+        body,
+        note: None,
+        act,
+    });
+    let id = new.id;
+    let made = [one, two, version, Change::Make(Object::Doc(new))];
+    let on = revising(&desk, first, by(Some(id)));
+    desk.refuse_all("新しい文書への置き換え", &[&made[..], &on[..]].concat());
     desk.hand_every_part("置き換える", &right);
 
     // たどると元に戻る

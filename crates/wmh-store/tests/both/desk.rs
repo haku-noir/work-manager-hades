@@ -714,6 +714,7 @@ fn stamp(changes: &[Change], act: Act) -> Vec<Change> {
             Change::Make(Object::Run(own)) => &mut own.made,
             Change::Make(Object::Report(own)) => &mut own.made,
             Change::Make(Object::Artifact(own)) => &mut own.made,
+            Change::Make(Object::Doc(own)) => &mut own.made,
             Change::Add(Fixed::ArtifactVersion(own)) => &mut own.act,
             Change::Add(Fixed::Integration { act: own, .. }) => own,
             Change::Add(Fixed::Acceptance(own)) => &mut own.act,
