@@ -422,6 +422,41 @@ fn a_late_report_is_kept_without_moving_the_task() {
     }
 }
 
+/// 実行と報告は版を持たないので、履歴に、作業の版も付けられない
+#[test]
+fn runs_and_reports_tell_no_version() {
+    let mut desk = Desk::new("run-versions");
+    begin(&mut desk);
+    let mut run = run(&mut desk);
+    let (mut own, texts) = report(&mut desk, &run, RunState::Failed);
+    (run.now.state, run.now.ended_at) = (RunState::Failed, Some(Time(9)));
+    own.now.state = ReportState::Recorded;
+    let made = |act| {
+        let (mut run, mut own) = (run.clone(), own.clone());
+        [
+            texts.clone(),
+            vec![make_run(&mut run, act), make_report(&mut own, act)],
+        ]
+        .concat()
+    };
+    for (obj, version) in [
+        (Obj::from(run.id), Some(ver(1))),
+        (own.id.into(), Some(ver(1))),
+        (run.id.into(), None),
+    ] {
+        // 状態の移り変わりでない履歴でも同じ
+        let event = Event {
+            field: Some(Field::Reference),
+            ..told(EventKind::Edited, obj, version)
+        };
+        let changes = |act| [made(act), vec![Change::Event(event.clone())]].concat();
+        match version {
+            Some(_) => desk.refuse("版の付いた履歴", changes),
+            None => drop(desk.both.hand(changes).unwrap()),
+        }
+    }
+}
+
 /// 種類の違う対象の状態を、一つの操作で移す。履歴の種類は、対象の種類ごとに決まる
 #[test]
 fn turns_of_many_kinds_fit_their_objects() {
