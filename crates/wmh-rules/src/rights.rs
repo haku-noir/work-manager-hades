@@ -256,7 +256,6 @@ pub(crate) fn entrusting<V: View>(
 
 /// `on` の担当を `worker` に決めるときの、任せた記録の組。`by` は決めた人。自分で引き受けた
 /// ときも、Taskの決定権者からは任せたことになる。
-#[cfg_attr(not(test), expect(dead_code, reason = "使う操作がまだない"))]
 pub(crate) fn assigning<V: View>(
     view: &V,
     on: Node,
@@ -272,7 +271,6 @@ pub(crate) fn assigning<V: View>(
 
 /// `upper` の下に置くときの、任せた記録の組。`lower` は、置くものとその下の決定権者。今ある
 /// ものを置くなら [`owners_below`] で求め、新しく作るなら、その決定権者だけにする。
-#[cfg_attr(not(test), expect(dead_code, reason = "使う操作がまだない"))]
 pub(crate) fn placing<V: View>(
     view: &V,
     upper: Node,
@@ -283,7 +281,6 @@ pub(crate) fn placing<V: View>(
 }
 
 /// `on` と、その下のすべての決定権者。
-#[cfg_attr(not(test), expect(dead_code, reason = "使う操作がまだない"))]
 pub(crate) fn owners_below<V: View>(
     view: &V,
     on: Node,

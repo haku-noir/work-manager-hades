@@ -4,7 +4,11 @@ use std::{format, vec};
 
 use proptest::{collection::vec as many, prelude::*};
 
-use super::{examples::*, flow::sends, *};
+use super::{
+    examples::*,
+    flow::{sends, within},
+    *,
+};
 
 fn reads(mut request: Request, name: &str) -> Request {
     request.given.reader_env = Some(Reader::Ai(provider(name)));
@@ -407,6 +411,14 @@ fn disguise(world: &World, reader: &Reader, shut: bool) -> World {
             *own = value.clone();
         }
     }
+    // 参照の文章だけが送れないなら、中身も違うものにする
+    let texts = world.texts.values_mut();
+    for text in texts.filter(|text| text.field == Field::Reference) {
+        if let Some(own) = text.audience.as_mut().filter(|own| !sends(own, reader)) {
+            *own = value.clone();
+            text.body = if shut { "docs/other.md" } else { "x" }.into();
+        }
+    }
     world
 }
 
@@ -443,6 +455,62 @@ fn open_linked(dice: &[u8], world: &World) -> (Request, Op) {
     (request, op)
 }
 
+/// 決定権者が、Taskの資料だけを置き換える操作。
+pub fn replace_inputs(dice: &[u8], world: &World) -> (Request, Op) {
+    let at = |at: usize, sides: usize| usize::from(dice[at]) % sides;
+    let tasks = world.objects.values().filter_map(|own| match own {
+        Object::Task(own) => Some((own.id, own.now.held.owner)),
+        _ => None,
+    });
+    let tasks = Vec::from_iter(tasks);
+    let (task, owner) = tasks[at(0, tasks.len())];
+    let mut request = by(owner);
+    request.given.reader_arg = Some(Reader::Ai(provider(["claude", "codex"][at(1, 2)])));
+    let path = ["docs/list.md", "docs/other.md", "x"][at(2, 3)];
+    let path = Ref::parse(&format!("git:9f1c2d3@1111aaaa:{path}")).unwrap();
+    let fields = TaskFields {
+        inputs: Some(vec![path]),
+        ..TaskFields::default()
+    };
+    let op = Op::TaskEdit(TaskEdit {
+        task,
+        expect: None,
+        title: None,
+        summary: None,
+        fields,
+        requester: None,
+        assignee: None,
+        derived_from: vec![],
+        reason: None,
+    });
+    (request, op)
+}
+
+/// 緩めるだけの `visibility` か、ほかの操作か。
+///
+/// 厳しくする `visibility` は、読めない記録が途中にあっても断らない。結んだ記録ごとに、新しく
+/// 送れなくなった分を先へ伝えるので、その先の変わり方に、読めない記録の値が表れることがある。
+/// `docs/detail.md` の7章で認めたことなので、比べない。
+fn is_compared(world: &World, op: &Op) -> bool {
+    let Op::Visibility(change) = op else {
+        return true;
+    };
+    let opens = change.targets.iter().all(|(obj, _)| {
+        let own = world.objects.get(obj).and_then(Object::audience);
+        own.is_none_or(|own| {
+            let new = Audience {
+                ai: change.ai.clone().unwrap_or(own.ai.clone()),
+                external: change.external.unwrap_or(own.external),
+            };
+            within(own, &new)
+        })
+    });
+    // 結んだ記録に当てはめる値そのものにも、送れない相手があってはならない
+    let whole = change.ai.as_ref().is_none_or(|ai| *ai == Ai::open())
+        && change.external.is_none_or(|own| own == External::Public);
+    opens && (change.linked != Some(true) || whole)
+}
+
 /// 読めない対象の値を変えても、答えが変わらないことを確かめ、答えの元を返す。
 fn same_for_any_withheld(world: &mut World, request: &Request, op: &Op) -> Decided {
     let given = &request.given;
@@ -460,16 +528,48 @@ fn same_for_any_withheld(world: &mut World, request: &Request, op: &Op) -> Decid
 proptest! {
     #![proptest_config(config(1_500))]
 
-    /// WMH-17：読めない対象の値を変えても、どの操作の答えも変わらない。
+    /// WMH-17：読めない対象の値を変えても、答えは変わらない。`visibility` は、緩めるだけのものを比べる。
     #[test]
     fn wmh_17_no_answer_depends_on_a_withheld_value(
         steps in many(dice(), 1..20),
         records in any::<bool>(),
     ) {
-        let mut world = if records { World::with_records() } else { World::with_nodes() };
+        let mut world = if records { World::with_records() } else { World::with_tasks() };
         for dice in &steps {
-            let (request, op) = read(dice, &world);
-            if let Ok(outcome) = same_for_any_withheld(&mut world, &request, &op) {
+            let (request, op) = read_all(dice, &world);
+            let decided = match is_compared(&world, &op) {
+                true => same_for_any_withheld(&mut world, &request, &op),
+                false => world.decide(&request, &op),
+            };
+            if let Ok(outcome) = decided {
+                world.apply(&outcome);
+            }
+        }
+    }
+
+    /// WMH-17：参照の文章だけが送れないときも、その中身で、答えは変わらない。
+    #[test]
+    fn wmh_17_no_answer_depends_on_a_withheld_path(
+        steps in many(dice(), 1..20),
+        names in many(0..3usize, 40),
+    ) {
+        let mut world = World::with_tasks();
+        let paths = world.texts.values_mut().filter(|text| text.field == Field::Reference);
+        for (text, at) in paths.zip(names) {
+            let name = ["codex", "claude", ""][at];
+            text.audience = (!name.is_empty()).then(|| Audience {
+                ai: deny(name),
+                external: External::None,
+            });
+        }
+        for (at, dice) in steps.iter().enumerate() {
+            let (request, op) = match at % 2 {
+                0 => read_all(dice, &world),
+                _ => replace_inputs(dice, &world),
+            };
+            if is_compared(&world, &op)
+                && let Ok(outcome) = same_for_any_withheld(&mut world, &request, &op)
+            {
                 world.apply(&outcome);
             }
         }

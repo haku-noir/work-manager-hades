@@ -187,6 +187,54 @@ fn range<T>(text: &str) -> Option<Spot<T>> {
     (from <= to).then_some(Spot::Range(unit, from, to))
 }
 
+impl Ref {
+    /// 根拠、資料、問いの対象に使えるか（約束の2章）。指す内容が、後から変わらない形に限る。
+    ///
+    /// 版のある種類には版が、`acz:thread` には箇所が、Gitにはコミットが要る。版のない種類に版を付けた
+    /// ものと、知っている製品の、形の正しくないものは使えない。知らない製品のものは、確かめずに認める。
+    pub fn is_pinned(&self) -> bool {
+        let (version, versioned) = match self {
+            Self::Wmh(obj, version, _) => match obj.kind {
+                Kind::Report => (version, false),
+                Kind::Project | Kind::Actor | Kind::Run => return false,
+                Kind::Goal | Kind::Question | Kind::Task | Kind::Artifact | Kind::Doc => {
+                    (version, true)
+                }
+            },
+            Self::Foreign(kind, _, version, spot) => match kind {
+                Foreign::KbpSource | Foreign::KbpKnowledge | Foreign::KbpProposal => {
+                    (version, true)
+                }
+                Foreign::KbpEntry | Foreign::AczMessage => (version, false),
+                Foreign::AczThread if matches!(spot, Some(Spot::Range(Unit::Turn, ..))) => {
+                    (version, false)
+                }
+                Foreign::AczThread | Foreign::AczProfile | Foreign::AczWorkspace => return false,
+            },
+            Self::Git { .. } => return true,
+            Self::Unknown(text) => {
+                let known = ["wmh:", "kbp:", "acz:"];
+                return match text.strip_prefix("git:") {
+                    Some(git) => has_commit(git),
+                    None => !known.iter().any(|head| text.starts_with(head)),
+                };
+            }
+        };
+        version.is_some() == versioned
+    }
+}
+
+/// リポジトリIDは、設定で割り当てた名前のことがあるので、番号でなくてもよい。
+fn has_commit(git: &str) -> bool {
+    let (body, spot) = git.split_once('#').unwrap_or((git, "-"));
+    let Some((repo, place)) = body.split_once('@') else {
+        return false;
+    };
+    let (commit, path) = place.split_once(':').unwrap_or((place, "-"));
+    let filled = [repo, path, spot].iter().all(|part| !part.is_empty());
+    filled && Hex::parse(commit).is_some()
+}
+
 impl<T> Ref<T> {
     /// 文字だけを置き換える。
     pub fn map<U>(self, mut text: impl FnMut(T) -> U) -> Ref<U> {

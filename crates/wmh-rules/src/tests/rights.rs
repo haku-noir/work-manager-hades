@@ -64,7 +64,7 @@ pub fn holds(world: &World, rows: &Rows, who: ActorId, key: Key, pass: bool) -> 
         && traces(rows, who, root_of(world, key), key, pass, &mut Vec::new())
 }
 
-fn above(world: &World, on: Node) -> Vec<Node> {
+pub fn above(world: &World, on: Node) -> Vec<Node> {
     let mut all = vec![on];
     world
         .above(on)

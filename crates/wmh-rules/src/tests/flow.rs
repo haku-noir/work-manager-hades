@@ -226,7 +226,7 @@ fn check(
         Op::GrantGive(GrantGive { on, expect, .. })
         | Op::GrantTakeOver(GrantTakeOver { on, expect }) => ((*on).into(), *expect),
         Op::GrantRevoke(revoke) => (old.handed[&revoke.grant].0.on().into(), revoke.expect),
-        Op::Visibility(_) => unreachable!("別に確かめる"),
+        _ => unreachable!("別に確かめる"),
     };
     // WMH-17：任せる相手と、宛先も、読めたものだけ
     if let Op::GrantGive(give) = op {
@@ -255,7 +255,7 @@ fn check(
             Op::GrantGive(give) if give.power == Power::OwnResults => Decision::Permit,
             Op::GrantGive(_) => Decision::Grant,
             Op::GrantRevoke(_) => Decision::Revoke,
-            Op::GrantTakeOver(_) | Op::Visibility(_) => panic!("{op:?}"),
+            _ => panic!("{op:?}"),
         };
         assert_eq!((by.kind, judge.kind), (ActorKind::Agent, ActorKind::Person));
         let record = match op {
@@ -506,16 +506,26 @@ fn hidden(world: &World, before: &Before, outcome: &Outcome) -> bool {
 fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
     let mut loosened = visibility::Loosened::new();
     for dice in steps {
-        let (request, op) = read(dice, &world);
+        let (request, op) = read_all(dice, &world);
         let before = Before::new(&world);
         let old = world.clone();
-        match world.decide(&request, &op) {
+        let decided = world.decide(&request, &op);
+        let is_task = matches!(
+            op,
+            Op::TaskAdd(_) | Op::TaskEdit(_) | Op::TaskReady(_) | Op::TaskTake(_)
+        );
+        if is_task {
+            let allowed = tasks::allowed(&old, &request, &op);
+            assert_eq!(decided.is_ok(), allowed, "{decided:?} {request:?} {op:?}");
+        }
+        match decided {
             Ok(outcome) => {
                 world.apply(&outcome);
                 match &op {
                     Op::Visibility(change) => {
                         visibility::check(&world, &old, &request, change, &outcome, seen);
                     }
+                    _ if is_task => tasks::check(&world, &old, &request, &op, &outcome, seen),
                     _ => check(&world, &old, &before, &request, &op, &outcome),
                 }
                 visibility::check_sources(&world, &old, &op, &mut loosened);
@@ -539,13 +549,18 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
 }
 
 /// 列を始める世界。
-const STARTS: [fn() -> World; 3] = [World::team, World::with_nodes, World::with_records];
+const STARTS: [fn() -> World; 4] = [
+    World::team,
+    World::with_nodes,
+    World::with_records,
+    World::with_tasks,
+];
 
 proptest! {
     #![proptest_config(config(5_000))]
 
     #[test]
-    fn every_step_keeps_the_rules(steps in many(dice(), 1..40), start in 0..3usize) {
+    fn every_step_keeps_the_rules(steps in many(dice(), 1..40), start in 0..4usize) {
         let world = STARTS[start]();
         run(world, &steps, &mut BTreeSet::new());
     }
@@ -556,7 +571,7 @@ proptest! {
 fn every_outcome_happens() {
     let mut seen = BTreeSet::new();
     for (at, steps) in fixed(many(dice(), 40), 1_000).iter().enumerate() {
-        let world = STARTS[at % 3]();
+        let world = STARTS[at % 4]();
         run(world, steps, &mut seen);
     }
     let expected = [
@@ -581,6 +596,32 @@ fn every_outcome_happens() {
         "代理で閉じる",
         "理由を残す",
         "変わらず理由を残さない",
+        "TaskAdd",
+        "TaskEdit",
+        "TaskReady",
+        "TaskTake",
+        "Missing(Conditions)",
+        "Missing(DerivedFrom)",
+        "Unfit(Inputs)",
+        "Unfit(Requester)",
+        "NotReady(Lack",
+        "WrongState",
+        "RequesterFixed",
+        "RunActive",
+        "NotAssignee",
+        "NotOwner",
+        "版が増える",
+        "同じ内容で直す",
+        "下書きを直す",
+        "依頼者を決める",
+        "担当を外して戻る",
+        "担当を替える",
+        "作り手が直す",
+        "管理者でない人",
+        "自動処理が引き受ける",
+        "上に結ぶ",
+        "Taskで任せる",
+        "元に合わせて厳しくする",
         "Warning",
         "Spread",
         "NotReturned",

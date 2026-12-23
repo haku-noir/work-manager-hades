@@ -29,9 +29,38 @@ names! {
         OnBehalfOf = "on_behalf_of",
         Target = "target",
         Ai = "ai",
+        Requester = "requester",
+        Purpose = "purpose",
+        Conditions = "conditions",
+        Inputs = "inputs",
     }
     /// 次にできること。
-    Next { AsOption = "--as", Show = "show", BackupCreate = "backup create", }
+    Next {
+        AsOption = "--as",
+        Show = "show",
+        BackupCreate = "backup create",
+        TaskEdit = "task edit",
+    }
+}
+
+/// 依頼に足りないもの。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Lack {
+    pub requester: bool,
+    pub purpose: bool,
+    pub conditions: bool,
+}
+
+impl Lack {
+    pub fn inputs(self) -> Vec<Input> {
+        let all = [
+            (self.requester, Input::Requester),
+            (self.purpose, Input::Purpose),
+            (self.conditions, Input::Conditions),
+        ];
+        let lacking = all.into_iter().filter(|(lacks, _)| *lacks);
+        lacking.map(|(_, input)| input).collect()
+    }
 }
 
 /// 断る理由。記号、決まりの番号、足りない項目、次にできることは、これで決まる。
@@ -82,6 +111,10 @@ pub enum Reason {
     NotAdmin,
     /// その権利を任されていない。または、さらに任せてよいとされていない。
     NotEntrusted,
+    /// 今の決定権者だけができる。
+    NotOwner,
+    /// 担当ではない。
+    NotAssignee,
     /// 自分の結果への許可を出せる人ではない。
     PermitNotAllowed,
     /// 読んだ後に変わった。
@@ -94,6 +127,14 @@ pub enum Reason {
     LastAdmin,
     /// 親子が循環する。
     Cycle,
+    /// 依頼に要るものが、そろっていない。
+    NotReady(Lack),
+    /// 今の状態では、その操作ができない。結ぶ相手が、もう終わっているときも同じ。
+    WrongState,
+    /// 依頼者は、一度決めたら変えられない。
+    RequesterFixed,
+    /// 動いている実行がある。
+    RunActive,
     /// 一緒に緩める記録に、まだ送れないほかの元がある。
     SourceStillClosed,
     /// 領域には、もう対象がある。
@@ -127,7 +168,11 @@ impl Reason {
             Self::MalformedOrigin | Self::OriginNotAllowed => (InvalidInput, Some(26), None),
             Self::OtherActor | Self::OtherReader => (NotPermitted, Some(40), None),
             Self::ReaderNotAllowed => (NotPermitted, Some(17), None),
-            Self::Retired | Self::NotAdmin | Self::NotEntrusted => (NotPermitted, Some(8), None),
+            Self::Retired
+            | Self::NotAdmin
+            | Self::NotEntrusted
+            | Self::NotOwner
+            | Self::NotAssignee => (NotPermitted, Some(8), None),
             Self::ProxyNotAllowed => (NotPermitted, Some(25), None),
             Self::ConversationUnreadable => (Unavailable, Some(33), None),
             Self::NotFound => (NotFound, None, None),
@@ -142,7 +187,11 @@ impl Reason {
             Self::Changed { .. } => (Conflict, Some(11), Some(Next::Show)),
             Self::AdminNotPerson | Self::LastAdmin => (Blocked, Some(24), None),
             Self::Cycle => (Blocked, Some(5), None),
-            Self::NotEmpty
+            Self::NotReady(_) => (Blocked, Some(18), Some(Next::TaskEdit)),
+            Self::WrongState => (Blocked, Some(18), None),
+            Self::RunActive => (Blocked, Some(2), None),
+            Self::RequesterFixed
+            | Self::NotEmpty
             | Self::RetiredActor
             | Self::AlreadyHolds
             | Self::AlreadyGiven
@@ -170,10 +219,11 @@ impl Reject {
         self.reason.facts().1
     }
 
-    pub fn missing(&self) -> Option<Input> {
+    pub fn missing(&self) -> Vec<Input> {
         match self.reason {
-            Reason::Missing(input) => Some(input),
-            _ => None,
+            Reason::Missing(input) => [input].into(),
+            Reason::NotReady(lack) => lack.inputs(),
+            _ => Vec::new(),
         }
     }
 
