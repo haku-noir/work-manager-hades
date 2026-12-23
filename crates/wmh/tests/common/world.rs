@@ -314,6 +314,8 @@ impl World {
                     other => panic!("{other:?}"),
                 })
                 .collect(),
+            corrects: None,
+            executor: None,
             ai: None,
             external: None,
             derived_from: Vec::new(),

@@ -274,7 +274,7 @@ pub fn warning(code: WarningCode) -> &'static str {
             "制限のある内容。元にして書くときは、derived_from に挙げてください"
         }
         WarningCode::ValueFileFailed => {
-            "会話の値のファイルに書き足せない。制限のあるものは返さない"
+            "会話の値のファイルを読めないか、書き足せない。制限のあるものは返さない"
         }
         WarningCode::BackupNoteFailed => {
             "厳しくしたことか消したことを、控えの場所の記録に書けなかった。次の操作で足す"

@@ -5,8 +5,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value as Json, json};
 use wmh_rules::change::{EventKind, Value};
-use wmh_rules::ids::Ver;
-use wmh_rules::refs::{Kind, Obj, Ref};
+use wmh_rules::refs::{Kind, Ref};
 use wmh_rules::reject::Reason;
 use wmh_rules::{Given, Reader, View, audience_of, caller};
 use wmh_store::{DbView, Position, Recorded, Store};
@@ -144,7 +143,7 @@ fn change(view: &DbView, reader: &Reader, own: Recorded) -> Result<Json, Refusal
         page.hidden = vec!["source"];
     }
     let mut value = json!({
-        "ref": named(own.event.obj, own.event.version), "type": own.event.kind.name(),
+        "ref": reference(own.event.obj, own.event.version), "type": own.event.kind.name(),
         "source": source.map(|own| own.to_string()), "actor": actor_ref(own.act.by),
         "op": own.act.op.0.to_string(), "at": rfc3339(own.act.at),
     });
@@ -152,15 +151,6 @@ fn change(view: &DbView, reader: &Reader, own: Recorded) -> Result<Json, Refusal
         value["hidden"] = page.hidden.into();
     }
     Ok(value)
-}
-
-/// 変わった対象の参照。実行と報告の履歴にはTaskの版が付くが、参照には版がない
-fn named(obj: Obj, version: Option<Ver>) -> String {
-    let versioned = !matches!(
-        obj.kind,
-        Kind::Actor | Kind::Project | Kind::Run | Kind::Report
-    );
-    reference(obj, version.filter(|_| versioned))
 }
 
 /// 対象を開くのと同じに扱う。題の移り変わりや理由を返すので、値を会話の値のファイルに書き足す（WMH-34）
@@ -211,7 +201,10 @@ pub fn history(call: &Call) -> Result<Reply, Refusal> {
     if limited && reply.data["status"] == "unavailable" {
         return Err(Refusal {
             rule: Some(34),
-            ..Refusal::new("unavailable", "会話の値のファイルに書き足せない")
+            ..Refusal::new(
+                "unavailable",
+                "会話の値のファイルを読めないか、書き足せない",
+            )
         });
     }
     reply.warnings = warnings;
@@ -222,7 +215,7 @@ pub fn history(call: &Call) -> Result<Reply, Refusal> {
 fn event(page: &mut Page, own: Recorded) -> Result<Json, Refusal> {
     let (event, act) = (own.event, own.act);
     let mut value = json!({
-        "at": rfc3339(act.at), "type": event.kind.name(), "ref": named(event.obj, event.version),
+        "at": rfc3339(act.at), "type": event.kind.name(), "ref": reference(event.obj, event.version),
         "actor": actor_ref(act.by), "decided_by": actor_ref(act.decided_by),
         "op": act.op.0.to_string(), "source": page.source(act)?,
         "from": end(page, "from", event.from)?, "to": end(page, "to", event.to)?,

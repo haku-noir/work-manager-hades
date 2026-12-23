@@ -121,6 +121,8 @@ pub const OPERATIONS: &[Operation] = &[
             "body",
             "checked",
             "unchecked",
+            "corrects",
+            "executor",
             "external",
         ],
         flags: &[],

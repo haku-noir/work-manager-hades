@@ -255,12 +255,8 @@ pub fn run_report(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
             Listed::New => return Err(Part::NewArtifact.into()),
         }
     }
-    if fields.object("corrects", Kind::Report)?.is_some() {
-        return Err(Part::Correction.into());
-    }
-    if fields.object("executor", Kind::Actor)?.is_some() {
-        return Err(Part::OtherExecutor.into());
-    }
+    let corrects = fields.object("corrects", Kind::Report)?;
+    let executor = fields.object("executor", Kind::Actor)?;
     Ok(Op::RunReport(RunReport {
         on,
         expect,
@@ -270,6 +266,8 @@ pub fn run_report(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
         checked: fields.text("checked")?,
         unchecked: fields.text("unchecked")?,
         artifacts,
+        corrects: corrects.map(|own| ReportId(own.id)),
+        executor: executor.map(|own| ActorId(own.id)),
         ai: fields.ai()?,
         external: fields.external()?,
         derived_from: fields.derived_from()?,

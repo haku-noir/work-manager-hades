@@ -40,8 +40,13 @@ impl ValueFile {
         }
     }
 
-    /// 返すものの参照と値を、1回の書き込みで足す。足せなければ偽
+    /// 返すものの参照と値を、1回の書き込みで足す。足せなければ偽。
+    ///
+    /// 読めなかったファイルにも足さない。切れた行に続けて書くと、渡した側が、足した値を読み落とす
     pub fn append<'a>(&self, shown: impl Iterator<Item = (&'a str, &'a Ai)>) -> bool {
+        if self.conversation == Conversation::Unreadable {
+            return false;
+        }
         let mut text = String::from(if self.ended { "" } else { "\n" });
         for (own, ai) in shown {
             text += &json!({"ref": own, "ai": ai_json(ai)}).to_string();

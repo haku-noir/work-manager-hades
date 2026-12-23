@@ -59,10 +59,6 @@ pub enum Part {
     InitDryRun,
     /// Actor、Project、Task、実行、報告、成果物のほかを `show` で開く
     ShowKind(Kind),
-    /// `run report` の `corrects`
-    Correction,
-    /// `run report` の `executor`
-    OtherExecutor,
     /// `run report` と一緒の、成果物か、その版の登録
     NewArtifact,
 }
@@ -72,8 +68,6 @@ impl From<Part> for Refusal {
         let message = match part {
             Part::InitDryRun => "init の --dry-run は、この版では扱えない".into(),
             Part::ShowKind(kind) => format!("{} を開くことは、この版では扱えない", kind.name()),
-            Part::Correction => "run report の corrects は、この版では扱えない".into(),
-            Part::OtherExecutor => "run report の executor は、この版では扱えない".into(),
             Part::NewArtifact => {
                 "報告と一緒に成果物を登録することは、この版では扱えない。登録済みの版だけを挙げられる"
                     .into()

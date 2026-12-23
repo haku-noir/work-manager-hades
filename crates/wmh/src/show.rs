@@ -211,7 +211,7 @@ fn can_show(own: &Ref) -> Result<(), Refusal> {
     }
 }
 
-/// AIに返す前に、会話の値のファイルへ書き足す。書けなければ、制限のあるものを返さない（WMH-34）。
+/// AIに返す前に、会話の値のファイルへ書き足す。読めないか、書けなければ、制限のあるものを返さない（WMH-34）。
 /// `index` と `human` では書かない
 fn deliver(mut items: Vec<Item>, reader: &Reader, file: &ValueFile) -> (Vec<Value>, Vec<Value>) {
     let mut warnings = Vec::new();
