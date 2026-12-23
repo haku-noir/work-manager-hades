@@ -4,6 +4,7 @@ use alloc::collections::BTreeSet;
 
 use super::{
     links::{Waiting, standing},
+    parts::*,
     visibility::Basis,
     *,
 };
@@ -116,31 +117,6 @@ impl TaskEdit {
     }
 }
 
-/// 結んだ相手の、増えた分と減った分。
-#[derive(Default)]
-struct Turned<T> {
-    added: BTreeSet<T>,
-    removed: BTreeSet<T>,
-}
-
-impl<T: Copy + Ord> Turned<T> {
-    /// `given` がなければ、変えない。
-    fn new(now: impl IntoIterator<Item = T>, given: Option<&Vec<T>>) -> Self {
-        let now: BTreeSet<T> = now.into_iter().collect();
-        let given = given.map_or(now.clone(), |own| own.iter().copied().collect());
-        Self {
-            added: given.difference(&now).copied().collect(),
-            removed: now.difference(&given).copied().collect(),
-        }
-    }
-
-    /// 変わった分。結んだものなら `true`。
-    fn all(&self) -> impl Iterator<Item = (T, bool)> {
-        let added = self.added.iter().map(|own| (*own, true));
-        added.chain(self.removed.iter().map(|own| (*own, false)))
-    }
-}
-
 /// 依頼に足りないもの。`task check` と `task ready` は、同じこれを使う。
 fn lack(requester: Option<ActorId>, def: &TaskDef) -> Lack {
     Lack {
@@ -218,14 +194,6 @@ pub fn check_task<V: View>(
     })
 }
 
-pub(super) fn is_over(object: &Object) -> bool {
-    match object {
-        Object::Goal(own) => matches!(own.now.state, GoalState::Achieved | GoalState::Abandoned),
-        Object::Task(own) => matches!(own.now.state, TaskState::Done | TaskState::Cancelled),
-        _ => false,
-    }
-}
-
 impl<V: View> Desk<'_, V> {
     pub(super) fn add_task(&mut self, add: &TaskAdd) -> Done<V> {
         let requester = add.requester.map(|id| self.other_actor(id)).transpose()?;
@@ -276,7 +244,7 @@ impl<V: View> Desk<'_, V> {
         assignee.iter().try_for_each(can_work)?;
 
         let id = TaskId(self.ids.next());
-        let obj = Obj::from(id);
+        let (obj, on) = (Obj::from(id), Node::Task(id));
         self.open(obj)?;
         let audience = self.made_value(obj, (add.ai.clone(), add.external), &sources)?;
         self.derive(obj, &add.derived_from)?;
@@ -328,8 +296,8 @@ impl<V: View> Desk<'_, V> {
         }
         let mut events = Vec::new();
         if let Some(worker) = worker {
-            events.push(self.assign(id, None, Some(worker))?);
-            self.entrust_worker(id, self.judge.id, worker)?;
+            events.push(self.assign(on, None, Some(worker))?);
+            self.entrust_worker(on, self.judge.id, worker)?;
         }
         if ready {
             events.extend(self.make_ready(&mut own)?);
@@ -384,12 +352,12 @@ impl<V: View> Desk<'_, V> {
         self.open(obj)?;
         let mut events = Vec::new();
         if own.now.assignee.is_none() {
-            events.push(self.assign(own.id, None, Some(by))?);
+            events.push(self.assign(Node::Task(own.id), None, Some(by))?);
             own.now.assignee = Some(by);
         }
         events.push(turn(&mut own, TaskState::InProgress));
         self.put(Object::Task(own.clone()))?;
-        self.entrust_worker(own.id, by, by)?;
+        self.entrust_worker(Node::Task(own.id), by, by)?;
         self.tell(&own, events, None)?;
         Ok(([obj].into(), Decision::Assign))
     }
@@ -507,7 +475,7 @@ impl<V: View> Desk<'_, V> {
             });
         }
         if let Some(to) = assigned {
-            events.push(self.assign(id, old.now.assignee, to)?);
+            events.push(self.assign(Node::Task(id), old.now.assignee, to)?);
             own.now.assignee = to;
             if to.is_none() && state == TaskState::InProgress {
                 events.push(turn(&mut own, TaskState::Ready));
@@ -553,17 +521,10 @@ impl<V: View> Desk<'_, V> {
                 Some(_) => self.judge.id,
                 None => own.now.held.owner,
             };
-            self.entrust_worker(id, by, worker)?;
+            self.entrust_worker(Node::Task(id), by, worker)?;
         }
         self.tell(&own, events, reason)?;
-        let before = old.now.held.audience;
-        let after = match self.wrote {
-            true => self.written(&before, &sources)?,
-            false => sources
-                .iter()
-                .fold(before.clone(), |now, source| now.strictest(source)),
-        };
-        self.tighten(obj, before, after)?;
+        self.revalue(obj, old.now.held.audience, &sources)?;
         let decision = match writes {
             true => Decision::Edit,
             false => Decision::Assign,
@@ -685,23 +646,6 @@ impl<V: View> Desk<'_, V> {
     fn reference(&self, id: RefId) -> Result<Ref<TextId>, Stop<V::Error>> {
         let to = self.now.reference(id)?;
         to.ok_or(Stop::Broken("参照がない"))
-    }
-
-    /// 文章を書く。前と同じなら前のまま、空なら `None`。
-    fn rewrite(
-        &mut self,
-        of: Obj,
-        field: Field,
-        old: Option<TextId>,
-        text: &str,
-    ) -> Result<Option<TextId>, Stop<V::Error>> {
-        if text.trim().is_empty() {
-            return Ok(None);
-        }
-        match old {
-            Some(old) if self.now.same_text(old, text)? => Ok(Some(old)),
-            _ => self.write(of, field, text, None).map(Some),
-        }
     }
 
     /// `fields` を当てた定義。前と同じ内容の条件と資料は、前の行を使い続ける。
@@ -841,31 +785,18 @@ impl<V: View> Desk<'_, V> {
         Ok(())
     }
 
-    /// 定義を、次の版として決める。番号は、これまでに使った番号の次にする。
+    /// 定義を、次の版として決める。
     fn fix(&mut self, own: &mut Task, def: TaskDef) -> Result<Event, Stop<V::Error>> {
-        let number = own.now.version.used.checked_add(1);
-        let number = number.ok_or(Stop::Broken("版の番号が尽きた"))?;
-        let version = Ver::new(number).ok_or(Stop::Broken("版の番号が尽きた"))?;
         let (task, act) = (own.id, self.act);
+        let (version, event) = next_version(&mut own.now.version, task.into())?;
         self.now.push(Change::Add(Fixed::TaskVersion {
             task,
             version,
             def,
             act,
         }))?;
-        let old = core::mem::replace(
-            &mut own.now.version,
-            Version {
-                now: Some(version),
-                used: number,
-            },
-        );
         own.now.draft = None;
-        Ok(Event {
-            from: old.now.map(Value::Version),
-            to: Some(Value::Version(version)),
-            ..Event::new(EventKind::Version, task.into())
-        })
+        Ok(event)
     }
 
     /// 足りないものがなければ、依頼できる状態にする（WMH-18）。前の版から変わっていなければ、版は
@@ -883,77 +814,6 @@ impl<V: View> Desk<'_, V> {
         Ok(events)
     }
 
-    /// 結び付きを足すか外す。
-    pub(super) fn retie(
-        &mut self,
-        obj: Obj,
-        edge: Edge,
-        other: Obj,
-        added: bool,
-    ) -> Result<Event, Stop<V::Error>> {
-        self.now.push(match added {
-            true => Change::Link(edge),
-            false => Change::Unlink(edge),
-        })?;
-        let other = Some(Value::Obj(other));
-        let (from, to) = if added { (None, other) } else { (other, None) };
-        Ok(Event {
-            from,
-            to,
-            ..Event::new(EventKind::Link, obj)
-        })
-    }
-
-    /// 担当の記録を足す。
-    fn assign(
-        &mut self,
-        id: TaskId,
-        from: Option<ActorId>,
-        to: Option<ActorId>,
-    ) -> Result<Event, Stop<V::Error>> {
-        let (on, act) = (Node::Task(id), self.act);
-        self.now
-            .push(Change::Add(Fixed::Assignment { on, to, act }))?;
-        let [from, to] = [from, to].map(|own| own.map(|id| Value::Obj(id.into())));
-        Ok(Event {
-            from,
-            to,
-            ..Event::new(EventKind::Assignment, id.into())
-        })
-    }
-
-    /// 担当になった相手を、決めた人と決定権者が任せた相手として残す（WMH-22）。
-    fn entrust_worker(
-        &mut self,
-        id: TaskId,
-        by: ActorId,
-        worker: ActorId,
-    ) -> Result<(), Stop<V::Error>> {
-        let pairs = assigning(&self.now, Node::Task(id), by, worker)?;
-        self.entrust(pairs, EntrustedBy::Assignment)
-    }
-
-    /// 内容の元を残す。
-    pub(super) fn derive(
-        &mut self,
-        obj: Obj,
-        origins: &[Origin],
-    ) -> Result<Vec<Event>, Stop<V::Error>> {
-        let mut events = Vec::new();
-        for origin in origins {
-            self.refer(obj, Role::DerivedFrom, &origin.to)?;
-            let to = match origin.to {
-                Ref::Wmh(to, ..) => Some(Value::Obj(to)),
-                _ => None,
-            };
-            events.push(Event {
-                to,
-                ..Event::new(EventKind::Link, obj)
-            });
-        }
-        Ok(events)
-    }
-
     /// 履歴に、変えた後の版と理由を付けて残す。
     pub(super) fn tell(
         &mut self,
@@ -961,14 +821,7 @@ impl<V: View> Desk<'_, V> {
         events: Vec<Event>,
         reason: Option<TextId>,
     ) -> Result<(), Stop<V::Error>> {
-        let version = own.now.version.now;
-        events.into_iter().try_for_each(|event| {
-            self.event(Event {
-                version,
-                reason,
-                ..event
-            })
-        })
+        self.tell_at(own.now.version.now, events, reason)
     }
 }
 
@@ -979,38 +832,5 @@ pub(super) fn turn(own: &mut Task, to: TaskState) -> Event {
         from,
         to,
         ..Event::new(EventKind::State, own.id.into())
-    }
-}
-
-/// 変わった文章だけを、履歴に足す。
-fn edited<const N: usize>(
-    obj: Obj,
-    old: [(Field, Option<TextId>); N],
-    new: [(Field, Option<TextId>); N],
-    events: &mut Vec<Event>,
-) {
-    for ((field, from), (_, to)) in old.into_iter().zip(new) {
-        events.extend((from != to).then(|| Event {
-            field: Some(field),
-            from: from.map(Value::Text),
-            to: to.map(Value::Text),
-            ..Event::new(EventKind::Edited, obj)
-        }));
-    }
-}
-
-/// 依頼者は決定権者になるので、判断できる、活動中のActorに限る。
-fn can_request<E>(who: &Actor) -> Result<(), Stop<E>> {
-    let about = [(who.id.into(), None)].into();
-    match who.kind {
-        ActorKind::Automation => Err(Reason::Unfit(Input::Requester).about(about)),
-        _ => can_work(who),
-    }
-}
-
-fn can_work<E>(who: &Actor) -> Result<(), Stop<E>> {
-    match who.now.state {
-        Life::Active => Ok(()),
-        Life::Retired => Err(Reason::RetiredActor.about([(who.id.into(), None)].into())),
     }
 }

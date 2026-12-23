@@ -1,11 +1,13 @@
 //! 成果物とその版、取り込み、受入と、代理の受入の確かめ。規則にまだ操作がないので、手で作った変更を
 //! 当てる。
 
+use std::collections::BTreeSet;
+
 use wmh_rules::change::{Change, Event, EventKind, Field, State, Value};
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Obj, Ref};
 use wmh_rules::rows::*;
-use wmh_rules::{Reader, TaskNote, View, check_task};
+use wmh_rules::{Reader, Source, TaskNote, View, check_task};
 
 mod both;
 
@@ -368,7 +370,7 @@ fn a_result_is_registered_with_its_report() {
     let refused = desk.both.raw().execute(sql, own).unwrap_err();
     assert!(refused.to_string().contains("残した行"), "{refused}");
 
-    // 訂正の報告に、忘れていた成果物を足す。前からの成果物は、両方の報告を元に持つ
+    // 訂正の報告に、忘れていた成果物を足す。挙げ直した成果物の元は、一緒に登録した報告だけ
     let run = match object(&desk, second.run) {
         Some(Object::Run(own)) => own,
         other => panic!("{other:?}"),
@@ -380,6 +382,7 @@ fn a_result_is_registered_with_its_report() {
     let mut old = second.clone();
     (old.now.state, old.now.rev.0) = (ReportState::Corrected, 2);
     old.now.corrected_by = Some(new.id);
+    let correction = new.id;
     let [from, to] = [ReportState::Pending, ReportState::Corrected].map(State::Report);
     let task = desk.put_task(|now| now.in_review = Some(new.id));
     let marked = vec![
@@ -389,8 +392,14 @@ fn a_result_is_registered_with_its_report() {
         Change::Put(Row::Task(task.id, task.now)),
     ];
     desk.hand(&[texts, made, marked].concat());
-    assert_eq!(sources(&desk, second.artifacts[0].0), 2);
-    assert_eq!(sources(&desk, forgotten.id), 1);
+    let sources = |id: ArtifactId| desk.read(|view| view.sources(id.into()));
+    let listed = second.artifacts[0].0;
+    assert_eq!(sources(listed), [Source::Wmh(second.id.into())]);
+    assert_eq!(sources(forgotten.id), [Source::Wmh(correction.into())]);
+    let derived = |id: ReportId| desk.read(|view| view.derived(id.into()));
+    assert_eq!(derived(correction), [forgotten.id.into()]);
+    let of_first = derived(second.id).into_iter().collect::<BTreeSet<_>>();
+    assert_eq!(of_first, [listed.into(), correction.into()].into());
 }
 
 /// WMH-1、3。受入は、受入待ちの報告、今の版、挙げた成果物の版に結び付き、作業の完了と一つずつ対応する

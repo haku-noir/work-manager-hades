@@ -487,11 +487,17 @@ fn wmh_15_questions_and_outside_reasons() {
 /// 操作の途中で重ねた状態は、上と下について、当てた後と同じに答える。作ったばかりのTaskも含む。
 #[test]
 fn ties_look_the_same_before_and_after_they_are_applied() {
-    let mut seen = [0; 3];
-    for steps in fixed(many(dice(), 24), 60) {
-        let mut world = World::with_tasks();
+    let mut seen = [0; 4];
+    for (at, steps) in fixed(many(dice(), 24), 90).into_iter().enumerate() {
+        // 三つに一つは、Goalの操作の列
+        let goals = at % 3 == 0;
+        let mut world = if goals {
+            World::with_goals()
+        } else {
+            World::with_tasks()
+        };
         for mut dice in steps {
-            *dice.last_mut().unwrap() = 3;
+            *dice.last_mut().unwrap() = if goals { 9 } else { 3 };
             let (request, op) = read_all(&dice, &world);
             let old = world.clone();
             let Ok(outcome) = world.decide(&request, &op) else {
@@ -532,6 +538,13 @@ fn ties_look_the_same_before_and_after_they_are_applied() {
                     .sum::<usize>()
             };
             seen[2] += usize::from(!made && parents(&world) != parents(&old));
+            let below = |world: &World| {
+                let goals = world.nodes.iter().filter(|on| matches!(on, Node::Goal(_)));
+                goals
+                    .map(|on| world.below(*on).unwrap().len())
+                    .sum::<usize>()
+            };
+            seen[3] += usize::from(goals && below(&world) != below(&old));
         }
     }
     assert!(seen.iter().all(|count| *count > 0), "{seen:?}");

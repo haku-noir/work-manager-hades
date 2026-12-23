@@ -131,6 +131,66 @@ fn closer(world: &World, old: &World, request: &Request, op: &Op, by: ActorKind)
     value != first
 }
 
+/// 発端は、操作の先頭の対象にだけ結び、渡されたものをそのまま指す（WMH-25）。何も変えなければ残さない。
+pub fn check_source(world: &World, request: &Request, op: &Op, outcome: &Outcome) {
+    let made = |kind| {
+        let mut all = outcome.changes.iter().filter_map(|change| match change {
+            Change::Make(own) if own.obj().kind == kind => Some(own.obj()),
+            _ => None,
+        });
+        all.next().unwrap()
+    };
+    // 実行の開始と報告では、作った実行か報告を先頭とする
+    let first = || match op {
+        Op::ActorAdd(_) => made(Kind::Actor),
+        Op::ProjectAdd(_) => made(Kind::Project),
+        Op::GoalAdd(_) => made(Kind::Goal),
+        Op::TaskAdd(_) => made(Kind::Task),
+        Op::RunStart(_) => made(Kind::Run),
+        Op::RunReport(_) => made(Kind::Report),
+        Op::ActorEdit(own) => own.actor.into(),
+        Op::ProjectEdit(own) => own.project.into(),
+        Op::GrantGive(own) => own.on.into(),
+        Op::GrantTakeOver(own) => own.on.into(),
+        Op::GrantRevoke(own) => match &world.handed[&own.grant].0 {
+            Handed::Grant(own) => own.on.into(),
+            Handed::Permit(own) => own.task.into(),
+        },
+        Op::Visibility(own) => own.targets[0].0,
+        Op::TaskEdit(own) => own.task.into(),
+        Op::TaskReady(own) | Op::TaskTake(own) => own.task.into(),
+        Op::TaskDepend(own) => own.task.into(),
+        Op::TaskWait(own) => own.task.into(),
+        Op::TaskCancel(own) => own.task.into(),
+        Op::TaskReopen(own) => own.task.into(),
+        Op::TaskAccept(own) => own.task.into(),
+        Op::TaskReturn(own) => own.task.into(),
+        Op::TaskCorrect(own) => own.task.into(),
+        Op::RunSettle(own) => own.run.into(),
+        Op::GoalEdit(own) => own.goal.into(),
+        Op::GoalStart(own) => own.goal.into(),
+        Op::GoalRequire(own) => own.goal.into(),
+    };
+    let changed = !outcome.changes.is_empty();
+    let given = request.source.clone().filter(|_| changed);
+    let expected = given.map(|to| (outcome.act.source, first(), to));
+    let sources = outcome.changes.iter().filter_map(|change| match change {
+        Change::Add(Fixed::Ref {
+            id,
+            from,
+            role: Role::Source,
+            to,
+        }) => {
+            let to = to.clone().map(|id| world.texts[&id].body.clone());
+            Some((Some(*id), *from, to))
+        }
+        _ => None,
+    });
+    let sources: Vec<_> = sources.collect();
+    assert_eq!(sources, Vec::from_iter(expected), "{op:?}");
+    assert_eq!(outcome.act.source.is_some(), !sources.is_empty(), "{op:?}");
+}
+
 /// 通った操作の前と後を比べる。
 fn check(
     world: &World,
@@ -264,16 +324,6 @@ fn check(
         };
         let version = version_of(&world.objects[&target]);
         assert_eq!(proxies, [(target, version, decision, record, act)]);
-        let source = outcome.changes.iter().find_map(|change| match change {
-            Change::Add(Fixed::Ref {
-                id,
-                role: Role::Source,
-                from,
-                ..
-            }) => Some((*id, *from)),
-            _ => None,
-        });
-        assert_eq!(source, act.source.map(|id| (id, target)));
     }
 
     // 前と後の行の違いから、履歴、更新番号、返す対象を求める
@@ -526,8 +576,14 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
             op,
             Op::TaskAccept(_) | Op::TaskReturn(_) | Op::TaskCorrect(_)
         );
-        if is_task || is_run || judges {
+        let is_goal = matches!(
+            op,
+            Op::GoalAdd(_) | Op::GoalEdit(_) | Op::GoalStart(_) | Op::GoalRequire(_)
+        );
+        if is_task || is_run || judges || is_goal {
             let allowed = match is_run {
+                _ if is_goal => tasks::people(&old, &request)
+                    .is_some_and(|own| goals::allowed(&old, &request, &op, &own.1)),
                 _ if judges => tasks::people(&old, &request)
                     .is_some_and(|own| accept::allowed(&old, &request, &op, &own.1)),
                 true => tasks::people(&old, &request)
@@ -539,6 +595,7 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
         match decided {
             Ok(outcome) => {
                 world.apply(&outcome);
+                check_source(&world, &request, &op, &outcome);
                 match &op {
                     Op::Visibility(change) => {
                         visibility::check(&world, &old, &request, change, &outcome, seen);
@@ -546,6 +603,7 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                     Op::TaskCancel(_) | Op::TaskReopen(_) => {
                         cancel::check(&world, &old, &request, &op, &outcome, seen);
                     }
+                    _ if is_goal => goals::check(&world, &old, &request, &op, &outcome, seen),
                     _ if judges => accept::check(&world, &old, &request, &op, &outcome, seen),
                     _ if is_run => runs::check(&world, &old, &request, &op, &outcome, seen),
                     _ if is_task => tasks::check(&world, &old, &request, &op, &outcome, seen),
@@ -559,6 +617,7 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                     accept::check_answers(&world);
                 }
                 tasks::check_tree(&world);
+                goals::check_circles(&world);
                 visibility::check_sources(&world, &old, &op, &mut loosened);
                 let name = format!("{op:?}");
                 seen.insert(name.split('(').next().unwrap().into());
@@ -580,18 +639,19 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
 }
 
 /// 列を始める世界。
-const STARTS: [fn() -> World; 4] = [
+const STARTS: [fn() -> World; 5] = [
     World::team,
     World::with_nodes,
     World::with_records,
     World::with_tasks,
+    World::with_goals,
 ];
 
 proptest! {
     #![proptest_config(config(5_000))]
 
     #[test]
-    fn every_step_keeps_the_rules(steps in many(dice(), 1..40), start in 0..4usize) {
+    fn every_step_keeps_the_rules(steps in many(dice(), 1..40), start in 0..5usize) {
         let world = STARTS[start]();
         run(world, &steps, &mut BTreeSet::new());
     }
@@ -601,13 +661,13 @@ proptest! {
 #[test]
 fn every_outcome_happens() {
     // 列は互いに関わらないので、分けて並べて流す
-    let all = fixed(many(dice(), 40), 3_200);
+    let all = fixed(many(dice(), 40), 6_000);
     let seen: Vec<BTreeSet<String>> = std::thread::scope(|scope| {
-        let parts = all.chunks(400).map(|part| {
+        let parts = all.chunks(750).map(|part| {
             scope.spawn(move || {
                 let mut seen = BTreeSet::new();
                 for (at, steps) in part.iter().enumerate() {
-                    run(STARTS[at % 4](), steps, &mut seen);
+                    run(STARTS[at % 5](), steps, &mut seen);
                 }
                 seen
             })
@@ -660,6 +720,23 @@ fn every_outcome_happens() {
         "古い版で報告する",
         "不明にする",
         "不明を確定する",
+        "GoalAdd",
+        "GoalEdit",
+        "GoalStart",
+        "GoalRequire",
+        "GoalNotReady(GoalLack",
+        "始めて版になる",
+        "目標の版が増える",
+        "候補を直す",
+        "目標の依頼者を決める",
+        "必要な子を結ぶ",
+        "候補から外す",
+        "評価を引き継ぐ条件がある",
+        "同じ内容で目標を直す",
+        "目標を厳しくする",
+        "Missing(Criteria)",
+        "Unfit(Criteria)",
+        "Unfit(Criterion)",
         "TaskAccept",
         "TaskReturn",
         "TaskCorrect",
@@ -677,6 +754,7 @@ fn every_outcome_happens() {
         "訂正で置き換える",
         "訂正だけを残す",
         "訂正を直す",
+        "成果物を挙げて訂正する",
         "人の分を記録する",
         "人の分を始めて記録する",
         "ResultFixed",

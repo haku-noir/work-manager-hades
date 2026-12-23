@@ -1,6 +1,9 @@
 //! 今の状態の読み出し。
 
-use alloc::{collections::BTreeMap, vec::Vec};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    vec::Vec,
+};
 
 use crate::{
     audience::{Audience, Reader},
@@ -36,8 +39,8 @@ pub trait View {
     ///
     /// - `of` を `derived_from` か `made_from` で挙げたもの
     /// - `of` がTaskなら、その報告
-    /// - `of` が報告なら、一緒に登録した成果物。報告に挙げた版のうち、その実行が作ったもの。前からある
-    ///   版を挙げただけなら、含まない
+    /// - `of` が報告なら、一緒に登録した成果物。報告に挙げた版のうち、報告と同じ操作で足した、その実行が
+    ///   作ったもの。前からある版を挙げただけなら、含まない。訂正で挙げ直したものも同じ
     /// - `of` が報告なら、その訂正
     fn derived(&self, of: Obj) -> Result<Vec<Obj>, Self::Error>;
 
@@ -60,6 +63,16 @@ pub trait View {
 
     /// 決まった版の定義。まだ版になっていないものは、[`TaskNow::draft`] にある。
     fn task_def(&self, task: TaskId, version: Ver) -> Result<Option<TaskDef>, Self::Error>;
+
+    /// 決まった版の、Goalの定義。まだ版になっていないものは、[`GoalNow::draft`] にある。
+    fn goal_def(&self, goal: GoalId, version: Ver) -> Result<Option<GoalDef>, Self::Error>;
+
+    /// 達成条件の、その改訂の文面と、必要な子。
+    fn criterion(
+        &self,
+        id: CriterionId,
+        revision: u32,
+    ) -> Result<Option<(TextId, Vec<GoalId>)>, Self::Error>;
 
     /// その番号の版が、実際にあるか。番号は飛ぶことがあるので、今の版との大小では決まらない。
     fn has_version(&self, of: Obj, version: Ver) -> Result<bool, Self::Error>;
@@ -172,6 +185,19 @@ typed! {
     report: ReportId => Report,
 }
 
+/// 今のGoalの定義。まだ版になっていないものがあれば、それ。
+pub(crate) fn goal_definition<V: View>(view: &V, own: &Goal) -> Result<GoalDef, Stop<V::Error>> {
+    current(view, own)?.ok_or(Stop::Broken("Goalの定義がない"))
+}
+
+fn current<V: View>(view: &V, own: &Goal) -> Result<Option<GoalDef>, V::Error> {
+    match (&own.now.draft, own.now.version.now) {
+        (Some(def), _) => Ok(Some(def.clone())),
+        (None, Some(version)) => view.goal_def(own.id, version),
+        (None, None) => Ok(None),
+    }
+}
+
 /// 対象の公開範囲。Actorは名前の文章の値、実行はTaskの値で決まる。
 pub fn audience_of<V: View>(view: &V, object: &Object) -> Result<Audience, Stop<V::Error>> {
     match object {
@@ -206,7 +232,7 @@ pub fn readable<V: View>(
 ///
 /// 権利と許可の終わりのほかの [`Change::End`] と、[`Change::Link`]、[`Change::Unlink`] は、残すだけで
 /// 読み出しに反映しない。参照を外す変更を重ねても、[`View::derived`] は外す前の答えを返す。
-/// [`View::above`] と [`View::below`] は、Taskの親子と、TaskとGoalの結び付きを反映する。
+/// [`View::above`] と [`View::below`] は、Taskの親子、TaskとGoalの結び付き、Goalに必要な子を反映する。
 /// [`View::linked`]、[`View::sources`]、[`View::projects`]、
 /// [`View::tasks_of`]、[`View::running`]、[`View::dependencies`]、[`View::waits`]、[`View::accepted`]、
 /// [`View::integrated_into`]、[`View::used_corrected`]、[`View::users`] は、重ねる前の答えを返す。
@@ -283,6 +309,25 @@ impl<'a, V: View> Overlay<'a, V> {
             Change::Unlink(Edge::TaskGoal { task, goal }) => Some((*task, *goal, false)),
             _ => None,
         })
+    }
+
+    /// 重ねたGoalと、その今の条件に必要な子。
+    fn needs(&self) -> Result<Vec<(GoalId, BTreeSet<GoalId>)>, V::Error> {
+        let mut all = Vec::new();
+        for object in self.objects.values() {
+            let Object::Goal(own) = object else { continue };
+            let def = current(self, own)?;
+            let mut children = BTreeSet::new();
+            for (id, revision) in def.into_iter().flat_map(|def| def.criteria) {
+                children.extend(
+                    self.criterion(id, revision)?
+                        .into_iter()
+                        .flat_map(|own| own.1),
+                );
+            }
+            all.push((own.id, children));
+        }
+        Ok(all)
     }
 
     /// 権利か許可を、重ねた変更で終わらせたか。
@@ -376,7 +421,9 @@ impl<V: View> View for Overlay<'_, V> {
             }
             if of == report.id.into() {
                 derived.extend(self.added::<Obj>(|own| match own {
-                    Fixed::ArtifactVersion(own) if own.made_by == Some(report.run) => {
+                    Fixed::ArtifactVersion(own)
+                        if own.made_by == Some(report.run) && own.act.op == report.made.op =>
+                    {
                         let listed = report.artifacts.contains(&(own.artifact, own.version));
                         listed.then(|| own.artifact.into())
                     }
@@ -413,6 +460,40 @@ impl<V: View> View for Overlay<'_, V> {
         match added.next() {
             Some(def) => Ok(Some(def)),
             None => self.base.task_def(of, at),
+        }
+    }
+
+    fn goal_def(&self, of: GoalId, at: Ver) -> Result<Option<GoalDef>, V::Error> {
+        let mut added = self.added(|own| match own {
+            Fixed::GoalVersion {
+                goal, version, def, ..
+            } if (*goal, *version) == (of, at) => Some(def.clone()),
+            _ => None,
+        });
+        match added.next() {
+            Some(def) => Ok(Some(def)),
+            None => self.base.goal_def(of, at),
+        }
+    }
+
+    fn criterion(
+        &self,
+        of: CriterionId,
+        at: u32,
+    ) -> Result<Option<(TextId, Vec<GoalId>)>, V::Error> {
+        let mut added = self.added(|own| match own {
+            Fixed::Criterion {
+                id,
+                revision,
+                text,
+                requires,
+                ..
+            } if (*id, *revision) == (of, at) => Some((*text, requires.clone())),
+            _ => None,
+        });
+        match added.next() {
+            Some(own) => Ok(Some(own)),
+            None => self.base.criterion(of, at),
         }
     }
 
@@ -519,6 +600,12 @@ impl<V: View> View for Overlay<'_, V> {
                 retie(&mut above, Node::Goal(goal), added);
             }
         }
+        if let Node::Goal(child) = of {
+            for (goal, children) in self.needs()? {
+                above.retain(|on| *on != Node::Goal(goal));
+                above.extend(children.contains(&child).then_some(Node::Goal(goal)));
+            }
+        }
         Ok(above)
     }
 
@@ -527,6 +614,13 @@ impl<V: View> View for Overlay<'_, V> {
         for (task, goal, added) in self.task_goals() {
             if of == Node::Goal(goal) {
                 retie(&mut below, Node::Task(task), added);
+            }
+        }
+        if let Node::Goal(goal) = of {
+            let own = self.needs()?.into_iter().find(|own| own.0 == goal);
+            if let Some((_, children)) = own {
+                below.retain(|on| !matches!(on, Node::Goal(_)));
+                below.extend(children.into_iter().map(Node::Goal));
             }
         }
         let Node::Task(parent) = of else {

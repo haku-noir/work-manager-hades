@@ -1,10 +1,6 @@
 //! 受入、差し戻し、受入の訂正（WMH-1、3、4、11、18、22）。
 
-use super::{
-    links::children,
-    tasks::{is_over, turn},
-    *,
-};
+use super::{links::children, parts::is_over, tasks::turn, *};
 use crate::{
     rights::{entrusted, may, may_permit, owner, reach},
     view::{report, task},
