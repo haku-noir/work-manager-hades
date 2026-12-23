@@ -1,0 +1,241 @@
+//! 入力のJSON。知らない項目、二度ある項目、形の違う値を断る。
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
+use serde_json::{Map, Value};
+use wmh_rules::refs::{Kind, Obj, Ref};
+use wmh_rules::{Ai, Audience, External, Origin, Permission, Provider};
+
+use crate::refusal::Refusal;
+
+/// 題と名前の長さの上限
+pub const TITLE: usize = 120;
+/// 要点の長さの上限
+pub const SUMMARY: usize = 240;
+
+/// 同じ鍵が二度あるオブジェクトを断って読んだ値
+struct Strict(Value);
+
+impl<'de> Deserialize<'de> for Strict {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        from.deserialize_any(StrictVisitor).map(Self)
+    }
+}
+
+struct StrictVisitor;
+
+impl<'de> Visitor<'de> for StrictVisitor {
+    type Value = Value;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("JSONの値")
+    }
+
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+
+    fn visit_bool<E>(self, own: bool) -> Result<Value, E> {
+        Ok(own.into())
+    }
+
+    fn visit_i64<E>(self, own: i64) -> Result<Value, E> {
+        Ok(own.into())
+    }
+
+    fn visit_u64<E>(self, own: u64) -> Result<Value, E> {
+        Ok(own.into())
+    }
+
+    fn visit_f64<E>(self, own: f64) -> Result<Value, E> {
+        Ok(own.into())
+    }
+
+    fn visit_str<E>(self, own: &str) -> Result<Value, E> {
+        Ok(own.into())
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut from: A) -> Result<Value, A::Error> {
+        let mut all = Vec::new();
+        while let Some(Strict(own)) = from.next_element()? {
+            all.push(own);
+        }
+        Ok(all.into())
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut from: A) -> Result<Value, A::Error> {
+        let mut all = Map::new();
+        while let Some((key, Strict(own))) = from.next_entry()? {
+            if all.insert(key, own).is_some() {
+                return Err(A::Error::custom("同じ鍵が二度ある"));
+            }
+        }
+        Ok(all.into())
+    }
+}
+
+/// 同じ鍵が二度あるもの、値の後ろに続きがあるものは `None`
+pub fn json(text: &str) -> Option<Value> {
+    let Strict(own) = serde_json::from_str(text).ok()?;
+    Some(own)
+}
+
+/// 公開範囲の値。決まった形のほかは `None`
+pub fn ai(value: &Value) -> Option<Ai> {
+    let own = value.as_object()?;
+    if own.keys().any(|key| key != "all" && key != "except") {
+        return None;
+    }
+    let permission = |value: &Value| Permission::from_name(value.as_str()?);
+    let mut except = BTreeMap::new();
+    if let Some(all) = own.get("except") {
+        for (name, value) in all.as_object()? {
+            except.insert(Provider::parse(name)?, permission(value)?);
+        }
+    }
+    Some(Ai::new(permission(own.get("all")?)?, except))
+}
+
+fn external(value: &Value) -> Option<External> {
+    External::from_name(value.as_str()?)
+}
+
+/// 種類の合うWMHの対象。版と箇所は、あっても見ない
+fn object(value: &Value, kind: Kind) -> Option<Obj> {
+    match Ref::parse(value.as_str()?)? {
+        Ref::Wmh(obj, ..) if obj.kind == kind => Some(obj),
+        _ => None,
+    }
+}
+
+fn origin(value: &Value) -> Option<Origin> {
+    if let Some(text) = value.as_str() {
+        let (to, audience) = (Ref::parse(text)?, None);
+        return Some(Origin { to, audience });
+    }
+    let own = value.as_object().filter(|own| own.len() == 3)?;
+    let (ai, external) = (ai(own.get("ai")?)?, external(own.get("external")?)?);
+    Some(Origin {
+        to: Ref::parse(own.get("ref")?.as_str()?)?,
+        audience: Some(Audience { ai, external }),
+    })
+}
+
+/// 操作の項目。読んだものから取り除き、残ったものを知らない項目として断る
+#[derive(Clone, Default)]
+pub struct Fields(Map<String, Value>);
+
+impl Fields {
+    pub fn parse(text: &str) -> Result<Self, Refusal> {
+        match json(text) {
+            Some(Value::Object(own)) => Ok(Self(own)),
+            Some(_) => Err(Refusal::invalid("入力が、JSONのオブジェクトではない")),
+            None => Err(Refusal::invalid(
+                "入力がJSONとして読めないか、同じ項目が二度ある",
+            )),
+        }
+    }
+
+    /// 引数で渡された項目を足す
+    pub fn put(&mut self, name: &'static str, value: Value) -> Result<(), Refusal> {
+        match self.0.insert(name.into(), value) {
+            None => Ok(()),
+            Some(_) => Err(Refusal::invalid(format!(
+                "同じ項目が、引数と --input の両方にある: {name}"
+            ))),
+        }
+    }
+
+    pub fn value(&self) -> Value {
+        self.0.clone().into()
+    }
+
+    pub fn finish(self) -> Result<(), Refusal> {
+        match self.0.is_empty() {
+            true => Ok(()),
+            false => Err(Refusal::invalid("知らない項目がある")),
+        }
+    }
+
+    fn read<T>(
+        &mut self,
+        name: &'static str,
+        read: impl FnOnce(&Value) -> Option<T>,
+    ) -> Result<Option<T>, Refusal> {
+        let bad = || Refusal::invalid(format!("項目の形が違う: {name}"));
+        let value = self.0.remove(name);
+        value.map(|own| read(&own).ok_or_else(bad)).transpose()
+    }
+
+    fn all<T>(
+        &mut self,
+        name: &'static str,
+        read: impl Fn(&Value) -> Option<T>,
+    ) -> Result<Option<Vec<T>>, Refusal> {
+        self.read(name, |own| own.as_array()?.iter().map(read).collect())
+    }
+
+    /// 長さの上限がある、1行の文章
+    pub fn line(&mut self, name: &'static str, most: usize) -> Result<Option<String>, Refusal> {
+        self.read(name, |own| {
+            let fits = |own: &&str| !own.contains(['\n', '\r']) && own.chars().count() <= most;
+            own.as_str().filter(fits).map(Into::into)
+        })
+    }
+
+    pub fn text(&mut self, name: &'static str) -> Result<Option<String>, Refusal> {
+        self.read(name, |own| own.as_str().map(Into::into))
+    }
+
+    pub fn texts(&mut self, name: &'static str) -> Result<Option<Vec<String>>, Refusal> {
+        self.all(name, |own| own.as_str().map(Into::into))
+    }
+
+    pub fn flag(&mut self, name: &'static str) -> Result<Option<bool>, Refusal> {
+        self.read(name, Value::as_bool)
+    }
+
+    /// 決まった名前のどれか
+    pub fn named<T>(
+        &mut self,
+        name: &'static str,
+        parse: fn(&str) -> Option<T>,
+    ) -> Result<Option<T>, Refusal> {
+        self.read(name, |own| parse(own.as_str()?))
+    }
+
+    pub fn object(&mut self, name: &'static str, kind: Kind) -> Result<Option<Obj>, Refusal> {
+        self.read(name, |own| object(own, kind))
+    }
+
+    pub fn objects(&mut self, name: &'static str, kind: Kind) -> Result<Vec<Obj>, Refusal> {
+        Ok(self.all(name, |own| object(own, kind))?.unwrap_or_default())
+    }
+
+    /// 参照する資料
+    pub fn refs(&mut self, name: &'static str) -> Result<Option<Vec<Ref>>, Refusal> {
+        self.all(name, |own| Ref::parse(own.as_str()?))
+    }
+
+    /// `null` なら、省いたのと同じにする
+    pub fn skip_null(&mut self, name: &'static str) -> &mut Self {
+        if self.0.get(name) == Some(&Value::Null) {
+            self.0.remove(name);
+        }
+        self
+    }
+
+    pub fn ai(&mut self) -> Result<Option<Ai>, Refusal> {
+        self.read("ai", ai)
+    }
+
+    pub fn external(&mut self) -> Result<Option<External>, Refusal> {
+        self.read("external", external)
+    }
+
+    pub fn derived_from(&mut self) -> Result<Vec<Origin>, Refusal> {
+        Ok(self.all("derived_from", origin)?.unwrap_or_default())
+    }
+}

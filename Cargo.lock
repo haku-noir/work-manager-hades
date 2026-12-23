@@ -529,7 +529,11 @@ name = "wmh"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "getrandom",
+ "regex",
+ "serde",
  "serde_json",
+ "wmh-rules",
  "wmh-store",
 ]
 
