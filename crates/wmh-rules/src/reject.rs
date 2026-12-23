@@ -24,9 +24,12 @@ names! {
         AdminName = "admin_name",
         Title = "title",
         DerivedFrom = "derived_from",
+        Right = "right",
+        MayDelegate = "may_delegate",
+        OnBehalfOf = "on_behalf_of",
     }
     /// 次にできること。
-    Next { AsOption = "--as", Show = "show", }
+    Next { AsOption = "--as", Show = "show", BackupCreate = "backup create", }
 }
 
 /// 断る理由。記号、決まりの番号、足りない項目、次にできることは、これで決まる。
@@ -34,6 +37,8 @@ names! {
 pub enum Reason {
     /// 要る項目がない。操作する人がない、題が空、代理の記録に発端がない、など。
     Missing(Input),
+    /// 項目が、対象か、ほかの項目に合わない。文書に `accept` を任せる、など。
+    Unfit(Input),
     /// 環境変数で人が渡された。
     PersonByEnvironment,
     /// 環境変数で渡された操作する人を、引数で替えた。
@@ -57,10 +62,20 @@ pub enum Reason {
     OriginNotAllowed,
     /// 人が本人として行う操作。
     NeedsPerson,
+    /// 控えをほかの場所へ書くのは、人が本人として行う。
+    NeedsPersonToCopy,
+    /// すべての本文の書き出しと、控えから戻すことは、人が本人として行う。
+    NeedsPersonForAll,
+    /// 自分の結果への許可を、許される本人か、本人が任せた相手が代理で記録しようとした。
+    PermitRecorder,
     /// 自動処理は判断できない。
     AutomationCannotDecide,
     /// 管理者だけができる。
     NotAdmin,
+    /// その権利を任されていない。または、さらに任せてよいとされていない。
+    NotEntrusted,
+    /// 自分の結果への許可を出せる人ではない。
+    PermitNotAllowed,
     /// 読んだ後に変わった。
     Changed {
         now: Rev,
@@ -73,6 +88,18 @@ pub enum Reason {
     Cycle,
     /// 領域には、もう対象がある。
     NotEmpty,
+    /// 活動を終えたActorには任せられない。
+    RetiredActor,
+    /// 任せる本人か、権利の元の持ち主に任せた。
+    AlreadyHolds,
+    /// 同じものを、もう任せている。
+    AlreadyGiven,
+    /// もう取り消してある。
+    AlreadyEnded,
+    /// 消す文章がない。
+    NothingToErase,
+    /// 人は、許可がなくても自分の結果を受け入れてよい。自動処理は受け入れられない。
+    PermitNotNeeded,
 }
 
 impl Reason {
@@ -81,22 +108,32 @@ impl Reason {
         match self {
             // 発端は、代理の記録のときにだけ必ず要る
             Self::Missing(Input::Source) => (InvalidInput, Some(25), None),
-            Self::Missing(_) => (InvalidInput, None, None),
+            Self::Missing(_) | Self::Unfit(_) => (InvalidInput, None, None),
             Self::PersonByEnvironment => (InvalidInput, None, Some(Next::AsOption)),
             Self::MalformedOrigin | Self::OriginNotAllowed => (InvalidInput, Some(26), None),
             Self::OtherActor | Self::OtherReader => (NotPermitted, Some(40), None),
             Self::ReaderNotAllowed => (NotPermitted, Some(17), None),
-            Self::Retired | Self::NotAdmin => (NotPermitted, Some(8), None),
+            Self::Retired | Self::NotAdmin | Self::NotEntrusted => (NotPermitted, Some(8), None),
             Self::ProxyNotAllowed => (NotPermitted, Some(25), None),
             Self::ConversationUnreadable => (Unavailable, Some(33), None),
             Self::NotFound => (NotFound, None, None),
             Self::Withheld => (Withheld, Some(17), None),
             Self::NeedsPerson => (NeedsPerson, Some(25), None),
+            Self::NeedsPersonToCopy => (NeedsPerson, Some(41), Some(Next::BackupCreate)),
+            Self::NeedsPersonForAll => (NeedsPerson, Some(41), None),
+            Self::PermitRecorder => (NeedsPerson, Some(22), None),
+            Self::PermitNotAllowed => (NotPermitted, Some(22), None),
+            Self::PermitNotNeeded => (Blocked, Some(22), None),
             Self::AutomationCannotDecide => (NotPermitted, Some(23), None),
             Self::Changed { .. } => (Conflict, Some(11), Some(Next::Show)),
             Self::AdminNotPerson | Self::LastAdmin => (Blocked, Some(24), None),
             Self::Cycle => (Blocked, Some(5), None),
-            Self::NotEmpty => (Blocked, None, None),
+            Self::NotEmpty
+            | Self::RetiredActor
+            | Self::AlreadyHolds
+            | Self::AlreadyGiven
+            | Self::AlreadyEnded
+            | Self::NothingToErase => (Blocked, None, None),
         }
     }
 }

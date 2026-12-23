@@ -120,6 +120,8 @@ pub enum Value {
     Obj(Obj),
     Audience(Audience),
     Flag(bool),
+    /// 権利か許可の行。
+    Record(Ulid),
 }
 
 /// `events` の行。した人、判断した人、時刻、発端、操作IDは [`Outcome::act`] のもの。
