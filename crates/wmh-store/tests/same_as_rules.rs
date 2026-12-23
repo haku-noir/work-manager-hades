@@ -1175,7 +1175,7 @@ fn wmh_25_a_proxied_visibility_is_noted_for_each_target() {
         targets: vec![(goal.into(), None)],
         ai: Some(deny("codex")),
         external: None,
-        linked: None,
+        linked: Some(true),
         reason: None,
     });
     let before = both.world.changes.len();

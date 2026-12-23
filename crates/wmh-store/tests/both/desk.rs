@@ -180,12 +180,7 @@ impl Desk {
     pub fn hand(&mut self, changes: &[Change]) {
         let done = self.both.hand(|act| stamp(changes, act));
         done.unwrap_or_else(|stop| panic!("{stop:?}"));
-        // この世界は、版の決まったGoalの定義を、まだ読めない
-        let fixed =
-            |own: &Object| matches!(own, Object::Goal(own) if own.now.version.now.is_some());
-        if !self.both.world.objects.values().any(fixed) {
-            self.both.compare();
-        }
+        self.both.compare();
     }
 
     pub fn refuse_all(&mut self, name: &str, changes: &[Change]) {
