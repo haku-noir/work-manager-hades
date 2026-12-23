@@ -118,7 +118,7 @@ impl View for World {
             if of == report.id.into() {
                 let made = self.artifact_versions.iter().filter(|own| {
                     let listed = report.artifacts.contains(&(own.artifact, own.version));
-                    listed && own.made_by == Some(report.run)
+                    listed && own.made_by == Some(report.run) && own.act.op == report.made.op
                 });
                 users.extend(made.map(|own| Obj::from(own.artifact)));
             }
@@ -1066,12 +1066,17 @@ impl World {
         made_from: &[Obj],
         run: Option<RunId>,
     ) -> ArtifactId {
+        let made = self.act(owner);
+        self.make_artifact(made, made_from, run)
+    }
+
+    fn make_artifact(&mut self, made: Act, made_from: &[Obj], run: Option<RunId>) -> ArtifactId {
         let id = ArtifactId(self.ids.next());
         let [title, kind] =
             [Field::Title, Field::ArtifactKind].map(|field| self.put_text(id.into(), field));
-        let (made, version) = (self.act(owner), Ver::new(1));
+        let version = Ver::new(1);
         let now = ArtifactNow {
-            held: held(owner),
+            held: held(made.by),
             title,
             summary: None,
             version: Version {
@@ -1115,7 +1120,7 @@ impl World {
     ) -> (RunId, ReportId, ArtifactId) {
         let made = self.act(worker);
         let run = self.make_run((task, worker), made, RunState::Succeeded);
-        let artifact = self.put_artifact(worker, &[], Some(run));
+        let artifact = self.make_artifact(made, &[], Some(run));
         let artifacts = listed.iter().chain([&artifact]);
         let artifacts = artifacts.map(|id| (*id, Ver::new(1).unwrap())).collect();
         let state = ReportState::Recorded;
@@ -2528,18 +2533,6 @@ fn read_correction(
         _ => Ending::Succeeded,
     };
     let other = roll(10) == 0;
-    // 前の報告と一緒に登録した成果物を挙げ直したときに、訂正の値も成果物に伝えるかは決まっていないので、
-    // 挙げない
-    let registered = |listed: &(ArtifactId, Ver)| {
-        let mut all = world.artifact_versions.iter();
-        all.any(|own| {
-            (own.artifact, own.version) == *listed
-                && own.made_by.is_some()
-                && own.made_by == old.map(|old| old.run)
-        })
-    };
-    let mut artifacts = listed_artifacts(roll, world);
-    artifacts.retain(|listed| !registered(listed));
     Op::RunReport(RunReport {
         on: match (old, roll(2)) {
             (Some(_), _) if other => {
@@ -2556,7 +2549,7 @@ fn read_correction(
         body: "a".into(),
         checked: None,
         unchecked: (roll(2) == 0).then(|| "a".into()),
-        artifacts,
+        artifacts: listed_artifacts(roll, world),
         corrects: Some(old.map_or(ReportId(nobody), |own| own.id)),
         executor,
         ai: (roll(4) == 0).then(|| deny(["codex", "claude"][roll(2)])),

@@ -1416,6 +1416,35 @@ fn wmh_26_32_a_correction_is_as_closed_as_the_report() {
     assert_eq!(ai(&world), two);
 }
 
+/// WMH-26、32：成果物の値は、一緒に登録した報告からだけ伝わる。訂正で挙げ直しても、訂正からは伝わらない。
+#[test]
+fn wmh_26_32_an_artifact_follows_the_report_it_came_with() {
+    let (mut world, [user, _, _, worker, _]) = team_of_five();
+    let task = world.put_fixed_task(user, Some(worker), TaskState::InProgress);
+    let (_, old, artifact) = world.put_report(task, worker, &[]);
+    let own = RunReport {
+        artifacts: vec![(artifact, Ver::new(1).unwrap())],
+        ai: Some(deny("a")),
+        ..correct(&world, old)
+    };
+    let outcome = world.run(&by(worker), &Op::RunReport(own));
+    let new = outcome.items[0].obj;
+    let ai = |world: &World, obj: Obj| world.objects[&obj].audience().unwrap().ai.clone();
+    assert_eq!(
+        [new, artifact.into()].map(|obj| ai(&world, obj)),
+        [deny("a"), open()]
+    );
+    let mut human = by(user);
+    human.given.reader_arg = Some(Reader::Human);
+    for (obj, name, closed) in [(new, "b", false), (old.into(), "c", true)] {
+        world.run(&human, &close_only(obj, name));
+        assert_eq!(ai(&world, artifact.into()) == deny("c"), closed);
+        assert_eq!(ai(&world, artifact.into()) == open(), !closed);
+    }
+    let sources = world.sources(artifact.into()).unwrap();
+    assert_eq!(sources, [Source::Wmh(old.into())]);
+}
+
 /// 3章「実行と報告」、WMH-25：人の実行は、エージェントだけが、発端を付けて、代わりに記録できる。
 #[test]
 fn wmh_25_an_agent_records_what_a_person_ran() {

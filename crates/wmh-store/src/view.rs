@@ -130,11 +130,12 @@ impl DbView<'_> {
         Ok(found.pop())
     }
 
-    /// 成果物を一緒に登録した報告
+    /// 成果物を、同じ操作で一緒に登録した報告。後の報告で挙げただけなら、含まない
     fn registered_with(&self, artifact: ArtifactId) -> Result<Vec<Obj>, StoreError> {
         self.all(
             "SELECT id FROM artifact_versions JOIN run_artifacts USING (artifact, version)
-             JOIN reports ON id = report AND run = made_by WHERE artifact = ?1",
+             JOIN reports ON id = report AND run = made_by AND made_op = op_id
+             WHERE artifact = ?1",
             [artifact.0.to_string()],
             |row| Ok(ReportId(ulid(row, "id")?).into()),
         )
@@ -521,7 +522,7 @@ impl View for DbView<'_> {
              UNION
              SELECT 'artifact', artifact FROM reports JOIN run_artifacts ON report = id
              JOIN artifact_versions USING (artifact, version)
-             WHERE ?2 = 'report' AND id = ?3 AND made_by = run",
+             WHERE ?2 = 'report' AND id = ?3 AND made_by = run AND made_op = op_id",
             (of.to_string(), of.kind.name(), of.id.to_string()),
             |row| {
                 Ok(Obj {

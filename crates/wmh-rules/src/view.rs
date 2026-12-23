@@ -39,8 +39,8 @@ pub trait View {
     ///
     /// - `of` を `derived_from` か `made_from` で挙げたもの
     /// - `of` がTaskなら、その報告
-    /// - `of` が報告なら、一緒に登録した成果物。報告に挙げた版のうち、その実行が作ったもの。前からある
-    ///   版を挙げただけなら、含まない
+    /// - `of` が報告なら、一緒に登録した成果物。報告に挙げた版のうち、報告と同じ操作で足した、その実行が
+    ///   作ったもの。前からある版を挙げただけなら、含まない。訂正で挙げ直したものも同じ
     /// - `of` が報告なら、その訂正
     fn derived(&self, of: Obj) -> Result<Vec<Obj>, Self::Error>;
 
@@ -421,7 +421,9 @@ impl<V: View> View for Overlay<'_, V> {
             }
             if of == report.id.into() {
                 derived.extend(self.added::<Obj>(|own| match own {
-                    Fixed::ArtifactVersion(own) if own.made_by == Some(report.run) => {
+                    Fixed::ArtifactVersion(own)
+                        if own.made_by == Some(report.run) && own.act.op == report.made.op =>
+                    {
                         let listed = report.artifacts.contains(&(own.artifact, own.version));
                         listed.then(|| own.artifact.into())
                     }
