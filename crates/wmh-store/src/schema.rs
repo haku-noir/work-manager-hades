@@ -362,6 +362,7 @@ CREATE TABLE task_inputs(
   FOREIGN KEY (ref, from_kind, task, role) REFERENCES refs(id, from_kind, from_id, role)
     DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
+CREATE INDEX task_inputs_by_ref ON task_inputs(ref);
 
 CREATE TABLE task_dependencies(
   task    TEXT NOT NULL REFERENCES tasks DEFERRABLE INITIALLY DEFERRED,
@@ -484,6 +485,14 @@ CREATE TRIGGER refs_fixed
 BEFORE UPDATE OF id, from_kind, from_id, role, target, version, unit, range_from, range_to,
                  path_text, spot_text, whole_text, op_id ON refs
 BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
+CREATE TRIGGER refs_input BEFORE UPDATE OF ended_op ON refs
+WHEN NEW.ended_op IS NOT NULL
+ AND ((OLD.from_kind, OLD.role) <> ('task', 'input')
+      OR EXISTS (SELECT 1 FROM task_inputs WHERE ref = OLD.id AND version > 0))
+BEGIN SELECT RAISE(ABORT, '外せるのは、決まった版が使っていない資料だけ'); END;
+CREATE TRIGGER task_inputs_ended BEFORE INSERT ON task_inputs
+WHEN EXISTS (SELECT 1 FROM refs WHERE id = NEW.ref AND ended_op IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, '外した資料は、もう使えない'); END;
 CREATE TRIGGER runs_fixed BEFORE UPDATE OF task, task_version, executor ON runs
 BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
 CREATE TRIGGER runs_result BEFORE UPDATE OF state, ended_at ON runs
