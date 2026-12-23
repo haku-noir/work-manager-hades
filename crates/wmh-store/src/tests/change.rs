@@ -19,7 +19,7 @@ use wmh_rules::{
 };
 
 use super::*;
-use crate::codec::{read_reply, reply_text};
+use crate::codec::{event_value, read_reply, read_tagged, reply_text};
 use crate::{DbView, Done, Key, Reply, Who};
 
 /// ほかのプロセスとも重ならないID
@@ -65,12 +65,12 @@ fn view<T>(store: &Store, read: impl FnOnce(&DbView) -> T) -> T {
         .unwrap()
 }
 
-fn admin(store: &Store) -> ActorId {
+pub fn admin(store: &Store) -> ActorId {
     view(store, |view| view.admins().unwrap()[0])
 }
 
 /// 発端に、パスと見出しのある参照を付ける
-fn request(by: ActorId) -> Request {
+pub fn request(by: ActorId) -> Request {
     Request {
         given: Given {
             actor_arg: Some(by),
@@ -90,7 +90,7 @@ fn key(request: &Request, op: &Op) -> Key {
     Key::new(request.op, &who, &json!({"test": format!("{op:?}")}))
 }
 
-fn run(store: &Store, request: &Request, op: &Op) -> Changed {
+pub fn run(store: &Store, request: &Request, op: &Op) -> Changed {
     store.change(&key(request, op), |view| {
         decide(view, &mut Fresh, request, op)
     })
@@ -105,14 +105,14 @@ fn run_with(store: &Store, request: &Request, op: &Op, edit: impl FnOnce(&mut Ou
     })
 }
 
-fn applied(changed: Changed) -> Reply {
+pub fn applied(changed: Changed) -> Reply {
     match changed {
         Ok(Done::Applied(reply)) => reply,
         other => panic!("{other:?}"),
     }
 }
 
-fn add_agent() -> Op {
+pub fn add_agent() -> Op {
     Op::ActorAdd(ActorAdd {
         name: "架空の担当".into(),
         kind: ActorKind::Agent,
@@ -120,7 +120,7 @@ fn add_agent() -> Op {
     })
 }
 
-fn add_project(title: &str) -> ProjectAdd {
+pub fn add_project(title: &str) -> ProjectAdd {
     ProjectAdd {
         title: title.into(),
         summary: Some("要点".into()),
@@ -128,7 +128,7 @@ fn add_project(title: &str) -> ProjectAdd {
     }
 }
 
-fn edit_title(project: ProjectId, title: &str) -> ProjectEdit {
+pub fn edit_title(project: ProjectId, title: &str) -> ProjectEdit {
     ProjectEdit {
         project,
         expect: None,
@@ -139,7 +139,7 @@ fn edit_title(project: ProjectId, title: &str) -> ProjectEdit {
     }
 }
 
-fn project_of(reply: &Reply) -> ProjectId {
+pub fn project_of(reply: &Reply) -> ProjectId {
     ProjectId(reply.items[0].obj.id)
 }
 
@@ -249,7 +249,7 @@ pub fn child(store: &Store, task: &str) {
     }
 }
 
-const EDITS: usize = 8;
+pub const EDITS: usize = 8;
 
 /// 保存した対象は、規則が決めたとおりに読み戻せる
 #[test]
@@ -532,7 +532,7 @@ fn init_that_cannot_be_checked_is_not_reported_as_busy() {
     assert!(matches!(again, Ok(Done::Replayed(_))), "{again:?}");
 }
 
-/// 残した返事は、どの種類の対象でも、同じものに読み戻せる
+/// 残した返事と、履歴の値は、どの種類の対象でも、同じものに読み戻せる
 #[test]
 fn every_kind_of_reply_is_read_back() {
     fn all<T: Copy>(values: &[T], state: fn(T) -> State) -> Vec<State> {
@@ -581,6 +581,15 @@ fn every_kind_of_reply_is_read_back() {
         warnings: warnings.collect(),
     };
     assert_eq!(read_reply(&reply_text(&reply)).as_ref(), Some(&reply));
+    for item in &reply.items {
+        let state = Some(Value::State(item.state));
+        let version = item.version.map(Value::Version);
+        for value in [state, version, Some(Value::Obj(item.obj))] {
+            let (own, text) = event_value(value.as_ref());
+            assert_eq!(text, None);
+            assert_eq!(own.and_then(|own| read_tagged(item.obj.kind, &own)), value);
+        }
+    }
     reply.grant = None;
     assert_eq!(read_reply(&reply_text(&reply)), Some(reply));
 }

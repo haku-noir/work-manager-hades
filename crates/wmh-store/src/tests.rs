@@ -19,6 +19,7 @@ use crate::{
 use crate::{claim_data_root, data_root};
 
 mod change;
+mod changes;
 use change::Fresh;
 use wmh_rules::Ids;
 use wmh_rules::ids::OpId;

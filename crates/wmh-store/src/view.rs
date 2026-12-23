@@ -1,10 +1,11 @@
 //! DBの上の、今の状態の読み出し。
 
 use rusqlite::{Connection, OptionalExtension, Row};
-use wmh_rules::ids::{ActorId, OpId, ProjectId, RefId, Rev, TextId, Time};
-use wmh_rules::refs::{Kind, Obj};
+use wmh_rules::change::{Field, NewText};
+use wmh_rules::ids::{ActorId, OpId, ProjectId, RefId, Rev, TextId, Time, Ver};
+use wmh_rules::refs::{Kind, Obj, Ref, Spot, Unit};
 use wmh_rules::rows::{
-    Act, Actor, ActorKind, ActorNow, Channel, Life, Object, Project, ProjectNow,
+    Act, Actor, ActorKind, ActorNow, Channel, Life, Object, Project, ProjectNow, Role,
 };
 use wmh_rules::{TextAudience, View};
 
@@ -27,7 +28,7 @@ impl DbView<'_> {
         rows.next()?.map(read).transpose()
     }
 
-    fn all<T>(
+    pub(crate) fn all<T>(
         &self,
         sql: &str,
         parameters: impl rusqlite::Params,
@@ -35,6 +36,68 @@ impl DbView<'_> {
     ) -> Result<Vec<T>, StoreError> {
         let mut query = self.0.prepare(sql)?;
         query.query_and_then(parameters, read)?.collect()
+    }
+
+    /// `texts` の1行
+    pub fn text(&self, id: TextId) -> Result<Option<NewText>, StoreError> {
+        let sql = "SELECT * FROM texts WHERE id = ?1";
+        self.one(sql, id.0.to_string(), |row| {
+            Ok(NewText {
+                id,
+                of: Obj {
+                    kind: named(row, "of_kind", Kind::from_name)?,
+                    id: ulid(row, "of_id")?,
+                },
+                field: named(row, "field", Field::from_name)?,
+                body: row.get("body")?,
+                audience: audience(row)?,
+            })
+        })
+    }
+
+    /// `refs` の1行。どの対象が、どの役割で、何を指すか。文章は [`DbView::text`] で読む
+    pub fn reference(&self, id: RefId) -> Result<Option<(Obj, Role, Ref<TextId>)>, StoreError> {
+        let sql = "SELECT * FROM refs WHERE id = ?1";
+        self.one(sql, id.0.to_string(), |row| {
+            let from = Obj {
+                kind: named(row, "from_kind", Kind::from_name)?,
+                id: ulid(row, "from_id")?,
+            };
+            Ok((from, named(row, "role", Role::from_name)?, target(row)?))
+        })
+    }
+}
+
+fn target(row: &Row) -> Result<Ref<TextId>, StoreError> {
+    let text = |column| Ok::<_, StoreError>(optional_ulid(row, column)?.map(TextId));
+    if let Some(whole) = text("whole_text")? {
+        return Ok(Ref::Unknown(whole));
+    }
+    let unit: Option<String> = row.get("unit")?;
+    let spot = match unit {
+        None => text("spot_text")?.map(Spot::Text),
+        Some(unit) => {
+            let end = |column| -> Result<u64, StoreError> {
+                let value: i64 = row.get(column)?;
+                value.try_into().map_err(|_| broken())
+            };
+            let unit = Unit::from_name(&unit).ok_or_else(broken)?;
+            Some(Spot::Range(unit, end("range_from")?, end("range_to")?))
+        }
+    };
+    let number: Option<u32> = row.get("version")?;
+    let version = number.and_then(Ver::new);
+    let own: String = row.get("target")?;
+    match Ref::parse(&own) {
+        Some(Ref::Wmh(obj, None, None)) => Ok(Ref::Wmh(obj, version, spot)),
+        Some(Ref::Foreign(kind, id, None, None)) => Ok(Ref::Foreign(kind, id, version, spot)),
+        Some(Ref::Git { repo, commit, .. }) => Ok(Ref::Git {
+            repo,
+            commit,
+            path: text("path_text")?,
+            spot,
+        }),
+        _ => Err(broken()),
     }
 }
 
@@ -129,7 +192,7 @@ impl View for DbView<'_> {
     }
 }
 
-fn act(row: &Row) -> Result<Act, StoreError> {
+pub(crate) fn act(row: &Row) -> Result<Act, StoreError> {
     let at: i64 = row.get("at")?;
     Ok(Act {
         by: ActorId(ulid(row, "by_actor")?),

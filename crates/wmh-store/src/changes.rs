@@ -1,0 +1,160 @@
+//! 履歴を、位置の後から順に読む。
+
+use std::fmt;
+
+use rusqlite::Row;
+use wmh_rules::View;
+use wmh_rules::change::{Event, EventKind, Field};
+use wmh_rules::ids::{RefId, TextId, Ulid, Ver};
+use wmh_rules::refs::{Kind, Obj, Ref};
+use wmh_rules::rows::{Act, Object};
+
+use crate::codec::{broken, named, number, optional_ulid, read_event_value, ulid};
+use crate::view::act;
+use crate::{DbView, StoreError};
+
+/// 読んだ所までの位置。DBの世代と、履歴の通し番号
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Position {
+    pub generation: Ulid,
+    pub seq: u64,
+}
+
+impl Position {
+    /// `<世代>:<通し番号>` でなければ `None`
+    pub fn parse(text: &str) -> Option<Self> {
+        let (generation, seq) = text.split_once(':')?;
+        let digits = seq.bytes().all(|b| b.is_ascii_digit());
+        Some(Self {
+            generation: Ulid::parse(generation)?,
+            seq: digits.then(|| seq.parse().ok())??,
+        })
+    }
+}
+
+impl fmt::Display for Position {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.generation, self.seq)
+    }
+}
+
+/// 履歴の1件
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recorded {
+    pub seq: u64,
+    pub event: Event,
+    /// した人、判断した人、時刻、操作ID。`source` は、その操作の発端
+    pub act: Act,
+    /// 対象の発端。対象を作った操作のもの
+    pub origin: Option<Ref<TextId>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Changes {
+    pub items: Vec<Recorded>,
+    /// 続きを読むときに渡す位置
+    pub position: Position,
+    /// 上限のために返さなかった件数
+    pub remaining: u64,
+}
+
+impl DbView<'_> {
+    /// 今の位置。全体を読む前に取っておくと、読んでいる間の変化を落とさない
+    pub fn position(&self) -> Result<Position, StoreError> {
+        let sql = "SELECT generation, (SELECT coalesce(max(seq), 0) FROM events) AS seq FROM meta";
+        let read = |row: &Row| {
+            Ok(Position {
+                generation: ulid(row, "generation")?,
+                seq: unsigned(row, "seq")?,
+            })
+        };
+        self.all(sql, [], read)?.pop().ok_or_else(broken)
+    }
+
+    /// `after` の後の履歴を、古い順に `limit` 件まで返す。`kinds` があれば、その種類だけにする。
+    ///
+    /// 世代が違うか、今より先の位置なら、`Resync` で断る。空を返すと、変化を見落とすため。
+    /// 残りがなければ、位置は、種類が合わずに飛ばした分も含めて、調べ終えた所まで進む
+    pub fn changes(
+        &self,
+        after: Position,
+        kinds: Option<&[EventKind]>,
+        limit: u32,
+    ) -> Result<Changes, StoreError> {
+        let now = self.position()?;
+        if after.generation != now.generation || after.seq > now.seq {
+            return Err(StoreError::Resync);
+        }
+        let from = number(after.seq)?;
+        let kinds = kinds.map(|kinds| {
+            let names = kinds.iter().map(|kind| kind.name());
+            serde_json::Value::from_iter(names).to_string()
+        });
+        let chosen = "FROM events JOIN acts USING (op_id)
+             WHERE seq > ?1 AND (?2 IS NULL OR kind IN (SELECT value FROM json_each(?2)))";
+        let mut items = self.all(
+            &format!("SELECT * {chosen} ORDER BY seq LIMIT ?3"),
+            (from, &kinds, limit),
+            recorded,
+        )?;
+        for item in &mut items {
+            item.origin = self.origin(item.event.obj)?;
+        }
+        let sql = format!("SELECT count(*) AS count {chosen}");
+        let total = self.all(&sql, (from, &kinds), |row| unsigned(row, "count"))?;
+        let remaining = total.iter().sum::<u64>() - items.len() as u64;
+        let seq = match (remaining, items.last()) {
+            (0, _) => now.seq,
+            (_, Some(last)) => last.seq,
+            (_, None) => after.seq,
+        };
+        Ok(Changes {
+            items,
+            position: Position { seq, ..now },
+            remaining,
+        })
+    }
+
+    /// 対象を作った操作の発端
+    fn origin(&self, obj: Obj) -> Result<Option<Ref<TextId>>, StoreError> {
+        let made = match self.object(obj)?.ok_or_else(broken)? {
+            Object::Actor(own) => own.made,
+            Object::Project(own) => own.made,
+            _ => return Err(broken()),
+        };
+        let read = |id: RefId| self.reference(id)?.ok_or_else(broken);
+        Ok(made.source.map(read).transpose()?.map(|(.., to)| to))
+    }
+}
+
+fn unsigned(row: &Row, column: &str) -> Result<u64, StoreError> {
+    let value: i64 = row.get(column)?;
+    value.try_into().map_err(|_| broken())
+}
+
+/// 対象の発端は、まだ入れない
+fn recorded(row: &Row) -> Result<Recorded, StoreError> {
+    let obj = Obj {
+        kind: named(row, "obj_kind", Kind::from_name)?,
+        id: ulid(row, "obj_id")?,
+    };
+    let version: Option<u32> = row.get("version")?;
+    let field: Option<String> = row.get("field")?;
+    let event = Event {
+        kind: named(row, "kind", EventKind::from_name)?,
+        obj,
+        version: version.and_then(Ver::new),
+        field: field
+            .map(|name| Field::from_name(&name).ok_or_else(broken))
+            .transpose()?,
+        from: read_event_value(row, obj.kind, "from_value", "from_text")?,
+        to: read_event_value(row, obj.kind, "to_value", "to_text")?,
+        reason: optional_ulid(row, "reason")?.map(TextId),
+    };
+    Ok(Recorded {
+        seq: unsigned(row, "seq")?,
+        event,
+        act: act(row)?,
+        origin: None,
+    })
+}

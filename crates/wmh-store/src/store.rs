@@ -112,8 +112,16 @@ impl Store {
         Ok(Done::Applied(reply))
     }
 
+    /// 一つの時点の内容を読む。鍵は取らず、DBを変えない
+    pub fn read<T, E: From<StoreError>>(
+        &self,
+        read: impl FnOnce(&DbView) -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.read_until(self.deadline(), |tx| Ok(read(&DbView(tx))))?
+    }
+
     /// DBの世代。控えから戻すと変わる
-    pub fn generation(&self) -> Result<String, StoreError> {
+    pub(crate) fn generation(&self) -> Result<String, StoreError> {
         self.read_until(self.deadline(), |tx| {
             Ok(tx.query_row("SELECT generation FROM meta", [], |r| r.get(0))?)
         })

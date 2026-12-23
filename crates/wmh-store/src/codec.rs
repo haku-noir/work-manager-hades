@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use rusqlite::Row;
 use serde_json::{Value as Json, json};
 use wmh_rules::change::{Item, State, Value, Warning, WarningCode};
-use wmh_rules::ids::{Rev, Ulid, Ver};
+use wmh_rules::ids::{Rev, TextId, Ulid, Ver};
 use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::rows::{
     Availability, DocState, GoalState, Life, QuestionState, ReportState, RunState, TaskState,
@@ -89,6 +89,37 @@ pub(crate) fn event_value(value: Option<&Value>) -> (Option<String>, Option<Stri
         Some(Value::Flag(own)) => format!("flag:{own}"),
     };
     (Some(own), None)
+}
+
+/// `event_value` で分けたものを戻す。`kind` は、履歴の対象の種類
+pub(crate) fn read_event_value(
+    row: &Row,
+    kind: Kind,
+    value: &str,
+    text: &str,
+) -> Result<Option<Value>, StoreError> {
+    if let Some(id) = optional_ulid(row, text)? {
+        return Ok(Some(Value::Text(TextId(id))));
+    }
+    let own: Option<String> = row.get(value)?;
+    own.map(|own| read_tagged(kind, &own).ok_or_else(broken))
+        .transpose()
+}
+
+pub(crate) fn read_tagged(kind: Kind, own: &str) -> Option<Value> {
+    let (tag, own) = own.split_once(':')?;
+    Some(match tag {
+        "state" => Value::State(read_state(kind, own)?),
+        "version" => Value::Version(Ver::new(own.parse().ok()?)?),
+        "obj" => Value::Obj(read_about(&own.into())?.0),
+        "audience" => {
+            let (external, ai) = own.split_once(':')?;
+            let (external, ai) = (External::from_name(external)?, read_ai(ai)?);
+            Value::Audience(Audience { ai, external })
+        }
+        "flag" => Value::Flag(own.parse().ok()?),
+        _ => return None,
+    })
 }
 
 fn read_state(kind: Kind, name: &str) -> Option<State> {
