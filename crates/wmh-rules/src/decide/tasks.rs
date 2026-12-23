@@ -339,7 +339,7 @@ impl<V: View> Desk<'_, V> {
         self.tell(&own, events, None)?;
         if add.start {
             let id = RunId(self.ids.next());
-            self.begin_run(id, &own)?;
+            self.begin_run(id, &own, self.by.id)?;
         }
         let decision = match ready {
             true => Decision::Ready,

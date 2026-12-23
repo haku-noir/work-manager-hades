@@ -176,6 +176,8 @@ pub fn label(input: Input) -> &'static str {
         Input::Keep => "残すTask",
         Input::Summary => "要点",
         Input::Body => "本文",
+        Input::Corrects => "訂正する報告",
+        Input::Executor => "実行した人",
     }
 }
 
@@ -197,7 +199,7 @@ fn sentence(reason: Reason) -> String {
         Reason::ReaderNotAllowed => "操作する人の種別では、その読む相手を使えない",
         Reason::Retired => "活動を終えたActorは、操作も判断もできない",
         Reason::ProxyNotAllowed => {
-            "代わりに記録できるのは、エージェントが、人の判断を記録するときだけ"
+            "代わりに記録できるのは、エージェントが、人の判断か実行を記録するときだけ"
         }
         Reason::ConversationUnreadable => "会話の値のファイルが読めない",
         Reason::NotFound => "対象が存在しない",
@@ -239,6 +241,10 @@ fn sentence(reason: Reason) -> String {
         Reason::RunsLeft => {
             "動いている実行がある。先に終わらせるか、分からなければ end_runs を付けてください"
         }
+        Reason::ResultFixed => {
+            "実行の結果は、訂正では変えられない。違っていたら、差し戻してもらってください"
+        }
+        Reason::AlreadyCorrected => "もう訂正してある。直すなら、その訂正を直してください",
         Reason::Unmeetable => "満たしようのない依存",
         Reason::AlreadyTied => "もう結んである",
         Reason::NotTied => "外す結び付きがない",

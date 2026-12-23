@@ -548,13 +548,15 @@ fn a_correction_after_acceptance_keeps_the_accepted_report() {
         .hand(|act| [made(act), vec![change, replaced(own.id)]].concat())
         .unwrap();
     assert_eq!(object(&desk, own.id), Some(Object::Report(kept.clone())));
-    // 新旧の報告と、それぞれの内容の元が残る
+    // 新旧の報告と、それぞれの内容の元が残る。訂正は、前の報告も元にする
     let task = desk.task.id.into();
     let mut reports = desk.read(|view| view.derived(task));
     reports.sort();
     assert_eq!(reports, [own.id, by].map(Obj::from));
-    for id in reports {
-        assert_eq!(desk.read(|view| view.sources(id)), [Source::Wmh(task)]);
+    assert_eq!(desk.read(|view| view.derived(own.id.into())), [by.into()]);
+    for (id, sources) in [(own.id, vec![task]), (by, vec![task, own.id.into()])] {
+        let sources: Vec<_> = sources.into_iter().map(Source::Wmh).collect();
+        assert_eq!(desk.read(|view| view.sources(id.into())), sources);
     }
 
     // 代理の受入を取り消す

@@ -3,7 +3,14 @@
 use std::{convert::Infallible, vec};
 
 use super::*;
-use crate::{change::*, tests::world::World};
+use crate::{
+    Ending, Op, Reported, RunReport,
+    change::*,
+    tests::{
+        runs::told,
+        world::{World, by},
+    },
+};
 
 fn id(number: u128) -> Ulid {
     Ulid::from_bits(number)
@@ -163,7 +170,7 @@ fn derived_objects_come_from_both_layers() {
     assert_eq!(base.derived(a).unwrap(), [b]);
 }
 
-/// 報告はTaskを、一緒に登録した成果物は報告を、内容の元にする。前からある版は、挙げても含まない。
+/// 報告はTaskを、訂正と、一緒に登録した成果物は報告を、内容の元にする。前からある版は、挙げても含まない。
 #[test]
 fn reports_and_their_artifacts_are_derived() {
     let mut whole = World::with_records();
@@ -175,6 +182,16 @@ fn reports_and_their_artifacts_are_derived() {
         .unwrap();
     let (run, owner) = (RunId(run.id), whole.actors[0]);
     whole.put_artifact(owner, &[], Some(run));
+    let old = whole.records.iter().find(|obj| obj.kind == Kind::Report);
+    let old = ReportId(old.unwrap().id);
+    let Object::Run(ran) = whole.objects[&run.into()].clone() else {
+        panic!()
+    };
+    let correction = RunReport {
+        corrects: Some(old),
+        ..told(Reported::Run(run), Ending::Succeeded)
+    };
+    whole.run(&by(ran.executor), &Op::RunReport(correction));
     let empty = World::empty();
     let mut over = Overlay::new(&empty);
     for change in whole.changes.clone() {
@@ -201,7 +218,7 @@ fn reports_and_their_artifacts_are_derived() {
             .filter(|user| of_report && user.kind == Kind::Artifact)
             .count();
     }
-    assert_eq!((reports, artifacts), (1, 1));
+    assert_eq!((reports, artifacts), (3, 1));
 }
 
 /// 読み出しの失敗は、そのまま返る。

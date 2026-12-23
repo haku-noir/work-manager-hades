@@ -59,6 +59,7 @@ fn pairs(world: &World) -> Pairs {
             }
             Object::Report(own) => {
                 derived.push((own.task.into(), own.id.into()));
+                derived.extend(own.corrects.map(|old| (old.into(), own.id.into())));
                 for made in &world.artifact_versions {
                     let listed = own.artifacts.contains(&(made.artifact, made.version));
                     if listed && made.made_by == Some(own.run) {

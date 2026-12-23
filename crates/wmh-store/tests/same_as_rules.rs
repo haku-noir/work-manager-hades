@@ -7,12 +7,14 @@ use proptest::collection::vec as many;
 use wmh_rules::change::Change;
 use wmh_rules::ids::{RunId, TaskId, TextId, Ulid, Ver};
 use wmh_rules::refs::{Obj, Ref};
-use wmh_rules::rows::{End, Fixed, Handed, Node, Object, Right, Role, RunState, TaskState};
+use wmh_rules::rows::{
+    End, Fixed, Handed, Node, Object, ReportState, Right, Role, RunState, TaskState,
+};
 use wmh_rules::{
     Ai, DependKind, Ending, GrantGive, GrantRevoke, GrantTakeOver, Op, Origin, Permission, Power,
-    ProjectAdd, Reader, Reported, RunReport, RunSettle, Settled, TaskAdd, TaskCancel, TaskDepend,
-    TaskEdit, TaskFields, TaskReopen, TaskStep, TaskWait, View, Visibility, WaitKind, WaitStep,
-    audience_of,
+    ProjectAdd, Reader, Reported, Request, RunReport, RunSettle, Settled, TaskAdd, TaskCancel,
+    TaskDepend, TaskEdit, TaskFields, TaskReopen, TaskStep, TaskWait, View, Visibility, WaitKind,
+    WaitStep, audience_of,
 };
 use wmh_store::{Position, StoreError};
 
@@ -392,6 +394,8 @@ fn wmh_2_19_runs_are_the_same_in_the_database() {
     let report = |on, result| {
         let to = Ref::Wmh(doc.into(), None, None);
         Op::RunReport(RunReport {
+            corrects: None,
+            executor: None,
             on,
             expect,
             result,
@@ -421,7 +425,10 @@ fn wmh_2_19_runs_are_the_same_in_the_database() {
         runs.max().unwrap()
     };
     let step = |both: &mut Both, who, op: &Op, refused: Option<&str>| {
-        let got = both.step(&by(who), op);
+        // 報告は、送れない相手がいる
+        let mut request = by(who);
+        request.given.reader_arg = Some(Reader::Ai(provider("claude")));
+        let got = both.step(&request, op);
         assert_eq!(got, refused.map_or(Ok(()), |own| Err(own.into())), "{op:?}");
         both.compare();
     };
@@ -465,6 +472,57 @@ fn wmh_2_19_runs_are_the_same_in_the_database() {
         &report(on_task, Succeeded),
         Some("WrongState"),
     );
+
+    // 受入待ちの訂正は、代わりに受入待ちになる。そのほかの訂正は、記録だけを足す
+    let reports = |both: &Both| {
+        let reports = both.world.objects.values().filter_map(|own| match own {
+            Object::Report(own) => Some(own.clone()),
+            _ => None,
+        });
+        reports.collect::<Vec<_>>()
+    };
+    let correct = |both: &Both, at: usize| {
+        let old = &reports(both)[at];
+        let result = match old.result {
+            RunState::Succeeded => Succeeded,
+            _ => Interrupted,
+        };
+        let Op::RunReport(own) = report(Reported::Run(old.run), result) else {
+            panic!()
+        };
+        Op::RunReport(RunReport {
+            corrects: Some(old.id),
+            ..own
+        })
+    };
+    assert_eq!(reports(&both).len(), 3);
+    let elsewhere = correct(&both, 1);
+    step(&mut both, lead, &elsewhere, None);
+    let pending = correct(&both, 2);
+    step(&mut both, lead, &pending, None);
+    step(&mut both, lead, &pending, Some("AlreadyCorrected"));
+    let last_one = correct(&both, 4);
+    step(&mut both, lead, &last_one, None);
+    let now = &reports(&both)[5];
+    assert_eq!(
+        (now.corrects, now.now.state),
+        (Some(reports(&both)[4].id), ReportState::Pending)
+    );
+
+    // 人の実行を、エージェントが、始めたところから代わりに記録する
+    let mine = both.place(|world| world.put_fixed_task(lead, Some(person), working));
+    let Op::RunReport(own) = report(Reported::Task(mine), Failed) else {
+        panic!()
+    };
+    let executor = Some(person);
+    let proxied = Op::RunReport(RunReport { executor, ..own });
+    step(&mut both, worker, &proxied, Some("Missing(Source)"));
+    let sourced = Request {
+        source: Ref::parse("acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=5"),
+        ..by(worker)
+    };
+    both.step(&sourced, &proxied).unwrap();
+    both.compare();
 
     // 中止した後に届く。結果は、報告がなくても決められる
     let other = both.place(|world| world.put_fixed_task(person, Some(worker), working));
