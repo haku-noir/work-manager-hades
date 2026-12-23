@@ -362,6 +362,8 @@ impl Both {
                         Object::Goal(own) => own.made,
                         Object::Task(own) => own.made,
                         Object::Doc(own) => own.made,
+                        Object::Run(own) => own.made,
+                        Object::Report(own) => own.made,
                         other => panic!("{other:?}"),
                     };
                     let origin = made.source.map(|id| world.refs[&id].2.clone());
