@@ -81,7 +81,7 @@
      "ref": "wmh:artifact/01QAP65J902THPX1QPZVAX8SFZ@2",
      "state": "available",
      "version": 2,
-     "rev": 4,
+     "rev": 3,
      "made": false
     },
     {
@@ -102,7 +102,7 @@
      "ref": "wmh:question/01QAP5PXH0KZ2RY6NZ1N7H6HG9@1",
      "state": "resolved",
      "version": 1,
-     "rev": 3,
+     "rev": 4,
      "made": false
     },
     {
@@ -110,6 +110,20 @@
      "state": "open",
      "version": 1,
      "rev": 2,
+     "made": false
+    },
+    {
+     "ref": "wmh:question/01QAP6VHD01WKY3GZ3ZFR6MEJC@1",
+     "state": "resolved",
+     "version": 1,
+     "rev": 3,
+     "made": false
+    },
+    {
+     "ref": "wmh:question/01QAP6VHD0RZ2RQNG0ESS3CBD2@1",
+     "state": "withdrawn",
+     "version": 1,
+     "rev": 3,
      "made": false
     }
    ]

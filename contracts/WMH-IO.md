@@ -24,9 +24,9 @@
 
 ## 2　返す形で、約束のほかに決めること
 
-- `data.items` には、元になった対象を先に書く。
+- `data.items` には、元になった対象を先に書く。一緒に変わったものを返すとき（`visibility` など）の、2件目からの順には決まりがない。比べる側は、順を見ない。
 - 参照の版は、版を持つ対象にだけ付く。下書きは版を持たず、`version` は `null` になる。
-- 対象は送れるが、添えた文章だけが送れないときは、その文章を `null` にし、`hidden` に項目の名前を並べる。
+- 対象は送れるが、添えた文章だけが送れないときは、その文章を `null` にし、`hidden` に項目の名前を並べる。確定した答えの本文を送れない相手には、`choice` も `null` にする。選択肢が見えていれば、番号だけで中身が分かるため。例は `show.question-conclusion-hidden`。
 - `error` と `warnings` の文には、対象の題や中身を入れない。参照だけを示す（例は `task-depend.withheld`）。
 
 `warnings` の記号：
@@ -68,6 +68,11 @@
 - `task check` の `notes` の記号は、`no_assignee`（担当がいない）、`not_for_all_providers`（送れないプロバイダがある）、`input_changed`（参照する資料に新しい版がある）、`dependency_open`（先のTaskを待っている）、`question_open`（答えを待っている）。
 - `bytes` はUTF-8での大きさ。`items` の項目では、空白を入れないJSONの大きさ。
 - 一覧は50件まで返す。`--limit` で200件まで増やせる。`show` は、合わせて4 MBで切る。
+- 問いの `group_title` は、一つの組にして尋ねた問いにだけ付く、組の題。組のどの問いも送れる相手にだけ示し、ほかの相手には `null` にする。
+- 問いの版を指定すると、`answers` はその版へのものだけになる。版を省けば、全部の版の分を返す。例は `show.question-version`。
+- 答えの `evidence` は、根拠を付けたときだけある。答えを代理で記録したときは、`proxy` と `recorded_by` が付く。目標の `criteria` にも、代理で評価したときだけ、`proxy`、`recorded_by`、`op` が付く。例は `show.goal-assessed-by-proxy`。
+- `history` の `type` が `link` のとき、`field` で何の結び付きかを見分ける。依存は `dependency`、内容の元は `derived_from`、`link add・remove` で結ぶ参照は `reference`、待つ理由は `wait`。親、目標、Projectには付かない。
+- `changes` と `history` の、一つの操作の中での順には、決まりがない。
 - `changes` の `position` は、返した所までの位置。`more.limited` が0になるまで、その位置を `--after` に渡して読む。例は `changes.more`。
 - `links` の `match` は、`overlap`（範囲が重なる）、`whole`（箇所を付けずに全体へ結んだ）、`object`（箇所を指定せずに引いた）、`unclear`（行と見出しのように、書き方が違って比べられない）。例は `links.range`、`links.unclear`。
 - `backup` の `by` は、作り手。自動で作ったものは `null`。各月の最初の1個は、作り手ごとに残る。

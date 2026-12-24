@@ -1,0 +1,83 @@
+{
+ "name": "show.goal-assessed-by-proxy",
+ "op": "show",
+ "about": "代理で評価した条件。記録した人、本人が確かめたか、操作IDが付く",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "show",
+  "wmh:goal/01QAP3Y540799NFRNSCXGR0KVB",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:goal/01QAP3Y540799NFRNSCXGR0KVB",
+     "status": "ok",
+     "title": "写真を消す前に確かめられる",
+     "summary": "消す写真を、消す前に見直せる",
+     "state": "active",
+     "version": 1,
+     "current_version": 1,
+     "changed": false,
+     "rev": 3,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:56:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "detail": {
+      "requester": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+      "owner": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+      "created_by": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+      "created_at": "2030-04-01T09:16:00.000Z",
+      "source": null,
+      "outcome": "消す前に、消す写真の一覧を見直せる",
+      "scope": null,
+      "out_of_scope": null,
+      "assignee": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+      "criteria": [
+       {
+        "id": "01QAP32P70FVBAGDVVJAT98WGS",
+        "text": "消す前に、消す写真の一覧が出る",
+        "requires": [],
+        "result": "unmet",
+        "evidence": [],
+        "note": "一覧の出ない画面が一つあった",
+        "assessed_by": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+        "needs_recheck": [],
+        "op": "01QAP67CW0G5CSS0QVWTZS5TY9",
+        "proxy": "unreviewed",
+        "recorded_by": "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8"
+       }
+      ],
+      "parents": [],
+      "projects": [
+       "wmh:project/01QAP3A0K0BHHE14DRR1B5Y6XF"
+      ],
+      "achievement": null
+     }
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

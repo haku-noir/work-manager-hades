@@ -1038,6 +1038,19 @@
         "items": {
          "$ref": "#/$defs/need_review"
         }
+       },
+       "proxy": {
+        "enum": [
+         "unreviewed",
+         "confirmed",
+         "rejected"
+        ]
+       },
+       "recorded_by": {
+        "$ref": "#/$defs/actor_ref"
+       },
+       "op": {
+        "$ref": "#/$defs/ulid"
        }
       },
       "required": [
@@ -1401,6 +1414,22 @@
        },
        "op": {
         "$ref": "#/$defs/ulid"
+       },
+       "proxy": {
+        "enum": [
+         "unreviewed",
+         "confirmed",
+         "rejected"
+        ]
+       },
+       "recorded_by": {
+        "$ref": "#/$defs/actor_ref"
+       },
+       "evidence": {
+        "type": "array",
+        "items": {
+         "$ref": "#/$defs/evidence_ref"
+        }
        }
       },
       "required": [
@@ -1439,6 +1468,16 @@
      "items": {
       "$ref": "#/$defs/any_ref"
      }
+    },
+    "group_title": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
     }
    },
    "required": [
@@ -2077,6 +2116,9 @@
           "type": "null"
          }
         ]
+       },
+       "field": {
+        "type": "string"
        }
       },
       "required": [
