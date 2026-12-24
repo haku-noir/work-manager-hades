@@ -399,6 +399,18 @@ fn places(hits: &[Hit]) -> Vec<Place> {
 struct Cleaned {
     backups: u64,
     pending: bool,
+    /// 中が壊れていて、直せなかった控え
+    broken: Vec<String>,
+}
+
+impl Looked {
+    /// 見られなかった控えがあれば、断る。そこにだけある文章は、文字列を残さないので、後からは分からない
+    fn seen(self) -> Result<Self, ChangeError> {
+        match self.unseen {
+            Some(name) => Err(ChangeError::BackupInUse(format!("{FOLDER}/{name}"))),
+            None => Ok(self),
+        }
+    }
 }
 
 /// 今の内容と控えを調べた結果
@@ -408,10 +420,34 @@ struct Looked {
     stale: Vec<Task>,
     /// 書き換える控えの数
     backups: u64,
-    /// ほかの接続が使っていて、見られなかった控えがある
-    unseen: bool,
-    /// 文章でない所にある、人の決めた文字
+    /// ほかの接続が使っていて、見られなかった控え
+    unseen: Option<String>,
+    others: Others,
+}
+
+/// 文章でない所にある、人の決めた文字
+#[derive(Default)]
+struct Others {
+    /// プロバイダの名前と、控えを写した場所
     names: BTreeSet<String>,
+    /// 参照の相手。初めの種類（`git:` など）は、決まった名前
+    targets: BTreeSet<String>,
+}
+
+impl Others {
+    fn hold(&self, words: &Words) -> bool {
+        let rest = |own: &str| own.split_once(':').is_some_and(|(_, own)| words.is_in(own));
+        self.names.iter().any(|own| words.is_in(own))
+            || self
+                .targets
+                .iter()
+                .any(|own| rest(own) || (words.own.contains(':') && words.is_in(own)))
+    }
+
+    fn extend(&mut self, other: Self) {
+        self.names.extend(other.names);
+        self.targets.extend(other.targets);
+    }
 }
 
 /// 開けなかった控え
@@ -443,6 +479,8 @@ struct Latest {
     live: bool,
     /// 控えと記録も含めた、消した回数の最も大きいもの
     most: i64,
+    /// 今の形と違う本文に、消すものが残っている控えの、最も大きい回数と、当たった数
+    other: Option<(i64, u64)>,
 }
 
 impl Store {
@@ -452,13 +490,13 @@ impl Store {
     pub fn look_to_redact(&self, request: &Request, what: &What) -> Result<Redacted, ChangeError> {
         self.read(|view| {
             check_person(view, request)?;
-            let looked = self.look(view, what)?;
+            let looked = self.look(view, what)?.seen()?;
             check_authors(view, request, &looked.hits)?;
             let mut own = Redacted::none(places(&looked.hits));
-            own.pending = looked.unseen || is_erasing(view.0)?;
+            own.pending = is_erasing(view.0)?;
             if let What::Words { words, .. } = what {
                 own.pending |= looked.hits.is_empty() && self.remains(&self.db, words)?;
-                own.elsewhere = looked.names.iter().any(|name| words.is_in(name));
+                own.elsewhere = looked.others.hold(words);
             }
             Ok(own)
         })
@@ -497,7 +535,7 @@ impl Store {
             What::Target(..) => None,
         };
         let known = Record::find(&tx, request.op)?;
-        if known.is_none() && self.was_done(&tx, request.op)? {
+        if known.is_none() && self.was_done(request.op)? {
             // 消した後にDBが読めなくなり、操作の記録を失った。同じ文字列を、後から書いた所まで消さない
             return Err(ChangeError::OpMismatch);
         }
@@ -513,25 +551,22 @@ impl Store {
                 }
             }
             own.pending = rest;
-            own.outside = self.outside(&tx, words, Some(request.op))?;
+            own.outside = self.outside(&tx, words, Some(request.op), &[])?;
             return Ok(own);
         }
-        let looked = self.look(&view, what)?;
+        let looked = self.look(&view, what)?.seen()?;
         let by = check_authors(&view, request, &looked.hits)?;
         let key = key?;
         let mut done = Redacted::none(places(&looked.hits));
-        done.elsewhere =
-            words.is_some_and(|words| looked.names.iter().any(|name| words.is_in(name)));
+        done.elsewhere = words.is_some_and(|words| looked.others.hold(words));
         if looked.hits.is_empty() {
             add_tasks(&tx, &looked.stale)?;
             begin_packing(&tx)?;
             tx.commit().map_err(StoreError::from)?;
             // 一覧が空でも、前に書き換えた文字が、WALや空き領域に残っていることがある
-            done.pending = self.clean_up(&mut conn, deadline)?.pending || looked.unseen;
-            if let Some(words) = words {
-                done.pending |= self.remains(&self.db, words)?;
-            }
-            done.outside = self.outside(&conn, words, None)?;
+            let cleaned = self.clean_up(&mut conn, deadline)?;
+            done.pending = cleaned.pending;
+            done.outside = self.outside(&conn, words, None, &cleaned.broken)?;
             return Ok(done);
         }
         let count: u64 = done.found.iter().map(|own| own.count).sum();
@@ -569,6 +604,11 @@ impl Store {
         done.unnoted = notes::note(&tx, &self.folder, request.at, &effect, &met)?;
         #[cfg(test)]
         crate::stop::at("redact:noted");
+        // 確定したことを、確定した後に、記録に足す。確定と同時に「まだ書けていない分」に入れるので、足す前に
+        // 止まっても、次の操作が足す
+        let line = json!({"kind": "erased", "op": request.op.0.to_string()}).to_string();
+        tx.execute("INSERT INTO unsaid(body) VALUES (?1)", [line])
+            .map_err(StoreError::from)?;
         tx.execute(
             "INSERT INTO requests(op_id, who, input, reply) VALUES (?1, ?2, ?3, ?4)",
             (
@@ -585,16 +625,15 @@ impl Store {
         #[cfg(test)]
         crate::stop::at("redact:committed");
 
-        // もう確定したので、片付けの失敗は、消せなかったことにしない。表が残り、次の操作が続ける
+        // もう確定したので、この後の失敗は、消せなかったことにしない。表が残り、次の操作が続ける
+        let _ = self.say_unsaid(&mut conn, request.at, &met);
         let cleaned = self.clean_up(&mut conn, deadline).unwrap_or(Cleaned {
             backups: 0,
             pending: true,
+            broken: Vec::new(),
         });
-        (done.backups, done.pending) = (cleaned.backups, cleaned.pending || looked.unseen);
-        if let Some(words) = words {
-            done.pending |= self.remains(&self.db, words).unwrap_or(true);
-        }
-        done.outside = self.outside(&conn, words, None)?;
+        (done.backups, done.pending) = (cleaned.backups, cleaned.pending);
+        done.outside = self.outside(&conn, words, None, &cleaned.broken)?;
         done.troubles = met.all();
         Ok(done)
     }
@@ -613,52 +652,59 @@ impl Store {
         Ok(())
     }
 
-    /// 今のDBに操作の記録がないのに、記録では、確定した後まで進んでいる消去か。確定する前に止まっただけなら、
-    /// その行は、DBが覚えている行より後にある
-    fn was_done(&self, tx: &Transaction, op: OpId) -> Result<bool, StoreError> {
-        let record = notes::whole(&self.folder)?;
+    /// まだ書けていない分を、控えの後の記録に足す
+    fn say_unsaid(&self, conn: &mut Connection, at: Time, met: &Met) -> Result<(), StoreError> {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        notes::note(&tx, &self.folder, at, &Effect::default(), met)?;
+        Ok(tx.commit()?)
+    }
+
+    /// 控えの後の記録では、確定したことになっている消去か
+    fn was_done(&self, op: OpId) -> Result<bool, StoreError> {
         let op = op.0.to_string();
-        let count = |all: &[Value]| {
-            let own = all
-                .iter()
-                .filter(|own| own["kind"] == "gone" && own["op"] == *op);
-            own.count()
-        };
-        let all = count(&record.bodies());
-        Ok(all > 0 && count(&record.ahead(tx)?.0) < all)
+        let all = notes::whole(&self.folder)?.bodies();
+        let done = |own: &Value| own["kind"] == "erased" && own["op"] == *op;
+        Ok(all.iter().any(done))
     }
 
     /// 今のDBと、控えの中を探す
     fn look(&self, view: &DbView, what: &What) -> Result<Looked, ChangeError> {
-        let mut names = self.names(view.0)?;
+        let chosen = match what {
+            What::Words { .. } => BTreeSet::new(),
+            What::Target(obj, version) => texts_of(view, *obj, *version)?,
+        };
+        let mut others = self.others(view.0)?;
         let mut latest: BTreeMap<String, Latest> = BTreeMap::new();
         for row in rows(view.0)? {
             let own = Latest {
                 most: row.erasures,
                 row,
                 live: true,
+                other: None,
             };
             latest.insert(own.row.text.clone(), own);
         }
         // 控えごとの、文章と、消した回数
         let mut seen: Vec<BTreeMap<String, i64>> = Vec::new();
-        let mut unseen = false;
+        let mut unseen = None;
         for name in self.backup_names()? {
             let conn = match self.open_backup(&name) {
                 Ok(conn) => conn,
                 Err(Unopened::Later) => {
-                    unseen = true;
+                    unseen = Some(name);
                     continue;
                 }
                 Err(Unopened::Broken) => continue,
             };
-            let all = match rows(&conn).and_then(|own| Ok((own, names_in(&conn)?))) {
-                Ok((all, others)) => {
-                    names.extend(others);
+            let all = match rows(&conn).and_then(|own| Ok((own, others_in(&conn)?))) {
+                Ok((all, more)) => {
+                    others.extend(more);
                     all
                 }
                 Err(error) => {
-                    unseen |= !is_damage(&error);
+                    if !is_damage(&error) {
+                        unseen = Some(name);
+                    }
                     continue;
                 }
             };
@@ -668,6 +714,15 @@ impl Store {
                     .collect(),
             );
             for row in all {
+                // 今の形に当たらなくても、控えの形には残っていることがある
+                let left = match what {
+                    What::Words { words, .. } => words.erase(&row.body).1,
+                    What::Target(..) if chosen.contains(&row.text) => {
+                        u64::from(row.body != whole(&conn, &row.text)?)
+                    }
+                    What::Target(..) => 0,
+                };
+                let (text, found) = (row.text.clone(), (row.erasures, left));
                 match latest.get_mut(&row.text) {
                     Some(own) => {
                         own.most = own.most.max(row.erasures);
@@ -680,9 +735,15 @@ impl Store {
                             most: row.erasures,
                             row,
                             live: false,
+                            other: None,
                         };
                         latest.insert(own.row.text.clone(), own);
                     }
+                }
+                if left > 0
+                    && let Some(own) = latest.get_mut(&text)
+                {
+                    own.other = own.other.max(Some(found));
                 }
             }
         }
@@ -702,10 +763,6 @@ impl Store {
             }
         }
 
-        let chosen = match what {
-            What::Words { .. } => BTreeSet::new(),
-            What::Target(obj, version) => texts_of(view, *obj, *version)?,
-        };
         let (mut hits, mut stale) = (Vec::new(), Vec::new());
         for own in latest.values() {
             let (body, count) = match what {
@@ -717,8 +774,12 @@ impl Store {
                 }
                 What::Target(..) => (String::new(), 0),
             };
+            // 回数の少ない控えは、今の形に直すだけでよい。同じか多ければ、回数を増やさないと直せない
+            let other = own.other.filter(|(at, _)| *at >= own.row.erasures);
             if count > 0 {
                 hits.push(self.hit(view, own, body, count, what)?);
+            } else if let Some((_, count)) = other {
+                hits.push(self.hit(view, own, own.row.body.clone(), count, what)?);
             } else if seen.iter().any(|all| {
                 all.get(&own.row.text)
                     .is_some_and(|at| *at < own.row.erasures)
@@ -741,7 +802,7 @@ impl Store {
             stale,
             backups,
             unseen,
-            names,
+            others,
         })
     }
 
@@ -814,12 +875,13 @@ impl Store {
     fn clean_up(&self, conn: &mut Connection, deadline: Instant) -> Result<Cleaned, StoreError> {
         self.remove_leftovers()?;
         let tasks = tasks(conn)?;
-        let (mut backups, mut pending) = (0, false);
+        let (mut backups, mut pending, mut broken) = (0, false, Vec::new());
         if !tasks.is_empty() {
             for name in self.backup_names()? {
                 match self.clean_backup(&name, &tasks, deadline) {
                     Ok(changed) => backups += u64::from(changed),
-                    Err(error) => pending |= !is_damage(&error),
+                    Err(error) if is_damage(&error) => broken.push(name),
+                    Err(_) => pending = true,
                 }
             }
             if !pending {
@@ -841,7 +903,11 @@ impl Store {
             let _ = truncate(conn);
         }
         let pending = pending || !packed;
-        Ok(Cleaned { backups, pending })
+        Ok(Cleaned {
+            backups,
+            pending,
+            broken,
+        })
     }
 
     /// 途中で落ちた操作の、作りかけのファイルを消す。どれも、本文の写しを持つ
@@ -894,19 +960,18 @@ impl Store {
         Ok(true)
     }
 
-    /// 文章でない所にある、人の決めた文字。DBの中のもの、控えを写した場所、記録と、まだ書けていない分の
-    /// プロバイダの名前
-    fn names(&self, conn: &Connection) -> Result<BTreeSet<String>, StoreError> {
-        let mut names = names_in(conn)?;
+    /// 今のDB、控えを写した場所、記録と、まだ書けていない分にある、文章でない文字
+    fn others(&self, conn: &Connection) -> Result<Others, StoreError> {
+        let mut own = others_in(conn)?;
         let mut lines = notes::read(&self.folder).unwrap_or_default().bodies();
         lines.extend(notes::unsaid(conn)?);
-        for own in &lines {
-            if own["kind"] == "copy" {
-                names.extend(own["place"].as_str().map(Into::into));
+        for line in &lines {
+            if line["kind"] == "copy" {
+                own.names.extend(line["place"].as_str().map(Into::into));
             }
-            providers(&own["ai"], &mut names);
+            providers(&line["ai"], &mut own.names);
         }
-        Ok(names)
+        Ok(own)
     }
 
     /// DBのファイルかWALに、どの行にもない形で残っているか。項目の名前のような、いつもある文字は、残りではない。
@@ -948,6 +1013,7 @@ impl Store {
         conn: &Connection,
         words: Option<&Words>,
         until: Option<OpId>,
+        damaged: &[String],
     ) -> Result<Vec<Outside>, StoreError> {
         let mut lines = notes::read(&self.folder).unwrap_or_default().bodies();
         // 時計は戻ることがあるので、時刻でなく、書いた順で決める
@@ -960,7 +1026,7 @@ impl Store {
         let folder = self.folder.join(FOLDER);
         let mut all = Vec::new();
         for name in self.backup_names()? {
-            if !self.is_beyond_repair(conn, &name)? {
+            if !damaged.contains(&name) && !self.is_beyond_repair(conn, &name)? {
                 continue;
             }
             let mut noted = lines.iter().rev();
@@ -1016,10 +1082,15 @@ impl Store {
             return Ok(true);
         };
         let sql = "SELECT id, erasures FROM texts WHERE erasures > 0";
-        let erased: BTreeMap<String, i64> = DbView(conn)
+        let mut erased: BTreeMap<String, i64> = DbView(conn)
             .all(sql, [], |row| Ok((row.get("id")?, row.get("erasures")?)))?
             .into_iter()
             .collect();
+        // 今のDBにない文章は、控えの後の記録の回数と比べる
+        for (text, count) in self.gone() {
+            let own = erased.entry(text).or_insert(count);
+            *own = count.max(*own);
+        }
         let behind = |own: &Row| erased.get(&own.text).is_some_and(|to| own.erasures < *to);
         Ok(all.iter().any(behind)
             && !crate::backup::look(&own).is_ok_and(|problems| problems.is_empty()))
@@ -1106,8 +1177,8 @@ fn texts_of(
     }
 }
 
-/// 一つの文章を書き換え、その対象に履歴を残した操作の、入力の照合値を消す。文章を足さなかった操作の入力にも、
-/// 同じ文章が入っていることがあるため
+/// 一つの文章を書き換え、その対象に履歴を残したか、返事に挙げた操作の、入力の照合値を消す。文章を足さなかった
+/// 操作や、何も変えなかった操作の入力にも、同じ文章が入っていることがあるため
 pub(crate) fn erase(
     conn: &Connection,
     text: &str,
@@ -1119,7 +1190,8 @@ pub(crate) fn erase(
     conn.execute(sql, (text, body, erasures))?;
     let sql = "UPDATE requests SET input = NULL WHERE input IS NOT NULL AND op_id IN (
              SELECT op_id FROM texts WHERE id = ?1
-             UNION SELECT op_id FROM events WHERE obj_kind = ?2 AND obj_id = ?3)";
+             UNION SELECT op_id FROM events WHERE obj_kind = ?2 AND obj_id = ?3
+             UNION SELECT op_id FROM requests WHERE instr(reply, ?3) > 0)";
     conn.execute(sql, (text, of.kind.name(), of.id.to_string()))?;
     Ok(())
 }
@@ -1311,8 +1383,8 @@ fn gone_in(lines: &[Value]) -> BTreeMap<String, i64> {
 
 /// DBの、文章でない列にある、人の決めた文字。プロバイダの名前と、参照の相手。ほかの列には、決まった名前と、
 /// 番号と、WMHが作ったIDしかない
-fn names_in(conn: &Connection) -> Result<BTreeSet<String>, StoreError> {
-    let mut names = BTreeSet::new();
+fn others_in(conn: &Connection) -> Result<Others, StoreError> {
+    let mut others = Others::default();
     for (table, column) in columns(conn)? {
         if !["ai", "from_value", "to_value"].contains(&&*column) {
             continue;
@@ -1323,17 +1395,13 @@ fn names_in(conn: &Connection) -> Result<BTreeSet<String>, StoreError> {
             let own = own
                 .find('{')
                 .and_then(|at| serde_json::from_str(&own[at..]).ok());
-            providers(&own.unwrap_or_default(), &mut names);
+            providers(&own.unwrap_or_default(), &mut others.names);
         }
     }
     let sql = "SELECT DISTINCT target AS own FROM refs WHERE target NOT LIKE 'wmh:%'";
     let all = DbView(conn).all(sql, [], |row| Ok(row.get::<_, String>("own")?))?;
-    // 初めの種類（`git:` など）は、決まった名前
-    names.extend(
-        all.iter()
-            .filter_map(|own| Some(own.split_once(':')?.1.to_owned())),
-    );
-    Ok(names)
+    others.targets.extend(all);
+    Ok(others)
 }
 
 fn is_erasing(conn: &Connection) -> Result<bool, StoreError> {

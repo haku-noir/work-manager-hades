@@ -185,6 +185,12 @@ impl From<ChangeError> for Refusal {
                     "本文を消すときは、読む相手を人にする（--for human）。一覧に、どの所も出るため",
                 )
             },
+            ChangeError::BackupInUse(place) => Self::new(
+                "busy",
+                format!(
+                    "控え {place} を、ほかの道具が使っている。閉じてから、同じ操作IDで送り直してください"
+                ),
+            ),
             ChangeError::ReasonHoldsIt => Self::invalid("理由に、消す本文が入っている"),
             ChangeError::OpMismatch => Self {
                 rule: Some(10),

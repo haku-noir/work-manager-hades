@@ -582,3 +582,39 @@ fn wmh_11_27_the_revision_moves_on() {
     human.refused("doc revise", &args, Some(&old), "conflict");
     assert_eq!(holding(&place), 0);
 }
+
+/// 控えが使用中なら、何も変えずに断り、どの控えかを示す。空けば、同じ操作IDで送り直せる
+#[test]
+fn wmh_27_a_backup_in_use_is_named() {
+    let place = Place::new();
+    let person = place.init();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    human.make("task add", &me, json!({"title": format!("題 {SECRET}")}));
+    let backup = human.ok("backup create", &me, None)["data"]["backup"].take();
+    let name = backup["place"].as_str().unwrap();
+    let held = Connection::open(place.db().with_file_name(name)).unwrap();
+    held.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let op = "01QAP8QZ00YYPN7BZNJT28ZW04";
+    let args = [
+        "--as",
+        person.as_str(),
+        "--reason",
+        "誤って書いた",
+        "--op",
+        op,
+    ];
+    for more in [&[][..], &["--dry-run"]] {
+        let error = redact(&place, SECRET, &[&args[..], more].concat())["error"].take();
+        assert_eq!(error["code"], "busy");
+        let told = error["message"].as_str().unwrap();
+        assert!(told.contains(name) && !told.contains(SECRET), "{told}");
+    }
+    drop(held);
+    let own = done(&place, SECRET, &args);
+    assert_eq!(
+        (&own["erased"], &own["pending"]),
+        (&json!(true), &json!(false))
+    );
+    assert_eq!(holding(&place), 0);
+}

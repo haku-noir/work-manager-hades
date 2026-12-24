@@ -699,3 +699,5 @@ fn wmh_27_a_missing_target_is_not_found() {
 }
 
 mod again;
+pub use again::{lock, redact_held};
+mod chains;

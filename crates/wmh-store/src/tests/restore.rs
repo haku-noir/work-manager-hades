@@ -2489,10 +2489,18 @@ impl Walk {
             }
             1 if !all.is_empty() => {
                 let own = &all[self.dice.roll(all.len().min(4))].0;
-                let held = Connection::open(folder(&self.root).join(&own.place)).unwrap();
-                held.execute_batch("BEGIN EXCLUSIVE").unwrap();
-                let done = super::redact::redact_as(&self.store, &request, part, None).unwrap();
-                assert!(done.erased && done.pending, "{}", self.seed);
+                let done = if self.dice.roll(2) == 0 {
+                    // 初めから使用中なら、何も変えずに断る。空いてから送り直す
+                    let held = super::redact::lock(&self.root, own);
+                    let refused = super::redact::redact_as(&self.store, &request, part, None);
+                    let expected = ChangeError::BackupInUse(own.place.clone());
+                    assert_eq!(refused, Err(expected), "{}", self.seed);
+                    drop(held);
+                    super::redact::redact_as(&self.store, &request, part, None).unwrap()
+                } else {
+                    super::redact::redact_held(&self.store, &self.root, own, &request, part).0
+                };
+                assert!(done.erased, "{}", self.seed);
                 self.count("left");
             }
             _ => {

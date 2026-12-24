@@ -1,15 +1,15 @@
 //! 片付けが残っている間に来る操作、見落としやすい置き場所、漏れの試験。
 
-use wmh_rules::ids::{ArtifactId, DocId, Rev, Ver};
-use wmh_rules::refs::Ref;
-use wmh_rules::{
+pub use wmh_rules::ids::{ArtifactId, DocId, Rev, Ver};
+pub use wmh_rules::refs::Ref;
+pub use wmh_rules::{
     ArtifactAdd, ArtifactContent, DocAdd, DocRevise, ProjectEdit, TaskFields, Visibility as See,
 };
 
 use super::*;
 
 /// 文字列をバイトのまま含むファイル
-fn with(root: &Path, words: &str) -> Vec<String> {
+pub fn with(root: &Path, words: &str) -> Vec<String> {
     let mut all = files_in(&folder(root));
     all.retain(|path| {
         let bytes = fs::read(path).unwrap();
@@ -21,7 +21,7 @@ fn with(root: &Path, words: &str) -> Vec<String> {
     all.into_iter().map(name).collect()
 }
 
-fn write(store: &Store, text: &str, time: u64) -> ProjectId {
+pub fn write(store: &Store, text: &str, time: u64) -> ProjectId {
     let own = ProjectAdd {
         summary: Some(text.into()),
         ..add_project("架空の題")
@@ -30,7 +30,7 @@ fn write(store: &Store, text: &str, time: u64) -> ProjectId {
     project_of(&applied(own))
 }
 
-fn restore(store: &Store, from: Source, time: u64) {
+pub fn restore(store: &Store, from: Source, time: u64) {
     let input = Input::new("backup restore", &json!(format!("{from:?}")));
     let request = by_person(store, time);
     store
@@ -39,7 +39,7 @@ fn restore(store: &Store, from: Source, time: u64) {
         .unwrap();
 }
 
-fn target(
+pub fn target(
     store: &Store,
     request: &Request,
     obj: Obj,
@@ -54,7 +54,7 @@ fn target(
     store.redact(request, &input, &what, Some(reason))
 }
 
-fn artifact(store: &Store, place: &str, time: u64) -> ArtifactId {
+pub fn artifact(store: &Store, place: &str, time: u64) -> ArtifactId {
     let own = Op::ArtifactAdd(ArtifactAdd {
         title: "架空の成果物".into(),
         summary: None,
@@ -72,10 +72,27 @@ fn artifact(store: &Store, place: &str, time: u64) -> ArtifactId {
 }
 
 /// 控えのファイルを、ほかの接続が排他で開いている
-fn lock(root: &Path, own: &crate::Backup) -> Connection {
+pub fn lock(root: &Path, own: &crate::Backup) -> Connection {
     let held = Connection::open(folder(root).join(&own.place)).unwrap();
     held.execute_batch("BEGIN EXCLUSIVE").unwrap();
     held
+}
+
+/// 確定した後の片付けで、初めて控えが使用中になる。返した接続を放すまで続く
+pub fn redact_held(
+    store: &Store,
+    root: &Path,
+    held: &crate::Backup,
+    request: &Request,
+    words: &str,
+) -> (Redacted, Connection) {
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let (to, root, held) = (slot.clone(), root.to_owned(), held.clone());
+    interrupt("redact:committed", move || {
+        to.replace(Some(lock(&root, &held)));
+    });
+    let done = redact_as(store, request, words, None).unwrap();
+    (done, slot.take().unwrap())
 }
 
 fn person(store: &Store) -> ActorId {
@@ -172,8 +189,8 @@ fn wmh_27_a_locked_backup_is_pending() {
     let store = patient(&root);
     write(&store, &format!("鍵 {SECRET}"), NOON);
     let backup = back_up(&store, &by_person(&store, NOON), None).unwrap();
-    let held = lock(&root, &backup);
-    let done = redact(&store, SECRET, NOON + 1);
+    let request = by_person(&store, NOON + 1);
+    let (done, held) = redact_held(&store, &root, &backup, &request, SECRET);
     drop(held);
     change_at(&store, NOON + 2);
     assert_eq!(holding(&root), [""; 0], "次の操作でも片付かない");
@@ -190,8 +207,9 @@ fn wmh_27_37_a_skipped_backup_does_not_bring_it_back() {
     let project = write(&store, &format!("鍵 {SECRET} と other-secret-55"), NOON);
     let [one, two] = [1, 2].map(|no| back_up(&store, &by_person(&store, NOON + no), None).unwrap());
     restore(&store, Source::Id(empty.id), NOON + 3);
-    let held = lock(&root, &two);
-    redact(&store, SECRET, NOON + 4);
+    let request = by_person(&store, NOON + 4);
+    let (done, held) = redact_held(&store, &root, &two, &request, SECRET);
+    assert!(done.pending);
     drop(held);
     assert!(!redact(&store, "other-secret-55", NOON + 5).pending);
     let _ = one;
@@ -208,10 +226,12 @@ fn wmh_27_a_target_left_in_a_backup_is_not_none() {
     let store = patient(&root);
     let id = artifact(&store, SECRET, NOON);
     let backup = back_up(&store, &by_person(&store, NOON), None).unwrap();
-    let held = lock(&root, &backup);
+    let file = folder(&root).join(&backup.place);
+    let bytes = fs::read(&file).unwrap();
     let done = target(&store, &by_person(&store, NOON + 1), id.into(), 1, "誤り").unwrap();
-    assert!(done.erased && done.pending);
-    drop(held);
+    assert!(done.erased && !done.pending);
+    // 前の控えのファイルが、置き直された
+    fs::write(&file, bytes).unwrap();
     let again = target(&store, &by_person(&store, NOON + 2), id.into(), 1, "誤り").unwrap();
     assert!(again.pending || holding(&root).is_empty());
 }
@@ -679,7 +699,7 @@ fn wmh_27_37_whatever_comes_next_does_not_mix() {
     }
 }
 
-const OTHER: &str = "Wd5+eN8jQa1-Tf6Gu";
+pub const OTHER: &str = "Wd5+eN8jQa1-Tf6Gu";
 
 fn mixed(point: &str, next: &str) {
     let at = format!("{point} {next}");
@@ -697,16 +717,14 @@ fn mixed(point: &str, next: &str) {
     let two = back_up(&store, &by_person(&store, NOON + 4), None).unwrap();
 
     let request = by_person(&store, NOON + 5);
-    let held = (point == "locked").then(|| lock(&root, &two));
-    match &held {
-        Some(_) => assert!(
-            redact_as(&store, &request, SECRET, None).unwrap().pending,
-            "{at}"
-        ),
-        None => stop_redacting(&root, point, &request),
+    if point == "locked" {
+        let (done, held) = redact_held(&store, &root, &two, &request, SECRET);
+        assert!(done.pending, "{at}");
+        drop(held);
+    } else {
+        stop_redacting(&root, point, &request);
     }
     assert!(erasing(&root), "{at}");
-    drop(held);
 
     let person = again(&request, NOON + 6);
     let mut other = OTHER;
@@ -877,36 +895,6 @@ fn wmh_27_a_provider_only_in_unsaid_is_told() {
     assert!(done.elsewhere && !done.erased);
 }
 
-/// 使用中で見られない控えがあれば、一覧が空でも「ない」とは答えない
-#[test]
-fn wmh_27_a_backup_that_cannot_be_seen_is_pending() {
-    let dir = TempDir::new("redact-unseen");
-    let root = made(&dir, "root");
-    let store = patient(&root);
-    let empty = back_up(&store, &by_person(&store, NOON), None).unwrap();
-    write(&store, &format!("鍵 {SECRET}"), NOON);
-    let backup = back_up(&store, &by_person(&store, NOON + 1), None).unwrap();
-    restore(&store, Source::Id(empty.id), NOON + 2);
-    // 戻す前の控えにも入っているので、置いておくのは一つだけにする
-    for (own, _) in super::super::backup::items(&store) {
-        if ![empty.id, backup.id].contains(&own.id) {
-            fs::remove_file(folder(&root).join(&own.place)).unwrap();
-        }
-    }
-    let held = lock(&root, &backup);
-    let done = redact(&store, SECRET, NOON + 3);
-    assert!(done.found.is_empty() && done.pending);
-    let words = &Words::new(SECRET).unwrap();
-    let what = What::Words { words, count: None };
-    let looked = store.look_to_redact(&by_person(&store, NOON + 3), &what);
-    assert!(looked.unwrap().pending);
-    drop(held);
-    // もう一度行えば、見つけて消す
-    let done = redact(&store, SECRET, NOON + 4);
-    assert!(done.erased && !done.pending);
-    assert_eq!(holding(&root), [""; 0]);
-}
-
 /// 消した後に、前の控えのファイルが置き直されても、次に消す操作が直す。文字列でも、対象でも
 #[test]
 fn wmh_27_an_old_backup_put_back_is_rewritten() {
@@ -960,8 +948,9 @@ fn wmh_27_a_backup_made_meanwhile_has_no_table() {
     let store = patient(&root);
     write(&store, &format!("前 {SECRET} 中 {OTHER}"), NOON);
     let one = back_up(&store, &by_person(&store, NOON), None).unwrap();
-    let held = lock(&root, &one);
-    assert!(redact(&store, SECRET, NOON + 1).pending);
+    let request = by_person(&store, NOON + 1);
+    let (done, held) = redact_held(&store, &root, &one, &request, SECRET);
+    assert!(done.pending);
     back_up(&store, &by_person(&store, NOON + 2), None).unwrap();
     drop(held);
     assert!(!redact(&store, OTHER, NOON + 3).pending);
