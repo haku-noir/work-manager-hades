@@ -66,8 +66,8 @@ pub fn hides_words(world: &World, of: Obj) -> bool {
     shown.iter().any(|own| own[..4].contains(&false))
 }
 
-/// 対象と一緒に示す文章の一つずつを、示せる相手。書いた対象と、文章だけの値の、両方が許す相手。
-fn shown_with(old: &World, obj: Obj) -> Vec<Bits> {
+/// 文章を示せる相手。文章だけの値、書いた対象、行から求めた、一緒に読む対象の、すべてが許す相手（7章の表）。
+fn text_bits(old: &World, id: TextId) -> Bits {
     let whole = |of: Obj| {
         let of = match &old.objects[&of] {
             Object::Run(own) => own.task.into(),
@@ -85,36 +85,53 @@ fn shown_with(old: &World, obj: Obj) -> Vec<Bits> {
             other => bits(other.audience().unwrap()),
         }
     };
-    let text = |id: TextId| {
-        let own = &old.texts[&id];
-        let apart = own.audience.iter().map(bits);
-        apart.fold(whole(own.of), all)
+    let own = &old.texts[&id];
+    let mut together = vec![own.of];
+    // 待つ理由の文章は、待つ問いと
+    let waits = old.waits.values().filter(|own| own.0.text == Some(id));
+    together.extend(waits.filter_map(|own| own.0.on.map(Obj::from)));
+    // 参照の中の文字は、相手と。発端は、相手を開けなくても示す
+    let to = |(_, role, to): &(Obj, Role, Ref<TextId>)| match to {
+        Ref::Wmh(obj, ..) if *role != Role::Source => Some(*obj),
+        _ => None,
     };
-    let titles: Vec<TextId> = old.groups.values().copied().collect();
-    let written = old.texts.values();
-    let written = written.filter(|own| own.of == obj && !titles.contains(&own.id));
-    let told = old.told_words(obj).into_iter();
-    let mut found: Vec<Bits> = written.map(|own| own.id).chain(told).map(text).collect();
+    let refs = old.refs.values().chain(old.removed.values());
+    let refs = refs.filter(|own| tasks::words_in(&own.2).contains(&id));
+    together.extend(refs.filter_map(to));
+    // 取り込み先は、取り込んだ後の版と
+    let rows = old.integrations.iter().filter(|own| own.2 == id);
+    together.extend(rows.filter_map(|own| to(&old.refs[&own.3])));
+    // 組の題は、組の問いのすべてと
+    for (group, _) in old.groups.iter().filter(|own| *own.1 == id) {
+        together.extend(old.objects.values().filter_map(|own| match own {
+            Object::Question(own) if own.group == Some(*group) => Some(Obj::from(own.id)),
+            _ => None,
+        }));
+    }
+    let apart = own.audience.iter().map(bits);
+    apart
+        .chain(together.into_iter().map(whole))
+        .fold([true; 6], all)
+}
+
+/// 対象と一緒に示す文章の一つずつを、示せる相手。
+fn shown_with(old: &World, obj: Obj) -> Vec<Bits> {
+    let mut found: BTreeSet<TextId> = old.told_words(obj).into_iter().collect();
+    let written = old.texts.values().filter(|own| own.of == obj);
+    found.extend(written.map(|own| own.id));
     match &old.objects[&obj] {
-        Object::Question(own) => {
-            let same = old.objects.values().filter_map(|other| match other {
-                Object::Question(other) if other.group == own.group => Some(whole(other.id.into())),
-                _ => None,
-            });
-            found.extend(
-                own.group
-                    .map(|group| same.fold(text(old.groups[&group]), all)),
-            );
-        }
+        Object::Question(own) => found.extend(own.group.map(|group| old.groups[&group])),
         Object::Task(own) => {
             let live = old.acceptances.values();
             let live = live.filter(|(on, live)| *live && on.task == own.id);
-            found.extend(live.filter_map(|(on, _)| on.note).map(text));
+            found.extend(live.filter_map(|(on, _)| on.note));
         }
-        Object::Report(own) => found.push(whole(own.task.into())),
+        Object::Report(own) => {
+            found.insert(tasks::task(old, own.task).now.title);
+        }
         _ => {}
     }
-    found
+    found.into_iter().map(|id| text_bits(old, id)).collect()
 }
 
 /// `of` を、直接か間接に、内容の元にしたもの。自分も含む。
@@ -1281,4 +1298,10 @@ fn wmh_17_26_group_titles_are_carried_when_shown() {
 #[test]
 fn wmh_26_33_notes_and_titles_are_carried() {
     scenes::notes_and_titles_are_carried(&mut World::team());
+}
+
+/// WMH-17、26：一緒に読める必要のある対象が読めなければ、文章のあることは、値にも知らせにも表れない。
+#[test]
+fn wmh_17_26_words_along_unseen_partners_are_not_carried() {
+    scenes::words_along_unseen_partners_are_not_carried(&mut World::team());
 }

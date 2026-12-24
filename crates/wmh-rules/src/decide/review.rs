@@ -6,6 +6,7 @@ use super::{parts::is_over, runs::NOT_JUDGED, *};
 use crate::{
     names::names,
     rights::reach,
+    shown::text_value,
     view::{Turned, question, task},
 };
 
@@ -83,8 +84,13 @@ pub fn unreviewed<V: View>(
 /// 状態を変えずに「認めない」と印を付けた判断を、直す操作。もう今の状態でないだけの判断と、直す操作のない
 /// 変更（依頼者を決めた、内容の元を足した）には、ない。
 ///
-/// 終わった対象では、先に元へ戻す操作を示す。
-pub fn remedy<V: View>(view: &V, own: &Proxy) -> Result<Option<&'static str>, Stop<V::Error>> {
+/// 終わった対象では、先に元へ戻す操作を示す。`reader` に送れない結び付きは、今あるかを見ずに示す。送れない
+/// 相手のことが、答えに表れるのを防ぐ（WMH-17）。
+pub fn remedy<V: View>(
+    view: &V,
+    reader: &Reader,
+    own: &Proxy,
+) -> Result<Option<&'static str>, Stop<V::Error>> {
     let object = find(view, own.obj)?.ok_or(Stop::Broken("代理の記録の対象がない"))?;
     let reopen = reopening(&object);
     let unless_over = |then| Some(reopen.unwrap_or(then));
@@ -101,7 +107,7 @@ pub fn remedy<V: View>(view: &V, own: &Proxy) -> Result<Option<&'static str>, St
         (Decision::Withdraw, Object::Question(own)) => {
             (own.now.state == QuestionState::Withdrawn).then_some("question reopen")
         }
-        (Decision::Revoke, _) => Some("grant give"),
+        (Decision::Revoke, _) => (!is_given_again(view, own)?).then_some("grant give"),
         (Decision::Register | Decision::Reopen, object) => match object {
             Object::Goal(own) if own.now.state == GoalState::Abandoned => None,
             Object::Task(own) if own.now.state == TaskState::Cancelled => None,
@@ -113,7 +119,7 @@ pub fn remedy<V: View>(view: &V, own: &Proxy) -> Result<Option<&'static str>, St
         },
         (Decision::Edit | Decision::Assign, _) => {
             let events = view.told(own.obj, own.act.op)?;
-            match retied(view, own.obj, &events)? {
+            match retied(view, reader, own.obj, &events)? {
                 Some((_, false)) => None,
                 Some((then @ ("link add" | "link remove"), _)) => Some(then),
                 Some((then, true)) => unless_over(then),
@@ -156,9 +162,10 @@ fn editing(kind: Kind) -> Option<&'static str> {
     })
 }
 
-/// 足すか外す専用の操作が残した履歴なら、逆にする操作と、まだ逆にできるか。もう逆にしてあれば、できない。
+/// 足すか外す専用の操作が残した履歴なら、逆にする操作と、まだ逆にする必要があるか。もう逆にしてあれば、ない。
 fn retied<V: View>(
     view: &V,
+    reader: &Reader,
     obj: Obj,
     events: &[Event],
 ) -> Result<Option<(&'static str, bool)>, Stop<V::Error>> {
@@ -170,34 +177,130 @@ fn retied<V: View>(
     let Some((field, own)) = own else {
         return Ok(None);
     };
+    // 足したなら `to`、外したなら `from` に、相手がある
+    let added = own.to.is_some();
+    let Some(what) = own.to.as_ref().or(own.from.as_ref()) else {
+        // 相手も文章もない待つ理由は、どれのことか分からない
+        return Ok(Some(("task wait", true)));
+    };
     let task = TaskId(obj.id);
-    Ok(Some(match (field, &own.from, &own.to) {
-        (Field::Reference, _, Some(Value::Record(id))) => {
-            let mut left = view.related(obj, Role::ReflectedIn)?;
-            left.extend(view.related(obj, Role::Related)?);
-            ("link remove", left.contains(&RefId(*id)))
+    let (then, is_now) = match (field, what) {
+        (Field::Reference, Value::Record(id)) => {
+            let then = if added { "link remove" } else { "link add" };
+            (then, is_tied(view, reader, obj, RefId(*id))?)
         }
-        (Field::Reference, ..) => ("link add", true),
-        (Field::Dependency, from, to) => {
+        (Field::Dependency, Value::Obj(on)) => {
             let known = view.dependencies(task)?;
-            let is = |own: &Option<Value>| {
-                let mut known = known.iter();
-                known.any(|(on, _)| *own == Some(Value::Obj((*on).into())))
-            };
-            ("task depend", if to.is_some() { is(to) } else { !is(from) })
+            let is = known.iter().any(|(own, _)| Obj::from(*own) == *on);
+            ("task depend", sees(view, reader, *on)?.then_some(is))
         }
-        (_, from, to) => {
+        (Field::Wait, Value::Obj(on)) => {
             let known = view.waits(task)?;
-            let is = |own: &Option<Value>| {
-                known.iter().any(|wait| match own {
-                    Some(Value::Obj(on)) => wait.on.map(Obj::from) == Some(*on),
-                    Some(Value::Text(id)) => wait.text == Some(*id),
-                    _ => false,
-                })
-            };
-            ("task wait", if to.is_some() { is(to) } else { !is(from) })
+            let is = known.iter().any(|own| own.on.map(Obj::from) == Some(*on));
+            ("task wait", sees(view, reader, *on)?.then_some(is))
         }
-    }))
+        (Field::Wait, Value::Text(id)) => ("task wait", is_waiting(view, reader, task, *id)?),
+        _ => return Err(Stop::Broken("結び付きの履歴が、相手に合わない")),
+    };
+    Ok(Some((then, is_now.is_none_or(|is| is == added))))
+}
+
+fn sees<V: View>(view: &V, reader: &Reader, obj: Obj) -> Result<bool, Stop<V::Error>> {
+    let object = find(view, obj)?.ok_or(Stop::Broken("結び付きの相手がない"))?;
+    readable(view, &object, reader)
+}
+
+/// 参照の中の文字を、すべて送れるなら、それを順に返す。
+fn words<V: View>(
+    view: &V,
+    reader: &Reader,
+    to: &Ref<TextId>,
+) -> Result<Option<Vec<TextId>>, Stop<V::Error>> {
+    let mut texts = Vec::new();
+    let _ = to.clone().map(|id| texts.push(id));
+    for id in &texts {
+        if !text_value(view, *id)?.readable(reader) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(texts))
+}
+
+/// その参照と、同じ相手の同じ所に、同じ結び方で結んだものが、今あるか。送れないものを含めば `None`。
+fn is_tied<V: View>(
+    view: &V,
+    reader: &Reader,
+    obj: Obj,
+    id: RefId,
+) -> Result<Option<bool>, Stop<V::Error>> {
+    // 足した参照そのものが残っていれば、中身を比べるまでもない
+    let Some((role, old)) = view.removed(id)? else {
+        return Ok(Some(true));
+    };
+    if let Ref::Wmh(to, ..) = old
+        && !sees(view, reader, to)?
+    {
+        return Ok(None);
+    }
+    let Some(texts) = words(view, reader, &old)? else {
+        return Ok(None);
+    };
+    let shape = |own: &Ref<TextId>| own.clone().map(|_| ());
+    for id in view.related(obj, role)? {
+        let to = view.reference(id)?.ok_or(Stop::Broken("参照がない"))?;
+        // 送れないものとは比べない。`link add` も、あることを問わずに足せる
+        if shape(&to) != shape(&old) {
+            continue;
+        }
+        let Some(own) = words(view, reader, &to)? else {
+            continue;
+        };
+        let mut same = own.len() == texts.len();
+        for (one, other) in own.iter().zip(&texts) {
+            same = same && view.same_words(*one, *other)?;
+        }
+        if same {
+            return Ok(Some(true));
+        }
+    }
+    Ok(Some(false))
+}
+
+/// 同じ文章の、外部の都合を、今も待っているか。送れない文章なら `None`。
+fn is_waiting<V: View>(
+    view: &V,
+    reader: &Reader,
+    task: TaskId,
+    id: TextId,
+) -> Result<Option<bool>, Stop<V::Error>> {
+    if !text_value(view, id)?.readable(reader) {
+        return Ok(None);
+    }
+    for own in view.waits(task)? {
+        if let (None, Some(text)) = (own.on, own.text)
+            && text_value(view, text)?.readable(reader)
+            && view.same_words(text, id)?
+        {
+            return Ok(Some(true));
+        }
+    }
+    Ok(Some(false))
+}
+
+/// 取り消した権利か許可と同じものを、もう渡し直してあるか。
+fn is_given_again<V: View>(view: &V, own: &Proxy) -> Result<bool, Stop<V::Error>> {
+    let handed = match own.record {
+        Some(id) => view.handed(id)?,
+        None => None,
+    };
+    let (handed, _) = handed.ok_or(Stop::Broken("取り消した権利がない"))?;
+    Ok(match handed {
+        Handed::Grant(old) => view.grants(old.on)?.iter().any(|now| {
+            let same = (now.right, now.to) == (old.right, old.to);
+            same && now.on_behalf_of == old.on_behalf_of
+        }),
+        Handed::Permit(old) => view.permits(old.task)?.iter().any(|now| now.to == old.to),
+    })
 }
 
 /// 対象を直した操作を、直し返す操作。

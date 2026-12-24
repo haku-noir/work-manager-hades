@@ -25,6 +25,7 @@ pub mod refs;
 pub mod reject;
 mod rights;
 pub mod rows;
+mod shown;
 mod view;
 
 pub use audience::{Ai, Audience, Conversation, External, Permission, Provider, Reader};
@@ -43,7 +44,8 @@ pub use decide::{
     init, remedy, shows_group_title, standing, unreviewed,
 };
 pub use rights::in_force;
-pub use view::{Beside, Source, TextAudience, Turned, View, audience_of, readable};
+pub use shown::{Needs, TEXT_COLUMNS, TextColumn, text_value};
+pub use view::{Source, TextAudience, Turned, View, audience_of, readable};
 
 #[cfg(test)]
 mod tests;

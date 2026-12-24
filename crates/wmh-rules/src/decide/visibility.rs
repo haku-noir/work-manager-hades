@@ -2,10 +2,11 @@
 
 use alloc::collections::{BTreeMap, BTreeSet};
 
-use super::{questions::group_title, *};
+use super::*;
 use crate::{
     rights::{may_narrow, reach},
-    view::{TextAudience, audience_of},
+    shown::text_value,
+    view::task,
 };
 
 /// `visibility`。省いた `ai` と `external` は変えない。
@@ -159,54 +160,34 @@ impl<V: View> Desk<'_, V> {
         Ok(values)
     }
 
-    /// 対象と一緒に示すことのある文章の、それぞれを示してよい相手の値。文章だけの値と、書いた対象の値の
-    /// 両方を合わせる。
+    /// 対象と一緒に示すことのある文章の、それぞれを示してよい相手の値。
     ///
     /// - 対象に書いた文章と、対象の履歴が指す文章
-    /// - 問い：組の題。組の問いを、すべて送れる相手にだけ示す
+    /// - 問い：組の題
     /// - Task：有効な受入の注記。報告に書いてある
     /// - 報告：Taskの題。報告の題は、それから作る
     fn shown_with(&self, obj: Obj) -> Result<Vec<Audience>, Stop<V::Error>> {
         let now = &self.now;
         let object = find(now, obj)?.ok_or(Stop::Broken("元の対象がない"))?;
-        let mut values = Vec::new();
-        let mut title = None;
-        match &object {
+        let mut texts: BTreeSet<TextId> = now.beside(obj)?.into_iter().collect();
+        match object {
             Object::Question(own) => {
                 if let Some(group) = own.group {
-                    let (id, value) = group_title(now, group)?;
-                    title = Some(id);
-                    values.push(value);
+                    let (title, _) = now.group(group)?.ok_or(Stop::Broken("組がない"))?;
+                    texts.insert(title);
                 }
             }
             Object::Task(own) => {
-                if let Some(accepted) = now.accepted(own.id)?
-                    && let Some(note) = accepted.note
-                {
-                    let own = match now.text_audience(note)? {
-                        TextAudience::Missing => return Err(Stop::Broken("受入の注記がない")),
-                        TextAudience::Follows => None,
-                        TextAudience::Own(own) => Some(own),
-                    };
-                    values.push(self.shown_to(accepted.report.into(), own.as_ref())?);
-                }
+                texts.extend(now.accepted(own.id)?.and_then(|own| own.note));
             }
-            Object::Report(own) => values.push(self.shown_to(own.task.into(), None)?),
+            Object::Report(own) => {
+                let task = task(now, own.task)?.ok_or(Stop::Broken("報告のTaskがない"))?;
+                texts.insert(task.now.title);
+            }
             _ => {}
         }
-        for beside in now.beside(obj)? {
-            if title != Some(beside.text) {
-                values.push(self.shown_to(beside.of, beside.audience.as_ref())?);
-            }
-        }
-        Ok(values)
-    }
-
-    /// `of` に書いた文章を、示してよい相手の値。
-    fn shown_to(&self, of: Obj, own: Option<&Audience>) -> Result<Audience, Stop<V::Error>> {
-        let object = find(&self.now, of)?.ok_or(Stop::Broken("文章を書いた対象がない"))?;
-        let value = audience_of(&self.now, &object)?;
-        Ok(own.map_or(value.clone(), |own| own.strictest(&value)))
+        let values = texts.into_iter().map(|id| text_value(now, id));
+        values.collect()
     }
 
     /// 書いた人が、その値の文章を読んだことがあり得るか。どのAIか分からなければ、どれかのAIに送れるものは、

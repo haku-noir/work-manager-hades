@@ -1120,3 +1120,15 @@ fn a_circle_of_parents_stops_the_review() {
     let got = world.decide(&by(person), &reviewing(&records.map(confirm)));
     assert_eq!(got, Err(Stop::Broken("上のTaskが循環している")));
 }
+
+/// 6章：もう戻してある結び付きと権利には、直す操作を案内しない。
+#[test]
+fn remedies_stop_when_restored() {
+    scenes::remedies_stop_when_restored(&mut World::team());
+}
+
+/// WMH-17：送れない相手の結び付きが戻してあるかは、直し方に表れない。
+#[test]
+fn wmh_17_remedies_tell_nothing_unseen() {
+    scenes::remedies_tell_nothing_unseen(&mut World::team());
+}

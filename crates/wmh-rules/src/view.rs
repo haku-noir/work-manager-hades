@@ -7,11 +7,12 @@ use alloc::{
 
 use crate::{
     audience::{Audience, Reader},
-    change::{Change, Event, NewText, State},
+    change::{Change, Event, Field, NewText, State},
     ids::*,
     refs::*,
     reject::Stop,
     rows::*,
+    shown::Needs,
 };
 
 /// 今の状態。保存の側がDBの上に作る。
@@ -84,9 +85,16 @@ pub trait View {
     /// `of` から、役割 `role` で結んだ参照。外したものは除く。
     fn related(&self, of: Obj, role: Role) -> Result<Vec<RefId>, Self::Error>;
 
-    /// 対象に添えた文章。対象に書いたもののうち、対象の値とは別に値を持つものと、対象の履歴が指すもの
-    /// （理由と、操作の発端の中の文字）。重ねては返さない。
-    fn beside(&self, of: Obj) -> Result<Vec<Beside>, Self::Error>;
+    /// 対象と一緒に示すことのある文章。対象に書いたものと、対象の履歴が指すもの（理由と、操作の発端の中の
+    /// 文字）。IDの順に、重ねずに返す。
+    fn beside(&self, of: Obj) -> Result<Vec<TextId>, Self::Error>;
+
+    /// 文章を書いた対象と、項目。
+    fn written(&self, id: TextId) -> Result<Option<(Obj, Field)>, Self::Error>;
+
+    /// 文章を指す行から求めた、一緒に読める必要のある対象。`needs` は、[`Needs::Target`]、
+    /// [`Needs::Question`]、[`Needs::Integrated`] のどれか。外した参照と待つ理由の行も見る。
+    fn needed(&self, id: TextId, needs: Needs) -> Result<Vec<Obj>, Self::Error>;
 
     /// 決まった版の定義。まだ版になっていないものは、[`TaskNow::draft`] にある。
     fn task_def(&self, task: TaskId, version: Ver) -> Result<Option<TaskDef>, Self::Error>;
@@ -147,6 +155,9 @@ pub trait View {
 
     /// `refs` の行が指す先。
     fn reference(&self, id: RefId) -> Result<Option<Ref<TextId>>, Self::Error>;
+
+    /// 外した参照の、役割と相手。
+    fn removed(&self, id: RefId) -> Result<Option<(Role, Ref<TextId>)>, Self::Error>;
 
     /// `task` が待つ、先のTask。取り込みを待つものには、登録した時の取り込み先を付ける。IDの順。
     fn dependencies(&self, task: TaskId) -> Result<Vec<(TaskId, Option<TextId>)>, Self::Error>;
@@ -214,16 +225,6 @@ pub struct Turned {
     /// 作ったときは、ない。
     pub from: Option<State>,
     pub to: State,
-}
-
-/// 対象に添えた文章。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Beside {
-    pub text: TextId,
-    /// 書いた対象。履歴が指すものは、ほかの対象のことがある。
-    pub of: Obj,
-    /// 文章だけの値。なければ、書いた対象の値に従う。
-    pub audience: Option<Audience>,
 }
 
 /// 内容の元。
@@ -353,7 +354,7 @@ pub fn readable<V: View>(
 /// [`View::assessment`]、[`View::achievement`]、[`View::is_lost`]、[`View::is_erased`]、
 /// [`View::artifact_version`]、[`View::is_accepted`]、[`View::doc_body`]、[`View::citing`]、[`View::related`]、
 /// [`View::turns`]、[`View::told`]、[`View::proxy`]、[`View::unreviewed`]、
-/// [`View::beside`]、[`View::asked_on`]、[`View::conclusion`]、[`View::group`] は、重ねる前の答えを返す。
+/// [`View::beside`]、[`View::needed`]、[`View::removed`]、[`View::asked_on`]、[`View::conclusion`]、[`View::group`] は、重ねる前の答えを返す。
 pub(crate) struct Overlay<'a, V> {
     base: &'a V,
     objects: BTreeMap<Obj, Object>,
@@ -592,8 +593,23 @@ impl<V: View> View for Overlay<'_, V> {
         self.base.related(of, role)
     }
 
-    fn beside(&self, of: Obj) -> Result<Vec<Beside>, V::Error> {
+    fn beside(&self, of: Obj) -> Result<Vec<TextId>, V::Error> {
         self.base.beside(of)
+    }
+
+    fn written(&self, id: TextId) -> Result<Option<(Obj, Field)>, V::Error> {
+        match self.texts.get(&id) {
+            Some(own) => Ok(Some((own.of, own.field))),
+            None => self.base.written(id),
+        }
+    }
+
+    fn needed(&self, id: TextId, needs: Needs) -> Result<Vec<Obj>, V::Error> {
+        self.base.needed(id, needs)
+    }
+
+    fn removed(&self, id: RefId) -> Result<Option<(Role, Ref<TextId>)>, V::Error> {
+        self.base.removed(id)
     }
 
     fn task_def(&self, of: TaskId, at: Ver) -> Result<Option<TaskDef>, V::Error> {

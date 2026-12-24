@@ -387,6 +387,138 @@ pub fn notes_and_titles_are_carried(stage: &mut dyn Stage) {
     carries(stage, &reads(agent, "d"), filed, &deny_all(&[]));
 }
 
+/// 示すときに、ほかの対象も読める必要のある文章。
+#[derive(Clone, Copy, Debug)]
+enum Along {
+    /// 待つ問いに付けた文章。
+    Wait,
+    /// 取り込んだ後の版と一緒に示す、取り込み先。
+    Integration,
+    /// 資料、作った元、結び付きに挙げた文書の、見出し。
+    Input,
+    MadeFrom,
+    Link,
+}
+
+/// 文章を示すときに読める必要のある対象が読めなければ、文章があってもなくても、その値がどうであっても、元に
+/// して書いたものの値と知らせは同じ。読めれば、引き継ぐ。
+pub fn words_along_unseen_partners_are_not_carried(stage: &mut dyn Stage) {
+    let [user, agent] = [0, 2].map(|at| stage.world().actors[at]);
+    let kinds = [
+        Along::Wait,
+        Along::Integration,
+        Along::Input,
+        Along::MadeFrom,
+        Along::Link,
+    ];
+    for along in kinds {
+        let mut found = vec![];
+        for names in [None, Some(&[][..]), Some(&["d"][..]), Some(&["codex"][..])] {
+            let doc = made(stage, &plain_doc(), Kind::Doc);
+            let mut partner = doc;
+            let mut request = by(agent);
+            if let Some(names) = names {
+                request.conversation = Conversation::Value(deny_all(names));
+            }
+            let spot = names.map(|_| Spot::Text("架空の見出し".into()));
+            let to = Ref::Wmh(doc, Ver::new(1), spot);
+            let origin = match along {
+                Along::Wait => {
+                    partner = made(stage, &ask(user, None), Kind::Question);
+                    let task = ready_task(stage, user, agent);
+                    let wait = TaskWait {
+                        task,
+                        expect: None,
+                        step: WaitStep::Add {
+                            kind: WaitKind::Question,
+                            on: Some(QuestionId(partner.id)),
+                            text: names.map(|_| "架空の控え".into()),
+                            blocks: false,
+                        },
+                    };
+                    pass(stage, &request, &Op::TaskWait(wait));
+                    task.into()
+                }
+                Along::Integration => {
+                    let artifact = new_artifact(stage, agent);
+                    let step = ArtifactIntegrated {
+                        artifact,
+                        version: Ver::new(1).unwrap(),
+                        expect: None,
+                        into: "架空の取り込み先".into(),
+                        integrated_as: Ref::Wmh(doc, Ver::new(1), None),
+                    };
+                    // 取り込み先は省けないので、なしの代わりに、記録そのものをなくす
+                    if names.is_some() {
+                        pass(stage, &request, &Op::ArtifactIntegrated(step));
+                    }
+                    artifact.into()
+                }
+                Along::Input => {
+                    let task = plain_task(stage, agent);
+                    let edit = TaskEdit {
+                        fields: TaskFields {
+                            inputs: Some(vec![to]),
+                            ..TaskFields::default()
+                        },
+                        ..edit_task(task)
+                    };
+                    pass(stage, &request, &Op::TaskEdit(edit));
+                    // 定義の値は、対象にも付くので、文章だけの値に戻す
+                    let open = close(&[task.into()], &[], None);
+                    pass(stage, &person(user), &open);
+                    task.into()
+                }
+                Along::MadeFrom => {
+                    let op = artifact_op(vec![], content("一", Some(vec![to])));
+                    pass(stage, &request, &op);
+                    let artifact = last(stage.world(), Kind::Artifact);
+                    pass(stage, &person(user), &close(&[artifact], &[], None));
+                    artifact
+                }
+                Along::Link => {
+                    let artifact = new_artifact(stage, agent);
+                    let step = LinkStep {
+                        from: artifact.into(),
+                        expect: None,
+                        to,
+                        role: LinkRole::Related,
+                    };
+                    pass(stage, &request, &Op::LinkAdd(step));
+                    artifact.into()
+                }
+            };
+            let derive = |stage: &mut dyn Stage, name| {
+                let origin = Origin {
+                    to: Ref::Wmh(origin, None, None),
+                    audience: None,
+                };
+                let op = artifact_op(vec![origin], content("二", None));
+                let outcome = stage.see(&reads(agent, name), &op);
+                let own = last(stage.world(), Kind::Artifact);
+                (value(stage.world(), own), outcome.warnings.len())
+            };
+            let limits = names.unwrap_or_default();
+            // codex に送れない文章は、claude には送れる
+            let warned = usize::from(!limits.is_empty());
+            let expected = (deny_all(limits), warned);
+            assert_eq!(derive(stage, "claude"), expected, "{along:?} {names:?}");
+            pass(stage, &person(user), &close_alone(partner, &["claude"]));
+            if let Along::MadeFrom = along {
+                // 作った元の値は、作ったものにも伝わるので、作ったものだけを緩める
+                pass(stage, &person(user), &close(&[origin], &[], None));
+            }
+            found.push(derive(stage, "claude"));
+            // 相手を読めるほかの相手には、相手の値も合わせて引き継ぐ
+            if let Some(names) = names.filter(|own| !own.contains(&"codex")) {
+                let all = [&["claude"], names].concat();
+                assert_eq!(derive(stage, "codex").0, deny_all(&all), "{along:?}");
+            }
+        }
+        assert_eq!(found, vec![(deny_all(&[]), 0); 4], "{along:?}");
+    }
+}
+
 // ---- 代理の記録を、まとめて確かめる ----
 
 fn cancelling(record: ProxyId, reason: &str) -> ReviewItem {
@@ -879,7 +1011,7 @@ fn marked(stage: &mut dyn Stage, op: &Op) -> Option<&'static str> {
         &person(user),
         &reviewing(&[cancelling(own.id, "架空の理由")]),
     );
-    remedy(stage.world(), &own).unwrap()
+    remedy(stage.world(), &Reader::Human, &own).unwrap()
 }
 
 /// 代理で行った `op` を、案内された操作 `undo` で、元に戻せるか。
@@ -1071,7 +1203,7 @@ pub fn links_are_restored(stage: &mut dyn Stage) {
         restores(stage, *from, &add, |_| remove.clone());
         // もう外してあれば、直すことはない
         let gone = last_proxy(stage.world());
-        assert_eq!(remedy(stage.world(), &gone), Ok(None));
+        assert_eq!(remedy(stage.world(), &Reader::Human, &gone), Ok(None));
         pass(stage, &by(user), &add);
         restores(stage, *from, &remove, |_| add.clone());
     }
@@ -1095,11 +1227,11 @@ pub fn waiting_is_restored(stage: &mut dyn Stage) {
         };
         restores(stage, obj, &depend(false), |_| depend(true));
         let gone = last_proxy(stage.world());
-        assert_eq!(remedy(stage.world(), &gone), Ok(None));
+        assert_eq!(remedy(stage.world(), &Reader::Human, &gone), Ok(None));
         pass(stage, &by(user), &depend(false));
         restores(stage, obj, &depend(true), |_| depend(false));
         let back = last_proxy(stage.world());
-        assert_eq!(remedy(stage.world(), &back), Ok(None));
+        assert_eq!(remedy(stage.world(), &Reader::Human, &back), Ok(None));
         pass(stage, &by(user), &depend(true));
     }
     let question = QuestionId(made(stage, &ask(user, None), Kind::Question).id);
@@ -1129,7 +1261,7 @@ pub fn waiting_is_restored(stage: &mut dyn Stage) {
         };
         restores(stage, obj, &add, clear);
         let gone = last_proxy(stage.world());
-        assert_eq!(remedy(stage.world(), &gone), Ok(None));
+        assert_eq!(remedy(stage.world(), &Reader::Human, &gone), Ok(None));
         pass(stage, &by(user), &add);
         let op = clear(stage.world());
         restores(stage, obj, &op, |_| add.clone());
@@ -1162,7 +1294,10 @@ pub fn waiting_is_restored(stage: &mut dyn Stage) {
     assert_eq!(marked(stage, &depend(false)), Some("task depend"));
     let own = last_proxy(stage.world());
     pass(stage, &person(user), &cancel_task(obj));
-    assert_eq!(remedy(stage.world(), &own), Ok(Some("task reopen")));
+    assert_eq!(
+        remedy(stage.world(), &Reader::Human, &own),
+        Ok(Some("task reopen"))
+    );
     let reopen = TaskReopen {
         task,
         expect: None,
@@ -1170,7 +1305,10 @@ pub fn waiting_is_restored(stage: &mut dyn Stage) {
         detach: true,
     };
     pass(stage, &person(user), &Op::TaskReopen(reopen));
-    assert_eq!(remedy(stage.world(), &own), Ok(Some("task depend")));
+    assert_eq!(
+        remedy(stage.world(), &Reader::Human, &own),
+        Ok(Some("task depend"))
+    );
     pass(stage, &person(user), &depend(true));
 }
 
@@ -1307,7 +1445,7 @@ pub fn edits_are_restored(stage: &mut dyn Stage) {
         last_proxy(stage.world())
     });
     pass(stage, &person(user), &cancel_task(obj));
-    let fixes = records.map(|own| remedy(stage.world(), &own).unwrap());
+    let fixes = records.map(|own| remedy(stage.world(), &Reader::Human, &own).unwrap());
     let reopen = Some("task reopen");
     assert_eq!(fixes, [reopen, reopen, Some("task edit")]);
     let retitled = Op::TaskEdit(edits(Some("架空の作業"), None));
@@ -1361,7 +1499,10 @@ pub fn edits_are_restored(stage: &mut dyn Stage) {
     request.given.reader_arg = Some(Reader::Ai(provider("claude")));
     pass(stage, &request, &from(shut));
     let own = last_proxy(stage.world());
-    assert_eq!(remedy(stage.world(), &own), Ok(Some("visibility")));
+    assert_eq!(
+        remedy(stage.world(), &Reader::Human, &own),
+        Ok(Some("visibility"))
+    );
     pass(stage, &person(user), &close(&[obj], &[], None));
     // 依頼者は、一度だけ決まる
     let add = TaskAdd {
@@ -1408,7 +1549,11 @@ pub fn turns_are_restored(stage: &mut dyn Stage) {
         pass(stage, &person(user), &undo);
         let obj = last(stage.world(), kind);
         assert_eq!(state_name(stage.world(), obj), to);
-        assert_eq!(remedy(stage.world(), &own), Ok(None), "{op:?}");
+        assert_eq!(
+            remedy(stage.world(), &Reader::Human, &own),
+            Ok(None),
+            "{op:?}"
+        );
         let reopen = match kind {
             Kind::Goal => Op::GoalReopen(turn_goal(obj)),
             Kind::Question => Op::QuestionReopen(turn_question(obj)),
@@ -1479,9 +1624,15 @@ pub fn turns_are_restored(stage: &mut dyn Stage) {
         note: None,
     };
     pass(stage, &by(user), &Op::GoalAchieve(achieve));
-    assert_eq!(remedy(stage.world(), &own), Ok(Some("goal reopen")));
+    assert_eq!(
+        remedy(stage.world(), &Reader::Human, &own),
+        Ok(Some("goal reopen"))
+    );
     pass(stage, &person(user), &Op::GoalReopen(turn_goal(goal)));
-    assert_eq!(remedy(stage.world(), &own), Ok(Some("goal assess")));
+    assert_eq!(
+        remedy(stage.world(), &Reader::Human, &own),
+        Ok(Some("goal assess"))
+    );
 
     // 差し戻しと、受入の訂正は、もう一度報告する
     let task = ready_task(stage, user, agent);
@@ -1496,7 +1647,7 @@ pub fn turns_are_restored(stage: &mut dyn Stage) {
     let own = last_proxy(stage.world());
     pass(stage, &by(agent), &report(task, vec![]));
     assert_eq!(state_name(stage.world(), obj), "in_review");
-    assert_eq!(remedy(stage.world(), &own), Ok(None));
+    assert_eq!(remedy(stage.world(), &Reader::Human, &own), Ok(None));
     let Object::Task(own) = &stage.world().objects[&obj] else {
         panic!()
     };
@@ -1516,4 +1667,213 @@ pub fn turns_are_restored(stage: &mut dyn Stage) {
     assert_eq!(marked(stage, &correct), Some("run report"));
     pass(stage, &by(agent), &report(task, vec![]));
     assert_eq!(state_name(stage.world(), obj), "in_review");
+}
+
+/// 外した後に、本人がもう戻してある結び付きと権利には、足す操作を案内しない。
+pub fn remedies_stop_when_restored(stage: &mut dyn Stage) {
+    let [user, agent] = [0, 2].map(|at| stage.world().actors[at]);
+    let [task, on] = [0, 1].map(|_| plain_task(stage, user));
+    let link = |to: &str, role| LinkStep {
+        from: task.into(),
+        expect: None,
+        to: Ref::parse(to).unwrap(),
+        role,
+    };
+    let path = "git:9f1c2d3@1111aaaa:docs/list.md";
+    let depend = |kind, remove| {
+        Op::TaskDepend(TaskDepend {
+            task,
+            expect: None,
+            on,
+            kind,
+            remove,
+            reason: None,
+        })
+    };
+    let wait = |step| {
+        Op::TaskWait(TaskWait {
+            task,
+            expect: None,
+            step,
+        })
+    };
+    let question = QuestionId(made(stage, &ask(user, None), Kind::Question).id);
+    let waiting = |on, text: Option<&str>| {
+        wait(WaitStep::Add {
+            kind: match on {
+                Some(_) => WaitKind::Question,
+                None => WaitKind::External,
+            },
+            on,
+            text: text.map(Into::into),
+            blocks: true,
+        })
+    };
+    let clear = |world: &World| {
+        let mut live = world.waits.values().filter(|own| own.1);
+        wait(WaitStep::Clear(live.next().unwrap().0.id))
+    };
+    let giving = |right| {
+        Op::GrantGive(GrantGive {
+            on: Node::Task(task),
+            expect: None,
+            power: Power::Right(right),
+            to: agent,
+            may_delegate: false,
+            on_behalf_of: None,
+        })
+    };
+    let give = giving(Right::Plan);
+    let revoke = |world: &World| {
+        let mut live = world.live().filter(|own| match own {
+            Handed::Grant(own) => own.right == Right::Plan,
+            Handed::Permit(_) => false,
+        });
+        Op::GrantRevoke(GrantRevoke {
+            grant: live.next().unwrap().id(),
+            expect: None,
+            reason: None,
+        })
+    };
+    let related = LinkRole::Related;
+    let unlink = Op::LinkRemove(link(path, related));
+    type Undo<'a> = &'a dyn Fn(&World) -> Op;
+    let same: [(Op, Undo, Op, &str); 7] = [
+        // 同じ相手の、違う結び方と、違う所は、戻したことにならない
+        (
+            Op::LinkAdd(link(path, related)),
+            &|_| unlink.clone(),
+            Op::LinkAdd(link(path, LinkRole::ReflectedIn)),
+            "link add",
+        ),
+        (
+            Op::LinkAdd(link("git:9f1c2d3@1111aaaa:docs/a.md#line=1", related)),
+            &|_| Op::LinkRemove(link("git:9f1c2d3@1111aaaa:docs/a.md#line=1", related)),
+            Op::LinkAdd(link("git:9f1c2d3@1111aaaa:docs/a.md#line=2", related)),
+            "link add",
+        ),
+        (
+            depend(DependKind::Done, false),
+            &|_| depend(DependKind::Done, true),
+            depend(DependKind::Integrated, false),
+            "",
+        ),
+        (
+            waiting(Some(question), None),
+            &clear,
+            waiting(None, Some("別")),
+            "task wait",
+        ),
+        (
+            waiting(None, Some("都合")),
+            &clear,
+            waiting(None, Some("別")),
+            "task wait",
+        ),
+        (give, &revoke, giving(Right::Accept), "grant give"),
+        (
+            Op::LinkAdd(link("memo:架空の控え", related)),
+            &|_| Op::LinkRemove(link("memo:架空の控え", related)),
+            Op::LinkAdd(link("memo:別の控え", related)),
+            "link add",
+        ),
+    ];
+    for (add, remove, other, fix) in same {
+        pass(stage, &person(user), &add);
+        let op = remove(stage.world());
+        assert_eq!(marked(stage, &op), Some(name_of(&add)), "{op:?}");
+        let own = last_proxy(stage.world());
+        // ほかのものを足しただけなら、まだ案内する
+        if !fix.is_empty() {
+            pass(stage, &person(user), &other);
+            assert_eq!(
+                remedy(stage.world(), &Reader::Human, &own),
+                Ok(Some(fix)),
+                "{op:?}"
+            );
+        }
+        pass(stage, &person(user), &add);
+        assert_eq!(
+            remedy(stage.world(), &Reader::Human, &own),
+            Ok(None),
+            "{op:?}"
+        );
+        // もう一度外せば、また案内する
+        let again = stage.world().waits.values().filter(|own| own.1).count();
+        if again > 1 {
+            // 待つ理由は、足した順に外す
+            let op = clear(stage.world());
+            pass(stage, &person(user), &op);
+        }
+        let op = remove(stage.world());
+        pass(stage, &person(user), &op);
+        assert_eq!(
+            remedy(stage.world(), &Reader::Human, &own),
+            Ok(Some(name_of(&add))),
+            "{op:?}"
+        );
+    }
+}
+
+/// 送れない相手の結び付きは、今あるかを見ずに案内する。戻してあるかが、答えに表れない。
+pub fn remedies_tell_nothing_unseen(stage: &mut dyn Stage) {
+    let user = stage.world().actors[0];
+    let task = plain_task(stage, user);
+    let on = plain_task(stage, user);
+    let doc = made(stage, &plain_doc(), Kind::Doc);
+    let question = made(stage, &ask(user, None), Kind::Question);
+    let depend = |remove| {
+        Op::TaskDepend(TaskDepend {
+            task,
+            expect: None,
+            on,
+            kind: DependKind::Done,
+            remove,
+            reason: None,
+        })
+    };
+    let link = LinkStep {
+        from: task.into(),
+        expect: None,
+        to: Ref::Wmh(doc, None, None),
+        role: LinkRole::Related,
+    };
+    let wait = |step| {
+        Op::TaskWait(TaskWait {
+            task,
+            expect: None,
+            step,
+        })
+    };
+    let waiting = wait(WaitStep::Add {
+        kind: WaitKind::Question,
+        on: Some(QuestionId(question.id)),
+        text: Some("架空の控え".into()),
+        blocks: true,
+    });
+    let clear = |world: &World| {
+        let mut live = world.waits.values().filter(|own| own.1);
+        wait(WaitStep::Clear(live.next().unwrap().0.id))
+    };
+    let codex = Reader::Ai(provider("codex"));
+    type Undo<'a> = &'a dyn Fn(&World) -> Op;
+    let all: [(Obj, Op, Undo); 3] = [
+        (on.into(), depend(false), &|_| depend(true)),
+        (doc, Op::LinkAdd(link.clone()), &|_| {
+            Op::LinkRemove(link.clone())
+        }),
+        (question, waiting, &clear),
+    ];
+    for (partner, add, remove) in all {
+        let name = Some(name_of(&add));
+        pass(stage, &person(user), &add);
+        let op = remove(stage.world());
+        marked(stage, &op);
+        let own = last_proxy(stage.world());
+        pass(stage, &person(user), &close_alone(partner, &["codex"]));
+        assert_eq!(remedy(stage.world(), &codex, &own), Ok(name));
+        pass(stage, &person(user), &add);
+        assert_eq!(remedy(stage.world(), &codex, &own), Ok(name));
+        assert_eq!(remedy(stage.world(), &Reader::Human, &own), Ok(None));
+    }
 }

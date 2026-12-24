@@ -27,6 +27,7 @@ mod rights;
 pub(crate) mod runs;
 mod scenes;
 mod tasks;
+mod texts;
 mod visibility;
 
 pub(crate) mod world;

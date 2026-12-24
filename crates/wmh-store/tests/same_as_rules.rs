@@ -27,7 +27,9 @@ use wmh_rules::{
     ConcludeItem, ConclusionInput, OptionInput, QuestionAnswer, QuestionAsk, QuestionConclude,
     QuestionDefer, QuestionDraft, QuestionEdit, QuestionTurn,
 };
-use wmh_rules::{DocAdd, DocRevise, LinkRole, LinkStep, ProxyReview, ReviewAction, ReviewItem};
+use wmh_rules::{
+    DocAdd, DocRevise, LinkRole, LinkStep, ProxyReview, ReviewAction, ReviewItem, TEXT_COLUMNS,
+};
 use wmh_store::{Position, StoreError};
 
 mod both;
@@ -1426,6 +1428,7 @@ fn mix_everything(count: usize, steps: usize) {
                             }
                         }
                         both.compare();
+                        both.check_text_columns();
                     }
                     seen
                 })
@@ -2575,6 +2578,7 @@ fn play(name: &str, scene: fn(&mut dyn scenes::Stage)) {
     let mut both = Both::team(name);
     scene(&mut both);
     both.compare();
+    both.check_text_columns();
 }
 
 #[test]
@@ -2643,4 +2647,59 @@ fn remedies_restore_edits_in_the_database() {
 #[test]
 fn remedies_restore_turns_in_the_database() {
     play("restore-turns", scenes::turns_are_restored);
+}
+
+#[test]
+fn wmh_17_26_words_along_unseen_partners_are_not_carried_in_the_database() {
+    play(
+        "unseen-partners",
+        scenes::words_along_unseen_partners_are_not_carried,
+    );
+}
+
+#[test]
+fn remedies_stop_when_restored_in_the_database() {
+    play("restored", scenes::remedies_stop_when_restored);
+}
+
+/// 名前は文章のようで、`texts` を指さない列。決まった名前か、文章そのものか、控えの後の記録
+const NOT_TEXTS: [&str; 4] = [
+    "entrustments.reason",
+    "notes.place",
+    "texts.body",
+    "unsaid.body",
+];
+
+/// 文章を指す列は、どれも一覧に載っている。新しい列を足したら、`TEXT_COLUMNS` と `docs/detail.md` の7章の表に、
+/// 誰に示してよいかを足す
+#[test]
+fn wmh_17_every_text_column_is_listed() {
+    let both = Both::team("text-columns");
+    let conn = both.raw();
+    let sql = "SELECT tables.name || '.' || keys.\"from\"
+               FROM sqlite_schema tables, pragma_foreign_key_list(tables.name) keys
+               WHERE tables.type = 'table' AND keys.\"table\" = 'texts'
+                 AND (keys.\"to\" IS NULL OR keys.\"to\" = 'id')";
+    let mut found = conn.prepare(sql).unwrap();
+    let found = found.query_map([], |row| row.get(0)).unwrap();
+    let found: BTreeSet<String> = found.map(Result::unwrap).collect();
+    let listed = TEXT_COLUMNS.iter().map(|own| own.column.to_string());
+    assert_eq!(found, listed.collect());
+    // 外部キーを付け忘れた列も、名前から見つける
+    let sql = "SELECT tables.name || '.' || own.name
+               FROM sqlite_schema tables, pragma_table_info(tables.name) own
+               WHERE tables.type = 'table'
+                 AND (own.name GLOB '*text' OR own.name GLOB '*note' OR own.name GLOB '*reason'
+                      OR own.name IN ('title', 'summary', 'name', 'body', 'place', 'digest'))";
+    let mut named = conn.prepare(sql).unwrap();
+    let named = named.query_map([], |row| row.get(0)).unwrap();
+    let named: BTreeSet<String> = named.map(Result::unwrap).collect();
+    let left: Vec<_> = named.difference(&found).map(String::as_str).collect();
+    // `texts` の文章ではないもの
+    assert_eq!(left, NOT_TEXTS);
+}
+
+#[test]
+fn wmh_17_remedies_tell_nothing_unseen_in_the_database() {
+    play("remedies-unseen", scenes::remedies_tell_nothing_unseen);
 }

@@ -14,8 +14,8 @@ use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::reject::{Reason, Stop};
 use wmh_rules::rows::{Act, ActorKind, Channel, Edge, End, Fixed, Life, Node, Object, Role, Row};
 use wmh_rules::{
-    Audience, External, Ids, Op, ProjectAdd, Reader, Request, Source, View, audience_of,
-    criteria_standing, decide, init, remedy, shows_group_title,
+    Audience, External, Ids, Op, ProjectAdd, Reader, Request, Source, TEXT_COLUMNS, View,
+    audience_of, criteria_standing, decide, init, remedy, shows_group_title, text_value,
 };
 use wmh_store::{
     ChangeError, CosmosFile, DataRoot, Done, Input, Position, Settings, Store, StoreError,
@@ -453,6 +453,24 @@ impl Both {
         }
     }
 
+    /// どの列が指す文章も、一覧の行のとおりの、種類の対象の、項目に書いてあるか（WMH-17）
+    pub fn check_text_columns(&self) {
+        let conn = self.raw();
+        for own in TEXT_COLUMNS {
+            let (table, column) = own.column.split_once('.').unwrap();
+            let sql = format!(
+                "SELECT DISTINCT of_kind, field FROM texts WHERE id IN (SELECT {column} FROM {table})"
+            );
+            let mut found = conn.prepare(&sql).unwrap();
+            let found = found.query_map([], |row| Ok((row.get(0)?, row.get(1)?)));
+            for (of, field) in found.unwrap().map(Result::<(String, String), _>::unwrap) {
+                let fits = own.of.iter().any(|own| own.name() == of);
+                let fits = fits && own.fields.iter().any(|own| own.name() == field);
+                assert!(fits, "{}: {of} {field}", own.column);
+            }
+        }
+    }
+
     /// 対象、文章、参照、履歴のすべてが、同じか
     pub fn compare(&self) {
         let world = &self.world;
@@ -514,8 +532,10 @@ impl Both {
                 assert_eq!(View::proxy(view, *id)?.as_ref(), Some(own));
                 let (obj, op) = (own.0.obj, own.0.act.op);
                 assert_eq!(view.told(obj, op)?, world.told(obj, op).unwrap());
-                let fix = remedy(view, &own.0);
-                assert_eq!(fix, Ok(remedy(world, &own.0).unwrap()));
+                for reader in [Reader::Human, Reader::Ai(provider("claude"))] {
+                    let fix = remedy(view, &reader, &own.0);
+                    assert_eq!(fix, Ok(remedy(world, &reader, &own.0).unwrap()));
+                }
             }
             for id in &world.actors {
                 let expected = world.unreviewed(*id).unwrap();
@@ -633,6 +653,8 @@ impl Both {
                 assert_eq!(view.text(*id)?.as_ref(), Some(text));
                 assert_eq!(view.text_audience(*id)?, value_of_text(text));
                 assert!(view.same_text(*id, &text.body)?);
+                assert_eq!(view.written(*id)?, Some((text.of, text.field)));
+                assert_eq!(text_value(view, *id), Ok(text_value(world, *id).unwrap()));
             }
             for (id, own) in &world.refs {
                 assert_eq!(view.reference(*id)?.as_ref(), Some(own));
@@ -641,6 +663,7 @@ impl Both {
             for change in &world.changes {
                 if let Change::End(End::Ref { id, .. }) = change {
                     assert_eq!(View::reference(view, *id)?, None);
+                    assert_eq!(View::removed(view, *id)?, world.removed(*id).unwrap());
                 }
             }
 

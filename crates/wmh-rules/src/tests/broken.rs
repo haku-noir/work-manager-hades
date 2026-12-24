@@ -37,6 +37,8 @@ struct Broken {
     groups: BTreeMap<GroupId, (TextId, Vec<QuestionId>)>,
     criteria: BTreeMap<(CriterionId, u32), (TextId, Vec<GoalId>)>,
     refs: BTreeMap<RefId, (Obj, Role, Ref<TextId>)>,
+    removed: BTreeMap<RefId, (Obj, Role, Ref<TextId>)>,
+    texts: BTreeMap<TextId, (Obj, Field)>,
     assessments: Vec<Assessment>,
     achieved: BTreeMap<GoalId, AchievementId>,
     running: Option<RunId>,
@@ -156,15 +158,28 @@ impl View for Broken {
         self.read(own.map(|own| own.0).collect())
     }
 
-    fn beside(&self, of: Obj) -> Result<Vec<Beside>, Self::Error> {
-        // 半分は、ない対象に書いた文章とする
-        let gone = Obj::from(TaskId(Ulid::from_bits(9)));
-        let own = Beside {
-            text: TextId(Ulid::from_bits(9)),
-            of: [of, gone][usize::from(of.id.bits() % 2 == 1)],
-            audience: Some(closed()),
-        };
-        self.read([own].into())
+    fn beside(&self, of: Obj) -> Result<Vec<TextId>, Self::Error> {
+        let own = self.texts.iter().filter(|own| own.1.0 == of);
+        self.read(own.map(|own| *own.0).take(4).collect())
+    }
+
+    fn written(&self, id: TextId) -> Result<Option<(Obj, Field)>, Self::Error> {
+        // たまに、一覧にない項目の文章とする
+        let field = |field| [field, Field::Dependency][usize::from(id.0.bits() % 7 == 1)];
+        let own = self.texts.get(&id).filter(|_| id.0.bits() % 11 != 1);
+        self.read(own.map(|own| (own.0, field(own.1))))
+    }
+
+    fn needed(&self, id: TextId, _: Needs) -> Result<Vec<Obj>, Self::Error> {
+        // 半分は、ない対象とする
+        let gone = TaskId(Ulid::from_bits(9)).into();
+        let known = self.texts.values().next().map_or(gone, |own| own.0);
+        self.read([[known, gone][usize::from(id.0.bits() % 2 == 1)]].into())
+    }
+
+    fn removed(&self, id: RefId) -> Result<Option<(Role, Ref<TextId>)>, Self::Error> {
+        let own = self.removed.get(&id);
+        self.read(own.map(|own| (own.1, own.2.clone())))
     }
 
     fn asked_on(&self, question: QuestionId) -> Result<Vec<Node>, Self::Error> {
@@ -364,6 +379,12 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
         artifact_versions: world.artifact_versions.clone(),
         doc_versions: world.doc_versions.clone(),
         turned: world.turned.clone(),
+        removed: world.removed.clone(),
+        texts: world
+            .texts
+            .values()
+            .map(|own| (own.id, (own.of, own.field)))
+            .collect(),
         told: world.told.clone(),
         proxies: world.proxies.clone(),
         related: related.collect(),
@@ -754,7 +775,7 @@ fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'stat
         });
     }
     for (own, _) in world.proxies.values() {
-        seen.extend(match remedy(&broken, own) {
+        seen.extend(match remedy(&broken, &reader, own) {
             Err(Stop::Read(error) | Stop::Broken(error)) => Some(error),
             _ => None,
         });
@@ -807,7 +828,11 @@ fn every_way_to_stop_happens() {
     let seen: BTreeSet<_> = seen.into_iter().flatten().collect();
     let expected = [
         "通った",
-        "文章を書いた対象がない",
+        "報告のTaskがない",
+        "文章と一緒に読む対象がない",
+        "組の題に、組がない",
+        "一覧にない種類の文章",
+        "示す文章がない",
         "断った",
         "読めない",
         "名前の文章がない",
@@ -838,8 +863,6 @@ fn every_way_to_stop_happens() {
         "決める問いに宛先がない",
         "終結した問いに答えがない",
         "組がない",
-        "組の問いがない",
-        "組の題がない",
         "達成条件がない",
         "達成したGoalに達成の記録がない",
         "根拠の報告がない",

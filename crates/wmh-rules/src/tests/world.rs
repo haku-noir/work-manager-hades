@@ -42,6 +42,8 @@ pub struct World {
     pub texts: BTreeMap<TextId, NewText>,
     /// 外していない参照。
     pub refs: BTreeMap<RefId, (Obj, Role, Ref<TextId>)>,
+    /// 外した参照。
+    pub removed: BTreeMap<RefId, (Obj, Role, Ref<TextId>)>,
     /// 当てた変更のすべて。
     pub changes: Vec<Change>,
     pub ids: Counter,
@@ -71,7 +73,7 @@ pub struct World {
     pub waits: BTreeMap<WaitId, (Wait, bool)>,
     /// 受入と、まだ取り消していないか。
     pub acceptances: BTreeMap<AcceptanceId, (Acceptance, bool)>,
-    pub integrations: Vec<(ArtifactId, Ver, TextId)>,
+    pub integrations: Vec<(ArtifactId, Ver, TextId, RefId)>,
     /// 条件の評価。後のものほど新しい。
     pub assessments: Vec<Assessment>,
     /// 達成と、まだ取り消していないか。
@@ -336,17 +338,47 @@ impl View for World {
         Ok(own.map(|own| *own.0).collect())
     }
 
-    fn beside(&self, of: Obj) -> Result<Vec<Beside>, Infallible> {
-        let written = self.texts.values();
-        let written = written.filter(|own| own.of == of && own.audience.is_some());
+    fn beside(&self, of: Obj) -> Result<Vec<TextId>, Infallible> {
+        let written = self.texts.values().filter(|own| own.of == of);
         let mut all: BTreeSet<TextId> = written.map(|own| own.id).collect();
         all.extend(self.told_words(of));
-        let all = all.into_iter().map(|id| Beside {
-            text: id,
-            of: self.texts[&id].of,
-            audience: self.texts[&id].audience.clone(),
-        });
-        Ok(all.collect())
+        Ok(all.into_iter().collect())
+    }
+
+    fn written(&self, id: TextId) -> Result<Option<(Obj, Field)>, Infallible> {
+        Ok(self.texts.get(&id).map(|own| (own.of, own.field)))
+    }
+
+    fn needed(&self, id: TextId, needs: Needs) -> Result<Vec<Obj>, Infallible> {
+        let target = |own: &(Obj, Role, Ref<TextId>)| match own.2 {
+            Ref::Wmh(obj, ..) if own.1 != Role::Source => Some(obj),
+            _ => None,
+        };
+        Ok(match needs {
+            Needs::Target => {
+                let all = self.refs.values().chain(self.removed.values());
+                let holds = |own: &&(Obj, Role, Ref<TextId>)| {
+                    let mut texts = Vec::new();
+                    let _ = own.2.clone().map(|id| texts.push(id));
+                    texts.contains(&id)
+                };
+                all.filter(holds).filter_map(target).collect()
+            }
+            Needs::Question => {
+                let own = self.waits.values().filter(|own| own.0.text == Some(id));
+                own.filter_map(|own| own.0.on.map(Obj::from)).collect()
+            }
+            Needs::Integrated => {
+                let own = self.integrations.iter().filter(|own| own.2 == id);
+                own.filter_map(|own| target(&self.refs[&own.3])).collect()
+            }
+            other => panic!("{other:?}"),
+        })
+    }
+
+    fn removed(&self, id: RefId) -> Result<Option<(Role, Ref<TextId>)>, Infallible> {
+        let own = self.removed.get(&id);
+        Ok(own.map(|(_, role, to)| (*role, to.clone())))
     }
 
     fn has_version(&self, of: Obj, version: Ver) -> Result<bool, Infallible> {
@@ -570,6 +602,7 @@ impl World {
             objects: BTreeMap::new(),
             texts: BTreeMap::new(),
             refs: BTreeMap::new(),
+            removed: BTreeMap::new(),
             changes: Vec::new(),
             handed: BTreeMap::new(),
             entrusted: Vec::new(),
@@ -771,8 +804,11 @@ impl World {
                     artifact,
                     version,
                     into,
+                    integrated,
                     ..
-                }) => self.integrations.push((artifact, version, into)),
+                }) => self
+                    .integrations
+                    .push((artifact, version, into, integrated)),
                 Change::Add(Fixed::Assessment(own)) => self.assessments.push(own),
                 Change::Add(Fixed::Achievement {
                     id, goal, version, ..
@@ -853,7 +889,10 @@ impl World {
                     let own = self.proxies.get_mut(&id).unwrap();
                     assert_eq!(own.1.replace(result), None);
                 }
-                Change::End(End::Ref { id, .. }) => assert!(self.refs.remove(&id).is_some()),
+                Change::End(End::Ref { id, .. }) => {
+                    let own = self.refs.remove(&id).unwrap();
+                    self.removed.insert(id, own);
+                }
                 Change::Add(_) | Change::End(_) => {}
                 // 成果物の版が失われたかは、版を付けた最後の履歴で決まる
                 Change::Event(own) if own.obj.kind == Kind::Artifact => match own.kind {
@@ -1478,7 +1517,7 @@ impl World {
         id
     }
 
-    fn act(&mut self, by: ActorId) -> Act {
+    pub fn act(&mut self, by: ActorId) -> Act {
         Act {
             by,
             decided_by: by,

@@ -3,7 +3,10 @@
 use alloc::collections::BTreeSet;
 
 use super::{conclude::ConclusionInput, parts::*, visibility::Basis, *};
-use crate::view::{TextAudience, question, question_definition};
+use crate::{
+    shown::text_value,
+    view::{question, question_definition},
+};
 
 /// 選択肢。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -205,25 +208,8 @@ pub fn shows_group_title<V: View>(
     reader: &Reader,
     group: GroupId,
 ) -> Result<bool, Stop<V::Error>> {
-    Ok(group_title(view, group)?.1.readable(reader))
-}
-
-/// 組の題と、それを見せてよい相手の値。組の問いのすべてと、題だけの値を合わせる。
-pub(super) fn group_title<V: View>(
-    view: &V,
-    group: GroupId,
-) -> Result<(TextId, Audience), Stop<V::Error>> {
-    let (title, all) = view.group(group)?.ok_or(Stop::Broken("組がない"))?;
-    let mut value = match view.text_audience(title)? {
-        TextAudience::Missing => return Err(Stop::Broken("組の題がない")),
-        TextAudience::Follows => Audience::unrestricted(),
-        TextAudience::Own(own) => own,
-    };
-    for id in all {
-        let own = question(view, id)?.ok_or(Stop::Broken("組の問いがない"))?;
-        value = value.strictest(&own.now.held.audience);
-    }
-    Ok((title, value))
+    let (title, _) = view.group(group)?.ok_or(Stop::Broken("組がない"))?;
+    Ok(text_value(view, title)?.readable(reader))
 }
 
 /// 尋ねる前に確かめたこと。

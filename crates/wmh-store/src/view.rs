@@ -7,7 +7,7 @@ use wmh_rules::change::{Event, Field, NewText, Value};
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj, Ref, Spot, Unit};
 use wmh_rules::rows::*;
-use wmh_rules::{Beside, Source, TextAudience, Turned, View};
+use wmh_rules::{Needs, Source, TextAudience, Turned, View};
 
 use crate::StoreError;
 use crate::changes::event;
@@ -865,27 +865,69 @@ impl View for DbView<'_> {
         self.all(sql, own, |row| Ok(RefId(ulid(row, "id")?)))
     }
 
-    fn beside(&self, of: Obj) -> Result<Vec<Beside>, StoreError> {
+    fn beside(&self, of: Obj) -> Result<Vec<TextId>, StoreError> {
         let sql = "WITH told AS (
                      SELECT reason, source FROM events LEFT JOIN acts USING (op_id)
                      WHERE obj_kind = ?1 AND obj_id = ?2
                    ), origin AS (SELECT * FROM refs WHERE id IN (SELECT source FROM told))
-                   SELECT id, of_kind, of_id, ai, external FROM texts WHERE id IN (
-                     SELECT id FROM texts WHERE of_kind = ?1 AND of_id = ?2 AND ai IS NOT NULL
+                   SELECT id FROM texts WHERE id IN (
+                     SELECT id FROM texts WHERE of_kind = ?1 AND of_id = ?2
                      UNION SELECT reason FROM told
                      UNION SELECT path_text FROM origin
                      UNION SELECT spot_text FROM origin
                      UNION SELECT whole_text FROM origin
                    ) ORDER BY id";
         self.all(sql, (of.kind.name(), of.id.to_string()), |row| {
-            Ok(Beside {
-                text: TextId(ulid(row, "id")?),
-                of: Obj {
-                    kind: named(row, "of_kind", Kind::from_name)?,
-                    id: ulid(row, "of_id")?,
-                },
-                audience: audience(row)?,
-            })
+            Ok(TextId(ulid(row, "id")?))
+        })
+    }
+
+    fn written(&self, id: TextId) -> Result<Option<(Obj, Field)>, StoreError> {
+        let sql = "SELECT of_kind, of_id, field FROM texts WHERE id = ?1";
+        self.one(sql, id.0.to_string(), |row| {
+            let of = Obj {
+                kind: named(row, "of_kind", Kind::from_name)?,
+                id: ulid(row, "of_id")?,
+            };
+            Ok((of, named(row, "field", Field::from_name)?))
+        })
+    }
+
+    fn needed(&self, id: TextId, needs: Needs) -> Result<Vec<Obj>, StoreError> {
+        // 文章を指す列には索引がないので、書いた対象から絞る
+        let own = "(SELECT of_id FROM texts WHERE id = ?1)";
+        let sql = match needs {
+            Needs::Target => format!(
+                "SELECT * FROM refs WHERE from_id = {own} AND role <> 'source'
+                 AND from_kind = (SELECT of_kind FROM texts WHERE id = ?1)
+                 AND ?1 IN (path_text, spot_text, whole_text)"
+            ),
+            Needs::Integrated => format!(
+                "SELECT refs.* FROM integrations own JOIN refs ON refs.id = own.integrated
+                 WHERE own.artifact = {own} AND own.into_text = ?1"
+            ),
+            Needs::Question => {
+                let sql = format!(
+                    "SELECT question FROM task_waits
+                     WHERE task = {own} AND text = ?1 AND question IS NOT NULL"
+                );
+                let read = |row: &Row| Ok(QuestionId(ulid(row, "question")?).into());
+                return self.all(&sql, [id.0.to_string()], read);
+            }
+            Needs::Nothing | Needs::Group => return Err(broken()),
+        };
+        let all = self.all(&sql, [id.0.to_string()], target)?;
+        let objs = all.into_iter().filter_map(|to| match to {
+            Ref::Wmh(obj, ..) => Some(obj),
+            _ => None,
+        });
+        Ok(objs.collect())
+    }
+
+    fn removed(&self, id: RefId) -> Result<Option<(Role, Ref<TextId>)>, StoreError> {
+        let sql = "SELECT * FROM refs WHERE id = ?1 AND ended_op IS NOT NULL";
+        self.one(sql, id.0.to_string(), |row| {
+            Ok((named(row, "role", Role::from_name)?, target(row)?))
         })
     }
 

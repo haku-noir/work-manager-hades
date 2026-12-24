@@ -493,7 +493,7 @@ pub fn check(
             let (from, role, to) = &world.refs[&integrated];
             assert_eq!((*from, *role), (obj, Role::IntegratedAs));
             assert_eq!(written(world, to), own.integrated_as);
-            integrations.push((id, version, into));
+            integrations.push((id, version, into, integrated));
             told_version = Some(version);
             let maker = row_of(old, id, version).made_by.map(|run| {
                 let Object::Run(run) = &old.objects[&run.into()] else {
