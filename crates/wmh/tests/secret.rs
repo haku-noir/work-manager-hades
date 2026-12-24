@@ -2,10 +2,12 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use common::{Place, no_codex};
+use common::world::World;
+use common::{Place, contract, no_codex};
 use serde_json::{Value, json};
 
 const OP: &str = "01QAP8QZ00YYPN7BZNJT28ZW04";
@@ -226,4 +228,133 @@ fn wmh_17_28_the_check_tells_nothing_about_the_target() {
         })
         .into();
     assert!(told.iter().all(|own| *own == told[0]), "{told:?}");
+}
+
+/// 人の書く文章。参照、ID、決まった名前ではないもの
+fn is_words(own: &str) -> bool {
+    !own.is_ascii() && !own.starts_with("wmh:")
+}
+
+/// 入力の中の文章の一つずつに、鍵を足したもの
+fn with_key(own: &Value, key: &str, all: &mut Vec<Value>) {
+    let parts: Vec<(String, &Value)> = match own {
+        Value::Object(own) => own.iter().map(|(name, own)| (name.clone(), own)).collect(),
+        Value::Array(own) => (0..).map(|no: usize| no.to_string()).zip(own).collect(),
+        Value::String(own) if is_words(own) => return all.push(format!("{own} {key}").into()),
+        _ => return,
+    };
+    for (name, part) in parts {
+        let mut changed = Vec::new();
+        with_key(part, key, &mut changed);
+        for part in changed {
+            let mut own = own.clone();
+            match &mut own {
+                Value::Array(own) => own[name.parse::<usize>().unwrap()] = part,
+                own => own[&name] = part,
+            }
+            all.push(own);
+        }
+    }
+}
+
+/// 約束の入力の形で、決まった書き方のない、文字の項目
+fn plain_fields(input: &Value) -> BTreeSet<String> {
+    let schema = contract("wmh-io/wmh.schema.json");
+    let Some(input) = input.as_str() else {
+        return BTreeSet::new();
+    };
+    let shape = &schema["$defs"][input];
+    let shapes = shape["anyOf"].as_array();
+    let shapes = shapes.map_or(vec![shape], |own| own.iter().collect());
+    let each = shapes
+        .iter()
+        .flat_map(|own| own["properties"].as_object().unwrap());
+    let plain = each.filter(|(_, own)| {
+        let kind = &own["type"];
+        let text = kind == "string" || kind == &json!(["string", "null"]);
+        // 題と名前は、改行のない1行の文字
+        let pattern = own["pattern"].as_str();
+        text && own.get("enum").is_none()
+            && pattern.is_none_or(|own| !own.starts_with('^') || own.contains("\\n"))
+    });
+    plain.map(|(name, _)| name.clone()).collect()
+}
+
+/// 約束にある、変更の操作のすべて。例の入力の文章と、文字の項目のどれか一つに鍵を入れると、断る。まだ扱えない
+/// 操作は、扱えるようになったときに、この試験が見る
+#[test]
+fn wmh_28_every_operation_checks_its_words() {
+    let place = Place::new();
+    World::full(&place);
+    let key = ["sk-", &"a1B2".repeat(6)].concat();
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/wmh-io/examples");
+    let examples: Vec<Value> = fs::read_dir(folder)
+        .unwrap()
+        .map(|own| serde_json::from_slice(&fs::read(own.unwrap().path()).unwrap()).unwrap())
+        .collect();
+    let ops = contract("wmh-io/ops.json");
+    let ops = ops["ops"].as_array().unwrap().iter();
+    let mut supported = 0;
+    for own in ops.filter(|own| own["type"] == "change") {
+        let op = own["op"].as_str().unwrap();
+        let words: Vec<&str> = op.split(' ').chain(["--json"]).collect();
+        let own_error = place.with(&[]).reply(op, &words, None);
+        if own_error["error"]["code"] == "unsupported" {
+            continue;
+        }
+        supported += 1;
+        // 文字の項目のうち、まだ断られていないもの
+        let mut left = plain_fields(&own["input"]);
+        for example in examples.iter().filter(|own| own["op"] == op) {
+            let env = example["env"].as_object().unwrap().iter();
+            let env: Vec<_> = env
+                .filter(|(name, _)| *name != "WMH_AI")
+                .map(|(name, own)| (name.as_str(), own.as_str().unwrap()))
+                .collect();
+            let argv = example["argv"].as_array().unwrap()[1..].iter();
+            let argv: Vec<&str> = argv.map(|own| own.as_str().unwrap()).collect();
+            let call = |argv: &[&str], input: &Value| {
+                // `redact` の消す文字列は、標準入力から渡す。鍵なので、検査しない
+                let input = match input {
+                    Value::Null => "消す文字列".into(),
+                    own => own.to_string(),
+                };
+                let own = place.with(&env).reply(op, argv, Some(&input));
+                assert!(!own.to_string().contains(&key), "{own}");
+                let error = &own["error"];
+                // 操作の一部だけが、まだ扱えないこともある
+                error["code"] == "unsupported"
+                    || (error["code"] == "blocked" && error["rule"] == "WMH-28")
+            };
+            let name = &example["name"];
+            for (at, own) in argv.iter().enumerate().filter(|own| is_words(own.1)) {
+                let changed = format!("{own} {key}");
+                let mut argv = argv.clone();
+                argv[at] = &changed;
+                assert!(call(&argv, &example["input"]), "{name} {own}");
+            }
+            let mut inputs = Vec::new();
+            with_key(&example["input"], &key, &mut inputs);
+            for input in &inputs {
+                assert!(call(&argv, input), "{name} {input}");
+            }
+            // 例にない項目も、一つずつ足してみる。例によっては、ほかの理由で断られる
+            left.retain(|field| {
+                let option = format!("--{}", field.replace('_', "-"));
+                let mut argv: Vec<&str> = argv.clone();
+                if let Some(at) = argv.iter().position(|own| *own == option) {
+                    argv.drain(at..at + 2);
+                }
+                argv.extend([&*option, &*key]);
+                let mut input = example["input"].clone();
+                if let Some(own) = input.as_object_mut() {
+                    own.remove(field);
+                }
+                !call(&argv, &input)
+            });
+        }
+        assert!(left.is_empty(), "{op} {left:?}");
+    }
+    assert!(supported >= 40, "{supported}");
+    assert_absent(&place.root(), &key);
 }
