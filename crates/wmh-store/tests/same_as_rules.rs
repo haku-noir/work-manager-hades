@@ -1174,6 +1174,183 @@ fn pass_doc_steps(both: &mut Both) {
     assert_eq!(both.world.refs.len(), before - 2);
 }
 
+/// 文書の版を、問い、Task、Goalから挙げ、挙げている相手が終わる前と後に、新しい版を足す
+fn pass_citing_steps(both: &mut Both) {
+    let person = both.world.actors[0];
+    let request = by(person);
+    let step = |both: &mut Both, op: Op| {
+        assert_eq!(both.step(&request, &op), Ok(()), "{op:?}");
+        both.compare();
+    };
+    let revise = |both: &mut Both, doc: DocId, text: &str, told: usize| {
+        let Object::Doc(own) = &both.world.objects[&doc.into()] else {
+            panic!()
+        };
+        assert_eq!(both.world.citing(doc).unwrap().len(), told);
+        let op = Op::DocRevise(DocRevise {
+            doc,
+            expect: Some(own.now.held.rev),
+            body: Some(text.into()),
+            summary: None,
+            state: None,
+            replaced_by: None,
+            note: None,
+            derived_from: vec![],
+        });
+        step(both, op);
+    };
+    let doc = both.place(|world| world.put_doc(person));
+    let first = Ref::Wmh(doc.into(), Ver::new(1), None);
+    let inputs = |all: &[&Ref]| TaskFields {
+        purpose: Some("架空の目的".into()),
+        conditions: Some(vec!["架空の条件".into()]),
+        inputs: Some(all.iter().map(|to| (*to).clone()).collect()),
+        ..TaskFields::default()
+    };
+    let add = TaskAdd {
+        title: "架空の作業".into(),
+        fields: inputs(&[&first]),
+        requester: Some(person),
+        ready: true,
+        ..TaskAdd::default()
+    };
+    step(both, Op::TaskAdd(add));
+    let Some(Node::Task(task)) = both.world.nodes.last().copied() else {
+        panic!()
+    };
+    let question = QuestionDraft {
+        kind: QuestionKind::Decide,
+        to: Some(person),
+        title: "架空の問い".into(),
+        summary: None,
+        text: "架空の文".into(),
+        options: vec![],
+        recommended: None,
+        recommended_reason: None,
+        targets: vec![first.clone(), first.clone()],
+        links: vec![],
+        person_only: false,
+        requester: None,
+        ai: None,
+        external: None,
+        derived_from: vec![],
+        conclusion: None,
+    };
+    step(
+        both,
+        Op::QuestionAsk(QuestionAsk {
+            group_title: None,
+            questions: vec![question],
+        }),
+    );
+    let asked = QuestionId(both.world.records.last().unwrap().id);
+    let add = GoalAdd {
+        title: "架空の目標".into(),
+        fields: GoalFields {
+            criteria: Some(vec![CriterionInput {
+                id: None,
+                text: "架空の条件".into(),
+                requires: None,
+            }]),
+            ..GoalFields::default()
+        },
+        assignee: Some(person),
+        ..GoalAdd::default()
+    };
+    step(both, Op::GoalAdd(add));
+    let Some(Node::Goal(goal)) = both.world.nodes.last().copied() else {
+        panic!()
+    };
+    step(both, Op::GoalStart(GoalStep { goal, expect: None }));
+    let Object::Goal(own) = &both.world.objects[&goal.into()] else {
+        panic!()
+    };
+    let criterion = both.world.goal_now(own).criteria[0].0;
+    let assess = |result| {
+        Op::GoalAssess(GoalAssess {
+            goal,
+            expect: None,
+            criterion,
+            result,
+            evidence: vec![first.clone()],
+            note: None,
+        })
+    };
+    step(both, assess(Assessed::Met));
+    revise(both, doc, "二つ目の本文", 3);
+    // 「満たした」でなくなった、下書きに戻って資料を替えた、終わった相手は、知らせない
+    step(both, assess(Assessed::Unknown));
+    revise(both, doc, "三つ目の本文", 2);
+    step(both, assess(Assessed::Met));
+    let cancel = TaskCancel {
+        task,
+        expect: None,
+        reason: "架空の理由".into(),
+        keep: vec![],
+        end_runs: false,
+    };
+    step(both, Op::TaskCancel(cancel));
+    revise(both, doc, "四つ目の本文", 2);
+    let reopen = TaskReopen {
+        task,
+        expect: None,
+        reason: "架空の理由".into(),
+        detach: false,
+    };
+    step(both, Op::TaskReopen(reopen));
+    revise(both, doc, "五つ目の本文", 3);
+    // 保留の問いは、まだ生きている。対象から外せば、前の版に残っていても、知らせない
+    let defer = QuestionDefer {
+        question: asked,
+        expect: None,
+        condition: "架空の条件".into(),
+        reason: None,
+    };
+    step(both, Op::QuestionDefer(defer));
+    revise(both, doc, "保留の間の本文", 3);
+    for (targets, told) in [(vec![], 2), (vec![first.clone()], 3)] {
+        let edit = QuestionEdit {
+            question: asked,
+            expect: None,
+            title: None,
+            summary: None,
+            text: None,
+            options: None,
+            recommended: None,
+            recommended_reason: None,
+            targets: Some(targets),
+            links: None,
+            person_only: None,
+            derived_from: vec![],
+        };
+        step(both, Op::QuestionEdit(edit));
+        revise(both, doc, &format!("{told}つに知らせる本文"), told);
+    }
+    let edit = TaskEdit {
+        fields: TaskFields {
+            inputs: Some(vec![]),
+            ..TaskFields::default()
+        },
+        ..no_edit(task)
+    };
+    step(both, Op::TaskEdit(edit));
+    revise(both, doc, "六つ目の本文", 2);
+    let turn = QuestionTurn {
+        question: asked,
+        expect: None,
+        reason: "架空の理由".into(),
+    };
+    step(both, Op::QuestionWithdraw(turn));
+    let turn = GoalTurn {
+        goal,
+        expect: None,
+        reason: "架空の理由".into(),
+    };
+    revise(both, doc, "七つ目の本文", 1);
+    step(both, Op::GoalAbandon(turn));
+    revise(both, doc, "八つ目の本文", 0);
+}
+
 /// 文書と結び付きの無作為の列でも、答えと状態が同じになる
 #[test]
 fn documents_and_links_are_the_same_in_the_database() {
@@ -1185,6 +1362,7 @@ fn documents_and_links_are_the_same_in_the_database() {
                 for (at, steps) in sequences.iter().enumerate() {
                     let mut both = Both::with_nodes(&format!("same-docs-{part}-{at}"));
                     pass_doc_steps(&mut both);
+                    pass_citing_steps(&mut both);
                     for (at, dice) in steps.iter().enumerate() {
                         let (request, op) = match at % 4 {
                             0 => read_all(dice, &both.world),

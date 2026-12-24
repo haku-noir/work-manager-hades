@@ -482,6 +482,15 @@ impl Both {
                 let own = view.doc_text(*doc, *version)?.unwrap();
                 assert_eq!((own.body, own.note), (*body, *note));
             }
+            for on in &world.nodes {
+                let Node::Doc(id) = on else { continue };
+                let sorted = |mut all: Vec<_>| {
+                    all.sort();
+                    all
+                };
+                let expected = sorted(world.citing(*id).unwrap());
+                assert_eq!(sorted(view.citing(*id)?), expected);
+            }
             for own in &world.artifact_versions {
                 let (artifact, version) = (own.artifact, own.version);
                 assert_eq!(

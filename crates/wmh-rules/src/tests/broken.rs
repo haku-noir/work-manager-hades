@@ -143,6 +143,10 @@ impl View for Broken {
         self.read(self.doc_versions.get(&(doc, version)).map(|own| own.0))
     }
 
+    fn citing(&self, doc: DocId) -> Result<Vec<(Obj, Option<Ver>)>, Self::Error> {
+        self.read([(TaskId(doc.0).into(), None)].into())
+    }
+
     fn related(&self, of: Obj, role: Role) -> Result<Vec<RefId>, Self::Error> {
         let own = self.related.iter();
         let own = own.filter(|own| (own.1, own.2) == (of, role));

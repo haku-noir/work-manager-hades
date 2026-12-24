@@ -128,15 +128,15 @@ impl<V: View> Desk<'_, V> {
         for origin in basis.derived_from {
             values.extend(origin.audience.clone());
             values.extend(self.source(&origin.to)?);
-            // 会話の値がなければ、元を読んだときに一緒に読んだ文章の値が、どこにも残っていない。送れない
-            // 文章は読んでいないので、引き継がない。値から、あることを推し量れるのも防ぐ（WMH-17）
+            // 会話の値がなければ、元を読んだときに一緒に読んだ文章の値が、どこにも残っていない。読んだ
+            // はずのないものは引き継がない。値から、あることを推し量れるのも防ぐ（WMH-17）
             let unknown = matches!(self.request.conversation, Conversation::NotGiven);
             if let Ref::Wmh(obj, ..) = origin.to
                 && unknown
                 && self.by.kind == ActorKind::Agent
             {
                 let read = self.now.own_values(obj)?.into_iter();
-                values.extend(read.filter(|own| own.readable(&self.reader)));
+                values.extend(read.filter(|own| self.may_have_read(own)));
             }
         }
         for made_from in basis.made_from {
@@ -147,6 +147,15 @@ impl<V: View> Desk<'_, V> {
             values.extend(value.filter(|_| hands_down(tie.kind, kind)));
         }
         Ok(values)
+    }
+
+    /// 書いた人が、その値の文章を読んだことがあり得るか。どのAIか分からなければ、どれかのAIに送れるものは、
+    /// 名前を渡して読んだかもしれない。
+    fn may_have_read(&self, own: &Audience) -> bool {
+        match &self.reader {
+            Reader::AnyAi => own.readable(&Reader::Index),
+            reader => own.readable(reader),
+        }
     }
 
     /// 元として挙げられる形で、あって、読む相手に送れるか。版があれば、その版も。

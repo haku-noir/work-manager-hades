@@ -74,6 +74,13 @@ pub trait View {
     /// 文書の、その版の本文。
     fn doc_body(&self, doc: DocId, version: Ver) -> Result<Option<TextId>, Self::Error>;
 
+    /// 文書のどれかの版を挙げている、まだ生きている相手と、その今の版。
+    ///
+    /// - 未解決か保留の問いの、今の版の対象
+    /// - 終わっていないTaskの、今の定義の資料。まだ版になっていないものがあれば、それ
+    /// - 取り組み中のGoalの、今の条件の、最後の評価が「満たした」で、その根拠
+    fn citing(&self, doc: DocId) -> Result<Vec<(Obj, Option<Ver>)>, Self::Error>;
+
     /// `of` から、役割 `role` で結んだ参照。外したものは除く。
     fn related(&self, of: Obj, role: Role) -> Result<Vec<RefId>, Self::Error>;
 
@@ -312,7 +319,7 @@ pub fn readable<V: View>(
 /// [`View::tasks_of`]、[`View::running`]、[`View::dependencies`]、[`View::waits`]、[`View::accepted`]、
 /// [`View::integrated_into`]、[`View::used_corrected`]、[`View::users`]、
 /// [`View::assessment`]、[`View::achievement`]、[`View::is_lost`]、[`View::is_erased`]、
-/// [`View::artifact_version`]、[`View::is_accepted`]、[`View::doc_body`]、[`View::related`]、
+/// [`View::artifact_version`]、[`View::is_accepted`]、[`View::doc_body`]、[`View::citing`]、[`View::related`]、
 /// [`View::own_values`]、[`View::asked_on`]、[`View::conclusion`]、[`View::group`] は、重ねる前の答えを返す。
 pub(crate) struct Overlay<'a, V> {
     base: &'a V,
@@ -542,6 +549,10 @@ impl<V: View> View for Overlay<'_, V> {
 
     fn doc_body(&self, of: DocId, at: Ver) -> Result<Option<TextId>, V::Error> {
         self.base.doc_body(of, at)
+    }
+
+    fn citing(&self, doc: DocId) -> Result<Vec<(Obj, Option<Ver>)>, V::Error> {
+        self.base.citing(doc)
     }
 
     fn related(&self, of: Obj, role: Role) -> Result<Vec<RefId>, V::Error> {

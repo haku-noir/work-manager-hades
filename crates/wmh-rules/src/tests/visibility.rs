@@ -23,7 +23,7 @@ pub fn bits(value: &Audience) -> Bits {
 }
 
 /// 内容の元に挙げた対象から引き継ぐ値。会話の値がないとき、エージェントが挙げたなら、その対象に書いた文章のうち、
-/// 読む相手に送れるものの値も合わせる（7章）。`old` は、操作の前の世界。
+/// 書いた人が読んだかもしれないものの値も合わせる（7章）。`old` は、操作の前の世界。
 pub fn from_origin(old: &World, request: &Request, agent: bool, origin: &Origin) -> Bits {
     let mut all = Vec::from_iter(origin.audience.clone());
     if let Ref::Wmh(obj, ..) = origin.to {
@@ -31,7 +31,11 @@ pub fn from_origin(old: &World, request: &Request, agent: bool, origin: &Origin)
         if agent && request.conversation == Conversation::NotGiven {
             let words = old.texts.values().filter(|own| own.of == obj);
             let words = words.filter_map(|own| own.audience.clone());
-            let reader = tasks::reader_of(request);
+            // どのAIか分からなければ、どれかのAIに送れるものは、読んだかもしれない
+            let reader = match tasks::reader_of(request) {
+                Reader::AnyAi => &Reader::Index,
+                reader => reader,
+            };
             all.extend(words.filter(|own| flow::sends(own, reader)));
         }
     }

@@ -1284,6 +1284,10 @@ fn every_outcome_happens() {
         "Unfit(Target)",
         "Missing(ReplacedBy)",
         "Unfit(ReplacedBy)",
+        "前の版を挙げているquestionを知らせる",
+        "前の版を挙げているtaskを知らせる",
+        "前の版を挙げているgoalを知らせる",
+        "送れない相手が前の版を挙げている",
     ];
     let expected: BTreeSet<_> = expected.map(String::from).into();
     let missing: Vec<_> = expected.difference(&seen).collect();

@@ -1373,7 +1373,8 @@ fn wmh_26_what_a_report_tightens_stays_tight() {
 }
 
 /// 7章、WMH-17、26、33：会話の値がないとき、エージェントが元に挙げた対象に、それより厳しい文章があれば、その値も
-/// 引き継ぐ。読む相手に送れない文章は、読んでいないので引き継がない。値があるときと、人が書くときは、対象の値だけ。
+/// 引き継ぐ。読む相手に送れない文章は、読んでいないので引き継がない。どのAIか分からないときは、どれかのAIに
+/// 送れるものを引き継ぐ。値があるときと、人が書くときは、対象の値だけ。
 #[test]
 fn wmh_26_33_an_origin_brings_its_stricter_words() {
     let (mut world, [user, _, _, worker, _]) = team_of_five();
@@ -1408,7 +1409,7 @@ fn wmh_26_33_an_origin_brings_its_stricter_words() {
         (reads(worker, "claude"), deny("d")),
         // 送れない文章があることは、値に表れない
         (reads(worker, "d"), open()),
-        (by(worker), open()),
+        (by(worker), deny("d")),
         (given, open()),
         (reads(user, "claude"), open()),
     ] {
@@ -1417,6 +1418,17 @@ fn wmh_26_33_an_origin_brings_its_stricter_words() {
         let id = ArtifactId(outcome.items[0].obj.id);
         assert_eq!(artifact(&world, id).now.held.audience.ai, expected);
     }
+    // どのAIにも送れない文章は、読んだはずがない
+    let mut shut = world.clone();
+    let words = shut.texts.values_mut();
+    for own in words.filter_map(|own| own.audience.as_mut()) {
+        own.ai = Ai::new(Permission::Deny, [].into());
+    }
+    let id = shut.run(&by(worker), &op).items[0].obj;
+    assert_eq!(
+        artifact(&shut, ArtifactId(id.id)).now.held.audience.ai,
+        open()
+    );
     // ほかの種類の対象も、直すときも、同じ
     let task = world.put_task(worker, None, &[]);
     let edit = TaskEdit {

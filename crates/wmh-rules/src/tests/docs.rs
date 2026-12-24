@@ -433,6 +433,44 @@ fn related(
     }
 }
 
+/// 前の版を挙げている、生きている相手。使う側の行から、役割ごとに引く。種類とIDの順に並べる。
+fn citing(world: &World, of: Obj) -> Vec<(Obj, Option<Ver>)> {
+    let named = world.refs.iter().filter(|(_, own)| match own.2 {
+        Ref::Wmh(to, ..) => to == of,
+        _ => false,
+    });
+    let mut all = BTreeSet::new();
+    for (id, (from, role, _)) in named {
+        let own = &world.objects[from];
+        let version = flow::version_of(own);
+        let lives = match (own, role) {
+            (Object::Question(own), Role::Target) => {
+                let row = &world.question_versions[&(own.id, version.unwrap())];
+                let ended = [QuestionState::Resolved, QuestionState::Withdrawn];
+                row.targets.contains(id) && !ended.contains(&own.now.state)
+            }
+            (Object::Task(own), Role::Input) => {
+                definition(world, own).inputs.contains(id) && !is_over(world, *from)
+            }
+            (Object::Goal(own), Role::Evidence) => {
+                let mut rows = world.goal_now(own).criteria.into_iter();
+                let last = |row: (CriterionId, u32)| {
+                    let mut all = world.assessments.iter();
+                    all.rfind(|own| (own.criterion, own.revision) == row)
+                };
+                own.now.state == GoalState::Active
+                    && rows.any(|row| {
+                        let last = last(row).filter(|own| own.result == Assessed::Met);
+                        last.is_some_and(|own| own.evidence.iter().any(|own| own.0 == *id))
+                    })
+            }
+            _ => false,
+        };
+        all.extend(lives.then_some((*from, version)));
+    }
+    all.into_iter().collect()
+}
+
 /// 通った操作の、前と後を比べる。
 pub fn check(
     world: &World,
@@ -465,11 +503,26 @@ pub fn check(
     };
     let (obj, changed) = (expected.own.obj(), !expected.told.is_empty());
     assert_eq!(changed, !outcome.changes.is_empty());
-    let warned = expected.warned.then_some(Warning {
-        code: WarningCode::StricterApplied,
-        obj: Some((obj, None)),
-    });
-    assert_eq!(outcome.warnings, Vec::from_iter(warned), "{op:?}");
+    let used = expected.told.iter().any(|own| own.0 == EventKind::Version);
+    let used = if used { citing(old, obj) } else { vec![] };
+    let hidden = used.iter().any(|own| !shown(old, own.0, reader));
+    seen.extend(hidden.then(|| "送れない相手が前の版を挙げている".into()));
+    let used = used.into_iter().filter(|own| shown(old, own.0, reader));
+    let mut warned = Vec::new();
+    for own in used {
+        seen.insert(std::format!(
+            "前の版を挙げている{}を知らせる",
+            own.0.kind.name()
+        ));
+        warned.push((WarningCode::UsedBy, own));
+    }
+    let stricter = (WarningCode::StricterApplied, (obj, None));
+    warned.extend(expected.warned.then_some(stricter));
+    let got = outcome
+        .warnings
+        .iter()
+        .map(|own| (own.code, own.obj.unwrap()));
+    assert_eq!(got.collect::<Vec<_>>(), warned, "{op:?}");
 
     // WMH-7：ほかの対象は、伝わった値と、そのための更新番号のほかは変わらない
     let value = world.objects[&obj].audience().unwrap().clone();
@@ -654,9 +707,8 @@ fn answers_look_like_the_examples() {
     let outcome = world.run(&by(lead), &Op::DocAdd(own));
     assert_eq!(row(&outcome), (Kind::Doc, "draft", Some(1), 1, true));
     let id = DocId(outcome.items[0].obj.id);
-    // 使っている対象があっても、新しい版を知らせない
-    let task = world.put_fixed_task(lead, None, TaskState::Ready);
-    world.put_ref(task.into(), Role::Input, id.into());
+    // 例の `doc-revise.ok` は、前の版を挙げている対象があるのに、知らせが空になっている。約束の表の
+    // `used_by` に合わせて知らせるので、そこだけが例と違う（`a_new_version_tells_who_cites_the_old_one`）
     let op = revise(&world, id, |own| {
         own.body = Some("短くした".into());
         own.note = Some("説明を短くした".into());
@@ -842,6 +894,97 @@ fn a_replaced_document_names_the_next_one() {
         // 後の文書は変わらない
         assert_eq!([next, last].map(|id| doc(&world, id)), before);
     }
+}
+
+/// 3章：新しい版を足すと、前の版を挙げている、まだ生きている相手を知らせる。終わったものと、挙げ直したものは知らせない。
+#[test]
+fn a_new_version_tells_who_cites_the_old_one() {
+    let (mut world, [user, ..]) = team_of_five();
+    let id = register(&mut world, user, DocState::Current);
+    let cited = Ref::Wmh(id.into(), Ver::new(1), None);
+    let with_input = |inputs: Vec<Ref>| TaskFields {
+        inputs: Some(inputs),
+        ..TaskFields::default()
+    };
+    let add = |world: &mut World| {
+        let add = TaskAdd {
+            title: "題".into(),
+            fields: with_input(vec![cited.clone()]),
+            ..TaskAdd::default()
+        };
+        TaskId(world.run(&by(user), &Op::TaskAdd(add)).items[0].obj.id)
+    };
+    let [draft, ended, dropped] = [0; 3].map(|_| add(&mut world));
+    let own = world.objects.get_mut(&ended.into()).unwrap();
+    let Object::Task(own) = own else { panic!() };
+    own.now.state = TaskState::Cancelled;
+    let edit = TaskEdit {
+        fields: with_input(vec![]),
+        ..edit(dropped)
+    };
+    world.run(&by(user), &Op::TaskEdit(edit));
+    let ask = |world: &mut World| {
+        let own = QuestionDraft {
+            targets: vec![cited.clone()],
+            ..questions::decide_by(user)
+        };
+        questions::asked(world, user, own)
+    };
+    let states = [
+        QuestionState::Open,
+        QuestionState::Deferred,
+        QuestionState::Resolved,
+        QuestionState::Withdrawn,
+    ];
+    let asked = states.map(|state| {
+        let id = ask(&mut world);
+        let mut own = question(&world, id);
+        own.now.state = state;
+        world.objects.insert(id.into(), Object::Question(own));
+        id
+    });
+    let results = [Assessed::Met, Assessed::Unmet, Assessed::Met, Assessed::Met];
+    let goals = results.map(|result| {
+        let goal = goals::active(&mut world, user);
+        let assess = achieve::assess(&world, goal, result, vec![cited.clone()]);
+        world.run(&by(user), &Op::GoalAssess(assess));
+        goal
+    });
+    // 評価し直したものと、達成したもの
+    let again = achieve::assess(&world, goals[2], Assessed::Unknown, vec![]);
+    world.run(&by(user), &Op::GoalAssess(again));
+    let mut own = goals::goal(&world, goals[3]);
+    own.now.state = GoalState::Achieved;
+    world.objects.insert(goals[3].into(), Object::Goal(own));
+    // 結んだだけの相手と、元にした相手は、含まない
+    let to = Obj::from(id).to_string() + "@1";
+    let other = register(&mut world, user, DocState::Current);
+    world.run(&by(user), &link(other, &to));
+    world.put_ref(other.into(), Role::DerivedFrom, id.into());
+
+    let one = Ver::new(1);
+    let mut expected = vec![(goals[0].into(), one)];
+    expected.extend([(asked[0].into(), one), (asked[1].into(), one)]);
+    expected.push((Obj::from(draft), None));
+    let told = |world: &mut World, request: &Request, text: &str| {
+        let op = revise(world, id, |own| own.body = Some(text.into()));
+        let outcome = world.run(request, &op);
+        let all = outcome.warnings.iter().map(|own| {
+            assert_eq!(own.code, WarningCode::UsedBy);
+            own.obj.unwrap()
+        });
+        all.collect::<Vec<_>>()
+    };
+    let same = revise(&world, id, |own| {
+        own.body = Some("本文".into());
+        own.summary = Some("要点".into());
+    });
+    assert_eq!(world.run(&by(user), &same).warnings, []);
+    assert_eq!(told(&mut world, &by(user), "二"), expected);
+    // さらに後の版でも、前の版を挙げたままなら知らせる。送れない相手は示さない
+    close(&mut world, asked[0], "codex");
+    expected.remove(1);
+    assert_eq!(told(&mut world, &reads(user, "codex"), "三"), expected);
 }
 
 /// WMH-5：後の文書をたどって、元に戻る置き換えと、自分での置き換えは断る。

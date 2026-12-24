@@ -150,6 +150,7 @@ impl<V: View> Desk<'_, V> {
                 let note = self.write_apart(obj, Field::Note, revise.note.as_ref())?;
                 self.fix_doc(id, version, text, note)?;
                 events.push(event);
+                self.warn_citing(id)?;
                 None
             }
             None => self.write_reason(obj, revise.note.as_ref())?,
@@ -188,6 +189,16 @@ impl<V: View> Desk<'_, V> {
             true => Err(Reason::Cycle.about([(next.into(), None)].into())),
             false => Ok((to, Some(next))),
         }
+    }
+
+    /// 前の版を挙げている、まだ生きている相手を知らせる。
+    fn warn_citing(&mut self, id: DocId) -> Result<(), Stop<V::Error>> {
+        let users: BTreeSet<_> = self.now.citing(id)?.into_iter().collect();
+        self.warnings.extend(users.into_iter().map(|used| Warning {
+            code: WarningCode::UsedBy,
+            obj: Some(used),
+        }));
+        Ok(())
     }
 
     /// 今の版の本文と同じか。

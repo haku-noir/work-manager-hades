@@ -286,6 +286,38 @@ impl View for World {
         Ok(self.doc_versions.get(&(doc, version)).map(|own| own.0))
     }
 
+    fn citing(&self, doc: DocId) -> Result<Vec<(Obj, Option<Ver>)>, Infallible> {
+        let cites = |id: &RefId| matches!(self.refs[id].2, Ref::Wmh(to, ..) if to == doc.into());
+        let all = self.objects.values().filter_map(|own| match own {
+            Object::Question(own) => {
+                let waits = [QuestionState::Open, QuestionState::Deferred];
+                let version = own.now.version.now;
+                let def = &self.question_versions[&(own.id, version.unwrap())];
+                let used = waits.contains(&own.now.state) && def.targets.iter().any(cites);
+                used.then(|| (own.id.into(), version))
+            }
+            Object::Task(own) => {
+                let over = [TaskState::Done, TaskState::Cancelled];
+                let version = own.now.version.now;
+                let fixed = version.and_then(|at| self.task_versions.get(&(own.id, at)));
+                let def = own.now.draft.as_ref().or(fixed)?;
+                let used = !over.contains(&own.now.state) && def.inputs.iter().any(cites);
+                used.then(|| (own.id.into(), version))
+            }
+            Object::Goal(own) if own.now.state == GoalState::Active => {
+                let rests = |row: (CriterionId, u32)| {
+                    let last = self.assessment(row.0, row.1).unwrap();
+                    let last = last.filter(|own| own.result == Assessed::Met);
+                    last.is_some_and(|own| own.evidence.iter().any(|own| cites(&own.0)))
+                };
+                let used = self.goal_now(own).criteria.into_iter().any(rests);
+                used.then(|| (own.id.into(), own.now.version.now))
+            }
+            _ => None,
+        });
+        Ok(all.collect())
+    }
+
     fn related(&self, of: Obj, role: Role) -> Result<Vec<RefId>, Infallible> {
         let own = self.refs.iter();
         let own = own.filter(|(_, own)| (own.0, own.1) == (of, role));
@@ -1877,6 +1909,75 @@ impl World {
                 own.replaced_by = Some(hidden);
             });
             world.run(&by(person), &close_only(hidden.into(), "codex"));
+            // 三の後の版を足すと知らせる相手。Taskの一つは送れない
+            let cited = Ref::Wmh(third.into(), Ver::new(1), None);
+            for name in [None, Some("codex")] {
+                let add = TaskAdd {
+                    title: "題".into(),
+                    fields: TaskFields {
+                        inputs: Some([cited.clone()].into()),
+                        ..TaskFields::default()
+                    },
+                    ai: name.map(deny),
+                    ..TaskAdd::default()
+                };
+                world.run(&by(person), &Op::TaskAdd(add));
+            }
+            let ask = QuestionDraft {
+                kind: QuestionKind::Decide,
+                to: Some(lead),
+                title: "題".into(),
+                summary: None,
+                text: "一".into(),
+                options: Vec::new(),
+                recommended: None,
+                recommended_reason: None,
+                targets: [cited.clone()].into(),
+                links: Vec::new(),
+                person_only: false,
+                requester: None,
+                ai: None,
+                external: None,
+                derived_from: Vec::new(),
+                conclusion: None,
+            };
+            let ask = QuestionAsk {
+                group_title: None,
+                questions: [ask].into(),
+            };
+            world.run(&by(person), &Op::QuestionAsk(ask));
+            let aim = GoalAdd {
+                title: "題".into(),
+                fields: GoalFields {
+                    criteria: Some(
+                        [CriterionInput {
+                            id: None,
+                            text: "一".into(),
+                            requires: None,
+                        }]
+                        .into(),
+                    ),
+                    ..GoalFields::default()
+                },
+                assignee: Some(person),
+                ..GoalAdd::default()
+            };
+            let goal = world.run(&by(person), &Op::GoalAdd(aim)).items[0].obj;
+            let goal = GoalId(goal.id);
+            let step = GoalStep { goal, expect: None };
+            world.run(&by(person), &Op::GoalStart(step));
+            let Object::Goal(own) = &world.objects[&goal.into()] else {
+                panic!()
+            };
+            let assess = GoalAssess {
+                goal,
+                expect: None,
+                criterion: world.goal_now(own).criteria[0].0,
+                result: Assessed::Met,
+                evidence: [cited].into(),
+                note: None,
+            };
+            world.run(&by(person), &Op::GoalAssess(assess));
             // ほかの人に任せた文書
             let shared = add(&mut world, person, DocState::Rejected, &[]);
             let give = GrantGive {

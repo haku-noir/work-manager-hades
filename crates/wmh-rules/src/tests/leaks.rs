@@ -582,7 +582,22 @@ fn relink(dice: &[u8], world: &World) -> (Request, Op) {
 /// 厳しくする `visibility` は、読めない記録が途中にあっても断らない。結んだ記録ごとに、新しく
 /// 送れなくなった分を先へ伝えるので、その先の変わり方に、読めない記録の値が表れることがある。
 /// `docs/detail.md` の7章で認めたことなので、比べない。
-fn is_compared(world: &World, op: &Op) -> bool {
+///
+/// どのAIか分からない相手向けに、会話の値なしで書くと、元に挙げた対象の、どれかのAIに送れる文章の値も
+/// 引き継ぐ。これも、7章で認めたこととして比べない。
+fn is_compared(world: &World, request: &Request, op: &Op) -> bool {
+    let reader = tasks::reader_of(request);
+    let hides = |own: &Origin| match own.to {
+        Ref::Wmh(obj, ..) => world.texts.values().any(|text| {
+            let value = text.audience.as_ref().filter(|_| text.of == obj);
+            value.is_some_and(|own| !sends(own, reader))
+        }),
+        _ => false,
+    };
+    let guesses = *reader == Reader::AnyAi && request.conversation == Conversation::NotGiven;
+    if guesses && flow::origins_of(op).into_iter().flatten().any(hides) {
+        return false;
+    }
     let Op::Visibility(change) = op else {
         return true;
     };
@@ -629,7 +644,7 @@ proptest! {
         let mut world = starts[start]();
         for dice in &steps {
             let (request, op) = read_all(dice, &world);
-            let decided = match is_compared(&world, &op) {
+            let decided = match is_compared(&world, &request, &op) {
                 true => same_for_any_withheld(&mut world, &request, &op),
                 false => world.decide(&request, &op),
             };
@@ -662,7 +677,7 @@ proptest! {
                 _ if start == 2 => relink(dice, &world),
                 _ => replace_inputs(dice, &world),
             };
-            if is_compared(&world, &op)
+            if is_compared(&world, &request, &op)
                 && let Ok(outcome) = same_for_any_withheld(&mut world, &request, &op)
             {
                 world.apply(&outcome);

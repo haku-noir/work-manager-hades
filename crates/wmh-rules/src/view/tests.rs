@@ -312,6 +312,9 @@ fn a_failed_read_is_passed_on() {
         fn doc_body(&self, _: DocId, _: Ver) -> Result<Option<TextId>, Self::Error> {
             Err("doc_body")
         }
+        fn citing(&self, _: DocId) -> Result<Vec<(Obj, Option<Ver>)>, Self::Error> {
+            Err("citing")
+        }
         fn related(&self, _: Obj, _: Role) -> Result<Vec<RefId>, Self::Error> {
             Err("related")
         }
@@ -433,6 +436,7 @@ fn a_failed_read_is_passed_on() {
     assert_eq!(over.is_accepted(thing, first), Err("is_accepted"));
     assert_eq!(over.own_values(thing.into()), Err("own_values"));
     assert_eq!(over.doc_body(DocId(id(1)), first), Err("doc_body"));
+    assert_eq!(over.citing(DocId(id(1))), Err("citing"));
     let related = over.related(thing.into(), Role::Related);
     assert_eq!(related, Err("related"));
     assert_eq!(over.conclusion(asked, first), Err("conclusion"));
