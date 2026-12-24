@@ -8,7 +8,7 @@
 |---|---|
 | `acz-io/acz.schema.json` | 形の定義（JSON Schema） |
 | `acz-io/ops.json` | 操作の一覧と、断る記号と終了コードの対応 |
-| `acz-io/examples/*.json` | 例31件。一つのファイルに一回の呼び出し |
+| `acz-io/examples/*.json` | 例32件。一つのファイルに一回の呼び出し |
 | `acz-io/check.py` | 例が形と約束に合うかを確かめる。標準のPythonだけで動く |
 | `acz-io/make.py` | 上の3つを作る |
 
@@ -53,7 +53,7 @@
 | `type` | いつ |
 |---|---|
 | `visibility` | 値が変わった。`first_turn` に、変わった最初のTurnの番号を示す。それより前のTurnは変わっていない |
-| `redacted` | 利用者が文章を消した。`first_turn` に、消した最初のTurnの番号を示す |
+| `redacted` | 利用者が文章を消した。`first_turn` に、消した最初のTurnの番号を示す。同じ文章は後のTurnにもあり得るので、写しを持つ側は、`first_turn` 以降のTurnから写したものを見直す |
 | `lost` | Threadを削除した |
 
 元の資料が厳しくなって自動で変わったものの `actor` は、WMHにつないでいるときはACZの自動処理の担当、つないでいないときは `null`。人かエージェントが変えたものには、その人を入れる。担当は、名前ではなく、参照と種別（`automation`）で見分ける。
@@ -65,8 +65,13 @@ Threadには発端がないので、`source` はいつも `null`。
 ### `redact`
 
 - 形はWMHとそろえる。`outside` の種類に、プロバイダ側に残った会話（`provider_history`）と、作業フォルダのファイル（`workspace_file`）を加えた。
+- `found` の `field` は、見つけた所。会話の中は `title` `input` `utterance` `tool_result` `note` `message` `handover` `attachment`。ほかに、`approval`（許可で尋ねた内容と答え）、`outside`（WMHとKBPへ送った操作の内容と結果）、`notice`（知らせ）、`instructions`（Profileと共通の指示）、`setting`（設定）、`reason`（終わった理由、消した理由）。会話に属さないものは、`ref` が `null` になる。
 - 利用者本人だけが行える。エージェントからは `needs_person` で断る。
 - `pending` が真なら、まだ消し切れていない所がある。次の操作のときにやり直す。
+
+### `warnings` の記号
+
+`backup_failed`、`backup_note_failed`、`backup_note_restarted`、`restore_may_miss`、`revoke_secret`、`value_file_failed` は、WMHと同じ意味で使う。
 
 ### 使う側へのお願い
 

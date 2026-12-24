@@ -244,14 +244,24 @@ example("find.decision", "決定を探す。問いの文、選択肢、答え、
 example("find.restricted", "検索でも同じ。中身は、選んで show で開いたときに返す", ["預かった写真", "--kind", "doc"], {"items": [], "restricted": [line("N3", 1)]},
         actor="K", env=WITH_FILE, more=UNTOLD, ai_file=([{"ai": ALLOW}], [{"ai": ALLOW}]))
 example("find.none", "当たらないとき。送れないものがあっても、件数は示さない", ["預かった写真", "--kind", "doc"], {"items": []}, env=CODEX, more=UNTOLD)
-example("history.ok", "いつ、誰が、何をしたか", [r("T2")], {"ref": r("T2"), "events": [
-    {"at": at(25), "type": "created", "ref": r("T2"), "actor": r("L"), "op": ulid("h1", 25), "source": turn("L", 4), "from": None, "to": "draft"},
-    {"at": at(43), "type": "version", "ref": r("T2", 1), "actor": r("L"), "op": ulid("h2", 43), "source": turn("L", 8), "from": "draft", "to": "ready"},
-    {"at": at(58), "type": "acceptance", "ref": r("T2", 1), "actor": r("L"), "op": ulid("h3", 58), "source": turn("L", 11), "from": "in_review",
-     "to": "in_progress", "reason": "撮影日のない写真の扱いが確かめられていない", "decided_by": r("L")},
-    {"at": at(60), "type": "version", "ref": r("T2", 2), "actor": r("L"), "op": ulid("h4", 60), "source": turn("L", 12), "from": "1", "to": "2"},
-    {"at": at(90), "type": "state", "ref": r("T2", 2), "actor": r("K"), "op": ulid("h5", 90), "source": turn("K", 18), "from": "in_progress",
-     "to": "in_review"}]}, env=CLAUDE)
+def event(minute, kind, of, actor, op, source, before, after, reason=None):
+    return {"at": at(minute), "type": kind, "ref": of, "actor": r(actor), "op": ulid(op, minute), "source": source, "decided_by": r(actor),
+            "from": before, "to": after, "reason": reason}
+
+
+example("history.ok", "いつ、誰が、何をしたか。版が決まったことと、状態が変わったことは、別に残る。差し戻しの理由は、報告の履歴にある", [r("T2")], {"ref": r("T2"), "events": [
+    event(25, "created", r("T2"), "L", "h1", turn("L", 4), None, "draft"),
+    event(25, "assignment", r("T2"), "L", "h1", turn("L", 4), None, r("K")),
+    event(43, "version", r("T2", 1), "L", "h2", turn("L", 8), None, "1"),
+    event(43, "state", r("T2", 1), "L", "h2", turn("L", 8), "draft", "ready"),
+    event(45, "state", r("T2", 1), "K", "h8", W["E1"]["source"], "ready", "in_progress"),
+    event(55, "state", r("T2", 1), "K", "h10", turn("K", 11), "in_progress", "in_review"),
+    event(58, "state", r("T2", 1), "L", "h3", turn("L", 11), "in_review", "in_progress"),
+    event(60, "version", r("T2", 2), "L", "h4", turn("L", 12), "1", "2"),
+    event(90, "state", r("T2", 2), "K", "h5", turn("K", 18), "in_progress", "in_review")]}, env=CLAUDE)
+example("history.report-returned", "差し戻された報告の履歴。差し戻しと理由は、報告の側に残る", [r("R1")], {"ref": r("R1"), "events": [
+    event(55, "created", r("R1"), "K", "h10", turn("K", 11), None, "pending"),
+    event(58, "acceptance", r("R1"), "L", "h3", turn("L", 11), "pending", "returned", W["R1"]["returned"]["reason"])]}, env=CLAUDE)
 example("diff.task", "Taskの二つの版の違い", [r("T2", 1), r("T2", 2)], {"from": r("T2", 1), "to": r("T2", 2), "changes": [
     {"field": "conditions", "before": ["撮影日のある写真は、その日付を読み取る"],
      "after": ["撮影日のある写真は、その日付を読み取る", "撮影日のない写真は、日付なしとして残す"]}]}, env=CLAUDE)
@@ -356,9 +366,9 @@ example("links.thread", "ほかの製品の参照も、文字列で引ける。�
 GEN = ulid("generation", 0)
 example("changes.start", "今の位置だけを知る。全体を読む前に呼ぶ", [], {"position": GEN + ":412", "items": []}, actor="U", env={"WMH_FOR": "human"})
 example("changes.ok", "位置の後に変わったもの。題と要点は含めない", ["--after", GEN + ":407"], {"position": GEN + ":412", "items": [
-    {"ref": r("E2"), "type": "run", "source": turn("K", 18), "actor": r("K"), "op": ulid("h5", 90), "at": at(90)},
-    {"ref": r("R2"), "type": "created", "source": turn("K", 18), "actor": r("K"), "op": ulid("h5", 90), "at": at(90)},
-    {"ref": r("A1", 2), "type": "version", "source": turn("K", 18), "actor": r("K"), "op": ulid("h5", 90), "at": at(90)},
+    {"ref": r("E2"), "type": "run", "source": W["E2"]["source"], "actor": r("K"), "op": ulid("h5", 90), "at": at(90)},
+    {"ref": r("R2"), "type": "created", "source": W["R2"]["source"], "actor": r("K"), "op": ulid("h5", 90), "at": at(90)},
+    {"ref": r("A1", 2), "type": "version", "source": W["A1"]["source"], "actor": r("K"), "op": ulid("h5", 90), "at": at(90)},
     {"ref": r("T2", 2), "type": "state", "source": turn("L", 4), "actor": r("K"), "op": ulid("h5", 90), "at": at(90)},
     {"ref": r("G2", 1), "type": "assessment", "source": turn("D", 4), "actor": r("L"), "op": ulid("h6", 95), "at": at(95)}]}, actor="U",
         env={"WMH_FOR": "human"})
@@ -503,9 +513,12 @@ example("artifact-integrated.not-accepted", "受け入れていない版でも�
         warnings=[{"code": "not_accepted", "message": "この版は、まだ受け入れられていない。依存は解けない", "ref": r("T2")}])
 example("doc-add.ok", "文書を足す", [], given={"title": "一覧の見せ方の検討", "body": "# 一覧の見せ方\n\n二つの案を比べる。\n", "state": "draft", "projects": [r("P")]},
         actor="L", env=CLAUDE, change=[new("doc", "n9", "draft", 1)])
-example("doc-revise.ok", "文書の新しい版。元にした版の更新番号を渡す", [r("N1"), "--expect", "3"], given={
+example("doc-revise.ok", "文書の新しい版。元にした版の更新番号を渡す。前の版を挙げている、終わっていない対象を知らせる", [r("N1"), "--expect", "3"], given={
     "body": "# 撮影日の読み取り方の検討\n\n写真の中の記録を先に見る。なければ、日付なしとする。\n", "note": "説明を短くした"}, actor="L", env=CLAUDE,
-        change=[ch("N1", version=3)])
+        change=[ch("N1", version=3)],
+        warnings=[{"code": "used_by", "message": "これを使っている対象がある。見直してください", "ref": x} for x in (r("Q5", 1), r("Q1", 1), r("T2", 2))])
+example("doc-revise.title", "題とProjectだけを直す。版は増えない", [r("N1"), "--expect", "3"], given={"title": "撮影日の読み取り方", "projects": [r("P")]}, actor="L", env=CLAUDE,
+        change=[ch("N1")])
 example("grant-give.ok", "受入を任せる", [r("T3")], given={"right": "accept", "to": r("D"), "may_delegate": False}, actor="L", env=CLAUDE,
         data={"grant": ulid("g30", NOW)}, change=[ch("T3")])
 example("grant-give.answer", "自分宛ての問いに、先に答えることを任せる。on_behalf_of は誰宛ての問いかで、省くと任せる本人", [r("T5")],

@@ -1,0 +1,55 @@
+{
+ "name": "doc-revise.title",
+ "op": "doc revise",
+ "about": "題とProjectだけを直す。版は増えない",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "doc",
+  "revise",
+  "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV",
+  "--expect",
+  "3",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00XFVKB8E1GPNNKZYS",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "title": "撮影日の読み取り方",
+  "projects": [
+   "wmh:project/01QAP3A0K0BHHE14DRR1B5Y6XF"
+  ]
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00XFVKB8E1GPNNKZYS",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
+     "state": "current",
+     "version": 2,
+     "rev": 4,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

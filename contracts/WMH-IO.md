@@ -40,6 +40,9 @@
 | `cite_source` | 制限のある内容を返した。元にして書くときは挙げてほしい |
 | `value_file_failed` | 会話の値のファイルに書き足せなかった |
 | `backup_note_failed` | 厳しくしたことか消したことを、控えの場所の記録に書けなかった。次の操作で足す |
+| `backup_failed` | その日の自動の控えを作れなかった。変更は保存した。次の変更でまた試す |
+| `backup_note_restarted` | 控えの後の記録が、消えたか壊れていたので、新しく始めた。これより前の控えから戻すとき、今のDBも読めなければ、当て直せないものがある |
+| `restore_may_miss` | 今のDBが読めないまま、控えから戻した。控えの場所の記録に書けなかったことがあれば、当て直せていない |
 | `revoke_secret` | 消しても届かない所がある。秘密そのものを無効にしてほしい |
 
 知らない記号は、`message` をそのまま示せばよい。変更の操作では、`message` に版の番号やプロバイダの名前を入れない。同じ操作IDの再送で、同じ知らせを返すため。
@@ -59,7 +62,7 @@
 | `task check <task>` | — | `can_ready`、`missing`、`notes` |
 | `links <参照>` | 箇所を省くと、その対象の全部。`--same-version` `--show-restricted` | `items`、`restricted`。使い方を `role`、結んだ先を `to`、合い方を `match`、違う版なら `other_version` に示す |
 | `changes` | `--after` `--type` `--wait`。`--limit`。`--after` を省くと、今の位置だけを返す | `position`、`items` |
-| `project list`、`actor list`、`grant list` | `project list` は `--show-restricted` | `items`（`project list` は `restricted` も）、`grants` |
+| `project list`、`actor list`、`grant list` | `project list` は `--show-restricted` | `items`（`project list` は `restricted` も。`actor list` は、分けるものがあるときだけ `restricted` も）、`grants` |
 | `backup list`、`backup verify <控え>` | — | `backups`、`good` と `problems` |
 
 - `task check` の `notes` の記号は、`no_assignee`（担当がいない）、`not_for_all_providers`（送れないプロバイダがある）、`input_changed`（参照する資料に新しい版がある）、`dependency_open`（先のTaskを待っている）、`question_open`（答えを待っている）。
@@ -113,7 +116,7 @@
 | `proxy_review` | 自分の判断として代わりに記録されたものを確かめる | `review` |
 
 - `task_review` の `own_result` が真なら、自分の結果のため、許可がなければ受け入れられない。`old_version` が真なら、報告は古い版で行われている。
-- `proxy_review` の `own_result` が真なら、実行した本人か、本人が任せた相手が、その結果の受入を代理で記録している。
+- `proxy_review` の `own_result` が真なら、実行した本人、報告を記録した人、本人が任せた相手のどれかが、その結果の受入を代理で記録している。
 
 ### `changes` の種類
 
@@ -186,12 +189,12 @@
 | `artifact version <artifact>` | `place` | `digest` `made_from` `availability` |
 | `artifact integrated <artifact@版>` | `into` `as` | — |
 | `doc add` | `title` `body` | `summary` `state` `projects` 公開範囲 |
-| `doc revise <doc>` | `--expect` | `body` `summary` `state` `replaced_by` `note` `derived_from` |
+| `doc revise <doc>` | `--expect` | `title` `body` `summary` `state` `projects` `replaced_by` `note` `derived_from`。`title`、`summary`、`projects` だけなら、版は増えない |
 | `grant give <goal・task・doc>` | `right` `to` | `may_delegate` `on_behalf_of`（`right` が `answer` のときだけ。誰宛ての問いか。省くと任せる本人） |
 | `grant take-over <goal・task・doc>` | — | — |
 | `grant revoke` | `grant` | `reason` |
 | `link add・remove <参照>` | `to` `role`（`reflected_in` か `related`） | — |
-| `review` | `items` に `record` と `action`（`confirm` か `cancel`） | `reason` |
+| `review` | `items` に `record` と `action`（`confirm` か `cancel`）。まだ有効な判断を取り消す（`cancel`）ときは `reason` も | `reason` |
 | `redact --match -`、`redact --target <参照@版>` | `--reason`。文字列は標準入力から | `--dry-run` |
 | `backup create` | — | `to`（ほかの場所。人だけが使える） |
 | `backup restore` | `backup`（控えの番号）か `place` | `accept_loss` |
