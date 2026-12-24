@@ -100,7 +100,9 @@ impl DbView<'_> {
             found(row, "from_kind", "from_id", used)
         })?;
         // 発端は、操作の相手だけでなく、その操作が変えたもののすべてが使っている。使った版は、履歴に残る
-        let sql = "SELECT refs.*, obj_kind, obj_id, max(events.version) AS used
+        let sql =
+            "SELECT obj_kind, obj_id, role, max(events.version) AS used, target, refs.version,
+                     unit, range_from, range_to, path_text, spot_text, whole_text
                    FROM refs JOIN events ON events.op_id = refs.op_id
                    WHERE target IS ?1 AND role = 'source' AND ended_op IS NULL
                    GROUP BY refs.id, obj_kind, obj_id ORDER BY refs.id, obj_kind, obj_id";

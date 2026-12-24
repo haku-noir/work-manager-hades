@@ -221,7 +221,8 @@ fn search(view: &DbView, reader: &Reader, asked: &Ref) -> Result<(Vec<Found>, us
         }
     }
     let mut found: Vec<Found> = found.into_values().collect();
-    found.sort_by_key(|own| {
+    // 参照の文字は、比べるたびに作らない
+    found.sort_by_cached_key(|own| {
         let role = ROLES.iter().position(|role| *role == own.role);
         let new = Reverse((own.updated, own.by.id));
         (own.age, own.how, role, new, own.to.to_string())

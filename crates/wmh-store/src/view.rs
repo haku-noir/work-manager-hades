@@ -27,7 +27,7 @@ impl DbView<'_> {
         id: String,
         read: impl FnOnce(&Row) -> Result<T, StoreError>,
     ) -> Result<Option<T>, StoreError> {
-        let mut query = self.0.prepare(sql)?;
+        let mut query = self.0.prepare_cached(sql)?;
         let mut rows = query.query([id])?;
         rows.next()?.map(read).transpose()
     }
@@ -38,7 +38,7 @@ impl DbView<'_> {
         parameters: impl rusqlite::Params,
         read: impl FnMut(&Row) -> Result<T, StoreError>,
     ) -> Result<Vec<T>, StoreError> {
-        let mut query = self.0.prepare(sql)?;
+        let mut query = self.0.prepare_cached(sql)?;
         query.query_and_then(parameters, read)?.collect()
     }
 
