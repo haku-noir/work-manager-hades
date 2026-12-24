@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::Connection;
 use rusqlite::types::Value as Cell;
 use serde_json::json;
-use wmh_rules::change::{Change, Event, EventKind, Outcome, Value};
+use wmh_rules::change::{Change, Event, EventKind, Outcome, State, Value};
 use wmh_rules::ids::{ActorId, OpId, RefId, Rev, TextId, Time, Ulid};
 use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::reject::{Reason, Stop};
@@ -516,6 +516,36 @@ impl Both {
                 assert_eq!(view.doc_body(*doc, *version)?, Some(*body));
                 let own = view.doc_text(*doc, *version)?.unwrap();
                 assert_eq!((own.body, own.note), (*body, *note));
+            }
+            for kind in Kind::ALL {
+                let own = view.overview(*kind)?;
+                let all = world.objects.iter().filter(|(obj, _)| obj.kind == *kind);
+                let all: Vec<_> = all.collect();
+                assert_eq!(own.len(), all.len(), "{kind:?}");
+                for (own, (obj, object)) in own.iter().zip(all) {
+                    let (assignee, parent) = match object {
+                        Object::Goal(own) => (own.now.assignee, None),
+                        Object::Task(own) => (own.now.assignee, own.now.parent),
+                        _ => (None, None),
+                    };
+                    assert_eq!(own.obj, *obj);
+                    let state = match object {
+                        Object::Actor(own) => State::Life(own.now.state),
+                        Object::Project(own) => State::Life(own.now.state),
+                        Object::Goal(own) => State::Goal(own.now.state),
+                        Object::Question(own) => State::Question(own.now.state),
+                        Object::Task(own) => State::Task(own.now.state),
+                        Object::Run(own) => State::Run(own.now.state),
+                        Object::Report(own) => State::Report(own.now.state),
+                        Object::Artifact(own) => State::Artifact(own.now.availability),
+                        Object::Doc(own) => State::Doc(own.now.state),
+                    };
+                    assert_eq!(own.state, state, "{obj}");
+                    assert_eq!(Some(own.updated), view.updated_at(*obj)?, "{obj}");
+                    assert_eq!((own.assignee, own.parent), (assignee, parent), "{obj}");
+                    // 公開範囲は、規則の側の決め方と同じ（WMH-17）
+                    assert_eq!(own.audience, audience_of(world, object).unwrap(), "{obj}");
+                }
             }
             for obj in world.objects.keys() {
                 // 直接置いた分の操作は、世界には残していない

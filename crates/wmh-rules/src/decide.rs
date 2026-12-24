@@ -680,6 +680,11 @@ impl<V: View> Desk<'_, V> {
                     act: self.act,
                 })))?;
             }
+            // 記録がいくつでも、知らせは一度だけ
+            warnings.push(Warning {
+                code: WarningCode::ProxyUnreviewed,
+                obj: None,
+            });
         }
         Ok(Outcome {
             act: self.act,

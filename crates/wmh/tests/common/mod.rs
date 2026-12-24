@@ -220,7 +220,7 @@ pub fn contract(path: &str) -> Value {
     serde_json::from_str(&fs::read_to_string(root.join(path)).unwrap()).unwrap()
 }
 
-/// まだ確かめていない代理の記録のIDを、残した順に返す。確かめる番のものを並べる操作は、まだない
+/// まだ確かめていない代理の記録のIDを、残した順に返す
 pub fn records(place: &Place) -> Vec<String> {
     let conn = rusqlite::Connection::open(place.db()).unwrap();
     let sql = "SELECT id FROM proxy_reviews JOIN acts USING (op_id)

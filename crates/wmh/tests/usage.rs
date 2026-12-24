@@ -5304,6 +5304,98 @@ fn wmh_17_refusals_on_withheld_documents_are_all_alike() {
 
 // ---- 代理の記録の確認 ----
 
+/// `items` がないか、重なっているときの文は、並べるものの呼び名を、操作に合わせる
+#[test]
+fn refusals_about_items_name_what_was_listed() {
+    let (place, person, _) = team();
+    let human = place.with(&HUMAN);
+    let record = json!({"record": OP, "action": "confirm"});
+    let question = json!({"question": format!("wmh:question/{OP}"), "expect": 1, "text": "決めた"});
+    for (op, item, name) in [
+        ("review", record, "確かめる記録"),
+        ("question conclude", question, "確定する問い"),
+    ] {
+        for (items, message) in [
+            (json!([]), format!("{name}がない")),
+            (
+                json!([item, item]),
+                format!("同じ{name}を、2回以上並べている"),
+            ),
+        ] {
+            let input = json!({"items": items}).to_string();
+            let error = human.refused(op, &["--as", &person], Some(&input), "invalid_input");
+            assert_eq!(error["message"], message);
+            let missing = &error["missing"][0];
+            assert_eq!(missing["field"], "items");
+            assert!(missing["message"].as_str().unwrap().starts_with(name));
+        }
+    }
+}
+
+/// WMH-25。代わりに記録したら、本人に確かめてもらうよう知らせる。記録を残さなければ、知らせない
+#[test]
+fn wmh_25_a_proxied_change_asks_for_review() {
+    let (place, person, agent) = team();
+    let (human, claude) = (place.with(&HUMAN), place.with(&CLAUDE));
+    let task = |title: &str| {
+        let mut input = ready_task(json!({"all": "allow"}));
+        input["title"] = title.into();
+        human.make("task add", &["--as", &person], input)
+    };
+    let (one, two) = (task("一つ目"), task("二つ目"));
+    let source = "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=3";
+    let proxied = ["--as", &agent, "--decided-by", &person, "--source", source];
+    let edit = |more: &[&str]| {
+        let args = [&[one.as_str(), "--purpose", "次の目的"][..], &proxied, more].concat();
+        claude.ok("task edit", &args, None)["warnings"].take()
+    };
+    let told = edit(&["--dry-run"]);
+    assert_eq!(told.as_array().unwrap().len(), 1, "{told}");
+    assert_eq!(
+        (&told[0]["code"], &told[0]["next"], &told[0]["ref"]),
+        (&json!("proxy_unreviewed"), &json!(["inbox"]), &Value::Null)
+    );
+    let message = told[0]["message"].as_str().unwrap();
+    let (person_name, agent_name) = (
+        show(&place, &HUMAN, &[&person, "--as", &person])[0]["title"].take(),
+        show(&place, &HUMAN, &[&agent, "--as", &person])[0]["title"].take(),
+    );
+    for name in [&json!("一つ目"), &person_name, &agent_name] {
+        assert!(!message.contains(name.as_str().unwrap()), "{message}");
+    }
+    assert_eq!(records(&place).len(), 0);
+    // 試すときと同じに付く。同じ操作IDで送り直しても、同じ知らせを返す
+    assert_eq!(edit(&["--op", OP]), told);
+    assert_eq!(edit(&["--op", OP]), told);
+    assert_eq!(records(&place).len(), 1);
+    // 何も変わらなければ、記録も残さない
+    assert_eq!(edit(&[]), json!([]));
+    assert_eq!(edit(&["--dry-run"]), json!([]));
+    assert_eq!(records(&place).len(), 1);
+
+    // 対象がいくつあっても、一度だけ。ほかの知らせの後に付ける
+    let shut = json!({"ai": no_codex()}).to_string();
+    let args = [&[one.as_str(), two.as_str()][..], &proxied].concat();
+    let own = claude.ok("visibility", &args, Some(&shut));
+    let codes = codes(&own);
+    let count = codes
+        .iter()
+        .filter(|own| **own == "proxy_unreviewed")
+        .count();
+    assert_eq!((count, codes.last()), (1, Some(&"proxy_unreviewed")));
+    assert_eq!(records(&place).len(), 3);
+
+    // 判断した人が操作する本人なら、代理ではない
+    let own = ["--as", person.as_str(), "--decided-by", &person];
+    let own = human.ok(
+        "task edit",
+        &[&[&two, "--title", "次の題"], &own[..]].concat(),
+        None,
+    );
+    assert_eq!(own["warnings"], json!([]));
+    assert_eq!(records(&place).len(), 3);
+}
+
 /// WMH-25。まだ有効な判断は取り消す。ほかの判断は、印を付け、直す操作を知らせる
 #[test]
 fn wmh_25_a_person_reviews_what_was_recorded_for_them() {

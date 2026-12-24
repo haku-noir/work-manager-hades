@@ -533,7 +533,7 @@ pub fn check(
     };
     let obj = Obj::from(filed.own.id);
     warned.extend(filed.warned.then(|| stricter(obj)));
-    assert_eq!(outcome.warnings, warned, "{op:?}");
+    assert_eq!(others(outcome), warned, "{op:?}");
     assert_eq!(world.integrations, integrations);
     let grown = matches!(op, Op::ArtifactAdd(_))
         || filed.own.now.version != artifact(old, filed.own.id).now.version;

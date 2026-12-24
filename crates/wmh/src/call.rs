@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::io::Read;
 
 use serde_json::{Value, json};
+use wmh_rules::change::WarningCode;
 use wmh_rules::ids::{ActorId, OpId, Rev, Ulid};
 use wmh_rules::refs::{Kind, Ref};
 use wmh_rules::reject::{Reason, Stop};
@@ -18,7 +19,7 @@ use crate::args::Args;
 use crate::input::Fields;
 use crate::ops::{self, Refs, Run, Target};
 use crate::place::{bad_variable, places, variable};
-use crate::refusal::{Refusal, trouble, warning};
+use crate::refusal::{Refusal, refused, trouble, warning};
 use crate::reply::{Reply, SPACE, reference};
 use crate::secret;
 use crate::show::{self, versions};
@@ -245,7 +246,7 @@ impl Call {
         match secret.filter(|_| stopped.get()) {
             Some(refusal) => Err(refusal),
             None => {
-                let mut reply = changed(done?);
+                let mut reply = changed(done.map_err(|error| refused(&op, error))?);
                 if let (Op::Review(review), false) = (&op, self.args.has("dry-run")) {
                     let told = show::remedies(&store, &request.given, review);
                     reply.warnings.extend(told);
@@ -289,6 +290,9 @@ pub fn warnings(reply: &wmh_store::Reply) -> Vec<Value> {
         let mut value = json!({"code": own.code.name(), "message": warning(own.code)});
         if let Some((obj, version)) = own.obj {
             value["ref"] = reference(obj, version).into();
+        }
+        if own.code == WarningCode::ProxyUnreviewed {
+            value["next"] = json!(["inbox"]);
         }
         value
     });

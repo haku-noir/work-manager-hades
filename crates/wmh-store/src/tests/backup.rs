@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use rusqlite::backup::Backup as Copy;
 use serde_json::{Value, json};
 use wmh_rules::ids::{ActorId, OpId, ProjectId, Time, Ulid};
+use wmh_rules::refs::Kind;
 use wmh_rules::reject::Reason;
 use wmh_rules::{Ai, Op, Permission, Provider, Reader, Request, Visibility};
 
@@ -263,9 +264,12 @@ fn old_backups_go_only_after_a_new_one_is_checked() {
             bytes[from..from + 9000].fill(7);
             fs::write(part, bytes).unwrap();
         });
-        let count = view(&store, |view| view.actors().unwrap().len());
+        let count = view(&store, |view| view.overview(Kind::Actor).unwrap().len());
         change_at(&store, NOON + 40 * DAY);
-        assert_eq!(view(&store, |view| view.actors().unwrap().len()), count + 1);
+        assert_eq!(
+            view(&store, |view| view.overview(Kind::Actor).unwrap().len()),
+            count + 1
+        );
         assert_eq!(names(&backups(&root)), before, "{point}");
         assert_eq!(troubles(&store), [Trouble::BackupFailed], "{point}");
     }
@@ -658,7 +662,10 @@ fn a_backup_can_be_written_back() {
     let mut to = raw(&root);
     Copy::new(&from, &mut to).unwrap().step(-1).unwrap();
     drop(to);
-    assert_eq!(view(&store, |view| view.actors().unwrap().len()), 1);
+    assert_eq!(
+        view(&store, |view| view.overview(Kind::Actor).unwrap().len()),
+        1
+    );
     change_at(&store, NOON + DAY);
     assert_eq!(items(&store).len(), 2);
     assert_sound(&store, &root);

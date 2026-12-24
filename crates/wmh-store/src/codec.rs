@@ -7,9 +7,6 @@ use serde_json::{Value as Json, json};
 use wmh_rules::change::{Item, State, Value, Warning, WarningCode};
 use wmh_rules::ids::{Rev, TextId, Ulid, Ver};
 use wmh_rules::refs::{Kind, Obj, Ref};
-use wmh_rules::rows::{
-    Availability, DocState, GoalState, Life, QuestionState, ReportState, RunState, TaskState,
-};
 use wmh_rules::{Ai, Audience, External, Permission, Provider};
 
 use crate::{CosmosFile, Reply, StoreError};
@@ -117,7 +114,7 @@ pub(crate) fn read_event_value(
 pub(crate) fn read_tagged(kind: Kind, own: &str) -> Option<Value> {
     let (tag, own) = own.split_once(':')?;
     Some(match tag {
-        "state" => Value::State(read_state(kind, own)?),
+        "state" => Value::State(State::from_name(kind, own)?),
         "version" => Value::Version(Ver::new(own.parse().ok()?)?),
         "obj" => Value::Obj(read_about(&own.into())?.0),
         "audience" => {
@@ -128,19 +125,6 @@ pub(crate) fn read_tagged(kind: Kind, own: &str) -> Option<Value> {
         "flag" => Value::Flag(own.parse().ok()?),
         "record" => Value::Record(Ulid::parse(own)?),
         _ => return None,
-    })
-}
-
-fn read_state(kind: Kind, name: &str) -> Option<State> {
-    Some(match kind {
-        Kind::Project | Kind::Actor => State::Life(Life::from_name(name)?),
-        Kind::Goal => State::Goal(GoalState::from_name(name)?),
-        Kind::Question => State::Question(QuestionState::from_name(name)?),
-        Kind::Task => State::Task(TaskState::from_name(name)?),
-        Kind::Run => State::Run(RunState::from_name(name)?),
-        Kind::Report => State::Report(ReportState::from_name(name)?),
-        Kind::Artifact => State::Artifact(Availability::from_name(name)?),
-        Kind::Doc => State::Doc(DocState::from_name(name)?),
     })
 }
 
@@ -178,7 +162,7 @@ pub(crate) fn read_reply(text: &str) -> Option<Reply> {
         let (obj, version) = read_about(&own["ref"])?;
         Some(Item {
             obj,
-            state: read_state(obj.kind, own["state"].as_str()?)?,
+            state: State::from_name(obj.kind, own["state"].as_str()?)?,
             version,
             rev: Rev::new(own["rev"].as_u64()?)?,
             made: own["made"].as_bool()?,
