@@ -2572,3 +2572,90 @@ fn grants_are_given_listed_and_stopped() {
     }
     human.refused("grant list", &["--to", &task], None, "invalid_input");
 }
+
+// ---- 控え ----
+
+/// 自動で作り、頼んで作り、一覧と確かめに出る。記録を始め直したことと、当て直せない控えも、一覧で分かる
+#[test]
+fn backups_are_made_listed_and_verified() {
+    let (place, person, agent) = team();
+    let caller = place.with(&CLAUDE);
+    let list = || caller.ok("backup list", &[], None)["data"].take();
+    let first = list();
+    // エージェントを足す前に、自動で作った
+    assert_eq!(first["backups"].as_array().unwrap().len(), 1);
+    assert_eq!(first["backups"][0]["by"], Value::Null);
+    assert_eq!(first["backups"][0]["reapplicable"], true);
+    assert_eq!(first.get("troubles"), None);
+
+    let args = ["--as", agent.as_str(), "--op", OP];
+    let made = caller.ok("backup create", &args, None);
+    let own = &made["data"]["backup"];
+    assert_eq!((&own["by"], &own["objects"]), (&json!(agent), &json!(2)));
+    let again = caller.ok("backup create", &args, None);
+    assert_eq!(again["data"], made["data"]);
+    let id = own["id"].as_str().unwrap();
+    let checked = caller.ok("backup verify", &[id], None);
+    assert_eq!(
+        (&checked["data"]["backup"], &checked["data"]["good"]),
+        (own, &json!(true))
+    );
+
+    // ほかの場所
+    fs::create_dir(place.dir.join("外")).unwrap();
+    let human = place.with(&HUMAN);
+    let to = ["--as", person.as_str(), "--to", "外"];
+    let copied = human.ok("backup create", &to, None);
+    let whole = place
+        .dir
+        .join(copied["data"]["backup"]["place"].as_str().unwrap());
+    assert!(whole.is_file());
+    assert_eq!(list()["backups"].as_array().unwrap().len(), 2);
+    let missing = ["--as", person.as_str(), "--to", "ない"];
+    human.refused("backup create", &missing, None, "unavailable");
+    for (args, code) in [
+        (&["--as", &person, "--to", " "][..], "invalid_input"),
+        (&["--as", &person, "--dry-run"], "unsupported"),
+        (&[], "invalid_input"),
+    ] {
+        human.refused("backup create", args, None, code);
+    }
+    caller.refused("backup verify", &["控え"], None, "invalid_input");
+    caller.refused("backup verify", &[OP], None, "not_found");
+    let both = place.with(&[("WMH_FOR", "ai:claude")]);
+    let wrong = ["--for", "human", "--as", &person];
+    assert_eq!(both.call("backup list", &wrong, None)["ok"], false);
+
+    // 記録が消え、控えが壊れた
+    let folder = place.db().with_file_name("backups");
+    fs::remove_file(folder.join("notes.jsonl")).unwrap();
+    let title = json!({"title": "架空の題"}).to_string();
+    caller.ok(
+        "task add",
+        &[
+            "--as",
+            &agent,
+            "--source",
+            "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=3",
+        ],
+        Some(&title),
+    );
+    let own_file = own["place"]
+        .as_str()
+        .unwrap()
+        .trim_start_matches("backups/");
+    let mut bytes = fs::read(folder.join(own_file)).unwrap();
+    let half = bytes.len() / 2;
+    bytes[half..half + 5000].fill(1);
+    fs::write(folder.join(own_file), bytes).unwrap();
+    let after = list();
+    assert_eq!(after["troubles"][0]["code"], "backup_note_restarted");
+    let whole = after["backups"].as_array().unwrap().iter();
+    assert!(whole.clone().all(|own| own["reapplicable"] == false));
+    let checked = caller.ok("backup verify", &[id], None)["data"].take();
+    assert_eq!(checked["good"], false);
+    assert_eq!(checked["problems"].as_array().unwrap().len(), 1);
+    // DBが読めなくても、戻す控えを選べる
+    fs::write(place.db(), "壊れた").unwrap();
+    assert_eq!(list()["backups"], after["backups"]);
+}

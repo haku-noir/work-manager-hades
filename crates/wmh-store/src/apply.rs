@@ -4,15 +4,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::types::Value as Cell;
 use rusqlite::{Transaction, params};
-use wmh_rules::View;
-use wmh_rules::change::{Change, Event, EventKind, Field, Item, NewText, Outcome, State, Value};
+use wmh_rules::change::{
+    Change, Event, EventKind, Field, Item, NewText, Outcome, State, Value, Warning, WarningCode,
+};
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj, Ref, Spot};
 use wmh_rules::rows::*;
+use wmh_rules::{Audience, View};
 
 use crate::codec::{
     ai_text, event_value, named, number, optional_ulid, read_reply, read_tagged, reply_text, ulid,
 };
+use crate::notes::Effect;
 use crate::request::Key;
 use crate::{CosmosFile, DbView, Reply, StoreError};
 
@@ -22,24 +25,48 @@ mod results;
 
 use results::Results;
 
-/// 返事と、変更のすべてを書く。一つでも当てられなければ、呼んだ側が全部を取り消す
+/// 返事と、変更のすべてを書く。一つでも当てられなければ、呼んだ側が全部を取り消す。
+///
+/// `note` は、当て終わった後に呼び、使った番号と厳しくしたことを、控えの場所に書く。書けずに後で足す
+/// ものがあれば真を返す
 pub(crate) fn apply(
     tx: &Transaction,
     key: &Key,
     outcome: &Outcome,
     settings: Option<CosmosFile>,
+    note: impl FnOnce(&Effect) -> Result<bool, StoreError>,
 ) -> Result<Reply, StoreError> {
     let act = &outcome.act;
     if act.op != key.op {
         return Err(internal("違う操作IDの結果"));
     }
-    let reply = Reply {
+    let mut reply = Reply {
         items: outcome.items.clone(),
         grant: outcome.grant,
         warnings: outcome.warnings.clone(),
         settings,
     };
-    let (op, text) = (act.op.0.to_string(), reply_text(&reply));
+    let op = act.op.0.to_string();
+    let done = match &outcome.changes[..] {
+        [] => Applied::default(),
+        changes => write_all(tx, act, &op, changes)?,
+    };
+    if done.given != Vec::from_iter(reply.grant) {
+        return Err(internal("返事の権利が、渡したものと違う"));
+    }
+    for item in &reply.items {
+        let made = done.written.get(&item.obj).is_some_and(|own| own.made);
+        if made != item.made || !same_as_saved(tx, item)? {
+            return Err(internal("返事が、保存した内容と違う"));
+        }
+    }
+    if note(&done.effect)? {
+        reply.warnings.push(Warning {
+            code: WarningCode::BackupNoteFailed,
+            obj: None,
+        });
+    }
+    let text = reply_text(&reply);
     if read_reply(&text).as_ref() != Some(&reply) {
         return Err(internal("読み戻せない返事"));
     }
@@ -47,29 +74,24 @@ pub(crate) fn apply(
         "INSERT INTO requests(op_id, who, input, reply) VALUES (?1, ?2, ?3, ?4)",
         params![op, key.who, key.input, text],
     )?;
-    let (mut written, mut given) = (BTreeMap::new(), Vec::new());
-    if !outcome.changes.is_empty() {
-        (written, given) = write_all(tx, act, &op, &outcome.changes)?;
-    }
-    if given != Vec::from_iter(reply.grant) {
-        return Err(internal("返事の権利が、渡したものと違う"));
-    }
-    for item in &reply.items {
-        let made = written.get(&item.obj).is_some_and(|own| own.made);
-        if made != item.made || !same_as_saved(tx, item)? {
-            return Err(internal("返事が、保存した内容と違う"));
-        }
-    }
     Ok(reply)
 }
 
-/// 変更のすべてを書き、書いた対象と、渡した権利と許可のIDを返す
+/// 変更を当てた結果
+#[derive(Default)]
+struct Applied {
+    written: BTreeMap<Obj, Written>,
+    /// 渡した権利と許可のID
+    given: Vec<Ulid>,
+    effect: Effect,
+}
+
 fn write_all(
     tx: &Transaction,
     act: &Act,
     op: &str,
     changes: &[Change],
-) -> Result<(BTreeMap<Obj, Written>, Vec<Ulid>), StoreError> {
+) -> Result<Applied, StoreError> {
     tx.execute(
         "INSERT INTO acts(op_id, by_actor, decided_by, channel, source, at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -122,7 +144,12 @@ fn write_all(
     writer.check()?;
     let given = writer.handed.iter().filter(|own| own.given);
     let given = given.map(|own| own.id).collect();
-    Ok((writer.written, given))
+    let effect = writer.effect()?;
+    Ok(Applied {
+        written: writer.written,
+        given,
+        effect,
+    })
 }
 
 /// 返事に出す対象が、当てた後のDBと同じか
@@ -206,6 +233,20 @@ fn facts(object: &Object) -> Option<(State, Option<Ver>, Rev)> {
 /// `link` で結ぶ参照の役割か
 fn is_related(role: Role) -> bool {
     matches!(role, Role::Related | Role::ReflectedIn)
+}
+
+/// 対象が持つ公開範囲。Actorは名前の文章が、実行は作業が持つ
+fn own_audience(object: &Object) -> Option<&Audience> {
+    Some(match object {
+        Object::Actor(_) | Object::Run(_) => return None,
+        Object::Project(own) => &own.now.audience,
+        Object::Goal(own) => &own.now.held.audience,
+        Object::Task(own) => &own.now.held.audience,
+        Object::Doc(own) => &own.now.held.audience,
+        Object::Report(own) => &own.now.audience,
+        Object::Artifact(own) => &own.now.held.audience,
+        Object::Question(own) => &own.now.held.audience,
+    })
 }
 
 fn internal(why: &str) -> StoreError {
@@ -504,6 +545,25 @@ impl Writer<'_> {
             }
         }
         Ok(())
+    }
+
+    /// 使った番号と、厳しくした前からの対象。文章だけの値は、後から変わらない
+    fn effect(&self) -> Result<Effect, StoreError> {
+        let mut effect = Effect::default();
+        for (obj, before) in &self.before {
+            let now = DbView(self.tx).object(*obj)?;
+            let rev = now.as_ref().and_then(facts).map_or(0, |own| own.2.0);
+            let used = version_of(now.as_ref()).used;
+            effect.top = effect.top.max(rev).max(used);
+            let [old, now] = [before, &now].map(|own| own.as_ref().and_then(own_audience));
+            if let (Some(old), Some(now)) = (old, now) {
+                let shut = Audience::newly_closed(old, now);
+                if old.strictest(&shut) != *old {
+                    effect.shut.push((*obj, shut));
+                }
+            }
+        }
+        Ok(effect)
     }
 
     /// 版の番号は使い回さない（WMH-13、36）。使った番号の上限は減らず、新しい版は、操作の前の上限より

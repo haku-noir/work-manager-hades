@@ -53,7 +53,7 @@ pub fn init(store: &Store, generation: &str, op: OpId) -> Changed {
     })
 }
 
-fn view<T>(store: &Store, read: impl FnOnce(&DbView) -> T) -> T {
+pub fn view<T>(store: &Store, read: impl FnOnce(&DbView) -> T) -> T {
     store
         .read_until(Instant::now() + Duration::from_secs(60), |tx| {
             Ok(read(&DbView(tx)))
@@ -81,7 +81,7 @@ pub fn request(by: ActorId) -> Request {
     }
 }
 
-fn input(op: &Op) -> Input {
+pub fn input(op: &Op) -> Input {
     Input::new("test", &json!({"test": format!("{op:?}")}))
 }
 
@@ -99,7 +99,7 @@ fn run_with(store: &Store, request: &Request, op: &Op, edit: impl FnOnce(&mut Ou
 }
 
 /// 送り直すだけ。もう一度判断したら、試験を落とす
-fn resend(store: &Store, request: &Request, input: &Input) -> Changed {
+pub fn resend(store: &Store, request: &Request, input: &Input) -> Changed {
     store.change(request, input, |_| panic!("もう一度判断した"))
 }
 
@@ -154,7 +154,7 @@ pub fn attempt(store: &Store) -> Result<(), StoreError> {
 }
 
 /// すべての表の、すべての行
-fn dump(store: &Store) -> Vec<String> {
+pub fn dump(store: &Store) -> Vec<String> {
     view(store, |DbView(conn)| {
         let mut names = conn
             .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")

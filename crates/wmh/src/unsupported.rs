@@ -13,9 +13,6 @@ pub const OPERATIONS: &[&str] = &[
     "inbox",
     "next",
     "links",
-    "backup list",
-    "backup verify",
-    "backup create",
     "backup restore",
     "export",
     "goal add",
@@ -49,6 +46,8 @@ pub const OPERATIONS: &[&str] = &[
 pub enum Part {
     /// `init --dry-run`
     InitDryRun,
+    /// `backup create --dry-run`
+    BackupDryRun,
     /// Actor、Project、Task、実行、報告、成果物のほかを `show` で開く
     ShowKind(Kind),
     /// `run report` と一緒の、成果物か、その版の登録
@@ -59,6 +58,7 @@ impl From<Part> for Refusal {
     fn from(part: Part) -> Self {
         let message = match part {
             Part::InitDryRun => "init の --dry-run は、この版では扱えない".into(),
+            Part::BackupDryRun => "backup create の --dry-run は、この版では扱えない".into(),
             Part::ShowKind(kind) => format!("{} を開くことは、この版では扱えない", kind.name()),
             Part::NewArtifact => {
                 "報告と一緒に成果物を登録することは、この版では扱えない。登録済みの版だけを挙げられる"

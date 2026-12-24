@@ -741,14 +741,104 @@ fn visibility_matches_the_examples() {
                     own["rev"] = Value::Null;
                 }
             }
-            // 控えの場所の記録は、まだない
-            if name == "visibility.note-failed" {
-                reply["warnings"] = json!([]);
-            }
             even(reply)
         };
+        if name == "visibility.note-failed" {
+            // 記録と同じ名前のフォルダがあると、書けない
+            let notes = place.db().with_file_name("backups").join("notes.jsonl");
+            fs::remove_file(&notes).unwrap();
+            fs::create_dir(&notes).unwrap();
+        }
         let got = play(&place, &example);
         assert_eq!(got["ok"], true, "{name}: {got}");
         assert_eq!(part(got), part(example["stdout"].clone()), "{name}");
     }
+}
+
+/// WMH-41。控えの番号、日時、位置、件数、名前は、作るたびに違う。形、作り手、場所を比べる
+#[test]
+fn backups_match_the_examples() {
+    let place = Place::new();
+    let world = World::new(&place);
+    fs::create_dir(place.dir.join("外付けの保存場所")).unwrap();
+    let part = |reply: &Value| {
+        let mut reply = even(reply.clone());
+        for own in backups_in(&mut reply) {
+            for name in ["id", "at", "position", "objects", "schema"] {
+                assert!(own[name] != Value::Null, "{own}");
+                own[name] = Value::Null;
+            }
+            let file = own["place"].as_str().unwrap();
+            let (folder, file) = file.rsplit_once('/').unwrap();
+            assert!(file.starts_with("wmh-20") && file.ends_with(".sqlite3"));
+            own["place"] = folder.into();
+            // WMHが足した項目
+            own.as_object_mut().unwrap().remove("reapplicable");
+        }
+        reply
+    };
+    for name in [
+        "backup-create.ok",
+        "backup-create.to-by-agent",
+        "backup-create.to-by-person",
+        "backup-list.ok",
+        "backup-verify.ok",
+    ] {
+        let mut example = example(name);
+        if name == "backup-list.ok" {
+            // 例では、利用者が先に作っている。ここでは、索引作りが後に作っている
+            example["stdout"]["data"]["backups"][0]["by"] = Value::Null;
+            example["stdout"]["data"]["backups"][1]["by"] = Value::Null;
+        }
+        if name == "backup-verify.ok" {
+            // 例の世界の時刻で作った、自動の控え
+            let listed = place.with(&[]).ok("backup list", &[], None);
+            let all = listed["data"]["backups"].as_array().unwrap();
+            let auto = all.iter().find(|own| own["by"].is_null()).unwrap();
+            let id = "01QAP4QSE0E3RPH4F6A0RQ3TYJ";
+            example = replaced(&example, &[(id, auto["id"].as_str().unwrap())]);
+        }
+        let argv: Vec<&str> = example["argv"].as_array().unwrap()[1..]
+            .iter()
+            .map(|own| own.as_str().unwrap())
+            .collect();
+        let input = Some(&example["input"]).filter(|own| !own.is_null());
+        let input = input.map(Value::to_string);
+        let env = example["env"]["WMH_FOR"].as_str().unwrap();
+        let op = example["op"].as_str().unwrap();
+        let mut got = place
+            .with(&[("WMH_FOR", env)])
+            .reply(op, &argv, input.as_deref());
+        if name == "backup-list.ok" {
+            let maker = format!("wmh:actor/{}", world.actors[4].0);
+            let own = &mut got["data"]["backups"];
+            let makers: Vec<_> = own
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|own| &own["by"])
+                .collect();
+            assert_eq!(makers.len(), 2);
+            assert!(makers.contains(&&Value::Null) && makers.contains(&&json!(maker)));
+            own[0]["by"] = Value::Null;
+            own[1]["by"] = Value::Null;
+        }
+        assert_eq!(part(&got), part(&example["stdout"]), "{name}");
+    }
+}
+
+/// 返事の中の控えのすべて
+fn backups_in(reply: &mut Value) -> Vec<&mut Value> {
+    let Some(data) = reply.get_mut("data").and_then(Value::as_object_mut) else {
+        return Vec::new();
+    };
+    let mut all = Vec::new();
+    for (name, own) in data {
+        match name.as_str() {
+            "backup" => all.push(own),
+            "backups" => all.extend(own.as_array_mut().unwrap()),
+            _ => {}
+        }
+    }
+    all
 }
