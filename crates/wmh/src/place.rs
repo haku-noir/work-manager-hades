@@ -46,6 +46,11 @@ pub fn places(data: Option<&str>) -> Result<Places, Refusal> {
     })
 }
 
+/// 設定ファイルのフォルダを、`WMH_CONFIG` で渡されたか
+pub fn config_is_given() -> Result<bool, Refusal> {
+    Ok(given("WMH_CONFIG")?.is_some())
+}
+
 /// `init` では、環境変数と引数で、別の場所を渡すことを断る。片方を黙って捨てると、頼んだのと違う
 /// 場所に、新しいDBを作るため
 pub fn agree(data: Option<&str>) -> Result<(), Refusal> {

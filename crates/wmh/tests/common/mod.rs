@@ -104,6 +104,18 @@ impl Place {
         })
     }
 
+    /// OSごとの決まった、設定ファイルのフォルダ
+    pub fn config(&self) -> PathBuf {
+        let own = if cfg!(windows) {
+            self.dir.join("APPDATA")
+        } else if cfg!(target_os = "macos") {
+            self.dir.join("HOME").join("Library/Application Support")
+        } else {
+            self.dir.join("XDG_CONFIG_HOME")
+        };
+        own.join("cosmos")
+    }
+
     pub fn db(&self) -> PathBuf {
         self.root().join("main/underworld/wmh.sqlite3")
     }

@@ -41,7 +41,7 @@ cargo build
 | macOS | `~/Library/Application Support/cosmos` | 同じ |
 | Linux | `~/.local/share/cosmos` | `~/.config/cosmos` |
 
-試すだけなら、環境変数で、記録と設定の**両方**を別の場所にします。どちらも絶対パスで書きます。`WMH_DATA` か `--data` だけでは、設定ファイルは決まった場所に作られます。
+試すだけなら、環境変数で、記録と設定の**両方**を別の場所にします。どちらも絶対パスで書きます。`WMH_DATA` か `--data` だけでは、設定ファイルは決まった場所に作られます。作った場所は、`wmh init` の返事の「設定ファイル」に出ます。
 
 ```sh
 export WMH_DATA="$HOME/wmh-try/data" WMH_CONFIG="$HOME/wmh-try/config"

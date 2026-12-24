@@ -1,16 +1,18 @@
 //! 扱える操作の一覧。操作を足すときは、[`OPERATIONS`] に1件を足し、変換を [`make`] に書く。
 
+use std::path::Path;
+
 use serde_json::json;
 use wmh_rules::ids::Rev;
 use wmh_rules::reject::{Input as Item, Reason};
 use wmh_rules::{Conversation, Ids, Init, Op, init as first_admin};
-use wmh_store::{Done, Input, SCHEMA_VERSION, Store, claim_data_root, settings};
+use wmh_store::{CosmosFile, Done, Input, SCHEMA_VERSION, Store, claim_data_root, settings};
 
 use crate::backup;
 use crate::call::{Call, reader_only, warnings};
 use crate::export;
 use crate::input::{Fields, TITLE};
-use crate::place::{agree, places};
+use crate::place::{agree, config_is_given, places};
 use crate::redact;
 use crate::refusal::Refusal;
 use crate::reply::{CONTRACT, Reply, reference};
@@ -782,11 +784,18 @@ pub fn init(call: &Call) -> Result<Reply, Refusal> {
     let settings = settings(&places.config_dir)?;
     let mut ids = NewIds::new(at)?;
     let (root, file) = claim_data_root(&places)?;
+    let made = file == CosmosFile::Created;
     let generation = ids.next();
     let input = Input::new("init", &content);
     let store = Store::new(&root, &settings);
     let done = store.init(generation, op, &reader, &input, file, |view| {
         first_admin(view, &mut ids, &first)
+    });
+    let told = settings_place(&places.config_dir, made)?;
+    let done = done.map_err(|error| Refusal {
+        // 断っても、作った設定ファイルは残る
+        notes: if made { told.clone() } else { Vec::new() },
+        ..error.into()
     })?;
     let (Done::Applied(own) | Done::Replayed(own)) = done;
     // 再送では、`cosmos.toml` の今の様子でなく、最初にしたことを返す（WMH-10）
@@ -795,8 +804,24 @@ pub fn init(call: &Call) -> Result<Reply, Refusal> {
     let root = root.path().to_string_lossy();
     Ok(Reply {
         warnings: warnings(&own),
+        notes: told,
         ..Reply::new(json!({"data_root": root, "settings": settings, "admin": admin}))
     })
+}
+
+/// 設定ファイルの場所を示す文。`--data` は記録の場所だけを決めるので、決まった場所に作ったときは、そのことも
+/// 知らせる
+fn settings_place(folder: &Path, made: bool) -> Result<Vec<String>, Refusal> {
+    let file = folder.join("cosmos.toml");
+    let new = if made { "（新しく作った）" } else { "" };
+    let mut all = vec![format!("設定ファイル: {}{new}", file.display())];
+    if made && !config_is_given()? {
+        all.push(
+            "  WMH_CONFIG がないので、OSごとの決まった場所に作った。--data で変わるのは、記録の場所だけ"
+                .into(),
+        );
+    }
+    Ok(all)
 }
 
 #[cfg(test)]

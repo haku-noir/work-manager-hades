@@ -25,6 +25,8 @@ pub struct Reply {
     pub next: Option<String>,
     /// 人向けの文を、`data` から作らずに決めるとき
     pub text: Option<String>,
+    /// 人向けの文にだけ足す行。約束の形にないので、JSONには出さない
+    pub notes: Vec<String>,
 }
 
 impl Reply {
@@ -37,6 +39,7 @@ impl Reply {
             untold: false,
             next: None,
             text: None,
+            notes: Vec::new(),
         }
     }
 
@@ -49,13 +52,16 @@ impl Reply {
         })
     }
 
-    /// 人向けの文章。返事と同じだけの情報を出す
+    /// 人向けの文章。返事と同じだけの情報と、`notes` を出す
     pub fn text(&self, op: Option<OpId>) -> String {
         if let Some(text) = &self.text {
             return text.clone();
         }
         let mut out = String::new();
         lines(&self.data, 0, &mut out);
+        for note in &self.notes {
+            let _ = writeln!(out, "{note}");
+        }
         for warning in &self.warnings {
             let part = |key: &str| warning[key].as_str().unwrap_or_default();
             let _ = writeln!(
@@ -114,6 +120,9 @@ impl Refusal {
             if !all.is_empty() {
                 let _ = write!(out, "\n  {label}: {all}");
             }
+        }
+        for note in &self.notes {
+            let _ = write!(out, "\n  {note}");
         }
         plain(&out)
     }

@@ -3,6 +3,7 @@
 mod common;
 
 use std::fs;
+use std::path::Path;
 
 use common::world::World;
 use common::{Caller, Place, contract, no_codex, records};
@@ -314,6 +315,78 @@ fn init_refuses_two_different_places_and_a_second_run() {
         "not_permitted",
     );
     assert_eq!(error["rule"], "WMH-40");
+}
+
+/// 設定ファイルを作った場所を、人向けの文で示す。`--data` だけを渡した人が、設定ファイルは別の所にできたと
+/// 気付けるように、決まった場所に作ったときは、そのことも書く。JSONの形は変えない
+#[test]
+fn init_tells_people_where_the_settings_are() {
+    let run = |place: &Place, env: &[(&str, &str)], args: &[&str]| {
+        let args = [&["init", "--admin-name", "名前", "--op", OP], args].concat();
+        place.with(env).run(&args, None)
+    };
+    let line = |text: &str| {
+        let own = text.lines().map(str::trim);
+        let own = own.filter_map(|own| own.strip_prefix("設定ファイル: "));
+        let own: Vec<_> = own.collect();
+        assert!(own.len() <= 1, "{text}");
+        own.first().map(|own| (*own).to_owned())
+    };
+    let usual = "WMH_CONFIG";
+
+    // 決まった場所
+    let place = Place::new();
+    let data = place.path("data");
+    let own = run(&place, &[], &["--data", &data]).stdout;
+    let file = place.config().join("cosmos.toml");
+    assert!(file.exists());
+    let told = line(&own).unwrap();
+    assert!(told.starts_with(file.to_str().unwrap()), "{told}");
+    assert!(
+        told.contains("新しく作った") && own.contains(usual),
+        "{own}"
+    );
+    // 送り直しでは、今回は作っていない
+    let own = run(&place, &[], &["--data", &data]).stdout;
+    assert!(!line(&own).unwrap().contains("新しく作った"), "{own}");
+    // JSONには、足さない
+    let own = run(&place, &[], &["--data", &data, "--json"]).json();
+    let keys: Vec<&String> = own["data"].as_object().unwrap().keys().collect();
+    assert_eq!(keys, ["admin", "data_root", "settings"]);
+
+    // 渡された場所
+    let place = Place::new();
+    let config = place.path("config");
+    let env = [("WMH_CONFIG", config.as_str())];
+    let own = run(&place, &env, &["--data", &place.path("data")]).stdout;
+    let told = line(&own).unwrap();
+    let file = Path::new(&config).join("cosmos.toml");
+    assert!(told.starts_with(file.to_str().unwrap()), "{told}");
+    assert!(
+        told.contains("新しく作った") && !own.contains(usual),
+        "{own}"
+    );
+}
+
+/// 領域は作れなくても、設定ファイルを作ってあれば、断る文で示す
+#[test]
+fn init_tells_of_the_settings_even_when_refused() {
+    let place = Place::new();
+    place.init();
+    fs::remove_file(place.config().join("cosmos.toml")).unwrap();
+    let args = ["init", "--admin-name", "名前"];
+    let first = place.run(&args);
+    assert_eq!(first.code, 1);
+    let file = place.config().join("cosmos.toml");
+    assert!(file.exists());
+    assert!(
+        first.stderr.contains(file.to_str().unwrap()),
+        "{}",
+        first.stderr
+    );
+    // 二度目は、もう作ってある
+    let second = place.run(&args);
+    assert!(!second.stderr.contains("cosmos.toml"), "{}", second.stderr);
 }
 
 #[test]
