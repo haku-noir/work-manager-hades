@@ -177,6 +177,16 @@ pub(crate) fn read(folder: &Path) -> io::Result<Record> {
     fs::read(folder.join(FOLDER).join(FILE)).map(Record)
 }
 
+/// 記録の全部。ファイルがなければ空にする。あるのに読めないときは断る。一時的に読めないだけのものを「ない」と
+/// 見ると、DBより先に進んだ行を見落とす
+pub(crate) fn whole(folder: &Path) -> Result<Record, StoreError> {
+    match read(folder) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Record::default()),
+        Err(_) => Err(StoreError::Unavailable("控えの後の記録を読めない".into())),
+        own => Ok(own?),
+    }
+}
+
 /// 控えを作る処理の中で、記録に書く。記録がDBより先に進んでいれば、まだ当てていない行があるので、DBが覚えて
 /// いる行を、書いた後も進めない。控えに覚えさせる行も、同じになる
 pub(crate) fn beside<T>(
@@ -184,8 +194,15 @@ pub(crate) fn beside<T>(
     folder: &Path,
     write: impl FnOnce() -> Result<T, StoreError>,
 ) -> Result<T, StoreError> {
-    let (ahead, whole) = read(folder).unwrap_or_default().ahead(tx)?;
-    let origin = Memory::read(tx)?.filter(|_| !(whole && ahead.is_empty()));
+    // 読めなければ、先に進んでいるかが分からない。控えは作れるので断らず、進んでいるものとして扱う
+    let settled = match whole(folder) {
+        Err(_) => false,
+        Ok(record) => {
+            let (ahead, whole) = record.ahead(tx)?;
+            whole && ahead.is_empty()
+        }
+    };
+    let origin = Memory::read(tx)?.filter(|_| !settled);
     let done = write();
     if let Some(own) = origin {
         own.keep(tx)?;

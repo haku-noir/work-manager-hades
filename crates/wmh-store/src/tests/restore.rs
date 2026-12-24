@@ -1804,6 +1804,35 @@ fn old_and_torn(how: &str, refused_first: bool) {
     assert_eq!(open(&store, project), lost, "{how}");
 }
 
+/// 記録があるのに読めないときは、「ない」とみなさずに断る。読めるようになれば、同じ操作のまま戻せる
+#[test]
+fn wmh_36_37_an_unreadable_record_is_not_taken_as_missing() {
+    let dir = TempDir::new("unreadable-record");
+    let root = made(&dir, "root");
+    let store = patient(&root);
+    let project = new_project(&store, NOON);
+    let backup = now(&store, NOON);
+    let old = fs::read(db(&root)).unwrap();
+    turn(&store, project, Permission::Deny, NOON + 1000);
+    fs::write(db(&root), old).unwrap();
+    let record = backups(&root).join("notes.jsonl");
+    let kept = record.with_extension("kept");
+    fs::rename(&record, &kept).unwrap();
+    // 同じ名前のフォルダは、どのOSでも、ファイルとしては読めない
+    fs::create_dir(&record).unwrap();
+    let request = by_person(&store, NOON + 2000);
+    for accept_loss in [false, true] {
+        let done = restore_by(&store, &request, Source::Id(backup.id), accept_loss);
+        let why = "控えの後の記録を読めない".to_owned();
+        assert_eq!(done, Err(ChangeError::Store(StoreError::Unavailable(why))));
+    }
+    fs::remove_dir(&record).unwrap();
+    fs::rename(&kept, &record).unwrap();
+    let done = restore_by(&store, &request, Source::Id(backup.id), true);
+    assert!(done.unwrap().unwrap().skipped);
+    assert!(!open(&store, project));
+}
+
 /// WMH-36、37。記録がないか空なら、今のDBを信じる。行が一つでもあり、DBが覚えている行がその中になければ、記録の
 /// 方が進んでいるとみなす。時計が戻っていても、DBの方が新しくても同じ
 #[test]

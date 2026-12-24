@@ -207,7 +207,7 @@ impl Store {
                 let tx = conn
                     .transaction_with_behavior(TransactionBehavior::Immediate)
                     .map_err(StoreError::from)?;
-                (ahead, sure) = notes::read(&self.folder).unwrap_or_default().ahead(&tx)?;
+                (ahead, sure) = notes::whole(&self.folder)?.ahead(&tx)?;
                 let making = Making {
                     tx: &tx,
                     at: request.at,
@@ -231,7 +231,7 @@ impl Store {
         }
 
         let linked = self.link(seen)?;
-        let record = notes::read(&self.folder).unwrap_or_default();
+        let record = notes::whole(&self.folder)?;
         let limit = record.limit(&own)?.max(top);
         let limit = match linked.whole && sure {
             true => Ok(limit),
@@ -372,7 +372,7 @@ impl Store {
     /// 控えより後の記録。そろっているのは、この場所で使い続けた記録に、控えが覚えている行があり、その後に途切れ
     /// がないときだけ。控えと組の記録は、控えが覚えている分より後のことを持たないので、読まない
     fn link(&self, seen: Option<String>) -> Result<Linked, StoreError> {
-        let home = notes::read(&self.folder).unwrap_or_default();
+        let home = notes::whole(&self.folder)?;
         let here = home.is_kept_at(&self.folder)? && home.ends_whole();
         let seen = seen.unwrap_or_default();
         // 写したものを置いて使い続けた記録には、写した後の、元の場所の分がない
