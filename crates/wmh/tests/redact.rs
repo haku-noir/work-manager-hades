@@ -1,0 +1,466 @@
+//! 本文を消す操作（8章。WMH-27、28、41）を、コマンドを起動して確かめる。
+
+mod common;
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use common::world::{World, reference};
+use common::{Place, contract};
+use rusqlite::Connection;
+use serde_json::{Value, json};
+use wmh_rules::TEXT_COLUMNS;
+
+/// どの8文字も、ほかの所にはない文字
+const SECRET: &str = "Zq7-hX2kPv9_Lm4RtW8sYc3";
+const HUMAN: [(&str, &str); 1] = [("WMH_FOR", "human")];
+
+/// `--match -` で呼ぶ。`words` は標準入力に渡す
+fn redact(place: &Place, words: &str, more: &[&str]) -> Value {
+    let args = [&["redact", "--match", "-", "--json"], more].concat();
+    place.with(&HUMAN).reply("redact", &args, Some(words))
+}
+
+fn done(place: &Place, words: &str, more: &[&str]) -> Value {
+    let own = redact(place, words, more);
+    assert_eq!(own["ok"], true, "{own}");
+    own["data"].clone()
+}
+
+fn files(folder: &Path) -> Vec<PathBuf> {
+    let all = fs::read_dir(folder).unwrap().map(|own| own.unwrap().path());
+    let all = all.flat_map(|own| match own.is_dir() {
+        true => files(&own),
+        false => vec![own],
+    });
+    all.collect()
+}
+
+fn holding(place: &Place) -> usize {
+    let parts: Vec<&str> = (0..=SECRET.len() - 8)
+        .map(|at| &SECRET[at..at + 8])
+        .collect();
+    let all = files(&place.root()).into_iter().filter(|path| {
+        let bytes = fs::read(path).unwrap();
+        let mut chunks = bytes.utf8_chunks();
+        chunks.any(|own| parts.iter().any(|part| own.valid().contains(part)))
+    });
+    all.count()
+}
+
+/// 例と同じ所に、秘密を書いておく
+fn hide(place: &Place) {
+    let conn = Connection::open(place.db()).unwrap();
+    let report = reference("R4");
+    let report = report.split('/').nth(1).unwrap();
+    let doc = reference("N1");
+    let doc = doc.split('/').nth(1).unwrap();
+    let sql = "UPDATE texts SET body = body || ?1, erasures = erasures + 1
+               WHERE id IN (SELECT body FROM reports WHERE id = ?2
+                            UNION SELECT body FROM document_versions WHERE doc = ?2)";
+    conn.execute(sql, [SECRET, report]).unwrap();
+    conn.execute(sql, [&*format!("{SECRET}\n{SECRET}"), doc])
+        .unwrap();
+}
+
+#[test]
+fn redacting_matches_the_examples() {
+    let place = Place::new();
+    World::full(&place);
+    hide(&place);
+    let to = place.path("外付けの保存場所");
+    fs::create_dir(&to).unwrap();
+    let person = reference("U");
+    place
+        .with(&HUMAN)
+        .ok("backup create", &["--as", &person, "--to", &to], None);
+    place
+        .with(&HUMAN)
+        .ok("backup create", &["--as", &person], None);
+    for name in ["redact.look", "redact.ok"] {
+        let example = contract(&format!("wmh-io/examples/{name}.json"));
+        let argv = example["argv"].as_array().unwrap()[1..].iter();
+        let argv: Vec<&str> = argv.map(|own| own.as_str().unwrap()).collect();
+        let mut got = place.with(&HUMAN).reply("redact", &argv, Some(SECRET));
+        let mut wanted = example["stdout"].clone();
+        // 控えの数、場所、時刻、文は、この世界のもの
+        for own in [&mut got, &mut wanted] {
+            own["data"]["backups_erased"] = (own["data"]["backups_erased"] != 0).into();
+            for own in own["data"]["outside"].as_array_mut().unwrap() {
+                let place = own["place"].as_str().unwrap();
+                assert!(place.contains("外付けの保存場所") && own["at"].is_string());
+                (own["place"], own["at"]) = (Value::Null, Value::Null);
+            }
+            for own in own["warnings"].as_array_mut().unwrap() {
+                assert!(
+                    own["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("無効にしてください")
+                );
+                own["message"] = Value::Null;
+            }
+        }
+        assert_eq!(got, wanted, "{name}");
+    }
+    assert_eq!(holding(&place), 0);
+}
+
+/// 文章を持つどの列に書いてあっても、見つけて消す。消した後も、すべての対象を開け、履歴を読める
+#[test]
+fn wmh_27_every_text_column_is_erased() {
+    let place = Place::new();
+    World::full(&place);
+    let conn = Connection::open(place.db()).unwrap();
+    // 一覧の列が指す文章のすべてに、秘密を足す
+    let mut filled = 0;
+    for own in TEXT_COLUMNS {
+        let (table, column) = own.column.split_once('.').unwrap();
+        let sql = format!(
+            "UPDATE texts SET body = body || ?1, erasures = erasures + 1
+             WHERE instr(body, ?1) = 0 AND id IN (SELECT {column} FROM {table})"
+        );
+        filled += usize::from(conn.execute(&sql, [SECRET]).unwrap() > 0);
+    }
+    assert!(filled > 30, "{filled}");
+    let left = "SELECT count(*) FROM texts WHERE instr(body, ?1) = 0";
+    let left: i64 = conn.query_row(left, [SECRET], |row| row.get(0)).unwrap();
+    let all: Vec<String> = {
+        let kinds = [
+            ("project", "projects"),
+            ("actor", "actors"),
+            ("goal", "goals"),
+            ("task", "tasks"),
+            ("question", "questions"),
+            ("run", "runs"),
+            ("report", "reports"),
+            ("artifact", "artifacts"),
+            ("doc", "documents"),
+        ];
+        let each = kinds.iter().flat_map(|(kind, table)| {
+            let mut all = conn.prepare(&format!("SELECT id FROM {table}")).unwrap();
+            let all = all.query_map([], |row| row.get::<_, String>(0)).unwrap();
+            all.map(|id| format!("wmh:{kind}/{}", id.unwrap()))
+                .collect::<Vec<_>>()
+        });
+        each.collect()
+    };
+    drop(conn);
+    // どの列にもない文章は、下書きから外れた前の内容だけ
+    assert!(left < 10, "{left}");
+
+    let person = reference("U");
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let start = human.ok("changes", &me, None)["data"]["position"].take();
+    let own = done(
+        &place,
+        SECRET,
+        &["--as", &person, "--reason", "誤って書いた"],
+    );
+    assert_eq!(
+        (&own["erased"], &own["pending"]),
+        (&json!(true), &json!(false))
+    );
+    assert_eq!(holding(&place), 0);
+
+    // 消したところは、参照と版を付けて、変化に出る
+    let found: BTreeSet<&str> = own["found"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|own| own["ref"].as_str().unwrap())
+        .collect();
+    let mut told = BTreeSet::new();
+    let mut after = start.as_str().unwrap().to_owned();
+    loop {
+        let own = human.ok(
+            "changes",
+            &[
+                &me[..],
+                &["--after", &after, "--type", "redacted", "--limit", "200"],
+            ]
+            .concat(),
+            None,
+        );
+        for own in own["data"]["items"].as_array().unwrap() {
+            told.insert(own["ref"].as_str().unwrap().to_owned());
+        }
+        match own["more"]["next"].as_str() {
+            Some(next) => after = next.into(),
+            None => break,
+        }
+    }
+    assert_eq!(
+        told.iter().map(String::as_str).collect::<BTreeSet<_>>(),
+        found
+    );
+
+    for own in &all {
+        let state = human.ok("resolve", &[own, "--as", &person], None)["data"]["items"][0].take();
+        assert!(
+            ["ok", "lost"].contains(&state["status"].as_str().unwrap()),
+            "{state}"
+        );
+        if !own.starts_with("wmh:doc/") {
+            let shown = human.ok("show", &[own, "--as", &person], None);
+            assert_eq!(shown["data"]["items"][0]["status"], "ok", "{own}");
+        }
+        let past = human
+            .ok("history", &[own, "--limit", "200", "--as", &person], None)
+            .to_string();
+        assert!(
+            past.contains("redacted") || !found.iter().any(|at| at.starts_with(own.as_str())),
+            "{own}"
+        );
+        assert!(!past.contains(SECRET));
+    }
+    human.ok("backup create", &me, None);
+}
+
+/// 参照の全体や、パスの全体を消しても、参照として読める
+#[test]
+fn wmh_27_an_erased_reference_can_still_be_read() {
+    let place = Place::new();
+    let person = place.init();
+    let own = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let url = "url:https://example.com/Zq7-hX2k";
+    let input =
+        json!({"title": "架空の題", "inputs": [url, "git:example@abcdef0:docs/Zq7-hX2k.md"]});
+    let task = own.make("task add", &me, input);
+    for words in [url, "docs/Zq7-hX2k.md"] {
+        done(
+            &place,
+            words,
+            &["--as", &person, "--reason", "誤って書いた"],
+        );
+    }
+    let shown = own.ok("show", &[&task, "--as", &person], None);
+    let inputs = &shown["data"]["items"][0]["detail"]["inputs"];
+    assert_eq!(inputs[0]["ref"], "url:［消去］");
+    assert_eq!(inputs[1]["ref"], "git:example@abcdef0:［消去］");
+}
+
+/// 直した版が前の版と同じ文章を使っていれば、どちらの版も一覧と変化に出す。写しは版ごとにあるため
+#[test]
+fn wmh_27_every_version_with_the_words_is_told() {
+    let place = Place::new();
+    let person = place.init();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let input = json!({
+        "title": "架空の題", "purpose": format!("目的 {SECRET}"), "conditions": ["条件"],
+        "ready": true,
+    });
+    let task = human.make("task add", &me, input);
+    let edit = json!({"scope": "範囲"}).to_string();
+    human.ok("task edit", &[&task, "--as", &person], Some(&edit));
+    let start = human.ok("changes", &me, None)["data"]["position"].take();
+    let own = done(
+        &place,
+        SECRET,
+        &["--as", &person, "--reason", "誤って書いた"],
+    );
+    let both = [1, 2].map(|no| format!("{task}@{no}"));
+    let found = both
+        .each_ref()
+        .map(|own| json!({"ref": own, "field": "purpose", "count": 1}));
+    assert_eq!(own["found"], json!(found));
+    let after = ["--after", start.as_str().unwrap(), "--as", &person];
+    let told = human.ok("changes", &after, None);
+    let told = told["data"]["items"].as_array().unwrap().iter();
+    assert_eq!(told.map(|own| own["ref"].clone()).collect::<Vec<_>>(), both);
+}
+
+/// 対象で消すと、その版を開いても `lost` と返る。ほかの版と題は残る。根拠にしていた目標は「要再確認」になる
+#[test]
+fn wmh_27_an_erased_version_is_lost() {
+    let place = Place::new();
+    World::full(&place);
+    let person = reference("U");
+    let human = place.with(&HUMAN);
+    let erase = |target: &str| {
+        let args = [
+            "--as",
+            &person,
+            "--target",
+            target,
+            "--reason",
+            "誤って書いた",
+        ];
+        human.ok("redact", &args, None)["data"].take()
+    };
+    let status = |own: &str| {
+        let mut own = human.ok("resolve", &[own, "--as", &person], None)["data"]["items"][0].take();
+        assert_ne!(own["title"], "［消去］");
+        own["status"].take()
+    };
+    let doc = reference("N1");
+    let (old, now) = (format!("{doc}@1"), format!("{doc}@2"));
+    let own = erase(&old);
+    assert_eq!(
+        own["found"],
+        json!([{"ref": old, "field": "body", "count": 1}])
+    );
+    assert_eq!(
+        [status(&old), status(&now), status(&doc)],
+        ["lost", "ok", "ok"]
+    );
+    erase(&now);
+    assert_eq!([status(&now), status(&doc)], ["lost", "lost"]);
+    // もう消してあれば、消すものはない
+    let again = erase(&now);
+    assert_eq!(
+        (&again["found"], &again["erased"]),
+        (&json!([]), &json!(false))
+    );
+
+    // 根拠にした報告と、文書の版を消す
+    for (goal, evidence, version) in [("G2", "R4", ""), ("G5", "N5", "@1")] {
+        let (goal, evidence) = (reference(goal), reference(evidence) + version);
+        let recheck = || {
+            let own = human.ok("show", &[&goal, "--as", &person], None);
+            own["data"]["items"][0]["detail"]["criteria"][0]["needs_recheck"].clone()
+        };
+        assert_eq!(recheck(), json!([]));
+        erase(&evidence);
+        assert_eq!(
+            recheck(),
+            json!([{"code": "evidence_lost", "ref": evidence}])
+        );
+        assert_eq!(status(&evidence), "lost");
+    }
+}
+
+/// 文字列の渡し方。引数に書いたもの、改行だけのもの、理由に入っているものを断り、文字列を返事に出さない
+#[test]
+fn wmh_27_words_come_only_from_stdin() {
+    let place = Place::new();
+    let person = place.init();
+    let own = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let title = format!("題 {SECRET}");
+    let task = own.make(
+        "task add",
+        &me,
+        json!({"title": title, "purpose": "一行目\nKx7-secret-2\n三行目"}),
+    );
+    let refused = |args: &[&str], input: &str| {
+        let args = [&["redact", "--json"], &me[..], args].concat();
+        let out = own.run(&args, Some(input.as_bytes()));
+        assert_eq!(out.code, 2, "{args:?} {}", out.stdout);
+        assert!(!(out.stdout + &out.stderr).contains(SECRET));
+    };
+    let reason = ["--reason", "誤って書いた"];
+    refused(&[&["--match", SECRET][..], &reason].concat(), "");
+    refused(&reason, SECRET);
+    refused(
+        &[&["--match", "-", "--target", &task][..], &reason].concat(),
+        SECRET,
+    );
+    refused(&[&["--target", &task][..], &reason].concat(), "");
+    refused(&["--match", "-"], SECRET);
+    refused(&["--match", "-", "--input", "-"], r#"{"reason": "理由"}"#);
+    refused(&[&["--match", "-"][..], &reason].concat(), "\r\n");
+    refused(&["--match", "-", "--reason", &title], SECRET);
+    refused(
+        &[&["--match", "-", "--count", "多い"][..], &reason].concat(),
+        SECRET,
+    );
+    let out = own.run(
+        &[&["redact", "--json", "--match", "-"], &me[..], &reason].concat(),
+        Some(&[0xff, 0xfe]),
+    );
+    assert_eq!(out.code, 2);
+
+    // Windowsの道具が付ける改行と、改行の書き方の違いを問わない
+    let args = [&me[..], &reason].concat();
+    let found = done(&place, "一行目\r\nKx7-secret-2\r\n", &args);
+    assert_eq!(
+        found["found"],
+        json!([{"ref": task, "field": "purpose", "count": 1}])
+    );
+    let found = done(&place, &format!("{SECRET}\n"), &args);
+    assert_eq!(
+        found["found"],
+        json!([{"ref": task, "field": "title", "count": 1}])
+    );
+    let shown = own.ok("show", &[&task, "--as", &person], None)["data"]["items"][0].take();
+    assert_eq!(
+        (&shown["title"], &shown["detail"]["purpose"]),
+        (&json!("題 ［消去］"), &json!("［消去］\n三行目"))
+    );
+    assert_eq!(holding(&place), 0);
+}
+
+/// 短い文字列は、一覧で見た件数を渡すまで消さない
+#[test]
+fn wmh_27_short_words_are_counted_first() {
+    let place = Place::new();
+    let person = place.init();
+    let own = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let task = own.make(
+        "task add",
+        &me,
+        json!({"title": "暗証の話", "purpose": "2468と2468"}),
+    );
+    let looked = done(&place, "2468", &["--as", &person, "--dry-run"]);
+    assert_eq!(
+        looked["found"],
+        json!([{"ref": task, "field": "purpose", "count": 2}])
+    );
+    let args = ["--as", person.as_str(), "--reason", "誤って書いた"];
+    let error = redact(&place, "2468", &args)["error"].take();
+    assert_eq!(
+        (&error["code"], &error["rule"]),
+        (&json!("blocked"), &json!("WMH-27"))
+    );
+    assert_eq!(error["next"], json!(["redact --dry-run"]));
+    let told = error["message"].as_str().unwrap();
+    assert!(told.contains("2件") && !told.contains("2468"), "{told}");
+    let own = done(&place, "2468", &[&args[..], &["--count", "2"]].concat());
+    assert_eq!(own["erased"], true);
+}
+
+/// エージェントも、代理の記録もできない。あるかどうかも分からない
+#[test]
+fn wmh_41_only_a_person_erases() {
+    let place = Place::new();
+    let person = place.init();
+    let me = ["--as", person.as_str()];
+    let human = place.with(&HUMAN);
+    let agent = human.make(
+        "actor add",
+        &me,
+        json!({"name": "実装担当", "kind": "agent"}),
+    );
+    human.make("task add", &me, json!({"title": SECRET}));
+    let claude = place.with(&[("WMH_FOR", "ai:claude")]);
+    let ask = |words: &str, more: &[&str]| {
+        let args = [
+            &[
+                "redact",
+                "--match",
+                "-",
+                "--json",
+                "--as",
+                &agent,
+                "--reason",
+                "理由",
+                "--op",
+                "01QAP8QZ00YYPN7BZNJT28ZW04",
+            ],
+            more,
+        ]
+        .concat();
+        claude.reply("redact", &args, Some(words))
+    };
+    for more in [&[][..], &["--dry-run"], &["--decided-by", &person]] {
+        let own = ask(SECRET, more);
+        assert_eq!(own["error"]["code"], "needs_person");
+        assert_eq!(own, ask("どこにもない文字列", more));
+    }
+}

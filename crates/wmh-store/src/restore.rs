@@ -24,6 +24,7 @@ use crate::backup::{
 use crate::codec::{ai_text, broken, event_value, named, number, read_ai_value, ulid};
 use crate::lock::Lock;
 use crate::notes::{self, FOLDER};
+use crate::redact::{self, versions_with, whole};
 use crate::request::{Key, Record};
 use crate::store::Replacing;
 use crate::{ChangeError, DbView, Input, Position, Store, StoreError, Trouble};
@@ -40,8 +41,6 @@ const TABLES: [(Kind, &str, bool); 9] = [
     (Kind::Artifact, "artifacts", true),
     (Kind::Question, "questions", true),
 ];
-/// 全体を消した文章
-const ERASED: &str = "［消去］";
 /// 書き戻すときに、一度に写すページの数。鍵は、終わるまで放さない
 const PAGES: i32 = 50;
 /// 使った番号の分からない控えから戻すときに、番号を数え始める時刻（2026年1月1日0時、UTC）と、番号を一つ進める
@@ -264,6 +263,10 @@ impl Store {
             Some(conn) => carry(conn, &tx)?,
             None => notes::adopt(&tx, known.limit.clone()?)?,
         }
+        // 控えの中と空き領域に、消したものが残っていることがある
+        if live.is_none() || fixed.redacted > 0 {
+            redact::begin_erasing(&tx)?;
+        }
         let generation = new_id(request.at)?.to_string();
         tx.execute("DELETE FROM backup_info", [])
             .and_then(|_| tx.execute("UPDATE meta SET generation = ?1", [&generation]))
@@ -340,6 +343,10 @@ impl Store {
         }
         drop(own);
         drop(made);
+        // もう戻したので、片付けられなくても、次の操作に任せる
+        if let Ok(mut conn) = self.open_to_write(deadline) {
+            let _ = self.finish_erasing(&mut conn, request.at, deadline);
+        }
         done.troubles = met.all();
         // もう書き戻したので、確かめられないだけの失敗も、途中で止まったのと同じに扱い、送り直してもらう
         match self.generation() {
@@ -620,7 +627,7 @@ impl Known<'_> {
         let now = own.now.filter(|now| *now > own.erasures);
         let (body, count) = match (gone, now) {
             (Some(gone), now) if gone > own.erasures.max(now.unwrap_or_default()) => {
-                (ERASED.to_owned(), gone)
+                (whole(tx, &id)?, gone)
             }
             (_, Some(count)) => {
                 let sql = "SELECT body FROM texts WHERE id = ?1";
@@ -631,24 +638,14 @@ impl Known<'_> {
         };
         let sql = "SELECT body FROM texts WHERE id = ?1";
         let old: String = tx.query_row(sql, [&id], |row| row.get(0))?;
-        let sql = "UPDATE texts SET body = ?2, erasures = ?3 WHERE id = ?1";
-        tx.execute(sql, (&id, &body, count))?;
+        redact::erase(tx, &id, &body, count, &own.op)?;
         if body == old {
             return Ok(());
         }
-        tx.execute(
-            "UPDATE requests SET input = NULL WHERE op_id = ?1",
-            [&own.op],
-        )?;
-        let version = version_with(tx, own)?;
-        act.tell(
-            tx,
-            EventKind::Redacted,
-            own.of,
-            version,
-            Some(&own.field),
-            None,
-        )?;
+        for version in versions_with(tx, &id, own.of)? {
+            let op = act.op.0.to_string();
+            redact::tell(tx, &op, own.of, version, &own.field, &None)?;
+        }
         fixed.redacted += 1;
         Ok(())
     }
@@ -663,22 +660,6 @@ struct Text {
     /// 消した回数。控えの中と、今のDBのもの
     erasures: i64,
     now: Option<i64>,
-}
-
-/// その文章を使っている、最も新しい版。版に入らない文章なら、対象の今の版
-fn version_with(conn: &Connection, own: &Text) -> Result<Option<Ver>, StoreError> {
-    let sql = "SELECT max(version) FROM (
-         SELECT version FROM goal_versions WHERE ?1 IN (outcome, scope, out_of_scope)
-         UNION ALL SELECT version FROM task_versions
-             WHERE ?1 IN (purpose, scope, out_of_scope, integrate_into)
-         UNION ALL SELECT version FROM acceptance_conditions WHERE text = ?1
-         UNION ALL SELECT version FROM question_versions WHERE ?1 IN (text, recommended_reason)
-         UNION ALL SELECT version FROM question_options WHERE ?1 IN (label, text)
-         UNION ALL SELECT version FROM document_versions WHERE ?1 IN (body, note)
-         UNION ALL SELECT version FROM artifact_versions WHERE ?1 IN (place, digest))";
-    let found: Option<u64> = conn.query_row(sql, [own.id.0.to_string()], |row| row.get(0))?;
-    let now = version_of(DbView(conn).object(own.of)?.as_ref()).now;
-    Ok(found.and_then(Ver::new).or(now))
 }
 
 /// 対象ごとの、控えの値と、当て直した値
@@ -782,10 +763,11 @@ impl Acting {
 /// 控えの後の記録についてDBが覚えていることと、戻す操作の成功の記録は、戻さずに引き継ぐ。成功の記録まで
 /// 戻すと、送り直しで、もう一度戻してしまう
 fn carry(now: &Connection, tx: &Transaction) -> Result<(), StoreError> {
-    tx.execute_batch("DELETE FROM notes; DELETE FROM troubles;")?;
+    tx.execute_batch("DELETE FROM notes; DELETE FROM troubles; DELETE FROM erasing;")?;
     for all in [
         "notes",
         "troubles",
+        "erasing",
         "requests WHERE json_extract(reply, '$.restored') IS NOT NULL",
     ] {
         let table = all.split(' ').next().unwrap_or_default();

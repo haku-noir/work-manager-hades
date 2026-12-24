@@ -360,6 +360,9 @@ fn wmh_27_37_erased_text_stays_erased() {
     let empty = now(&store, NOON);
     let project = new_project(&store, NOON);
     let backup = now(&store, NOON);
+    // 戻した後の片付けが、控えのファイルも直す。直す前のものを、置き直して使う
+    let file = folder(&root).join(&backup.place);
+    let before = fs::read(&file).unwrap();
     let part = ("［消去］点".to_owned(), 1);
     erase(&db(&root), &part.0);
     let done = restore(&store, backup.id, NOON);
@@ -388,6 +391,7 @@ fn wmh_27_37_erased_text_stays_erased() {
     tx.commit().unwrap();
     drop(conn);
     restore(&store, empty.id, NOON);
+    fs::write(&file, &before).unwrap();
     let done = restore(&store, backup.id, NOON);
     assert_eq!(
         (done.redacted, body(&store, project)),
@@ -395,7 +399,8 @@ fn wmh_27_37_erased_text_stays_erased() {
     );
 
     restore(&store, empty.id, NOON);
-    erase(&folder(&root).join(&backup.place), &part.0);
+    fs::write(&file, &before).unwrap();
+    erase(&file, &part.0);
     let done = restore(&store, backup.id, NOON);
     assert_eq!((done.redacted, body(&store, project)), (0, part));
 }
@@ -631,7 +636,7 @@ impl Broken {
                 // 先頭は読めるが、中が壊れている
                 fs::remove_file(wal(&self.root)).unwrap();
                 let half = bytes.len() / 8192 * 4096;
-                bytes[half..half + 4096 * 3].fill(0);
+                bytes[half..half + 4096 * 12].fill(0);
             }
             Harm::OnlyWal => return fs::remove_file(db(&self.root)).unwrap(),
             Harm::Nothing => {
@@ -1295,14 +1300,24 @@ fn wmh_27_37_text_erased_twice_stays_erased() {
     erase_text(&root, &text, "［消去］点", NOON);
     let second = now(&store, NOON);
     erase_text(&root, &text, "［消去］［消去］", NOON);
+    let files = [&first, &second].map(|own| folder(&root).join(&own.place));
+    let before = files.each_ref().map(|own| fs::read(own).unwrap());
+    // 片付けが直した控えを、直す前のものに戻す
+    let put_back = || {
+        for (file, bytes) in files.iter().zip(&before) {
+            fs::write(file, bytes).unwrap();
+        }
+    };
     let twice = ("［消去］［消去］".to_owned(), 2);
     for id in [first.id, second.id, first.id] {
+        put_back();
         restore(&store, id, NOON);
         assert_eq!(body(&store, project), twice);
     }
     // 今のDBになければ、記録の回数にする
     for id in [first.id, second.id] {
         restore(&store, empty.id, NOON);
+        put_back();
         restore(&store, id, NOON);
         assert_eq!(body(&store, project), ("［消去］".into(), 2));
     }
@@ -1985,7 +2000,9 @@ type Truth = BTreeMap<TaskId, bool>;
 #[test]
 fn wmh_36_37_numbers_and_closings_survive_any_order() {
     let all = walks(0, false);
-    let most = ["restored", "stopped", "broken", "aged", "erased", "resent"];
+    let most = [
+        "restored", "stopped", "broken", "aged", "erased", "wiped", "resent",
+    ];
     assert!(most.iter().all(|own| all.contains_key(own)), "{all:?}");
 }
 
@@ -2062,6 +2079,8 @@ struct Walk {
     versions: BTreeMap<(TaskId, u64), TaskDef>,
     /// 消した部分。文章のIDと、その中の印
     erased: BTreeSet<(String, String)>,
+    /// 消す操作で、控えの中からも消した部分
+    wiped: BTreeSet<String>,
     /// 最後に戻した控え
     last: Option<Ulid>,
     /// 前のDBの本体の写しと、その時からの `truth`、写した時刻
@@ -2103,6 +2122,7 @@ impl Walk {
             revs: BTreeMap::new(),
             versions: BTreeMap::new(),
             erased: BTreeSet::new(),
+            wiped: BTreeSet::new(),
             last: None,
             old: None,
             away: Vec::new(),
@@ -2144,6 +2164,21 @@ impl Walk {
             }
             self.learn(&before, &opened);
             self.check(step);
+        }
+        if !self.lossy {
+            // 途中で止まった片付けは、次の変更が終わらせる。消したものは、読めずに移したDBのほかには、どの
+            // ファイルにもない
+            super::backup::change_at(&self.store, self.time);
+            for path in super::redact::files_in(&folder(&self.root)) {
+                let moved = path.components().any(|own| {
+                    let own = own.as_os_str().to_string_lossy();
+                    own.starts_with("broken-")
+                });
+                let bytes = fs::read(&path).unwrap();
+                let mut all = bytes.utf8_chunks().filter(|_| !moved);
+                let left = all.any(|own| self.wiped.iter().any(|part| own.valid().contains(part)));
+                assert!(!left, "{} {path:?} {:?}", self.seed, self.counts);
+            }
         }
         self.counts
     }
@@ -2422,11 +2457,23 @@ impl Walk {
         let body = view(&self.store, |view| {
             view.text(TextId(text)).unwrap().unwrap().body
         });
-        let part = ["甲", "乙"].into_iter().find(|own| body.contains(own));
-        let Some(part) = part else { return };
-        let new = body.replace(part, "［消去］");
-        erase_text(&self.root, &text.to_string(), &new, self.time);
-        self.erased.insert((text.to_string(), part.into()));
+        // 本文は「甲<番号>乙<番号>」
+        let at = ["甲", "乙"].into_iter().find_map(|own| body.find(own));
+        let Some(at) = at else { return };
+        let part = body[at..at + "甲".len() + 26].to_owned();
+        if self.dice.roll(3) == 0 {
+            // 控えの片付けをしない。戻すときの当て直しだけに頼る
+            let new = body.replace(&part, "［消去］");
+            erase_text(&self.root, &text.to_string(), &new, self.time);
+        } else {
+            let request = next(&self.by, self.time);
+            let done = super::redact::redact_as(&self.store, &request, &part, None).unwrap();
+            assert!(done.erased && !done.pending, "{}", self.seed);
+            self.unsaid = false;
+            self.wiped.insert(part.clone());
+            self.count("wiped");
+        }
+        self.erased.insert((text.to_string(), part));
         self.count("erased");
     }
 

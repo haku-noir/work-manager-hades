@@ -10,6 +10,7 @@ use crate::backup;
 use crate::call::{Call, reader_only, warnings};
 use crate::input::{Fields, TITLE};
 use crate::place::{agree, places};
+use crate::redact;
 use crate::refusal::Refusal;
 use crate::reply::{CONTRACT, Reply, reference};
 use crate::show;
@@ -70,6 +71,8 @@ pub struct Operation {
     pub only_json: &'static [&'static str],
     /// 読んだときの更新番号が、必ず要るか（WMH-11）
     pub needs_expect: bool,
+    /// その操作にだけある、項目でない指定
+    pub options: &'static [&'static str],
 }
 
 /// 項目のない操作
@@ -84,6 +87,7 @@ const fn op(name: &'static str, about: &'static str, run: Run, refs: Refs) -> Op
         flags: &[],
         only_json: &[],
         needs_expect: false,
+        options: &[],
     }
 }
 
@@ -105,6 +109,11 @@ impl Operation {
 
     const fn needs_expect(mut self) -> Self {
         self.needs_expect = true;
+        self
+    }
+
+    const fn options(mut self, all: &'static [&'static str]) -> Self {
+        self.options = all;
         self
     }
 
@@ -149,6 +158,14 @@ pub const OPERATIONS: &[Operation] = &[
         Run::Read(backup::verify),
         Refs::One,
     ),
+    op(
+        "redact",
+        "誤って書いた本文を消す。消す文字列は、標準入力から渡す",
+        Run::Act(redact::run),
+        Refs::None,
+    )
+    .texts(&["reason", "target"])
+    .options(&["match", "count"]),
     op(
         "actor add",
         "人、エージェント、自動処理を登録する",

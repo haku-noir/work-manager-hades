@@ -8,6 +8,7 @@ mod call;
 mod input;
 mod ops;
 mod place;
+mod redact;
 mod refusal;
 mod reply;
 mod secret;

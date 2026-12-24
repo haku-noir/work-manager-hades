@@ -167,6 +167,17 @@ impl From<ChangeError> for Refusal {
         match error {
             ChangeError::Refused(reject) => reject.into(),
             ChangeError::Store(error) => error.into(),
+            // 件数だけなら、文字列そのものは分からない
+            ChangeError::Unconfirmed { count } => Self {
+                rule: Some(27),
+                next: vec!["redact --dry-run"],
+                ..Self::new(
+                    "blocked",
+                    format!(
+                        "当たる所は{count}件。短い文字列は、ほかの所にも当たりやすい。一覧（--dry-run）で確かめてから、件数を --count で渡してください"
+                    ),
+                )
+            },
             ChangeError::OpMismatch => Self {
                 rule: Some(10),
                 ..Self::new("op_mismatch", "この操作IDは、別の内容で使われている")

@@ -22,7 +22,6 @@ pub const OPERATIONS: &[&str] = &[
     "link add",
     "link remove",
     "review",
-    "redact",
 ];
 
 /// 扱える操作の、まだ扱えない指定

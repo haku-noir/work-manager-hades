@@ -129,6 +129,8 @@ pub fn open(
         Some(own) => !view.has_version(obj, own)?,
         None => false,
     };
+    // 本文の全体を消した版も、題のほかは返せない
+    let lost = lost || view.is_wholly_erased(obj, version.or(versions.now))?;
     let mut page = Page::new(view, reader);
     page.add(&ai);
     let title = match &object {

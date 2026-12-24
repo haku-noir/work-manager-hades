@@ -3478,15 +3478,23 @@ fn wmh_17_a_goal_shows_only_what_the_reader_may_know() {
     );
 }
 
-/// 文章を消した形にする
-fn erase(place: &Place, body: &str) {
-    let conn = rusqlite::Connection::open(place.db()).unwrap();
-    let sql = "UPDATE texts SET body = '［消去］', erasures = erasures + 1 WHERE body = ?1";
-    assert_eq!(conn.execute(sql, [body]).unwrap(), 1);
+/// `words` を、消す操作で消す
+fn erase(place: &Place, person: &str, words: &str) {
+    let args = [
+        "redact",
+        "--match",
+        "-",
+        "--reason",
+        "誤って書いた",
+        "--as",
+        person,
+        "--json",
+    ];
+    let own = place.with(&HUMAN).reply("redact", &args, Some(words));
+    assert_eq!(own["data"]["erased"], true, "{own}");
 }
 
-/// 根拠の参照の中が消されたら、指していた相手の代わりに、目標そのものを `evidence_lost` に示す。消す操作は
-/// まだないので、表を直に書き換える
+/// 根拠の参照の中が消されたら、指していた相手の代わりに、目標そのものを `evidence_lost` に示す
 #[test]
 fn evidence_with_an_erased_reference_needs_another_look() {
     let (place, person, _) = team();
@@ -3508,7 +3516,7 @@ fn evidence_with_an_erased_reference_needs_another_look() {
         Some(&input.to_string()),
     );
     assert_eq!(read()["needs_recheck"], json!([]));
-    erase(&place, "docs/秘.md");
+    erase(&place, &person, "docs/秘.md");
     assert_eq!(
         read()["needs_recheck"],
         json!([{"code": "evidence_lost", "ref": goal}])

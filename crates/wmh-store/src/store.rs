@@ -116,6 +116,7 @@ impl Store {
         #[cfg(test)]
         crate::stop::at("change:locked");
         let mut conn = self.open_to_write(deadline)?;
+        self.finish_erasing(&mut conn, request.at, deadline)?;
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(StoreError::from)?;
@@ -484,7 +485,7 @@ fn unavailable(why: &str) -> StoreError {
     StoreError::Unavailable(why.into())
 }
 
-fn exists(path: &Path) -> Result<bool, StoreError> {
+pub(crate) fn exists(path: &Path) -> Result<bool, StoreError> {
     Ok(fs::exists(path)?)
 }
 

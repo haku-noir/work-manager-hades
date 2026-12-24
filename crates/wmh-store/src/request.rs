@@ -110,6 +110,10 @@ pub enum ChangeError {
     Refused(Reject),
     /// 同じ操作IDが、違う内容で使われている（WMH-10）
     OpMismatch,
+    /// 短い文字列を消すのに、一覧で見た件数がないか、今の件数と違う
+    Unconfirmed {
+        count: u64,
+    },
     Store(StoreError),
 }
 

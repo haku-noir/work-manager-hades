@@ -161,6 +161,10 @@ CREATE TABLE unsaid(
   body TEXT NOT NULL CHECK (json_valid(body))
 ) STRICT;
 
+CREATE TABLE erasing(
+  one INTEGER PRIMARY KEY CHECK (one = 1)
+) STRICT;
+
 CREATE TABLE requests(
   op_id  TEXT PRIMARY KEY CHECK (length(op_id) = 26),
   who    BLOB NOT NULL CHECK (length(who) = 32),

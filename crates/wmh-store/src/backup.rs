@@ -255,7 +255,7 @@ fn count(conn: &Connection) -> Result<u64, StoreError> {
 }
 
 /// 控えのファイルを、変えずに開く
-fn open(path: &Path) -> Result<Connection, StoreError> {
+pub(crate) fn open(path: &Path) -> Result<Connection, StoreError> {
     check_mark(&read_header(path)?)?;
     connect(path, OpenFlags::SQLITE_OPEN_READ_ONLY, Instant::now())
 }
@@ -394,6 +394,7 @@ impl Store {
         }
         let _lock = Lock::acquire(&self.folder.join("lock"), deadline)?;
         let mut conn = self.open_to_write(deadline)?;
+        self.finish_erasing(&mut conn, request.at, deadline)?;
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(StoreError::from)?;
@@ -578,8 +579,41 @@ impl Store {
         Ok(conn)
     }
 
+    /// 控えの写しの中で書き換え、開けることを確かめてから入れ替える。書き換える前のページは、写しにも残さない
+    pub(crate) fn rewrite_backup(
+        &self,
+        name: &str,
+        at: Time,
+        deadline: Instant,
+        write: impl FnOnce(&Connection) -> Result<(), StoreError>,
+    ) -> Result<(), StoreError> {
+        let folder = self.backups_folder();
+        let path = folder.join(name);
+        let part = folder.join(format!("{MAKING}{}{TAIL}", new_id(at)?));
+        let mut made = Made::default();
+        made.create(&part)?;
+        let conn = self.copy(&path, &part, deadline)?;
+        let (own, _) = describe(&conn, format!("{FOLDER}/{name}"))?;
+        // 書き換える前のページを、ファイルに書き出さない
+        set_journal_mode(&conn, "memory")?;
+        conn.pragma_update(None, "temp_store", "memory")?;
+        #[cfg(test)]
+        crate::stop::at("redact:copied");
+        write(&conn)?;
+        conn.execute_batch("VACUUM")?;
+        finish(conn, &part, &own)?;
+        #[cfg(test)]
+        crate::stop::at("redact:checked");
+        fs::rename(&part, &path)?;
+        made.0.clear();
+        sync_folder(&folder)?;
+        #[cfg(test)]
+        crate::stop::at("redact:placed");
+        Ok(())
+    }
+
     /// 決まった場所にある、控えの名前
-    fn backup_names(&self) -> Result<Vec<String>, StoreError> {
+    pub(crate) fn backup_names(&self) -> Result<Vec<String>, StoreError> {
         let all = match fs::read_dir(self.backups_folder()) {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
             all => all?,
@@ -597,7 +631,7 @@ impl Store {
 
     /// ほかの場所に書いている途中で止まったものを消す。触れるのは、番号の入った、先に記録した名前のものだけ。
     /// 場所が今なければ、次に任せる
-    fn remove_unfinished_copies(&self) {
+    pub(crate) fn remove_unfinished_copies(&self) {
         let lines = notes::read(&self.folder).unwrap_or_default().bodies();
         let of = |kind: &'static str| lines.iter().filter(move |own| own["kind"] == kind);
         for own in of("copy") {
