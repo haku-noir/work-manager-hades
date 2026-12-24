@@ -746,6 +746,7 @@ fn ends_well(place: &Place, person: &Desk, leak: &str) {
     assert!(versions.len() >= 5, "{versions:?}");
     for (at, shown) in versions.iter().zip(show(person, &versions)) {
         let (on, no) = at.split_once('@').unwrap();
+        let no: u64 = no.parse().unwrap();
         let kind = on["wmh:".len()..].split('/').next().unwrap();
         let (table, items): (&'static str, &[&str]) = match kind {
             "goal" => ("goal_version", &["outcome", "scope", "out_of_scope"]),
@@ -758,7 +759,7 @@ fn ends_well(place: &Place, person: &Desk, leak: &str) {
             "doc" => ("doc_version", &["body", "note"]),
             _ => panic!("版のある、知らない種類: {at}"),
         };
-        let mut rows = of(table).filter(|own| own[kind] == on && no == own["version"].to_string());
+        let mut rows = of(table).filter(|own| own[kind] == on && own["version"] == no);
         let row = rows.next().unwrap_or_else(|| panic!("版がない: {at}"));
         assert!(rows.next().is_none(), "{at}");
         for item in items {
