@@ -3523,3 +3523,630 @@ fn wmh_33_the_note_of_an_achievement_is_hidden_alone() {
     );
     assert_eq!(codex["hidden"], json!(["achievement"]));
 }
+
+// ---- 問い ----
+
+/// 問いを、尋ね、直し、質問を返し、保留し、確定し、考え直し、取り下げるまで進める
+#[test]
+fn a_question_goes_from_open_to_withdrawn() {
+    let (place, person, agent) = team();
+    let (human, claude) = (place.with(&HUMAN), place.with(&CLAUDE));
+    let run = |who: &str, op: &str, on: &str, more: &[&str], input: Value| {
+        let (own, by) = if who == "human" {
+            (&human, &person)
+        } else {
+            (&claude, &agent)
+        };
+        own.call(
+            op,
+            &[&[on, "--as", by], more].concat(),
+            Some(&input.to_string()),
+        )
+    };
+    let state = |own: &Value| {
+        (
+            own["data"]["items"][0]["state"].clone(),
+            own["data"]["items"][0]["version"].clone(),
+        )
+    };
+    let detail = |on: &str| show(&place, &CLAUDE, &[on])[0]["detail"].take();
+    let path = "git:abcdef0@abcdef0:docs/a.md";
+
+    let task = claude.make("task add", &["--as", &agent], json!({"title": "作業"}));
+    let ask = json!({
+        "kind": "decide", "to": person, "title": "題", "text": "本文", "summary": "要点",
+        "options": [{"label": "一", "text": "一つ目の説明"}, {"label": "二"}],
+        "recommended": 1, "recommended_reason": "推す理由", "targets": [path], "links": [task],
+    });
+    let question = claude.make("question ask", &["--as", &agent], ask);
+    let shown = detail(&question);
+    assert_eq!(
+        shown["options"],
+        json!([{"no": 1, "label": "一", "text": "一つ目の説明"}, {"no": 2, "label": "二"}])
+    );
+    assert_eq!(shown["targets"], json!([{"ref": path, "changed": null}]));
+    assert_eq!(
+        (
+            &shown["requester"],
+            &shown["links"],
+            shown.get("group_title")
+        ),
+        (&json!(agent), &json!([task]), None)
+    );
+
+    // 番号の指すものが変わるので、推奨も渡し直す
+    let options = json!({"options": [{"label": "二"}, {"label": "一"}]});
+    let error = run("ai", "question edit", &question, &[], options.clone());
+    assert_eq!(error["error"]["missing"][0]["field"], "recommended");
+    let edited = run(
+        "ai",
+        "question edit",
+        &question,
+        &["--recommended", "2"],
+        options,
+    );
+    assert_eq!(state(&edited), (json!("open"), json!(2)));
+    assert_eq!(
+        (
+            &detail(&question)["recommended"],
+            &detail(&format!("{question}@1"))["recommended"]
+        ),
+        (&json!(2), &json!(1))
+    );
+
+    // 質問返しと答えは、問いを終わらせない（WMH-14）
+    run(
+        "human",
+        "question answer",
+        &question,
+        &["--kind", "counter", "--text", "何枚あるか"],
+        json!({}),
+    );
+    let back = run(
+        "ai",
+        "question answer",
+        &question,
+        &["--kind", "answer", "--text", "34枚"],
+        json!({"evidence": [path]}),
+    );
+    assert_eq!(state(&back).0, "open");
+    let answers = detail(&question)["answers"].take();
+    assert_eq!(
+        (
+            &answers[0]["kind"],
+            &answers[0]["by"],
+            answers[0].get("evidence")
+        ),
+        (&json!("counter"), &json!(person), None)
+    );
+    assert_eq!(
+        (&answers[1]["evidence"], &answers[1]["question_version"]),
+        (&json!([path]), &json!(2))
+    );
+
+    assert_eq!(
+        state(&run(
+            "human",
+            "question defer",
+            &question,
+            &["--condition", "数えたら"],
+            json!({})
+        ))
+        .0,
+        "deferred"
+    );
+    assert_eq!(detail(&question)["deferred_until"], "数えたら");
+    // 引数だけでも確定できる。更新番号は必ず要る（WMH-11）
+    let lacking = run(
+        "human",
+        "question conclude",
+        &question,
+        &["--choice", "2"],
+        json!({}),
+    );
+    assert_eq!(lacking["error"]["missing"][0]["field"], "expect");
+    let rev = show(&place, &CLAUDE, &[&question])[0]["rev"].to_string();
+    let args = [
+        "--choice",
+        "2",
+        "--text",
+        "一にする",
+        "--scope",
+        "今回だけ",
+        "--expect",
+        &rev,
+    ];
+    let done = run(
+        "human",
+        "question conclude",
+        &question,
+        &args,
+        json!({"evidence": [path]}),
+    );
+    assert_eq!(state(&done).0, "resolved");
+    let shown = detail(&question);
+    let own = &shown["conclusion"];
+    assert_eq!(
+        (&own["choice"], &own["text"], &own["scope"]),
+        (&json!(2), &json!("一にする"), &json!("今回だけ"))
+    );
+    assert_eq!(
+        (&own["evidence"], &own["targets"], &own["on_behalf_of"]),
+        (&json!([path]), &json!([path]), &Value::Null)
+    );
+    assert_eq!(
+        (&own["decided_by"], &own["proxy"], &shown["deferred_until"]),
+        (&json!(person), &Value::Null, &Value::Null)
+    );
+
+    // 考え直すと次の版になり、前の版の答えは残る。版の付いた対象は、今の版だけを受ける
+    let first = format!("{question}@2");
+    assert_eq!(
+        state(&run(
+            "human",
+            "question reopen",
+            &first,
+            &["--reason", "見直す"],
+            json!({})
+        )),
+        (json!("open"), json!(3))
+    );
+    assert_eq!(
+        (
+            &detail(&question)["conclusion"],
+            &detail(&first)["conclusion"]["choice"]
+        ),
+        (&Value::Null, &json!(2))
+    );
+    for (op, args) in [
+        ("question edit", &["--title", "次の題"][..]),
+        ("question answer", &["--kind", "answer", "--text", "答え"]),
+        ("question withdraw", &["--reason", "理由"]),
+    ] {
+        assert_eq!(
+            run("ai", op, &first, args, json!({}))["error"]["code"],
+            "conflict",
+            "{op}"
+        );
+    }
+    let rev = show(&place, &CLAUDE, &[&question])[0]["rev"].to_string();
+    let args = ["--choice", "1", "--expect", &rev];
+    assert_eq!(
+        run("human", "question conclude", &first, &args, json!({}))["error"]["code"],
+        "conflict"
+    );
+    assert_eq!(
+        state(&run(
+            "ai",
+            "question withdraw",
+            &question,
+            &["--reason", "やめる"],
+            json!({})
+        ))
+        .0,
+        "withdrawn"
+    );
+
+    let after = human.ok("history", &[&question, "--as", &person], None);
+    let events = after["data"]["events"].as_array().unwrap().iter();
+    let told: Vec<Value> = events
+        .map(|own| json!([own["type"], own["to"], own["reason"]]))
+        .collect();
+    assert_eq!(
+        json!(told),
+        json!([
+            ["created", "open", null],
+            ["version", "2", null],
+            ["answer", null, null],
+            ["answer", null, null],
+            ["state", "deferred", null],
+            ["state", "resolved", null],
+            ["version", "3", "見直す"],
+            ["state", "open", "見直す"],
+            ["state", "withdrawn", "やめる"],
+        ])
+    );
+}
+
+/// 項目の形は、中に並べたものまで確かめ、渡された文字を返さない
+#[test]
+fn wrong_questions_are_refused_without_echoing_them() {
+    let (place, person, agent) = team();
+    let claude = place.with(&CLAUDE);
+    let ask = |more: Value| {
+        let mut own = json!({"kind": "decide", "to": person, "title": "題", "text": "本文"});
+        own.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        own
+    };
+    let question = claude.make(
+        "question ask",
+        &["--as", &agent],
+        ask(json!({"options": [{"label": "一"}]})),
+    );
+    let one = |more: Value| {
+        let mut own = json!({"question": question, "expect": 1, "choice": 1});
+        own.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        json!({"items": [own]})
+    };
+    let refused = |op: &str, args: &[&str], input: &Value| {
+        let args = [args, &["--as", &person]].concat();
+        let error =
+            place
+                .with(&HUMAN)
+                .refused(op, &args, Some(&input.to_string()), "invalid_input");
+        assert!(!error.to_string().contains('秘'), "{error}");
+        error
+    };
+    for input in [
+        json!({"title": "題", "text": "本文"}),
+        ask(json!({"kind": "秘"})),
+        ask(json!({"to": "wmh:task/01QAP8QZ00YYPN7BZNJT28ZW04"})),
+        ask(json!({"options": ["秘"]})),
+        ask(json!({"options": [{"label": "一", "秘": 1}]})),
+        ask(json!({"options": [{"text": "一"}]})),
+        ask(json!({"recommended": 1})),
+        ask(json!({"recommended": "1"})),
+        ask(json!({"recommended": -1})),
+        ask(json!({"links": ["wmh:doc/01QAP8QZ00YYPN7BZNJT28ZW04"]})),
+        ask(json!({"conclusion": {"text": "決めた", "秘": 1}})),
+        ask(json!({"conclusion": {}})),
+        ask(json!({"group_title": "秘"})),
+        json!({"questions": []}),
+        json!({"questions": [ask(json!({}))], "title": "秘"}),
+        json!({"questions": [ask(json!({"秘": 1}))]}),
+        json!({"questions": [ask(json!({})), ask(json!({}))]}),
+    ] {
+        refused("question ask", &[], &input);
+    }
+    for (args, input) in [
+        (&[][..], json!({})),
+        (&[], json!({"items": []})),
+        (&[], json!({"items": [{"expect": 1, "choice": 1}]})),
+        (&[], one(json!({"秘": 1}))),
+        (&[], one(json!({"expect": "1"}))),
+        (&[], one(json!({"question": "秘"}))),
+        (&[], one(json!({"choice": 9}))),
+        (&[], json!({"items": [{"question": question, "choice": 1}]})),
+        (&["--expect", "1"], one(json!({}))),
+        (&["--choice", "1"], one(json!({}))),
+        (&[&question], one(json!({}))),
+        (&[&question, "--expect", "1", "--choice", "秘"], json!({})),
+        (&[&question, "--expect", "1"], json!({})),
+    ] {
+        refused("question conclude", args, &input);
+    }
+    refused("question answer", &[&question], &json!({"text": "答え"}));
+    refused(
+        "question answer",
+        &[&question],
+        &json!({"kind": "answer", "text": " "}),
+    );
+    refused("question defer", &[&question], &json!({}));
+}
+
+/// まとめての確定では、問いごとの更新番号と版を確かめ、一つでも合わなければ、どれも確定しない（WMH-11、12）
+#[test]
+fn questions_are_concluded_together_or_not_at_all() {
+    let (place, person, agent) = team();
+    let ask = |title: &str| json!({"kind": "decide", "to": person, "title": title, "text": "本文", "options": [{"label": "一"}]});
+    let input = json!({"group_title": "組の題", "questions": [ask("一つ目"), ask("二つ目")]});
+    let made = place
+        .with(&CLAUDE)
+        .ok("question ask", &["--as", &agent], Some(&input.to_string()));
+    let on = |no: usize| {
+        let own = made["data"]["items"][no]["ref"].as_str().unwrap();
+        own.split('@').next().unwrap().to_owned()
+    };
+    let (one, two) = (on(0), on(1));
+    let shown = show(&place, &CLAUDE, &[&one, &two]);
+    assert_eq!(
+        (
+            &shown[0]["detail"]["group_title"],
+            &shown[0]["detail"]["group"]
+        ),
+        (&json!("組の題"), &shown[1]["detail"]["group"])
+    );
+    let human = place.with(&HUMAN);
+    let conclude = |items: Value, more: &[&str]| {
+        let args = [&["--as", person.as_str()], more].concat();
+        human.call(
+            "question conclude",
+            &args,
+            Some(&json!({"items": items}).to_string()),
+        )
+    };
+    let item = |on: &str, expect: u32| json!({"question": on, "expect": expect, "choice": 1});
+    // 古い番号も、違う版の参照も、同じに断る
+    for wrong in [item(&two, 9), item(&format!("{two}@2"), 1)] {
+        let refused = conclude(json!([item(&one, 1), wrong]), &[]);
+        assert_eq!(
+            (&refused["error"]["code"], &refused["error"]["refs"][0]),
+            (&json!("conflict"), &json!(two))
+        );
+    }
+    let states = || {
+        let own = show(&place, &CLAUDE, &[&one, &two]);
+        [own[0]["state"].clone(), own[1]["state"].clone()]
+    };
+    let both = json!([item(&format!("{one}@1"), 1), item(&two, 1)]);
+    assert_eq!(
+        conclude(both.clone(), &["--dry-run"])["data"]["items"][1]["state"],
+        "resolved"
+    );
+    assert_eq!(states(), ["open", "open"]);
+    let done = conclude(both.clone(), &["--op", OP]);
+    assert_eq!(done["data"]["items"].as_array().unwrap().len(), 2, "{done}");
+    assert_eq!(states(), ["resolved", "resolved"]);
+    // WMH-10
+    assert_eq!(conclude(both, &["--op", OP]), done);
+}
+
+/// WMH-17。問いに結んだもの、答え、確定した答え、組の題は、送れるものだけを見せる
+#[test]
+fn wmh_17_a_question_shows_only_what_the_reader_may_know() {
+    let (place, person, agent) = team();
+    let (human, claude) = (place.with(&HUMAN), place.with(&CLAUDE));
+    let me = ["--as", person.as_str()];
+    let open = json!({"all": "allow"});
+    let goal = human.make("goal add", &me, json!({"title": "目標", "ai": open}));
+    let task = human.make("task add", &me, ready_task(open.clone()));
+    let ask = |title: &str| {
+        json!({
+            "kind": "decide", "to": person, "title": title, "text": "本文", "ai": open,
+            "links": [goal, task], "targets": [format!("{task}@1")],
+        })
+    };
+    let input =
+        json!({"group_title": "預かった組の題", "questions": [ask("一つ目"), ask("二つ目")]});
+    let made = claude.ok("question ask", &["--as", &agent], Some(&input.to_string()));
+    let on = |no: usize| {
+        let own = made["data"]["items"][no]["ref"].as_str().unwrap();
+        own.split('@').next().unwrap().to_owned()
+    };
+    let (question, other) = (on(0), on(1));
+    let codex = || {
+        let own = place
+            .with(&[("WMH_FOR", "ai:codex")])
+            .ok("show", &[&question], None);
+        own["data"]["items"][0].clone()
+    };
+    let shown = codex();
+    assert_eq!(
+        (&shown["detail"]["group_title"], shown.get("hidden")),
+        (&json!("預かった組の題"), None)
+    );
+
+    // 組の、ほかの問いか、結んだ相手だけを厳しくする
+    let close = |on: &str| {
+        let args = [on, "--as", &person, "--linked", "no"];
+        human.ok(
+            "visibility",
+            &args,
+            Some(&json!({"ai": no_codex()}).to_string()),
+        );
+    };
+    close(&other);
+    let shown = codex();
+    assert_eq!(
+        (&shown["detail"]["group_title"], &shown["hidden"]),
+        (&Value::Null, &json!(["group_title"]))
+    );
+    close(&task);
+    let shown = codex();
+    assert_eq!(
+        (&shown["detail"]["links"], &shown["detail"]["targets"]),
+        (&json!([goal]), &json!([]))
+    );
+    assert!(!shown.to_string().contains(&task));
+
+    // 会話の中で書いた答えは、答えだけが、会話の値を持つ（WMH-33）
+    fs::write(
+        place.dir.join("ai.jsonl"),
+        json!({"ai": no_codex()}).to_string() + "\n",
+    )
+    .unwrap();
+    let talk = claude.clone().set("WMH_AI", "@ai.jsonl");
+    let args = [
+        &question,
+        "--as",
+        &agent,
+        "--kind",
+        "answer",
+        "--text",
+        "預かった答え",
+    ];
+    talk.ok("question answer", &args, None);
+    let args = [
+        &question,
+        "--as",
+        &agent,
+        "--kind",
+        "answer",
+        "--text",
+        "開いた答え",
+    ];
+    claude.ok(
+        "question answer",
+        &args,
+        Some(&json!({"evidence": [format!("{other}@1")]}).to_string()),
+    );
+    let shown = codex();
+    let answers = shown["detail"]["answers"].as_array().unwrap();
+    assert_eq!(
+        (
+            answers.len(),
+            &answers[0]["text"],
+            answers[0].get("evidence")
+        ),
+        (1, &json!("開いた答え"), None)
+    );
+    let rev = shown["rev"].to_string();
+    let args = [
+        &question,
+        "--as",
+        &agent,
+        "--decided-by",
+        &person,
+        "--source",
+        "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=3",
+        "--expect",
+        &rev,
+        "--text",
+        "預かった決定",
+        "--scope",
+        "預かった範囲",
+        "--for-old-target",
+    ];
+    let args = args.map(|own: &str| own);
+    talk.ok(
+        "question conclude",
+        &args,
+        Some(&json!({"evidence": [format!("{other}@1")]}).to_string()),
+    );
+    let shown = codex();
+    let own = &shown["detail"]["conclusion"];
+    assert_eq!(
+        (
+            &own["text"],
+            &own["scope"],
+            &own["evidence"],
+            &own["targets"]
+        ),
+        (&Value::Null, &Value::Null, &json!([]), &json!([]))
+    );
+    assert_eq!(
+        (&own["decided_by"], &own["proxy"]),
+        (&json!(person), &json!("unreviewed"))
+    );
+    assert_eq!(
+        shown["hidden"],
+        json!(["targets", "links", "answers", "conclusion", "group_title"])
+    );
+    assert!(!shown.to_string().contains("預かった"));
+    let own = show(&place, &CLAUDE, &[&question])[0]["detail"].take();
+    assert_eq!(
+        (&own["conclusion"]["text"], &own["answers"][0]["text"]),
+        (&json!("預かった決定"), &json!("預かった答え"))
+    );
+    let told = place
+        .with(&[("WMH_FOR", "ai:codex")])
+        .ok("history", &[&question], None);
+    assert!(!told.to_string().contains("預かった"));
+}
+
+/// WMH-17。送れない問いへの操作は、どれも同じに断る。まとめての確定でも、どの問いかだけを示す
+#[test]
+fn wmh_17_refusals_on_a_withheld_question_are_all_alike() {
+    let (place, person, agent) = team();
+    let human = place.with(&HUMAN);
+    let input =
+        json!({"kind": "decide", "to": person, "title": "題", "text": "本文", "ai": no_codex()});
+    let question = human.make("question ask", &["--as", &person], input);
+    let reason: &[&str] = &["--reason", "理由"];
+    always_withheld(
+        &place,
+        &agent,
+        &question,
+        &[
+            ("question edit", &["--title", "題"]),
+            ("question answer", &["--kind", "answer", "--text", "答え"]),
+            ("question defer", &["--condition", "条件"]),
+            ("question withdraw", reason),
+            ("question reopen", reason),
+            ("history", &[]),
+        ],
+    );
+    let codex = place.with(&[("WMH_FOR", "ai:codex")]);
+    let mut answers = Vec::new();
+    for (version, expect) in [("", 1), ("", 99), ("@1", 1), ("@9", 99)] {
+        let on = format!("{question}{version}");
+        let args = [
+            on.as_str(),
+            "--as",
+            &agent,
+            "--expect",
+            &expect.to_string(),
+            "--choice",
+            "7",
+        ];
+        answers.push(codex.refused("question conclude", &args, None, "withheld"));
+        let items = json!({"items": [{"question": on, "expect": expect, "choice": 7}]}).to_string();
+        answers.push(codex.refused(
+            "question conclude",
+            &["--as", &agent],
+            Some(&items),
+            "withheld",
+        ));
+    }
+    assert!(answers.iter().all(|own| *own == answers[0]), "{answers:#?}");
+}
+
+/// WMH-15。問いを待つTaskは、答えが出るまで始められない
+#[test]
+fn a_task_waits_for_an_answer() {
+    let (place, person, agent) = team();
+    let (human, claude) = (place.with(&HUMAN), place.with(&CLAUDE));
+    let mut task = ready_task(json!({"all": "allow"}));
+    task["assignee"] = agent.clone().into();
+    let task = human.make("task add", &["--as", &person], task);
+    let ask = json!({"kind": "decide", "to": person, "title": "題", "text": "本文", "ai": {"all": "allow"}, "links": [task]});
+    let question = claude.make("question ask", &["--as", &agent], ask);
+    claude.ok("task take", &[&task, "--as", &agent], None);
+    let wait = ["--kind", "question", "--on", &question, "--blocks"];
+    human.ok(
+        "task wait",
+        &[&[task.as_str(), "--as", &person], &wait[..]].concat(),
+        None,
+    );
+    let waits = |env: &[(&str, &str)]| show(&place, env, &[&task])[0].take();
+    let own = waits(&CLAUDE)["detail"]["waits"][0].take();
+    assert_eq!(
+        (&own["kind"], &own["on"], &own["cleared"]),
+        (&json!("question"), &json!(question), &json!(false))
+    );
+    let start = [task.as_str(), "--as", &agent];
+    let error = claude.refused("run start", &start, None, "blocked");
+    assert_eq!(
+        (&error["refs"], &error["rule"]),
+        (&json!([question]), &json!("WMH-15"))
+    );
+    let notes = claude.ok("task check", &[&task], None);
+    assert!(notes["data"]["notes"].to_string().contains("question_open"));
+
+    // 送れない問いを待っていることは、どの問いかも、答えが出たかも示さない（WMH-17）
+    let args = [&question, "--as", &person, "--linked", "no"];
+    human.ok(
+        "visibility",
+        &args,
+        Some(&json!({"ai": no_codex()}).to_string()),
+    );
+    let codex = [("WMH_FOR", "ai:codex")];
+    let own = waits(&codex);
+    assert_eq!(
+        (&own["detail"]["waits"], &own["hidden"]),
+        (&json!([]), &json!(["waits"]))
+    );
+    let refused = place
+        .with(&codex)
+        .refused("run start", &start, None, "blocked");
+    assert_eq!(refused["refs"], json!([]));
+    let notes = place.with(&codex).ok("task check", &[&task], None);
+    assert!(!notes.to_string().contains("question_open"));
+
+    let args = [
+        &question,
+        "--as",
+        &person,
+        "--expect",
+        "2",
+        "--text",
+        "進めてよい",
+    ];
+    human.ok("question conclude", &args, None);
+    assert_eq!(waits(&CLAUDE)["detail"]["waits"][0]["cleared"], true);
+    claude.ok("run start", &start, None);
+}

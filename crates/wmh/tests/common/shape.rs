@@ -9,6 +9,9 @@ use super::contract;
 /// 注記だけの書き方
 const NOTES: [&str; 1] = ["description"];
 
+/// 約束の形にないが、足している、`detail` の項目
+const ADDED: [&str; 1] = ["group_title"];
+
 /// 返事の全体が、`op` の形と、終了コードの表に合うか
 pub fn check(op: &str, reply: &Value, exit: i32) {
     let (schema, ops) = (
@@ -53,7 +56,8 @@ pub fn check(op: &str, reply: &Value, exit: i32) {
                 // 書き漏れと、約束にない項目を見つける
                 let known = shape["properties"].as_object().unwrap();
                 let extra = item["detail"].as_object().unwrap().keys();
-                let extra = extra.filter(|key| !known.contains_key(*key));
+                let extra =
+                    extra.filter(|key| !known.contains_key(*key) && !ADDED.contains(&key.as_str()));
                 found.extend(extra.map(|key| format!("約束にない項目: {key}")));
             }
         }

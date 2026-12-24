@@ -14,13 +14,6 @@ pub const OPERATIONS: &[&str] = &[
     "next",
     "links",
     "export",
-    "question ask",
-    "question edit",
-    "question answer",
-    "question conclude",
-    "question defer",
-    "question withdraw",
-    "question reopen",
     "artifact add",
     "artifact version",
     "artifact integrated",
@@ -41,7 +34,7 @@ pub enum Part {
     BackupDryRun,
     /// `backup restore --dry-run`
     RestoreDryRun,
-    /// 問いか文書を `show` で開く
+    /// 文書を `show` で開く
     ShowKind(Kind),
     /// `run report` と一緒の、成果物か、その版の登録
     NewArtifact,

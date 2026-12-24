@@ -6,7 +6,7 @@ use wmh_rules::refs::{Obj, Ref};
 use wmh_rules::rows::*;
 use wmh_rules::{
     Ai, Audience, CriterionStanding, DependKind, Permission, Reader, Recheck, Review, Standing,
-    View, WaitKind, Waiting, audience_of, criteria_standing, readable, standing,
+    View, WaitKind, Waiting, audience_of, criteria_standing, readable, shows_group_title, standing,
 };
 use wmh_store::DbView;
 
@@ -180,7 +180,8 @@ pub fn open(
             Object::Report(own) => page.report(own)?,
             Object::Artifact(own) => page.artifact(own, version)?,
             Object::Goal(own) => page.goal(own, version)?,
-            Object::Question(_) | Object::Doc(_) => {
+            Object::Question(own) => page.question(own, version)?,
+            Object::Doc(_) => {
                 return Err(Part::ShowKind(obj.kind).into());
             }
         };
@@ -328,7 +329,7 @@ impl<'a, 'b> Page<'a, 'b> {
         let achievement = match view.achieved(own.id)? {
             None => Value::Null,
             Some(own) => {
-                let mut value = self.judgment(own.act)?;
+                let mut value = self.judgment(own.act, None)?;
                 let note = self.text("achievement", own.note)?;
                 merge(
                     &mut value,
@@ -366,12 +367,9 @@ impl<'a, 'b> Page<'a, 'b> {
                 "assessed_by": null, "needs_recheck": [],
             });
             if let Some(last) = view.assessment(*criterion, *revision)? {
-                let mut evidence = Vec::new();
-                for (id, _) in &last.evidence {
-                    evidence.extend(self.cited("evidence", *id)?.map(|own| own.to_string()));
-                }
+                let evidence: Vec<RefId> = last.evidence.iter().map(|own| own.0).collect();
                 let more = json!({
-                    "result": last.result.name(), "evidence": evidence,
+                    "result": last.result.name(), "evidence": self.evidence("evidence", &evidence)?,
                     "note": self.text("note", last.note)?,
                     "assessed_by": actor_ref(last.act.decided_by),
                 });
@@ -384,6 +382,117 @@ impl<'a, 'b> Page<'a, 'b> {
             shown.push(value);
         }
         Ok(shown)
+    }
+
+    /// 問いの全体。`version` があれば、その版の定義と、その版への答え
+    fn question(&mut self, own: &Question, version: Option<Ver>) -> Result<Value, Refusal> {
+        let (view, obj, now) = (self.view, Obj::from(own.id), &own.now);
+        let at = version.or(now.version.now).ok_or_else(broken)?;
+        let def = view.question_definition(own.id, at)?.ok_or_else(broken)?;
+        let mut options = Vec::new();
+        for (choice, no) in def.options.iter().zip(1..) {
+            let Some(label) = self.text("options", Some(choice.label))? else {
+                continue;
+            };
+            let mut value = json!({"no": no, "label": label});
+            if let Some(text) = self.text("options", choice.text)? {
+                value["text"] = text.into();
+            }
+            options.push(value);
+        }
+        let mut targets = Vec::new();
+        for id in &def.targets {
+            targets.extend(self.compared("targets", *id)?);
+        }
+        let mut reflected = Vec::new();
+        for id in view.related(obj, Role::ReflectedIn)? {
+            let to = self.cited("reflected_in", id)?;
+            reflected.extend(to.map(|own| own.to_string()));
+        }
+        let links = view.linked_to(own.id)?;
+        let mut value = json!({
+            "requester": now.held.requester.map(actor_ref), "owner": actor_ref(now.held.owner),
+            "created_by": actor_ref(own.made.by), "created_at": rfc3339(own.made.at),
+            "source": self.source(own.made)?,
+            "kind": own.kind.name(), "text": self.text("text", Some(def.text))?,
+            "to": own.to.map(actor_ref), "person_only": now.person_only, "options": options,
+            "recommended": def.recommended,
+            "recommended_reason": self.text("recommended_reason", def.recommended_reason)?,
+            "links": self.links("links", links)?,
+            "group": own.group.map(|own| own.0.to_string()), "answers": self.answers(own.id)?,
+            "deferred_until": self.text("deferred_until", now.deferred_until)?,
+            "conclusion": self.conclusion(own.id, at, &targets)?,
+            "targets": targets, "reflected_in": reflected,
+        });
+        if let Some(group) = own.group {
+            value["group_title"] = self.group_title(group)?.into();
+        }
+        Ok(value)
+    }
+
+    /// 組の題。組のどの問いも送れる相手にだけ示す（WMH-17）
+    fn group_title(&mut self, group: GroupId) -> Result<Option<String>, Refusal> {
+        if !shows_group_title(self.view, self.reader, group)? {
+            self.hide("group_title");
+            return Ok(None);
+        }
+        let (title, _) = self.view.group(group)?.ok_or_else(broken)?;
+        self.text("group_title", Some(title))
+    }
+
+    /// 届いた答えと質問返し。本文は約束で省けないので、送れなければ、その答えを伏せる
+    fn answers(&mut self, id: QuestionId) -> Result<Vec<Value>, Refusal> {
+        let mut all = Vec::new();
+        for own in self.view.answers(id)? {
+            let Some(text) = self.text("answers", Some(own.text))? else {
+                continue;
+            };
+            let act = own.act;
+            let mut value = json!({
+                "kind": own.kind.name(), "text": text, "by": actor_ref(act.decided_by),
+                "question_version": own.version.number(), "at": rfc3339(act.at),
+                "op": act.op.0.to_string(),
+            });
+            // 根拠と代理は、約束の形にない項目なので、あるときだけ付ける（WMH-25）
+            let evidence = self.evidence("answers", &own.evidence)?;
+            if !evidence.is_empty() {
+                value["evidence"] = evidence.into();
+            }
+            if let Some(proxy) = self.proxy(act, Some(id.into()))? {
+                let more = json!({"proxy": proxy, "recorded_by": actor_ref(act.by)});
+                merge(&mut value, more);
+            }
+            all.push(value);
+        }
+        Ok(all)
+    }
+
+    /// その版への、確定した答え。`targets` は、その版で尋ねた対象
+    fn conclusion(&mut self, id: QuestionId, at: Ver, targets: &[Value]) -> Result<Value, Refusal> {
+        let Some(own) = self.view.conclusion(id, at)? else {
+            return Ok(Value::Null);
+        };
+        let mut value = self.judgment(own.act, Some(id.into()))?;
+        let targets: Vec<&Value> = targets.iter().map(|own| &own["ref"]).collect();
+        let more = json!({
+            "question_version": own.version.number(), "choice": own.choice,
+            "text": self.text("conclusion", own.text)?,
+            "scope": self.text("conclusion", own.scope)?,
+            "evidence": self.evidence("conclusion", &own.evidence)?, "targets": targets,
+            "for_old_target": own.for_old_target,
+            "on_behalf_of": own.on_behalf_of.map(actor_ref),
+        });
+        merge(&mut value, more);
+        Ok(value)
+    }
+
+    /// 根拠の参照
+    fn evidence(&mut self, name: &'static str, all: &[RefId]) -> Result<Vec<String>, Refusal> {
+        let mut own = Vec::new();
+        for id in all {
+            own.extend(self.cited(name, *id)?.map(|own| own.to_string()));
+        }
+        Ok(own)
     }
 
     /// 送れない相手に何かが起きたことは、伏せた印も付けずに省く
@@ -419,7 +528,7 @@ impl<'a, 'b> Page<'a, 'b> {
         }
         let mut inputs = Vec::new();
         for id in &def.inputs {
-            inputs.extend(self.input(*id)?);
+            inputs.extend(self.compared("inputs", *id)?);
         }
         // 依頼できる状態にしたTaskで範囲を省くと、「目的のとおり」になる
         let whole = def.scope.is_none() && (version.is_some() || now.draft.is_none());
@@ -527,7 +636,7 @@ impl<'a, 'b> Page<'a, 'b> {
         let Some(report) = self.link("acceptance", Some(own.report))? else {
             return Ok(Value::Null);
         };
-        let mut value = self.judgment(own.act)?;
+        let mut value = self.judgment(own.act, None)?;
         let more = json!({
             "task_version": own.task_version.number(), "report": report,
             "artifacts": self.artifacts(&own.artifacts)?, "meets_current": own.meets_current,
@@ -538,9 +647,9 @@ impl<'a, 'b> Page<'a, 'b> {
         Ok(value)
     }
 
-    /// 誰の判断か。代理なら、本人が確かめたかも示す
-    fn judgment(&mut self, act: Act) -> Result<Value, Refusal> {
-        let proxy = self.proxy(act, None)?;
+    /// 誰の判断か。代理なら、本人が確かめたかも示す。一つの操作でいくつも判断したときは、`obj` への判断
+    fn judgment(&mut self, act: Act, obj: Option<Obj>) -> Result<Value, Refusal> {
+        let proxy = self.proxy(act, obj)?;
         Ok(json!({
             "op": act.op.0.to_string(), "decided_by": actor_ref(act.decided_by),
             "recorded_by": actor_ref(act.by), "channel": act.channel.name(),
@@ -610,7 +719,7 @@ impl<'a, 'b> Page<'a, 'b> {
         let Some(reason) = self.text("returned", Some(reason))? else {
             return Ok(Value::Null);
         };
-        let mut value = self.judgment(act)?;
+        let mut value = self.judgment(act, None)?;
         merge(&mut value, json!({"kind": kind.name(), "reason": reason}));
         // 約束の形にない項目なので、代理のときだけ付ける（WMH-25）
         if value["proxy"].is_null() {
@@ -704,9 +813,9 @@ impl<'a, 'b> Page<'a, 'b> {
         }))
     }
 
-    /// 参照する資料と、新しい版があるか。ほかの製品のものは、分からないので `null`
-    fn input(&mut self, id: RefId) -> Result<Option<Value>, Refusal> {
-        let Some(to) = self.cited("inputs", id)? else {
+    /// 参照と、挙げた後に新しい版ができたか。ほかの製品のものは、分からないので `null`
+    fn compared(&mut self, name: &'static str, id: RefId) -> Result<Option<Value>, Refusal> {
+        let Some(to) = self.cited(name, id)? else {
             return Ok(None);
         };
         let changed = match &to {

@@ -13,7 +13,7 @@ use wmh_store::{DataRoot, DbView, Done, Input, Settings, Store, StoreError, data
 
 use crate::args::Args;
 use crate::input::Fields;
-use crate::ops::{self, Run, Target};
+use crate::ops::{self, Refs, Run, Target};
 use crate::place::{bad_variable, places, variable};
 use crate::refusal::{Refusal, trouble, warning};
 use crate::reply::{Reply, SPACE, reference};
@@ -125,6 +125,11 @@ impl Call {
                 fields.put(name, own.into())?;
             }
         }
+        for name in self.args.operation.numbers {
+            if let Some(own) = self.args.read(name, |own| own.parse::<u32>().ok())? {
+                fields.put(name, own.into())?;
+            }
+        }
         for name in self.args.operation.flags {
             if let Some(own) = self.args.value(name) {
                 fields.put(name, (own == "yes").into())?;
@@ -170,7 +175,19 @@ impl Call {
             fields.finish()?;
             Ok::<_, Refusal>(op)
         };
-        let targets: Vec<Target> = refs.iter().map(|own| (*own, expect)).collect();
+        let listed = match operation.refs {
+            Refs::OneOrItems => ops::items(&fields)?,
+            _ => None,
+        };
+        let targets: Vec<Target> = match &listed {
+            None => refs.iter().map(|own| (*own, expect)).collect(),
+            Some(_) if !refs.is_empty() || expect.is_some() => {
+                return Err(Refusal::invalid(
+                    "対象と更新番号は、引数か items の、どちらか一方で示す",
+                ));
+            }
+            Some(all) => all.iter().map(|(own, rev)| (own.as_str(), *rev)).collect(),
+        };
         let op = made(&targets)?;
         let (request, store) = (self.request()?, self.store()?);
         let (input, mut ids) = (

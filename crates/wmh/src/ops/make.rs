@@ -3,7 +3,7 @@
 use serde_json::Value;
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj, Ref};
-use wmh_rules::rows::{ActorKind, Assessed, Life, Node};
+use wmh_rules::rows::{ActorKind, AnswerKind, Assessed, Life, Node, QuestionKind};
 use wmh_rules::*;
 
 use super::Target;
@@ -437,6 +437,180 @@ pub fn visibility(fields: &mut Fields, all: &[Target]) -> Made {
         linked: fields.flag("linked")?,
         reason: fields.text("reason")?,
     }))
+}
+
+fn question(text: &str) -> Result<QuestionId, Refusal> {
+    on(text, Kind::Question).map(QuestionId)
+}
+
+fn options(fields: &mut Fields) -> Result<Option<Vec<OptionInput>>, Refusal> {
+    let all = fields.inners("options")?.map(|all| {
+        let each = all.into_iter().map(|mut own| {
+            let label = own.text("label")?.unwrap_or_default();
+            let text = own.text("text")?;
+            own.finish()?;
+            Ok(OptionInput { label, text })
+        });
+        each.collect::<Result<_, Refusal>>()
+    });
+    all.transpose()
+}
+
+/// 問いを結ぶGoalとTask
+fn links(fields: &mut Fields) -> Result<Option<Vec<Node>>, Refusal> {
+    fields.all("links", |own| match Ref::parse(own.as_str()?)? {
+        Ref::Wmh(obj, ..) => match obj.kind {
+            Kind::Goal => Some(Node::Goal(GoalId(obj.id))),
+            Kind::Task => Some(Node::Task(TaskId(obj.id))),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+fn conclusion(fields: &mut Fields) -> Result<ConclusionInput, Refusal> {
+    Ok(ConclusionInput {
+        choice: fields.number("choice")?,
+        text: fields.text("text")?,
+        scope: fields.text("scope")?,
+        evidence: fields.refs("evidence")?.unwrap_or_default(),
+    })
+}
+
+fn draft(fields: &mut Fields) -> Result<QuestionDraft, Refusal> {
+    let kind = fields.named("kind", QuestionKind::from_name)?;
+    let to = fields.object("to", Kind::Actor)?;
+    let requester = fields.object("requester", Kind::Actor)?;
+    let decided = fields.inner("conclusion")?.map(|mut own| {
+        let answer = conclusion(&mut own)?;
+        own.finish()?;
+        Ok::<_, Refusal>(answer)
+    });
+    Ok(QuestionDraft {
+        kind: needed(kind, "kind", "問いの種類", "decide か fact が要る")?,
+        to: to.map(|own| ActorId(own.id)),
+        title: fields.line("title", TITLE)?.unwrap_or_default(),
+        summary: fields.line("summary", SUMMARY)?,
+        text: fields.text("text")?.unwrap_or_default(),
+        options: options(fields)?.unwrap_or_default(),
+        recommended: fields.number("recommended")?,
+        recommended_reason: fields.text("recommended_reason")?,
+        targets: fields.refs("targets")?.unwrap_or_default(),
+        links: links(fields)?.unwrap_or_default(),
+        person_only: fields.flag("person_only")?.unwrap_or(false),
+        requester: requester.map(|own| ActorId(own.id)),
+        ai: fields.ai()?,
+        external: fields.external()?,
+        derived_from: fields.derived_from()?,
+        conclusion: decided.transpose()?,
+    })
+}
+
+/// `questions` があれば、組にして尋ねる。なければ、一つだけを尋ね、組の題は、知らない項目として断られる
+pub fn question_ask(fields: &mut Fields, _: &str, _: Option<Rev>) -> Made {
+    let (group_title, questions) = match fields.inners("questions")? {
+        None => (None, vec![draft(fields)?]),
+        Some(all) => {
+            let each = all.into_iter().map(|mut own| {
+                let draft = draft(&mut own)?;
+                own.finish()?;
+                Ok(draft)
+            });
+            let all = each.collect::<Result<_, Refusal>>()?;
+            (fields.line("group_title", TITLE)?, all)
+        }
+    };
+    Ok(Op::QuestionAsk(QuestionAsk {
+        group_title,
+        questions,
+    }))
+}
+
+pub fn question_edit(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    Ok(Op::QuestionEdit(QuestionEdit {
+        question: question(own)?,
+        expect,
+        title: fields.line("title", TITLE)?,
+        summary: fields.line("summary", SUMMARY)?,
+        text: fields.text("text")?,
+        options: options(fields)?,
+        recommended: fields.number("recommended")?,
+        recommended_reason: fields.text("recommended_reason")?,
+        targets: fields.refs("targets")?,
+        links: links(fields)?,
+        person_only: fields.flag("person_only")?,
+        derived_from: fields.derived_from()?,
+    }))
+}
+
+pub fn question_answer(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    let kind = fields.named("kind", AnswerKind::from_name)?;
+    let text = fields.text("text")?;
+    let text = text.filter(|own| !own.trim().is_empty());
+    Ok(Op::QuestionAnswer(QuestionAnswer {
+        question: question(own)?,
+        expect,
+        kind: needed(kind, "kind", "答えの種類", "answer か counter が要る")?,
+        text: needed(text, "text", "本文", "本文は必ず要る")?,
+        evidence: fields.refs("evidence")?.unwrap_or_default(),
+    }))
+}
+
+/// `items` があれば、`targets` と同じ並びの答えを、まとめて確定する
+pub fn question_conclude(fields: &mut Fields, targets: &[Target]) -> Made {
+    let answer = |fields: &mut Fields, (own, expect): &Target| {
+        Ok::<_, Refusal>(ConcludeItem {
+            question: question(own)?,
+            expect: *expect,
+            answer: conclusion(fields)?,
+            for_old_target: fields.flag("for_old_target")?.unwrap_or(false),
+        })
+    };
+    let items = match (fields.inners("items")?, targets) {
+        (Some(all), targets) => {
+            let each = all.into_iter().zip(targets).map(|(mut own, target)| {
+                // 対象と更新番号は、`targets` にある
+                own.text("question")?;
+                own.rev("expect")?;
+                let item = answer(&mut own, target)?;
+                own.finish()?;
+                Ok(item)
+            });
+            each.collect::<Result<_, Refusal>>()?
+        }
+        (None, [target]) => vec![answer(fields, target)?],
+        (None, _) => return Err(Refusal::invalid("対象の問いを、引数か items で示す")),
+    };
+    Ok(Op::QuestionConclude(QuestionConclude { items }))
+}
+
+pub fn question_defer(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    Ok(Op::QuestionDefer(QuestionDefer {
+        question: question(own)?,
+        expect,
+        condition: fields.text("condition")?.unwrap_or_default(),
+        reason: fields.text("reason")?,
+    }))
+}
+
+fn question_turn(
+    fields: &mut Fields,
+    own: &str,
+    expect: Option<Rev>,
+) -> Result<QuestionTurn, Refusal> {
+    Ok(QuestionTurn {
+        question: question(own)?,
+        expect,
+        reason: fields.text("reason")?.unwrap_or_default(),
+    })
+}
+
+pub fn question_withdraw(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    question_turn(fields, own, expect).map(Op::QuestionWithdraw)
+}
+
+pub fn question_reopen(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    question_turn(fields, own, expect).map(Op::QuestionReopen)
 }
 
 /// 権利を任せられる対象
