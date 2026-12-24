@@ -1,6 +1,8 @@
 //! Taskの依存と待つ理由、循環の確かめ（WMH-5、15、16）。
 
 use super::{parts::is_over, tasks::definition, *};
+use alloc::collections::BTreeSet;
+
 use crate::{
     names::names,
     rights::{may, reach},
@@ -114,9 +116,8 @@ pub enum Review {
     QuestionWithdrawn(QuestionId),
 }
 
-/// 待つ相手の今の様子。`run start` と `task check`、Taskを見せるときは、同じこれを使う（WMH-15）。
-///
-/// 読む相手に送れない相手も含む。見せる側は、相手ごとに、送れるかを確かめてから出す（WMH-17）。
+/// 待つ相手の今の様子。`run start` は、これで決める（WMH-15）。読む相手に送れない相手も含むので、見せるときは
+/// [`shown_standing`] を使う（WMH-17）。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Standing {
     /// 待つ相手と、実行の開始を止めるか。
@@ -183,6 +184,68 @@ pub fn standing<V: View>(view: &V, id: TaskId) -> Result<Standing, Stop<V::Error
             own.review.push(Review::QuestionWithdrawn(on));
         }
     }
+    Ok(own)
+}
+
+/// 待つ相手の様子のうち、読む相手に見せてよい分。Taskを見せる操作と `task check` は、どれもこれを使う
+/// （WMH-17）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShownStanding {
+    /// 送れる相手と、外部の都合の分だけ。
+    pub waiting: Vec<(Waiting, bool)>,
+    pub review: Vec<Review>,
+    /// 送れない先のTaskがあるか。
+    ///
+    /// 終わったかどうかには依らない。残っている間だけ示すと、消えたことから、終わったことが分かるため。
+    pub hidden_task: bool,
+    /// 送れない問いを待つ理由があるか。答えが出たかには依らない。
+    pub hidden_question: bool,
+    /// 実行の開始を止める相手が、残っているか。`run start` でも分かるので、送れない相手も数える。
+    pub blocked: bool,
+}
+
+impl ShownStanding {
+    /// 送れない相手を待つ結び付きがあるか。
+    pub fn hides(&self) -> bool {
+        self.hidden_task || self.hidden_question
+    }
+}
+
+/// [`standing`] のうち、`reader` に見せてよい分。
+pub fn shown_standing<V: View>(
+    view: &V,
+    reader: &Reader,
+    id: TaskId,
+) -> Result<ShownStanding, Stop<V::Error>> {
+    let Standing { waiting, review } = standing(view, id)?;
+    let mut closed = BTreeSet::new();
+    let tasks = view.dependencies(id)?.into_iter().map(|own| own.0.into());
+    let questions = view.waits(id)?.into_iter().filter_map(|own| own.on);
+    for on in tasks.chain(questions.map(Obj::from)) {
+        let object = find(view, on)?.ok_or(Stop::Broken("待つ相手がない"))?;
+        if !readable(view, &object, reader)? {
+            closed.insert(on);
+        }
+    }
+    let shows = |on: Obj| !closed.contains(&on);
+    let mut own = ShownStanding {
+        blocked: waiting.iter().any(|own| own.1),
+        hidden_task: closed.iter().any(|on| on.kind == Kind::Task),
+        hidden_question: closed.iter().any(|on| on.kind == Kind::Question),
+        waiting,
+        review,
+    };
+    own.waiting.retain(|(on, _)| match *on {
+        Waiting::Dependency(on) | Waiting::NothingToIntegrate(on) => shows(on.into()),
+        Waiting::Question(on) => shows(on.into()),
+        Waiting::External(_) => true,
+    });
+    own.review.retain(|on| match *on {
+        Review::DependencyCancelled(on)
+        | Review::DependencyCorrected(on)
+        | Review::IntegrationPlanChanged(on) => shows(on.into()),
+        Review::QuestionWithdrawn(on) => shows(on.into()),
+    });
     Ok(own)
 }
 

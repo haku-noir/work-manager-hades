@@ -38,10 +38,10 @@ pub use decide::{
     OptionInput, Origin, Power, ProjectAdd, ProjectEdit, ProxyReview, QuestionAnswer, QuestionAsk,
     QuestionConclude, QuestionDefer, QuestionDraft, QuestionEdit, QuestionTurn, Recheck, Reported,
     ReportedArtifact, Request, Review, ReviewAction, ReviewItem, RunReport, RunSettle, Settled,
-    Special, Standing, TaskAccept, TaskAdd, TaskCancel, TaskCheck, TaskCorrect, TaskDepend,
-    TaskEdit, TaskFields, TaskNote, TaskReopen, TaskReturn, TaskStep, TaskWait, Turn, Unreviewed,
-    Visibility, WaitKind, WaitStep, Waiting, authorize, check_task, criteria_standing, decide,
-    init, remedy, standing, turn_of, unreviewed,
+    ShownStanding, Special, Standing, TaskAccept, TaskAdd, TaskCancel, TaskCheck, TaskCorrect,
+    TaskDepend, TaskEdit, TaskFields, TaskNote, TaskReopen, TaskReturn, TaskStep, TaskWait, Turn,
+    Unreviewed, Visibility, WaitKind, WaitStep, Waiting, authorize, check_task, criteria_standing,
+    decide, init, remedy, shown_standing, standing, turn_of, unreviewed,
 };
 pub use rights::{holders, in_force};
 pub use shown::{Needs, TEXT_COLUMNS, TextColumn, text_value};

@@ -6,7 +6,8 @@ use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::reject::Reason;
 use wmh_rules::rows::*;
 use wmh_rules::{
-    Reader, View, audience_of, caller, criteria_standing, holders, in_force, readable, standing,
+    Reader, View, audience_of, caller, criteria_standing, holders, in_force, readable,
+    shown_standing,
 };
 use wmh_store::DbView;
 
@@ -141,7 +142,11 @@ fn task(
     all.items("acceptors", people(page, "acceptors", acceptors)?);
 
     let mut waits = Vec::new();
-    for (on, blocks) in standing(view, own.id)?.waiting {
+    let standing = shown_standing(view, page.reader, own.id)?;
+    if standing.hides() {
+        page.hide("waits");
+    }
+    for (on, blocks) in standing.waiting {
         if let Some(mut own) = waiting(page, "waits", own.id, on)? {
             if !blocks {
                 merge(&mut own, json!({"blocks": false}));

@@ -3,7 +3,7 @@
 use alloc::collections::BTreeSet;
 
 use super::{
-    links::{Waiting, standing},
+    links::{Waiting, shown_standing},
     parts::*,
     visibility::Basis,
     *,
@@ -168,19 +168,12 @@ pub fn check_task<V: View>(
     }
     // 送れない相手が終わったかどうかは、示さない
     let mut waits = BTreeSet::new();
-    for (own, _) in standing(view, id)?.waiting {
-        let (on, note) = match own {
-            Waiting::Dependency(on) | Waiting::NothingToIntegrate(on) => {
-                (Obj::from(on), TaskNote::DependencyOpen)
-            }
-            Waiting::Question(on) => (on.into(), TaskNote::QuestionOpen),
+    for (own, _) in shown_standing(view, reader, id)?.waiting {
+        waits.insert(match own {
+            Waiting::Dependency(_) | Waiting::NothingToIntegrate(_) => TaskNote::DependencyOpen,
+            Waiting::Question(_) => TaskNote::QuestionOpen,
             Waiting::External(_) => continue,
-        };
-        if let Some(object) = find(view, on)?
-            && readable(view, &object, reader)?
-        {
-            waits.insert(note);
-        }
+        });
     }
     notes.extend(waits);
     Ok(TaskCheck {

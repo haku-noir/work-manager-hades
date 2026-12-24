@@ -8,11 +8,11 @@ use wmh_rules::ids::*;
 use wmh_rules::refs::Kind;
 use wmh_rules::reject::{Input, Reason};
 use wmh_rules::rows::*;
-use wmh_rules::{Reader, Standing, View, Waiting, audience_of, caller, standing};
+use wmh_rules::{Reader, ShownStanding, View, Waiting, audience_of, caller, shown_standing};
 use wmh_store::DbView;
 
 use super::deliver;
-use super::page::{Item, Page, broken, head, versions};
+use super::page::{Item, Page, broken, head, needs_review, versions};
 use crate::call::Call;
 use crate::refusal::Refusal;
 use crate::reply::{Reply, reference};
@@ -72,13 +72,13 @@ fn tasks(view: &DbView, reader: &Reader, who: ActorId) -> Result<(Vec<Item>, usi
         let mut page = Page::new(view, reader);
         let (object, title) = page.titled("title", id)?.ok_or_else(broken)?;
         page.add(&audience_of(view, &object)?);
-        let standing = standing(view, id)?;
+        let standing = shown_standing(view, reader, id)?;
         let (reasons, can_start) = reasons(&mut page, id, state, &standing)?;
         let now = reference(own.obj, versions(&object).now);
         let mut json = json!({
             "ref": now, "title": title, "state": state.name(), "rev": head(&object).rev.0,
             "can_start": can_start, "reasons": reasons,
-            "needs_review": page.needs_review(&standing)?,
+            "needs_review": needs_review(&standing),
         });
         if let Some(own) = page.link("returned", view.still_returned(id)?)? {
             json["returned"] = own.into();
@@ -99,13 +99,13 @@ fn tasks(view: &DbView, reader: &Reader, who: ActorId) -> Result<(Vec<Item>, usi
     Ok((all.into_iter().map(|own| own.2).collect(), withheld))
 }
 
-/// 今すぐ `run start` ができるかと、できない理由。待つ相手を送れなければ、理由を伏せる。できないことは、
-/// `run start` でも分かるので示す
+/// 今すぐ `run start` ができるかと、できない理由。送れない相手を待つ結び付きがあれば、終わったかどうかに
+/// 関わらず、伏せた理由があると示す。できないことは、`run start` でも分かるので示す
 fn reasons(
     page: &mut Page,
     id: TaskId,
     state: TaskState,
-    standing: &Standing,
+    standing: &ShownStanding,
 ) -> Result<(Vec<Value>, bool), Refusal> {
     let why = |code: &str, message: &str| json!({"code": code, "message": message});
     let mut all = Vec::new();
@@ -122,9 +122,12 @@ fn reasons(
         }
         TaskState::Done | TaskState::Cancelled => return Err(broken()),
     }
+    if standing.hides() {
+        page.hide("reasons");
+    }
     let blocks = standing.waiting.iter().filter(|own| own.1);
     let blocks: Vec<Waiting> = blocks.map(|own| own.0).collect();
-    let can_start = all.is_empty() && blocks.is_empty();
+    let can_start = all.is_empty() && !standing.blocked;
     // 引き受ける前でも、待つ相手は決まっている
     let waits = state == TaskState::Ready || state == TaskState::InProgress && all.is_empty();
     if waits {

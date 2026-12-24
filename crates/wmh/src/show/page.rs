@@ -5,8 +5,9 @@ use wmh_rules::ids::*;
 use wmh_rules::refs::{Obj, Ref};
 use wmh_rules::rows::*;
 use wmh_rules::{
-    Ai, Audience, CriterionStanding, DependKind, Permission, Reader, Recheck, Review, Standing,
-    View, WaitKind, Waiting, audience_of, criteria_standing, readable, standing, text_value,
+    Ai, Audience, CriterionStanding, DependKind, Permission, Reader, Recheck, Review,
+    ShownStanding, View, WaitKind, Waiting, audience_of, criteria_standing, readable,
+    shown_standing, text_value,
 };
 use wmh_store::DbView;
 
@@ -63,6 +64,20 @@ pub fn versions(object: &Object) -> Version {
 
 pub fn actor_ref(id: ActorId) -> String {
     reference(id.into(), None)
+}
+
+/// 見直しが必要なこと。送れない相手に何かが起きたことは、伏せた印も付けずに省いてある
+pub fn needs_review(standing: &ShownStanding) -> Vec<Value> {
+    let all = standing.review.iter().map(|own| {
+        let (code, on) = match *own {
+            Review::DependencyCancelled(on) => ("dependency_cancelled", Obj::from(on)),
+            Review::DependencyCorrected(on) => ("dependency_corrected", on.into()),
+            Review::IntegrationPlanChanged(on) => ("integration_plan_changed", on.into()),
+            Review::QuestionWithdrawn(on) => ("question_withdrawn", on.into()),
+        };
+        json!({"code": code, "ref": reference(on, None)})
+    });
+    all.collect()
 }
 
 /// `more` の項目を足す
@@ -593,7 +608,7 @@ impl<'a, 'b> Page<'a, 'b> {
         let children = view.below(Node::Task(own.id))?.into_iter().map(Obj::from);
         let projects = view.projects(obj)?.into_iter().map(Obj::from);
         let runs = view.runs_of(own.id)?.into_iter().map(Obj::from);
-        let standing = standing(view, own.id)?;
+        let standing = shown_standing(view, self.reader, own.id)?;
         Ok(json!({
             "requester": now.held.requester.map(actor_ref), "owner": actor_ref(now.held.owner),
             "created_by": actor_ref(own.made.by), "created_at": rfc3339(own.made.at),
@@ -612,16 +627,20 @@ impl<'a, 'b> Page<'a, 'b> {
             "runs": self.links("runs", runs)?,
             "report_in_review": self.link("report_in_review", now.in_review)?,
             "acceptance": self.acceptance(own.id)?,
-            "needs_review": self.needs_review(&standing)?,
+            "needs_review": needs_review(&standing),
         }))
     }
 
-    fn depends_on(&mut self, id: TaskId, standing: &Standing) -> Result<Vec<Value>, Refusal> {
+    fn depends_on(&mut self, id: TaskId, standing: &ShownStanding) -> Result<Vec<Value>, Refusal> {
+        if standing.hidden_task {
+            self.hide("depends_on");
+        }
         let mut all = Vec::new();
         for (on, into) in self.view.dependencies(id)? {
-            let Some(own) = self.link("depends_on", Some(on))? else {
+            if !self.can_read(on.into())? {
                 continue;
-            };
+            }
+            let own = reference(on.into(), None);
             let open = standing.waiting.iter().any(|(waiting, _)| match waiting {
                 Waiting::Dependency(id) | Waiting::NothingToIntegrate(id) => *id == on,
                 _ => false,
@@ -637,13 +656,18 @@ impl<'a, 'b> Page<'a, 'b> {
 
     /// 外していない、待つ理由。問いの答えが出ていれば、`cleared` を真にする。問いを送れなければ、
     /// 答えが出たかも示さないように、全体を伏せる
-    fn waits(&mut self, id: TaskId, standing: &Standing) -> Result<Vec<Value>, Refusal> {
+    fn waits(&mut self, id: TaskId, standing: &ShownStanding) -> Result<Vec<Value>, Refusal> {
+        if standing.hidden_question {
+            self.hide("waits");
+        }
         let mut all = Vec::new();
         for wait in self.view.waits(id)? {
-            let on = self.link("waits", wait.on)?;
-            if on.is_none() && wait.on.is_some() {
+            if let Some(on) = wait.on
+                && !self.can_read(on.into())?
+            {
                 continue;
             }
+            let on = wait.on.map(|on| reference(on.into(), None));
             let kind = match on {
                 Some(_) => WaitKind::Question,
                 None => WaitKind::External,
@@ -657,23 +681,6 @@ impl<'a, 'b> Page<'a, 'b> {
                 "id": wait.id.0.to_string(), "kind": kind.name(), "on": on,
                 "text": self.text("waits", wait.text)?, "blocks": wait.blocks, "cleared": !open,
             }));
-        }
-        Ok(all)
-    }
-
-    /// 送れない相手に何かが起きたことは、伏せた印も付けずに省く
-    pub fn needs_review(&mut self, standing: &Standing) -> Result<Vec<Value>, Refusal> {
-        let mut all = Vec::new();
-        for own in &standing.review {
-            let (code, on) = match *own {
-                Review::DependencyCancelled(on) => ("dependency_cancelled", Obj::from(on)),
-                Review::DependencyCorrected(on) => ("dependency_corrected", on.into()),
-                Review::IntegrationPlanChanged(on) => ("integration_plan_changed", on.into()),
-                Review::QuestionWithdrawn(on) => ("question_withdrawn", on.into()),
-            };
-            if self.can_read(on)? {
-                all.push(json!({"code": code, "ref": reference(on, None)}));
-            }
         }
         Ok(all)
     }

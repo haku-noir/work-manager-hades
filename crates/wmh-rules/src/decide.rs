@@ -54,7 +54,8 @@ pub use goals::{CriterionInput, GoalAdd, GoalEdit, GoalFields, GoalRequire, Goal
 pub use grants::{GrantGive, GrantRevoke, GrantTakeOver, Power};
 pub use init::{Init, init};
 pub use links::{
-    DependKind, Review, Standing, TaskDepend, TaskWait, WaitKind, WaitStep, Waiting, standing,
+    DependKind, Review, ShownStanding, Standing, TaskDepend, TaskWait, WaitKind, WaitStep, Waiting,
+    shown_standing, standing,
 };
 pub use questions::{
     OptionInput, QuestionAnswer, QuestionAsk, QuestionDraft, QuestionEdit, QuestionTurn,

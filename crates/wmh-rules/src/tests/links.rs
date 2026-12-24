@@ -458,6 +458,51 @@ fn wmh_15_what_a_task_waits_for() {
     assert!(world.task_versions.contains_key(&(on, version)));
 }
 
+/// WMH-17：送れない相手のことは、終わったかどうかに関わらず、あることだけを示す。始められるかには数える。
+#[test]
+fn wmh_17_unseen_partners_are_always_told_as_hidden() {
+    let (mut world, [user, ..]) = team_of_five();
+    let task = world.put_fixed_task(user, Some(user), TaskState::InProgress);
+    let on = world.put_fixed_task(user, Some(user), TaskState::InReview);
+    let question = world.put_question(user, user, &[]);
+    let reader = Reader::Ai(provider("codex"));
+    let shown = |world: &World, reader: &Reader| shown_standing(world, reader, task).unwrap();
+    assert_eq!(shown(&world, &reader), ShownStanding::default());
+    world.put_dependency(task, on, false);
+    // 始めるのを止めない理由でも、同じに伏せる
+    world.put_wait(task, Some(question), false);
+    let outside = world.put_wait(task, None, false);
+
+    // すべて送れれば、`standing` と同じ
+    let all = standing(&world, task).unwrap();
+    let own = shown(&world, &reader);
+    assert_eq!((&own.waiting, &own.review), (&all.waiting, &all.review));
+    assert_eq!((own.hides(), own.blocked), (false, true));
+
+    for obj in [Obj::from(on), question.into()] {
+        let own = world.objects.get_mut(&obj).unwrap();
+        own.audience_mut().unwrap().ai = deny("codex");
+    }
+    let expected = |blocked| ShownStanding {
+        waiting: vec![(Waiting::External(outside), false)],
+        review: vec![],
+        hidden_task: true,
+        hidden_question: true,
+        blocked,
+    };
+    assert_eq!(shown(&world, &reader), expected(true));
+    set_state(&mut world, on, TaskState::Cancelled);
+    assert_eq!(shown(&world, &reader), expected(true));
+    let review = shown(&world, &Reader::Human).review;
+    assert_eq!(review, [Review::DependencyCancelled(on)]);
+    set_state(&mut world, on, TaskState::Done);
+    let Some(Object::Question(own)) = world.objects.get_mut(&question.into()) else {
+        panic!()
+    };
+    own.now.state = QuestionState::Resolved;
+    assert_eq!(shown(&world, &reader), expected(false));
+}
+
 /// WMH-15：問いは終結まで、外部の都合は外すまで待つ。止めないと決めたものは、止めない。
 #[test]
 fn wmh_15_questions_and_outside_reasons() {
