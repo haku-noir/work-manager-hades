@@ -1,5 +1,6 @@
 """検査を順に流す。使い方: python -I -B tools/check.py
-一つでも失敗したら、終了コード1。標準のPythonだけで動く。"""
+一つでも失敗したら、終了コード1。標準のPythonだけで動く。
+決まりごとに、何で確かめたかの表を見るとき: python -I -B tools/check.py rules"""
 import json
 import os
 import re
@@ -37,6 +38,19 @@ TESTS_MAY_USE = "include_str!"
 # ファイルの先頭に並ぶ、crate 全体への属性
 HEAD = re.compile(r"\A\s*(?:#!\[[^\]]*\]\s*)*")
 REQUIRED_HEAD = ("#![no_std]", "#![forbid(unsafe_code)]")
+
+# docs/detail.md の9章の表の行。番号、決まり、確かめ方
+RULE_ROW = re.compile(r"^\| WMH-(\d+) \| (.+) \| (.+) \|$", re.M)
+# 「モデル（…）」の中の名前と、model/ のファイル
+MODELS = {"作業": "WmhWork", "目標": "WmhGoals", "権利": "WmhRights",
+          "控えの番号": "WmhRestore", "控えの後の記録": "WmhReapply"}
+MODEL_NAMES = re.compile(r"モデル（([^）。]+)")
+MODEL_PROPERTY = re.compile(r"^WMH(\d+)_\w+\s*==", re.M)
+# 試験の関数。属性の間の注記は、先に除く。#[ignore] のものは、別に流すので数えない
+TEST_NAME = re.compile(r"#\[test\]\s*((?:#\[[^\]]*\]\s*)*)fn (wmh_\w+)")
+# 試験の関数を作るマクロに並べた名前
+LISTED_NAME = re.compile(r"^\s*(wmh_\d\w+): \"", re.M)
+NUMBERS = re.compile(r"wmh_((?:\d+_)+)")
 
 
 def members(root):
@@ -117,6 +131,88 @@ def std_free_build_problems(root, **options):
     return ["wmh-rules が、std のない %s でビルドできない" % NO_STD_TARGET]
 
 
+def read(*path):
+    with open(os.path.join(*path), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def named_tests(root):
+    """名前の先頭に番号のある試験。番号ごとの、(crate, 名前) の並び"""
+    found = {}
+    crates = os.path.join(root, "crates")
+    for folder, _, files in sorted(os.walk(crates)):
+        for name in sorted(f for f in files if f.endswith(".rs")):
+            source = read(folder, name)
+            code = COMMENT_OR_TEXT.sub(lambda m: " " if m[1] else m[2], source)
+            tests = [m[2] for m in TEST_NAME.finditer(code) if "ignore" not in m[1]]
+            if "macro_rules!" in code and "#[test]" in code:
+                tests += LISTED_NAME.findall(code)
+            crate = os.path.relpath(folder, crates).split(os.sep)[0]
+            for test in tests:
+                for number in NUMBERS.match(test)[1].split("_")[:-1] if NUMBERS.match(test) else []:
+                    found.setdefault(int(number), []).append((crate, test))
+    return found
+
+
+def model_properties(root):
+    """調べて成り立ったモデルの、番号ごとの性質の名前"""
+    configs = json.loads(read(root, "model", "checks.json"))["configs"]
+    results = json.loads(read(root, "model", "results.json"))
+    held = {own["spec"] for name, own in configs.items() if own["status"] == "holds" and name in results}
+    found = {}
+    for spec in held:
+        for own in MODEL_PROPERTY.finditer(read(root, "model", spec + ".tla")):
+            found.setdefault((spec, int(own[1])), []).append(own[0].split()[0])
+    return found
+
+
+def evidence(root):
+    """9章の決まりごとの、(番号, 決まり, モデルの性質, 試験, 前提か) と、確かめたものの足りない所"""
+    text = read(root, "docs", "detail.md")
+    rules = RULE_ROW.findall(text[text.index("\n## 9"):text.index("\n## 10")])
+    tests, models = named_tests(root), model_properties(root)
+    rows, bad = [], []
+    for number, rule, how in rules:
+        number, proofs = int(number), []
+        named = [name for own in MODEL_NAMES.findall(how) for name in own.split("、")]
+        if "モデル" in how and not named:
+            bad.append("WMH-%d: どのモデルかが書かれていない" % number)
+        for name in named:
+            own = models.get((MODELS.get(name), number), [])
+            if not own:
+                bad.append("WMH-%d: モデル（%s）に、調べた性質がない" % (number, name))
+            proofs += own
+        own = tests.get(number, [])
+        if "試験" in how and not own:
+            bad.append("WMH-%d: 名前に番号のある試験がない" % number)
+        assumed = how.strip() == "前提"
+        if not (proofs or own or assumed):
+            bad.append("WMH-%d: 確かめたものがない" % number)
+        rows.append((number, rule, sorted(set(proofs)), own, assumed))
+    numbers = [own[0] for own in rows]
+    if numbers != list(range(1, len(rows) + 1)):
+        bad.append("9章の番号が、1から続いていない")
+    bad += ["9章にない番号の試験がある: WMH-%d（%s）" % (number, tests[number][0][1])
+            for number in sorted(set(tests) - set(numbers))]
+    return rows, bad
+
+
+def print_evidence(root):
+    """決まりごとの表を、標準出力に書く"""
+    rows, bad = evidence(root)
+    print("| 番号 | モデルの性質 | 試験の数 | 試験 |\n|---|---|---|---|")
+    for number, _, proofs, tests, assumed in rows:
+        crates = {}
+        for crate, test in tests:
+            crates.setdefault(crate, []).append("`%s`" % test)
+        listed = "<br>".join("%s: %s" % (crate, "、".join(own)) for crate, own in sorted(crates.items()))
+        proofs = "、".join("`%s`" % own for own in proofs) or "—"
+        print("| WMH-%d | %s | %d | %s |" % (number, proofs, len(tests), listed or ("前提" if assumed else "—")))
+    for own in bad:
+        print("NG", own)
+    return 1 if bad else 0
+
+
 def license_problems(root):
     """ライセンスの記載がないか、違う crate"""
     return ["%s: license が %s ではない（%s）" % (p["name"], LICENSE, p["license"])
@@ -144,6 +240,7 @@ STEPS = [
     ("約束の例の検査の試験", script("contracts/wmh-io/test_check.py")),
     ("判断の規則の部品", lambda: rules_problems(ROOT)),
     ("判断の規則の部品を std なしでビルド", lambda: std_free_build_problems(ROOT)),
+    ("決まりごとに、確かめたものがあるか", lambda: evidence(ROOT)[1]),
     ("ライセンスの記載", lambda: license_problems(ROOT)),
     ("この検査の試験", script("tools/test_check.py")),
 ]
@@ -168,4 +265,4 @@ def run(steps):
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
-    sys.exit(run(STEPS))
+    sys.exit(print_evidence(ROOT) if sys.argv[1:] == ["rules"] else run(STEPS))
