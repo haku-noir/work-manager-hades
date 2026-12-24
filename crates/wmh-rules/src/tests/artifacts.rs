@@ -673,7 +673,7 @@ fn new_one(content: ArtifactContent) -> ReportedArtifact {
 fn told(task: TaskId, artifacts: Vec<ReportedArtifact>) -> RunReport {
     RunReport {
         artifacts,
-        ..runs::told(Reported::Task(task), Ending::Succeeded)
+        ..runs::told(Reported::Task(task, None), Ending::Succeeded)
     }
 }
 
@@ -1031,6 +1031,7 @@ fn wmh_8_who_records_an_integration() {
     let made = ArtifactId(outcome.items[2].obj.id);
     let own = register(&mut world, automation, at("a"));
     let on = Node::Task(task);
+    let no_way = || no_right(Kind::Task, &[Right::Plan, Right::Accept]);
     for (id, allowed) in [(made, vec![lead, worker]), (own, vec![automation])] {
         for who in [user, other, lead, worker, automation] {
             assert!(world.decide(&by(who), &version(id, at("b"))).is_ok());
@@ -1039,10 +1040,10 @@ fn wmh_8_who_records_an_integration() {
                 true => assert!(got.is_ok(), "{got:?}"),
                 false => {
                     let expected = match id == made {
-                        true => Reason::NotEntrusted,
-                        false => Reason::NotRegistrant,
+                        true => (no_way(), vec![id.into(), task.into()]),
+                        false => (Reason::NotRegistrant, vec![id.into()]),
                     };
-                    assert_eq!(why(got).0, expected);
+                    assert_eq!(why(got), expected);
                 }
             }
         }
@@ -1059,7 +1060,7 @@ fn wmh_8_who_records_an_integration() {
     };
     later.run(&by(worker), &Op::RunReport(told(again, vec![revised])));
     let got = later.decide(&by(other), &integrate(shared, 1));
-    assert_eq!(why(got).0, Reason::NotEntrusted);
+    assert_eq!(why(got).0, no_way());
     assert!(later.decide(&by(worker), &integrate(shared, 1)).is_ok());
     // 前の版に関わったTaskの人も、後の版を作ったTaskの人も、どの版の取り込みも記録できる
     let last = later.put_fixed_task(user, Some(user), TaskState::InProgress);
@@ -1075,7 +1076,7 @@ fn wmh_8_who_records_an_integration() {
             assert!(got.is_ok(), "{no} {got:?}");
         }
         let got = later.decide(&by(other), &integrate(shared, no));
-        assert_eq!(why(got).0, Reason::NotEntrusted);
+        assert_eq!(why(got).0, no_way());
     }
     for right in [Right::Plan, Right::Accept] {
         let mut world = world.clone();

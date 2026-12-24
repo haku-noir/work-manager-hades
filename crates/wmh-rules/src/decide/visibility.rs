@@ -309,7 +309,7 @@ impl<V: View> Desk<'_, V> {
         self.needs_judgement()?;
         for turn in &turns {
             if !self.may_turn(turn, closes || turn.closes())? {
-                return Err(Reason::NotEntrusted.about(refs(turn.obj)));
+                return Err(self.may_not_turn(turn.obj));
             }
         }
         for (object, expect) in &objects {
@@ -340,6 +340,14 @@ impl<V: View> Desk<'_, V> {
         Ok(narrow || (!closes && self.judge.is_admin()))
     }
 
+    fn may_not_turn(&self, obj: Obj) -> Stop<V::Error> {
+        match find(&self.now, obj) {
+            Ok(Some(object)) => self.not_in_charge(&object),
+            Ok(None) => Stop::Broken("操作の相手がない"),
+            Err(stop) => stop,
+        }
+    }
+
     /// 結んだ記録と一緒に緩めてよいか。緩められない対象が一つでもあれば、断る（WMH-26）。
     fn may_open_along(&self, turns: &[Turn], told: &[Turn]) -> Result<(), Stop<V::Error>> {
         let about = |obj| Vec::from([(obj, None)]);
@@ -354,7 +362,7 @@ impl<V: View> Desk<'_, V> {
         }
         for turn in turns.iter().chain(told).filter(|turn| turn.opens()) {
             if !self.may_turn(turn, turn.closes())? {
-                return Err(Reason::NotEntrusted.about(about(turn.obj)));
+                return Err(self.may_not_turn(turn.obj));
             }
             if self.has_closed_source(turn, turns, told)? {
                 return Err(Reason::SourceStillClosed.about(about(turn.obj)));

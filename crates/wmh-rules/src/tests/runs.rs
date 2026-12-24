@@ -8,6 +8,7 @@ use std::{
 
 use super::{
     examples::refused,
+    scenes,
     tasks::*,
     visibility::{Bits, bits, check_values, from_origin, from_source, made_with, open},
     *,
@@ -92,6 +93,13 @@ pub fn allowed(world: &World, request: &Request, op: &Op, by: ActorId) -> bool {
             && running(world, own.id).is_empty()
             && !waits(world, own.id)
     };
+    // 付けた版は、実際にあるもの。決まっている版があれば、それと同じもの
+    let named = |id: TaskId, version: Option<Ver>, settled: Option<Ver>| {
+        version.is_none_or(|own| {
+            let exists = world.task_versions.contains_key(&(id, own));
+            exists && settled.is_none_or(|settled| own == settled)
+        })
+    };
     let stands = |run: &Run| run.executor == by || task(world, run.task).now.assignee == Some(by);
     let same = |expect: Option<Rev>, now: Rev| expect.is_none_or(|own| own == now);
     // 作業は、操作した人が自分として行う
@@ -123,8 +131,9 @@ pub fn allowed(world: &World, request: &Request, op: &Op, by: ActorId) -> bool {
                         Reported::Run(id) => find_run(id)
                             .filter(|_| old.run == id)
                             .map(|own| own.now.rev),
-                        Reported::Task(id) => find(id)
+                        Reported::Task(id, version) => find(id)
                             .filter(|_| old.task == id)
+                            .filter(|_| named(id, version, Some(old.task_version)))
                             .map(|own| own.now.held.rev),
                     };
                     let mine = [old.executor, old.made.by].contains(&by)
@@ -143,12 +152,19 @@ pub fn allowed(world: &World, request: &Request, op: &Op, by: ActorId) -> bool {
                     Reported::Run(id) => {
                         find_run(id).is_some_and(|run| same(own.expect, run.now.rev) && told(&run))
                     }
-                    Reported::Task(id) => find(id).is_some_and(|task| {
+                    Reported::Task(id, version) => find(id).is_some_and(|task| {
                         let known = running(world, id);
-                        let known = known.first().map(|id| told(&run_of(world, *id)));
+                        let known = known.first().map(|id| run_of(world, *id));
+                        let settled = known.as_ref().map(|own| own.task_version);
+                        let known = known.map(|own| told(&own));
                         same(own.expect, task.now.held.rev)
+                            && named(id, version, settled)
                             && known.unwrap_or_else(|| {
-                                begins(&task, executor) && records(executor, executor == by)
+                                // WMH-1：省けるのは、作業中に入ってから版が変わっていないとき
+                                let read = world.entered.get(&id).copied();
+                                begins(&task, executor)
+                                    && records(executor, executor == by)
+                                    && (version.is_some() || read == task.now.version.now)
                             })
                     }),
                 };
@@ -223,7 +239,7 @@ pub fn check(
         }
         Op::RunReport(own) => match own.on {
             Reported::Run(id) => (Some(id), run_of(old, id).task),
-            Reported::Task(id) => (running(old, id).first().copied(), id),
+            Reported::Task(id, _) => (running(old, id).first().copied(), id),
         },
         other => panic!("{other:?}"),
     };
@@ -237,7 +253,15 @@ pub fn check(
                 Op::RunReport(own) => own.executor,
                 _ => None,
             };
-            begun(old, id, on, given.unwrap_or(act.by), act)
+            let mut own = begun(old, id, on, given.unwrap_or(act.by), act);
+            if let Op::RunReport(RunReport {
+                on: Reported::Task(_, Some(version)),
+                ..
+            }) = op
+            {
+                own.task_version = *version;
+            }
+            own
         }
     };
     let was = run.now.state;
@@ -544,6 +568,7 @@ pub fn check(
                 first && stands && run.executor != act.by,
             ),
             ("古い版で報告する", old_version),
+            ("始めずに古い版で報告する", old_version && known.is_none()),
         ] {
             seen.extend(happened.then(|| name.into()));
         }
@@ -725,7 +750,7 @@ fn report(run: RunId, result: Ending) -> Op {
 }
 
 fn report_task(task: TaskId, result: Ending) -> Op {
-    Op::RunReport(told(Reported::Task(task), result))
+    Op::RunReport(told(Reported::Task(task, None), result))
 }
 
 fn settle(run: RunId, to: Settled) -> Op {
@@ -845,7 +870,7 @@ fn wmh_18_19_one_run_at_a_time_in_progress() {
             let got = world.decide(&by(worker), &op);
             match from {
                 TaskState::InProgress => assert!(got.is_ok(), "{got:?}"),
-                _ => assert_eq!(why(got), (Reason::WrongState, vec![])),
+                _ => assert_eq!(why(got), (Reason::WrongState, vec![task.into()])),
             }
             // 決定権者でも、担当でなければ行えない
             assert_eq!(why(world.decide(&by(user), &op)).0, Reason::NotAssignee);
@@ -965,7 +990,7 @@ fn wmh_2_18_only_a_success_goes_to_review() {
             assert_eq!(run_of(&world, run).now.state, run_state);
             // 結果の決まった実行には、もう報告できない
             let again = why(world.decide(&by(worker), &report(run, result)));
-            assert_eq!(again, (Reason::WrongState, vec![]));
+            assert_eq!(again, (Reason::WrongState, vec![run.into()]));
         }
     }
 }
@@ -1048,7 +1073,7 @@ fn wmh_13_a_run_keeps_its_executor() {
     // 前の担当は、次の実行を始められない
     world.run(&by(worker), &report(run, Ending::Failed));
     let got = world.decide(&by(worker), &start(task));
-    assert_eq!(why(got), (Reason::NotAssignee, vec![]));
+    assert_eq!(why(got), (Reason::NotAssignee, vec![task.into()]));
 }
 
 /// WMH-18：`running` は `unknown` に、`unknown` は `failed` か `interrupted` にだけ決められる。
@@ -1057,7 +1082,7 @@ fn wmh_18_what_can_be_settled() {
     let (mut world, [user, other, lead, worker, _]) = team_of_five();
     let task = world.put_fixed_task(user, Some(worker), TaskState::InProgress);
     let run = world.put_running(task, worker);
-    let wrong = (Reason::WrongState, vec![]);
+    let wrong = (Reason::WrongState, vec![run.into()]);
     for to in [Settled::Failed, Settled::Interrupted] {
         assert_eq!(why(world.decide(&by(user), &settle(run, to))), wrong);
     }
@@ -1100,7 +1125,8 @@ fn wmh_18_what_can_be_settled() {
         world.run(&by(lead), &start(task));
     }
     let got = world.decide(&by(other), &settle(run, Settled::Unknown));
-    assert_eq!(why(got), (Reason::NotEntrusted, vec![]));
+    let expected = vec![run.into(), task.into()];
+    assert_eq!(why(got), (no_right(Kind::Task, &[Right::Plan]), expected));
 
     let mut quiet = settle(run, Settled::Unknown);
     let Op::RunSettle(own) = &mut quiet else {
@@ -1129,7 +1155,10 @@ fn wmh_13_a_report_keeps_the_version_of_its_run() {
         obj: Some((old, None)),
     };
     assert_eq!(outcome.warnings, [warning]);
-    let outcome = world.run(&by(worker), &report_task(task, Ending::Failed));
+    // 始めずに報告するときは、作業中に出た新しい版を読んだと示す
+    let now = Reported::Task(task, Ver::new(2));
+    let again = Op::RunReport(told(now, Ending::Failed));
+    let outcome = world.run(&by(worker), &again);
     assert_eq!(outcome.warnings, []);
     let versions = [old, outcome.items[1].obj].map(|id| {
         let own = report_of(&world, id);
@@ -1293,7 +1322,11 @@ fn wmh_18_a_small_task_starts_at_once() {
             begin(user, Some(user)),
             Reason::NotAssignee,
         ),
-        (by(user), begin(other, None), Reason::NotEntrusted),
+        (
+            by(user),
+            begin(other, None),
+            no_right(Kind::Task, &[Right::Manage]),
+        ),
         (
             by(automation),
             begin(user, None),
@@ -1324,7 +1357,7 @@ fn wmh_11_the_named_target_has_not_changed() {
     world.run(&by(user), &Op::TaskEdit(title));
     for (on, obj, now) in [
         (Reported::Run(run), Obj::from(run), 1),
-        (Reported::Task(task), task.into(), 2),
+        (Reported::Task(task, None), task.into(), 2),
     ] {
         for expect in [1, 2] {
             let op = Op::RunReport(RunReport {
@@ -1338,6 +1371,21 @@ fn wmh_11_the_named_target_has_not_changed() {
             }
         }
     }
+}
+
+#[test]
+fn wmh_1_direct_reports_name_the_version_read() {
+    scenes::direct_reports_name_the_version_read(&mut World::team());
+}
+
+#[test]
+fn wmh_1_reports_keep_a_settled_version() {
+    scenes::reports_keep_a_settled_version(&mut World::team());
+}
+
+#[test]
+fn wmh_17_moved_versions_are_told_last() {
+    scenes::moved_versions_are_told_last(&mut World::team());
 }
 
 fn correct(world: &World, old: ReportId) -> RunReport {
@@ -1453,7 +1501,7 @@ fn wmh_1_13_a_correction_lists_its_own_artifacts() {
     let [a, b] = [0; 2].map(|_| (world.put_artifact(user, &[], None), Ver::new(1).unwrap()));
     let first = RunReport {
         artifacts: vec![a.into()],
-        ..told(Reported::Task(task), Ending::Succeeded)
+        ..told(Reported::Task(task, None), Ending::Succeeded)
     };
     let outcome = world.run(&by(worker), &Op::RunReport(first));
     let mut all = vec![ReportId(outcome.items[1].obj.id)];
@@ -1572,7 +1620,7 @@ fn wmh_13_a_correction_keeps_the_result() {
         ),
         (
             RunReport {
-                on: Reported::Task(elsewhere),
+                on: Reported::Task(elsewhere, None),
                 ..right.clone()
             },
             Reason::Unfit(Input::Corrects),
@@ -1591,7 +1639,7 @@ fn wmh_13_a_correction_keeps_the_result() {
     }
     // Taskを指しても、動いているほかの実行には触れない
     let on_task = RunReport {
-        on: Reported::Task(task),
+        on: Reported::Task(task, None),
         ..right
     };
     world.run(&by(worker), &Op::RunReport(on_task));
@@ -1690,9 +1738,9 @@ fn wmh_25_an_agent_records_what_a_person_ran() {
     fresh.run(&by(user), &settle(run, Settled::Unknown));
     for (mut world, on) in [
         (world.clone(), Reported::Run(run)),
-        (world.clone(), Reported::Task(task)),
+        (world.clone(), Reported::Task(task, None)),
         // 開始と報告を、一度に代わりに記録する
-        (fresh.clone(), Reported::Task(task)),
+        (fresh.clone(), Reported::Task(task, None)),
     ] {
         let outcome = world.run(&sourced(worker), &of(on, user));
         let own = report_of(&world, outcome.items[1].obj);
@@ -1762,7 +1810,7 @@ fn wmh_25_an_agent_records_what_a_person_ran() {
         assert_eq!(why(got).0, reason, "{executor:?}");
     }
     // 担当でない人は、始められないので、始めたことにもできない
-    let got = fresh.decide(&sourced(worker), &of(Reported::Task(task), other));
+    let got = fresh.decide(&sourced(worker), &of(Reported::Task(task, None), other));
     assert_eq!(why(got).0, Reason::NotAssignee);
     // 担当は、前の担当の実行を、示しても示さなくても報告できる
     world.run(&by(lead), &assign(task, Some(worker)));

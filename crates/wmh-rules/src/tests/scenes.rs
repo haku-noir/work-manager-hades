@@ -140,7 +140,7 @@ fn ready_task(stage: &mut dyn Stage, requester: ActorId, assignee: ActorId) -> T
 
 fn report(task: TaskId, artifacts: Vec<ReportedArtifact>) -> Op {
     Op::RunReport(RunReport {
-        on: Reported::Task(task),
+        on: Reported::Task(task, None),
         expect: None,
         result: Ending::Succeeded,
         summary: "架空の要点".into(),
@@ -543,6 +543,723 @@ fn close_alone(obj: Obj, names: &[&str]) -> Op {
         linked: Some(false),
         ..own
     })
+}
+
+/// `on` への報告。
+fn report_as(on: Reported, result: Ending) -> RunReport {
+    let Op::RunReport(own) = report(TaskId(Ulid::from_bits(5)), vec![]) else {
+        panic!()
+    };
+    RunReport { on, result, ..own }
+}
+
+fn version_now(world: &World, task: TaskId) -> Ver {
+    let Object::Task(own) = &world.objects[&task.into()] else {
+        panic!()
+    };
+    own.now.version.now.unwrap()
+}
+
+/// 依頼した人が、範囲を書き換える。前の版と、新しい版を返す。
+fn renew(stage: &mut dyn Stage, task: TaskId) -> [Ver; 2] {
+    let user = stage.world().actors[0];
+    let old = version_now(stage.world(), task);
+    let edit = TaskEdit {
+        fields: TaskFields {
+            scope: Some(format!("架空の範囲 {}", old.number())),
+            ..TaskFields::default()
+        },
+        ..edit_task(task)
+    };
+    pass(stage, &by(user), &Op::TaskEdit(edit));
+    let now = version_now(stage.world(), task);
+    assert_ne!(old, now);
+    [old, now]
+}
+
+/// 作業に直接報告する操作を流し、できた報告の版と、古い版だと知らせたかを返す。
+fn reported_version(stage: &mut dyn Stage, request: &Request, own: RunReport) -> (Ver, bool) {
+    let outcome = stage.see(request, &Op::RunReport(own));
+    let id = last(stage.world(), Kind::Report);
+    let Object::Report(own) = &stage.world().objects[&id] else {
+        panic!()
+    };
+    let Object::Run(run) = &stage.world().objects[&own.run.into()] else {
+        panic!()
+    };
+    assert_eq!(run.task_version, own.task_version);
+    let older = Warning {
+        code: WarningCode::OlderVersion,
+        obj: Some((id, None)),
+    };
+    (own.task_version, outcome.warnings.contains(&older))
+}
+
+fn reasoned(reject: Reject) -> (Reason, Vec<(Obj, Option<Ver>)>) {
+    (reject.reason, reject.refs)
+}
+
+/// 作業中のTaskに、始めずに報告するとき、読んでいない版の報告にはならない。
+fn names_what_was_read(stage: &mut dyn Stage, request: &Request, task: TaskId, base: &RunReport) {
+    let obj = Obj::from(task);
+    let to = |version| RunReport {
+        on: Reported::Task(task, version),
+        result: Ending::Failed,
+        ..base.clone()
+    };
+    let now = version_now(stage.world(), task);
+    assert_eq!(reported_version(stage, request, to(None)), (now, false));
+    let [old, now] = renew(stage, task);
+    // 版を付けて報告した後も、入った時からの違いは残る
+    for (version, older) in [(old, true), (now, false)] {
+        let got = stage.refuse(request, &Op::RunReport(to(None)));
+        assert_eq!(got.code(), Code::Conflict);
+        let expected = (Reason::VersionMoved, vec![(obj, Some(now))]);
+        assert_eq!(reasoned(got), expected);
+        let got = reported_version(stage, request, to(Some(version)));
+        assert_eq!(got, (version, older));
+    }
+    let missing = Ver::new(now.number() + 9);
+    let got = stage.refuse(request, &Op::RunReport(to(missing)));
+    assert_eq!(reasoned(got), (Reason::NotFound, vec![(obj, missing)]));
+}
+
+/// WMH-1：始めずに報告すると、作業中に入った時の版の報告になる。版が変わっていれば、どの版かを示させる。
+pub fn direct_reports_name_the_version_read(stage: &mut dyn Stage) {
+    let [user, agent, auto] = [0, 2, 3].map(|at| stage.world().actors[at]);
+    let plain = report_as(
+        Reported::Task(TaskId(Ulid::from_bits(5)), None),
+        Ending::Failed,
+    );
+    let reason = || String::from("架空の理由");
+
+    // 引き受けた後、差し戻された後、受入を取り消された後
+    let task = ready_task(stage, user, agent);
+    let obj = Obj::from(task);
+    names_what_was_read(stage, &by(agent), task, &plain);
+    for accepted in [false, true] {
+        let now = version_now(stage.world(), task);
+        let own = report_as(Reported::Task(task, Some(now)), Ending::Succeeded);
+        pass(stage, &by(agent), &Op::RunReport(own));
+        let Object::Task(own) = &stage.world().objects[&obj] else {
+            panic!()
+        };
+        let (expect, report) = (Some(own.now.held.rev), own.now.in_review.unwrap());
+        // 受入待ちの間に変わった版は、差し戻された時には読める
+        renew(stage, task);
+        let rev = rev(stage.world(), obj);
+        assert_ne!(expect, Some(rev));
+        if accepted {
+            let accept = TaskAccept {
+                task,
+                expect: Some(rev),
+                report,
+                meets_current: true,
+                note: None,
+            };
+            pass(stage, &by(user), &Op::TaskAccept(accept));
+            let correct = TaskCorrect {
+                task,
+                expect: None,
+                reason: reason(),
+            };
+            pass(stage, &by(user), &Op::TaskCorrect(correct));
+        } else {
+            let back = TaskReturn {
+                task,
+                expect: Some(rev),
+                reason: reason(),
+            };
+            pass(stage, &by(user), &Op::TaskReturn(back));
+        }
+        names_what_was_read(stage, &by(agent), task, &plain);
+    }
+
+    // 担当を外して引き受け直した後、中止して再開した後
+    let assign = |assignee| {
+        Op::TaskEdit(TaskEdit {
+            assignee: Some(assignee),
+            ..edit_task(task)
+        })
+    };
+    let step = || TaskStep { task, expect: None };
+    pass(stage, &by(user), &assign(None));
+    renew(stage, task);
+    pass(stage, &by(user), &assign(Some(agent)));
+    pass(stage, &by(agent), &Op::TaskTake(step()));
+    names_what_was_read(stage, &by(agent), task, &plain);
+    pass(stage, &by(user), &cancel_task(obj));
+    let reopen = TaskReopen {
+        task,
+        expect: None,
+        reason: reason(),
+        detach: false,
+    };
+    pass(stage, &by(user), &Op::TaskReopen(reopen));
+    pass(stage, &by(user), &Op::TaskReady(step()));
+    pass(stage, &by(agent), &Op::TaskTake(step()));
+    names_what_was_read(stage, &by(agent), task, &plain);
+
+    // 起票と一緒に始めた実行が終わった後
+    let add = TaskAdd {
+        title: "架空の作業".into(),
+        fields: TaskFields {
+            purpose: Some("架空の目的".into()),
+            conditions: Some(vec!["架空の条件".into()]),
+            ..TaskFields::default()
+        },
+        requester: Some(user),
+        start: true,
+        ..TaskAdd::default()
+    };
+    pass(stage, &by(user), &Op::TaskAdd(add));
+    let started = TaskId(last(stage.world(), Kind::Task).id);
+    let run = RunId(last(stage.world(), Kind::Run).id);
+    let own = report_as(Reported::Run(run), Ending::Failed);
+    pass(stage, &by(user), &Op::RunReport(own));
+    names_what_was_read(stage, &by(user), started, &plain);
+
+    // エージェントが、人の実行を記録するとき。自動処理が、自分の実行を報告するとき
+    let mut request = by(agent);
+    request.source = Ref::parse("acz:thread/x");
+    let recorded = RunReport {
+        executor: Some(user),
+        ..plain.clone()
+    };
+    renew(stage, started);
+    let renewed = ready_task(stage, user, user);
+    names_what_was_read(stage, &request, renewed, &recorded);
+    let task = ready_task(stage, user, auto);
+    names_what_was_read(stage, &by(auto), task, &plain);
+
+    // 一緒に登録した成果物も、その版の報告のものになり、受け入れるには、今の条件も満たすと示す
+    let version = version_now(stage.world(), task);
+    let old = Ver::new(version.number() - 1);
+    let new = ReportedArtifact::New {
+        title: "架空の成果物".into(),
+        kind: "図".into(),
+        content: content("元", None),
+    };
+    let own = |version| RunReport {
+        artifacts: vec![new.clone()],
+        ..report_as(Reported::Task(task, version), Ending::Succeeded)
+    };
+    let got = stage.refuse(&by(auto), &Op::RunReport(own(None)));
+    assert_eq!(got.reason, Reason::VersionMoved);
+    let got = reported_version(stage, &by(auto), own(old));
+    assert_eq!(got, (old.unwrap(), true));
+    let Object::Task(now) = &stage.world().objects[&task.into()] else {
+        panic!()
+    };
+    let accept = TaskAccept {
+        task,
+        expect: Some(now.now.held.rev),
+        report: now.now.in_review.unwrap(),
+        meets_current: false,
+        note: None,
+    };
+    let got = stage.refuse(&by(user), &Op::TaskAccept(accept));
+    assert_eq!(got.reason, Reason::OldVersion);
+}
+
+/// WMH-1：動いている実行と訂正は、版が決まっている。違う版を付けたら断る。
+pub fn reports_keep_a_settled_version(stage: &mut dyn Stage) {
+    let [user, other, agent] = [0, 1, 2].map(|at| stage.world().actors[at]);
+    let task = ready_task(stage, user, agent);
+    let obj = Obj::from(task);
+    let start = TaskStep { task, expect: None };
+    let to = |version, result| report_as(Reported::Task(task, version), result);
+    let [mut old, mut now] = [version_now(stage.world(), task); 2];
+    for named in [false, true] {
+        pass(stage, &by(agent), &Op::RunStart(start.clone()));
+        let run = last(stage.world(), Kind::Run);
+        [old, now] = renew(stage, task);
+        let got = stage.refuse(&by(agent), &Op::RunReport(to(Some(now), Ending::Succeeded)));
+        assert_eq!(got.code(), Code::Conflict);
+        let expected = vec![(run, None), (obj, Some(old))];
+        assert_eq!(reasoned(got), (Reason::OtherVersion, expected));
+        let missing = Ver::new(now.number() + 9);
+        let got = stage.refuse(&by(agent), &Op::RunReport(to(missing, Ending::Failed)));
+        assert_eq!(reasoned(got), (Reason::NotFound, vec![(obj, missing)]));
+        // 担当でも、実行した人でもない人には、版が違うことを知らせない
+        let got = stage.refuse(&by(other), &Op::RunReport(to(Some(now), Ending::Failed)));
+        assert_eq!(got.reason, Reason::NotExecutor);
+        let result = [Ending::Failed, Ending::Succeeded][usize::from(named)];
+        let own = to(named.then_some(old), result);
+        assert_eq!(reported_version(stage, &by(agent), own), (old, true));
+    }
+    let first = last(stage.world(), Kind::Report);
+    let correct = |version| RunReport {
+        corrects: Some(ReportId(first.id)),
+        ..to(version, Ending::Succeeded)
+    };
+    let got = stage.refuse(&by(agent), &Op::RunReport(correct(Some(now))));
+    let expected = vec![(first, None), (obj, Some(old))];
+    assert_eq!(reasoned(got), (Reason::OtherVersion, expected));
+    let own = correct(Some(old));
+    assert_eq!(reported_version(stage, &by(agent), own), (old, true));
+}
+
+/// WMH-17：送れるか、行えるか、更新番号が合うか、始められるかを、版の違いより先に確かめる。
+pub fn moved_versions_are_told_last(stage: &mut dyn Stage) {
+    let [user, other, agent] = [0, 1, 2].map(|at| stage.world().actors[at]);
+    let task = ready_task(stage, user, agent);
+    let obj = Obj::from(task);
+    let [old, _] = renew(stage, task);
+    let missing = Ver::new(99);
+    for version in [None, Some(old)] {
+        let to = report_as(Reported::Task(task, version), Ending::Failed);
+        let got = stage.refuse(&by(other), &Op::RunReport(to.clone()));
+        assert_eq!(got.reason, Reason::NotAssignee);
+        let late = RunReport {
+            expect: Some(Rev(1)),
+            ..to
+        };
+        let got = stage.refuse(&by(agent), &Op::RunReport(late));
+        assert!(matches!(got.reason, Reason::Changed { .. }));
+    }
+    let draft = plain_task(stage, user);
+    let own = report_as(Reported::Task(draft, None), Ending::Failed);
+    let step = TaskEdit {
+        assignee: Some(Some(agent)),
+        ..edit_task(draft)
+    };
+    pass(stage, &by(user), &Op::TaskEdit(step));
+    let got = stage.refuse(&by(agent), &Op::RunReport(own));
+    assert_eq!(got.reason, Reason::WrongState);
+
+    pass(stage, &person(user), &close_alone(obj, &["codex"]));
+    for version in [None, Some(old), missing] {
+        let own = report_as(Reported::Task(task, version), Ending::Failed);
+        let got = stage.refuse(&reads(agent, "codex"), &Op::RunReport(own));
+        assert_eq!(got.reason, Reason::Withheld);
+    }
+}
+
+/// WMH-8：権利が足りないときは、要る権利と、その対象と、任せてもらう相手を示す。
+pub fn lacking_rights_are_told(stage: &mut dyn Stage) {
+    let [user, other, agent] = [0, 1, 2].map(|at| stage.world().actors[at]);
+    let by_other = by(other);
+    let goal = made(stage, &plain_goal(user), Kind::Goal);
+    let id = GoalId(goal.id);
+    let child = GoalId(made(stage, &plain_goal(user), Kind::Goal).id);
+    let Object::Goal(own) = &stage.world().objects[&goal] else {
+        panic!()
+    };
+    let criterion = stage.world().goal_now(own).criteria[0].0;
+    let draft = plain_task(stage, user);
+    let task = ready_task(stage, user, agent);
+    let work = Obj::from(task);
+    pass(
+        stage,
+        &by(agent),
+        &Op::RunStart(TaskStep { task, expect: None }),
+    );
+    let run = last(stage.world(), Kind::Run);
+    let doc = made(stage, &plain_doc(), Kind::Doc);
+    let step = GoalStep {
+        goal: id,
+        expect: None,
+    };
+    let task_edit = |edit| Op::TaskEdit(edit);
+    let give = |right, on_behalf_of| {
+        Op::GrantGive(GrantGive {
+            on: Node::Task(task),
+            expect: None,
+            power: Power::Right(right),
+            to: agent,
+            may_delegate: false,
+            on_behalf_of,
+        })
+    };
+    let bare = |parent, goals: &[GoalId], requester, ready| {
+        Op::TaskAdd(TaskAdd {
+            title: "架空の作業".into(),
+            requester: Some(requester),
+            parent,
+            goals: goals.to_vec(),
+            ready,
+            ..TaskAdd::default()
+        })
+    };
+    use Right::*;
+    let [manage, plan]: [&[Right]; 2] = [&[Manage], &[Plan]];
+    let all: Vec<(Op, Vec<Obj>, Kind, &[Right])> = vec![
+        // 起票：上の対象の `plan`。依頼できる状態にするのは、依頼者
+        (
+            bare(Some(task), &[], other, false),
+            vec![work],
+            Kind::Task,
+            plan,
+        ),
+        (
+            bare(None, &[id], other, false),
+            vec![goal],
+            Kind::Goal,
+            plan,
+        ),
+        (bare(None, &[], user, true), vec![], Kind::Task, manage),
+        (
+            Op::TaskReady(TaskStep {
+                task: draft,
+                expect: None,
+            }),
+            vec![draft.into()],
+            Kind::Task,
+            manage,
+        ),
+        (
+            task_edit(TaskEdit {
+                title: Some("別".into()),
+                ..edit_task(task)
+            }),
+            vec![work],
+            Kind::Task,
+            manage,
+        ),
+        (
+            task_edit(TaskEdit {
+                assignee: Some(Some(other)),
+                ..edit_task(task)
+            }),
+            vec![work],
+            Kind::Task,
+            plan,
+        ),
+        (
+            Op::TaskDepend(TaskDepend {
+                task,
+                expect: None,
+                on: draft,
+                kind: DependKind::Done,
+                remove: false,
+                reason: None,
+            }),
+            vec![work],
+            Kind::Task,
+            plan,
+        ),
+        (
+            Op::TaskWait(TaskWait {
+                task,
+                expect: None,
+                step: WaitStep::Add {
+                    kind: WaitKind::External,
+                    on: None,
+                    text: Some("架空の都合".into()),
+                    blocks: true,
+                },
+            }),
+            vec![work],
+            Kind::Task,
+            plan,
+        ),
+        (cancel_task(work), vec![work], Kind::Task, manage),
+        (
+            Op::TaskCorrect(TaskCorrect {
+                task,
+                expect: None,
+                reason: "架空の理由".into(),
+            }),
+            vec![work],
+            Kind::Task,
+            &[Accept],
+        ),
+        (
+            Op::RunSettle(RunSettle {
+                run: RunId(run.id),
+                expect: None,
+                to: Settled::Unknown,
+                reason: "架空の理由".into(),
+            }),
+            vec![run, work],
+            Kind::Task,
+            plan,
+        ),
+        (Op::GoalStart(step), vec![goal], Kind::Goal, manage),
+        (
+            Op::GoalRequire(GoalRequire {
+                goal: id,
+                expect: None,
+                criterion,
+                child,
+                remove: false,
+            }),
+            vec![goal],
+            Kind::Goal,
+            manage,
+        ),
+        (
+            Op::GoalEdit(GoalEdit {
+                assignee: Some(Some(other)),
+                ..edit_goal(id)
+            }),
+            vec![goal],
+            Kind::Goal,
+            plan,
+        ),
+        (
+            Op::GoalAssess(GoalAssess {
+                goal: id,
+                expect: None,
+                criterion,
+                result: Assessed::Unknown,
+                evidence: vec![],
+                note: None,
+            }),
+            vec![goal],
+            Kind::Goal,
+            &[Plan, Achieve],
+        ),
+        (
+            Op::GoalAchieve(GoalAchieve {
+                goal: id,
+                expect: Some(rev(stage.world(), goal)),
+                note: None,
+            }),
+            vec![goal],
+            Kind::Goal,
+            &[Achieve],
+        ),
+        (
+            Op::GoalAbandon(turn_goal(goal)),
+            vec![goal],
+            Kind::Goal,
+            manage,
+        ),
+        (
+            revise(stage.world(), doc, "別"),
+            vec![doc],
+            Kind::Doc,
+            manage,
+        ),
+        (
+            close(&[work], &["codex"], None),
+            vec![work],
+            Kind::Task,
+            manage,
+        ),
+        (
+            Op::LinkAdd(LinkStep {
+                from: work,
+                expect: None,
+                to: Ref::Wmh(doc, None, None),
+                role: LinkRole::Related,
+            }),
+            vec![work],
+            Kind::Task,
+            manage,
+        ),
+    ];
+    for (op, refs, on, rights) in all {
+        let got = stage.refuse(&by_other, &op);
+        assert_eq!((got.code(), got.rule()), (Code::NotPermitted, Some(8)));
+        let needed = Needed {
+            on,
+            rights,
+            to_pass: false,
+            root: Some(user),
+        };
+        let refs = refs.into_iter().map(|own| (own, None)).collect();
+        assert_eq!(
+            reasoned(got),
+            (Reason::NotEntrusted(needed), refs),
+            "{op:?}"
+        );
+    }
+
+    // さらに任せるには、自分が任されているだけでは足りない。`answer` では、宛先に頼む
+    pass(stage, &by(user), &give(Plan, None));
+    for (request, op, right, root) in [
+        (by(agent), give(Plan, None), plan, user),
+        (by_other.clone(), give(Answer, Some(user)), &[Answer], user),
+        (by(user), give(Answer, Some(other)), &[Answer], other),
+    ] {
+        let op = match op {
+            Op::GrantGive(own) => Op::GrantGive(GrantGive {
+                to: if request.given.actor_arg == Some(agent) {
+                    other
+                } else {
+                    agent
+                },
+                ..own
+            }),
+            _ => panic!(),
+        };
+        let needed = Needed {
+            on: Kind::Task,
+            rights: right,
+            to_pass: true,
+            root: Some(root),
+        };
+        let expected = (Reason::NotEntrusted(needed), vec![(work, None)]);
+        assert_eq!(reasoned(stage.refuse(&request, &op)), expected, "{op:?}");
+    }
+    // 取り消せるのは、任せた人、受け取った人、元の持ち主だけ
+    let grant = stage.see(&by(user), &give(Manage, None)).grant.unwrap();
+    let revoke = Op::GrantRevoke(GrantRevoke {
+        grant,
+        expect: None,
+        reason: None,
+    });
+    let needed = Needed {
+        on: Kind::Task,
+        rights: &[],
+        to_pass: false,
+        root: Some(user),
+    };
+    let expected = (Reason::NotEntrusted(needed), vec![(work, None)]);
+    assert_eq!(reasoned(stage.refuse(&by_other, &revoke)), expected);
+
+    // 作ったTaskのある成果物の取り込みは、読めるTaskだけを示す
+    let new = ReportedArtifact::New {
+        title: "架空の成果物".into(),
+        kind: "図".into(),
+        content: content("元", None),
+    };
+    pass(stage, &by(agent), &report(task, vec![new]));
+    let artifact = last(stage.world(), Kind::Artifact);
+    let integrate = Op::ArtifactIntegrated(ArtifactIntegrated {
+        artifact: ArtifactId(artifact.id),
+        version: Ver::new(1).unwrap(),
+        expect: None,
+        into: "架空の置き場".into(),
+        integrated_as: Ref::parse("git:9f1c2d3@1111aaaa:docs/list.md").unwrap(),
+    });
+    let needed = |root| {
+        Reason::NotEntrusted(Needed {
+            on: Kind::Task,
+            rights: &[Plan, Accept],
+            to_pass: false,
+            root,
+        })
+    };
+    let got = stage.refuse(&by_other, &integrate);
+    let refs = vec![(artifact, None), (work, None)];
+    assert_eq!(reasoned(got), (needed(Some(user)), refs));
+    let accept = Op::TaskAccept(TaskAccept {
+        task,
+        expect: Some(rev(stage.world(), work)),
+        report: ReportId(last(stage.world(), Kind::Report).id),
+        meets_current: false,
+        note: None,
+    });
+    let Reason::NotEntrusted(own) = stage.refuse(&by_other, &accept).reason else {
+        panic!()
+    };
+    assert_eq!((own.rights, own.root), (&[Accept][..], Some(user)));
+    // Taskを送れなくすると成果物にも伝わるので、成果物だけを緩める
+    pass(stage, &person(user), &close_alone(work, &["codex"]));
+    pass(stage, &person(user), &close_alone(artifact, &[]));
+    let got = stage.refuse(&reads(other, "codex"), &integrate);
+    assert_eq!(reasoned(got), (needed(None), vec![(artifact, None)]));
+}
+
+/// WMH-17：任せてもらう相手を送れなければ、いることも示さない。
+pub fn unseen_owners_are_not_told(stage: &mut dyn Stage) {
+    let [user, other, agent] = [0, 1, 2].map(|at| stage.world().actors[at]);
+    // 名前に、書いたエージェントの読んだものの値が付く
+    let secret = told(proxy(agent, user), &["codex"]);
+    pass(stage, &secret, &add_actor(ActorKind::Person, false));
+    let hidden = *stage.world().actors.last().unwrap();
+    // 本人として起票する。名前を送れないことは、読む相手が人なら妨げない
+    let add = TaskAdd {
+        title: "架空の作業".into(),
+        ai: Some(deny_all(&[])),
+        ..TaskAdd::default()
+    };
+    pass(stage, &person(hidden), &Op::TaskAdd(add));
+    let task = TaskId(last(stage.world(), Kind::Task).id);
+    let step = Op::TaskReady(TaskStep { task, expect: None });
+    for (name, root) in [("claude", Some(hidden)), ("codex", None)] {
+        let got = stage.refuse(&reads(other, name), &step);
+        let Reason::NotEntrusted(needed) = got.reason else {
+            panic!("{got:?}")
+        };
+        assert_eq!((needed.root, needed.rights), (root, &[Right::Manage][..]));
+        assert_eq!(got.refs, [(task.into(), None)], "{name}");
+    }
+}
+
+/// 断るときは、渡された対象を示す。約束の例で空のものは、空のままにする。
+pub fn refusals_name_the_target(stage: &mut dyn Stage) {
+    let [user, other, agent] = [0, 1, 2].map(|at| stage.world().actors[at]);
+    let draft = plain_task(stage, user);
+    let assign = TaskEdit {
+        assignee: Some(Some(agent)),
+        ..edit_task(draft)
+    };
+    pass(stage, &by(user), &Op::TaskEdit(assign));
+    let task = ready_task(stage, user, agent);
+    let step = |task| TaskStep { task, expect: None };
+    let start = Op::RunStart(step(task));
+    pass(stage, &by(agent), &start);
+    let run = last(stage.world(), Kind::Run);
+    let told = |result| Op::RunReport(report_as(Reported::Run(RunId(run.id)), result));
+    let question = made(stage, &ask(user, None), Kind::Question);
+    let artifact = new_artifact(stage, agent);
+    let goal = made(stage, &plain_goal(user), Kind::Goal);
+    let bare = Op::GoalEdit(GoalEdit {
+        requester: Some(other),
+        ..edit_goal(GoalId(goal.id))
+    });
+    let link = LinkStep {
+        from: draft.into(),
+        expect: None,
+        to: Ref::Wmh(goal, None, None),
+        role: LinkRole::Related,
+    };
+    let integrate = Op::ArtifactIntegrated(ArtifactIntegrated {
+        artifact,
+        version: Ver::new(1).unwrap(),
+        expect: None,
+        into: "架空の置き場".into(),
+        integrated_as: Ref::parse("git:9f1c2d3@1111aaaa:docs/list.md").unwrap(),
+    });
+    let conclude = Op::QuestionConclude(QuestionConclude {
+        items: vec![ConcludeItem {
+            question: QuestionId(question.id),
+            expect: Some(Rev(1)),
+            answer: ConclusionInput {
+                text: Some("架空の答え".into()),
+                ..ConclusionInput::default()
+            },
+            for_old_target: false,
+        }],
+    });
+    let admin = Op::ActorEdit(ActorEdit {
+        actor: agent,
+        expect: None,
+        name: None,
+        admin: Some(true),
+        state: None,
+    });
+    use Reason::*;
+    for (who, op, reason, on) in [
+        (agent, Op::TaskTake(step(draft)), WrongState, draft.into()),
+        (user, Op::TaskReady(step(task)), WrongState, task.into()),
+        (other, Op::TaskTake(step(task)), NotAssignee, task.into()),
+        (other, start.clone(), NotAssignee, task.into()),
+        (other, told(Ending::Failed), NotExecutor, run),
+        (user, bare, RequesterFixed, goal),
+        (user, Op::LinkRemove(link), NotTied, draft.into()),
+        (user, integrate, NotRegistrant, artifact.into()),
+        (other, conclude, NotConcluder, question),
+        (
+            other,
+            Op::QuestionWithdraw(turn_question(question)),
+            NotAsker,
+            question,
+        ),
+        (user, admin.clone(), AdminNotPerson, agent.into()),
+        (other, admin, NotAdmin, agent.into()),
+    ] {
+        let got = stage.refuse(&by(who), &op);
+        assert_eq!(reasoned(got), (reason, vec![(on, None)]), "{op:?}");
+    }
+    pass(stage, &by(agent), &told(Ending::Failed));
+    let got = stage.refuse(&by(agent), &told(Ending::Failed));
+    assert_eq!(reasoned(got), (WrongState, vec![(run, None)]));
 }
 
 /// 最後に残した代理の記録。

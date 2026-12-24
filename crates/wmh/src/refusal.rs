@@ -4,7 +4,9 @@ use std::borrow::Cow;
 
 use wmh_rules::Op;
 use wmh_rules::change::WarningCode;
-use wmh_rules::reject::{Input, Reason, Reject, Stop};
+use wmh_rules::refs::Kind;
+use wmh_rules::reject::{Input, Needed, Reason, Reject, Stop};
+use wmh_rules::rows::Right;
 use wmh_store::{ChangeError, ConfigError, StoreError, Trouble};
 
 use crate::reply::reference;
@@ -216,7 +218,18 @@ pub fn refused(op: &Op, error: ChangeError) -> Refusal {
         Op::Review(_) => "確かめる記録",
         _ => "確定する問い",
     };
+    // 担当なら、権利がなくてもできる操作
+    let by_assignee = matches!(
+        op,
+        Op::GoalAssess(_) | Op::TaskWait(_) | Op::RunSettle(_) | Op::ArtifactIntegrated(_)
+    );
     let (message, hint) = match reason {
+        Some(Reason::NotEntrusted(_)) if by_assignee => {
+            return Refusal {
+                message: format!("担当でなければ、{}", own.message),
+                ..own
+            };
+        }
         Some(Reason::Missing(Input::Items)) => {
             (format!("{listed}がない"), format!("{listed}は必ず要る"))
         }
@@ -304,6 +317,36 @@ pub fn label(input: Input) -> &'static str {
     }
 }
 
+/// 要る権利と、任せてもらう相手。相手は、読む相手に送れるときだけ渡される（WMH-17）
+fn lacking_right(needed: &Needed) -> String {
+    let on = match needed.on {
+        Kind::Goal => "目標",
+        Kind::Task => "作業",
+        Kind::Doc => "文書",
+        _ => "対象",
+    };
+    let rights: Vec<_> = needed.rights.iter().map(|own| own.name()).collect();
+    let rights = format!("`{}`", rights.join("` か `"));
+    let lacks = match (needed.rights, needed.to_pass) {
+        ([], _) => "この操作ができる人ではない".into(),
+        (_, false) => format!("この操作には、{on}の {rights} の権利が要る"),
+        (_, true) => format!(
+            "{on}の {rights} を任せるには、自分が、さらに任せてよいと任されている必要がある"
+        ),
+    };
+    let Some(root) = needed.root else {
+        return lacks;
+    };
+    let root = reference(root.into(), None);
+    match needed.rights {
+        [] => format!("{lacks}。元の持ち主は {root}"),
+        [Right::Answer] => {
+            format!("{lacks}。宛先（{root}）に、`grant give` で任せてもらってください")
+        }
+        _ => format!("{lacks}。決定権者（{root}）に、`grant give` で任せてもらってください"),
+    }
+}
+
 fn sentence(reason: Reason) -> String {
     let text = match reason {
         Reason::Missing(input) => return format!("{}がない", label(input)),
@@ -347,7 +390,7 @@ fn sentence(reason: Reason) -> String {
         }
         Reason::AutomationCannotDecide => "自動処理は判断できない",
         Reason::NotAdmin => "管理者だけができる",
-        Reason::NotEntrusted => "その権利を任されていない",
+        Reason::NotEntrusted(needed) => return lacking_right(&needed),
         Reason::NotOwner => "今の決定権者だけができる",
         Reason::NotAssignee => "担当ではない",
         Reason::NotExecutor => "実行した本人でも、担当でもない",
@@ -376,6 +419,13 @@ fn sentence(reason: Reason) -> String {
         Reason::OtherReport => "Taskが今指している、受入待ちの報告ではない",
         Reason::OldVersion => {
             "報告は、今より古い版で行われた。今の条件も満たすと示すか、差し戻してください"
+        }
+        Reason::VersionMoved => {
+            "この作業は、作業中になった後に新しい版が出ている。新しい版を読み直し、\
+             <作業>@<版> の形で、どの版の報告かを示してください"
+        }
+        Reason::OtherVersion => {
+            "示した版が、報告する実行の版と違う。版を付けないか、示した版の実行を挙げてください"
         }
         Reason::ChildrenOpen => "完了していない子がある",
         Reason::OwnResult => {

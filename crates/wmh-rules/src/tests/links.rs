@@ -76,14 +76,17 @@ fn a_child_moves_with_the_rights_of_both_sides() {
     let [first, second] = [user, lead].map(|own| world.put_task(own, None, &[]));
     let child = world.put_task(worker, None, &[]);
     world.run(&by(user), &give(first, Right::Plan, worker));
-    let no = |obj: TaskId| (Reason::NotEntrusted, vec![obj.into()]);
+    let no = |obj: TaskId| (no_right(Kind::Task, &[Right::Plan]), vec![obj.into()]);
     assert_eq!(
         why(world.decide(&by(worker), &move_to(child, Some(second)))),
         no(second)
     );
     // 親の `plan` だけでは、ほかの人のTaskを結べない
     let got = world.decide(&by(user), &move_to(child, Some(first)));
-    assert_eq!(why(got), (Reason::NotEntrusted, vec![]));
+    assert_eq!(
+        why(got),
+        (no_right(Kind::Task, &[Right::Manage]), vec![child.into()])
+    );
     let outcome = world.run(&by(worker), &move_to(child, Some(first)));
     let revs: Vec<_> = outcome
         .items
@@ -160,7 +163,7 @@ fn wmh_4_20_ended_tasks_keep_their_place() {
             false => {
                 let (reason, refs) = why(decided);
                 assert_eq!(reason, Reason::WrongState);
-                assert!(refs.is_empty() || refs == [about.into()], "{refs:?}");
+                assert_eq!(refs, [about.into()]);
             }
         };
         wrong(
@@ -170,14 +173,16 @@ fn wmh_4_20_ended_tasks_keep_their_place() {
         );
         let got = world.decide(&by(user), &move_to(child, Some(free)));
         let cancelled = task(&world, child).now.state == Cancelled;
-        wrong(got, leaves && !cancelled, parent);
+        // 中止した子そのものを動かせないときは、子を示す
+        let or_child = |on| if cancelled { child } else { on };
+        wrong(got, leaves && !cancelled, or_child(parent));
         let mut apart = world.clone();
         let Some(Object::Task(own)) = apart.objects.get_mut(&child.into()) else {
             panic!()
         };
         own.now.parent = None;
         let got = apart.decide(&by(user), &move_to(child, Some(alone)));
-        wrong(got, joins, alone);
+        wrong(got, joins, or_child(alone));
     }
 }
 
@@ -256,7 +261,8 @@ fn wmh_16_a_dependency_can_be_met() {
         assert_eq!(reject.refs, [(on.into(), None)]);
     }
     let got = world.decide(&by(other), &depend(task, planned, DependKind::Done, false));
-    assert_eq!(why(got), (Reason::NotEntrusted, vec![]));
+    let no = no_right(Kind::Task, &[Right::Plan]);
+    assert_eq!(why(got), (no, vec![task.into()]));
     let op = depend(task, planned, DependKind::Integrated, false);
     let outcome = world.run(&by(user), &op);
     assert_eq!((outcome.items.len(), outcome.items[0].rev), (1, Rev(2)));
@@ -288,7 +294,7 @@ fn wmh_16_a_dependency_can_be_met() {
     // 終わったTaskの依存は、変えられない
     let done = world.put_fixed_task(user, None, TaskState::Done);
     let got = world.decide(&by(user), &depend(done, planned, DependKind::Done, false));
-    assert_eq!(why(got), (Reason::WrongState, vec![]));
+    assert_eq!(why(got), (Reason::WrongState, vec![done.into()]));
 }
 
 /// 5章：待つ理由は、担当と `plan` を持つ人が足し、外す。
@@ -306,7 +312,8 @@ fn reasons_to_wait_come_and_go() {
     }
     let outside = wait_for(task, WaitKind::External, None);
     let got = world.decide(&by(other), &outside);
-    assert_eq!(why(got).0, Reason::NotEntrusted);
+    let no = no_right(Kind::Task, &[Right::Plan]);
+    assert_eq!(why(got), (no, vec![task.into()]));
     let got = world.decide(&by(automation), &outside);
     assert_eq!(why(got).0, Reason::AutomationCannotDecide);
 

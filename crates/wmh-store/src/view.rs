@@ -1085,10 +1085,12 @@ impl View for DbView<'_> {
             Some(_) => Err(broken()),
         };
         self.all(sql, (of.kind.name(), of.id.to_string()), |row| {
+            let version: Option<u64> = row.get("version")?;
             Ok(Turned {
                 op: OpId(ulid(row, "op_id")?),
                 from: state(row, "from_value")?,
                 to: state(row, "to_value")?.ok_or_else(broken)?,
+                version: version.and_then(Ver::new),
             })
         })
     }

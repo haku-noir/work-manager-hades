@@ -225,6 +225,8 @@ pub struct Turned {
     /// 作ったときは、ない。
     pub from: Option<State>,
     pub to: State,
+    /// 移った後の版。版を持たない対象と、まだ版のないときは、ない。
+    pub version: Option<Ver>,
 }
 
 /// 内容の元。

@@ -2,7 +2,11 @@
 
 use std::{collections::BTreeMap, vec};
 
-use super::{examples::*, *};
+use super::{
+    examples::*,
+    tasks::{no_right, why},
+    *,
+};
 use crate::rights::*;
 
 // ---- 別の判定：持っている人から、元の持ち主へさかのぼる ----
@@ -36,7 +40,7 @@ fn traces(
 
 type Key = (Node, Right, Option<ActorId>);
 
-fn owner_of(world: &World, on: Node) -> ActorId {
+pub fn owner_of(world: &World, on: Node) -> ActorId {
     match &world.objects[&on.into()] {
         Object::Goal(own) => own.now.held.owner,
         Object::Task(own) => own.now.held.owner,
@@ -339,10 +343,7 @@ fn wmh_9_two_who_entrust_each_other_lose_the_right() {
         assert_eq!(in_force(&world, *id), Ok(false));
     }
     let more = Op::GrantGive(give(on, Power::Right(Right::Plan), c));
-    assert_eq!(
-        refused(world.decide(&by(b), &more)).reason,
-        Reason::NotEntrusted
-    );
+    assert_eq!(why(world.decide(&by(b), &more)).0, no_pass(Right::Plan));
 }
 
 /// WMH-8：任せた範囲を超えて、さらに任せられない。ほかの権利にも、上や下の対象にも広がらない。
@@ -361,9 +362,41 @@ fn wmh_8_a_right_does_not_spread() {
     assert_eq!(may(&world, a, Right::Plan, Node::Task(lower)), Ok(false));
     let reject = refused(world.decide(&by(a), &pass(on, Right::Plan, b)));
     assert_eq!(
-        (reject.reason, reject.rule()),
-        (Reason::NotEntrusted, Some(8))
+        (reject.code(), reject.rule()),
+        (Code::NotPermitted, Some(8))
     );
+    let got = why(world.decide(&by(a), &pass(on, Right::Plan, b)));
+    assert_eq!(got, (no_pass(Right::Plan), vec![upper.into()]));
+}
+
+#[test]
+fn wmh_8_lacking_rights_are_told() {
+    scenes::lacking_rights_are_told(&mut World::team());
+}
+
+#[test]
+fn wmh_17_unseen_owners_are_not_told() {
+    scenes::unseen_owners_are_not_told(&mut World::team());
+}
+
+#[test]
+fn refusals_name_the_target() {
+    scenes::refusals_name_the_target(&mut World::team());
+}
+
+/// Taskの権利を、さらに任せてよいとされていない。
+fn no_pass(right: Right) -> Reason {
+    let rights: &[Right] = match right {
+        Right::Plan => &[Right::Plan],
+        other => panic!("{other:?}"),
+    };
+    let Reason::NotEntrusted(own) = no_right(Kind::Task, rights) else {
+        panic!()
+    };
+    Reason::NotEntrusted(Needed {
+        to_pass: true,
+        ..own
+    })
 }
 
 /// WMH-22：権利を渡した相手からは、許可を受けられない。
@@ -626,8 +659,8 @@ fn who_may_revoke() {
     world.run(&by(user), &pass(on, Right::Plan, c));
     let grant = world.run(&by(a), &pass(on, Right::Plan, b)).grant.unwrap();
     assert_eq!(
-        refused(world.decide(&by(c), &revoke(grant))).reason,
-        Reason::NotEntrusted
+        why(world.decide(&by(c), &revoke(grant))),
+        (no_right(Kind::Task, &[]), vec![on.into()])
     );
     for who in [a, b, user] {
         assert!(world.decide(&by(who), &revoke(grant)).is_ok());
@@ -638,15 +671,15 @@ fn who_may_revoke() {
         Reason::AlreadyEnded
     );
     assert_eq!(
-        refused(world.decide(&by(c), &revoke(grant))).reason,
-        Reason::NotEntrusted
+        why(world.decide(&by(c), &revoke(grant))),
+        (no_right(Kind::Task, &[]), vec![on.into()])
     );
     // `answer` の元の持ち主は、対象の決定権者ではなく、宛先
     let of_a = pass(on, Right::Answer, b);
     let grant = world.run(&by(a), &of_a).grant.unwrap();
     assert_eq!(
-        refused(world.decide(&by(user), &revoke(grant))).reason,
-        Reason::NotEntrusted
+        why(world.decide(&by(user), &revoke(grant))),
+        (no_right(Kind::Task, &[]), vec![on.into()])
     );
     assert!(world.decide(&by(a), &revoke(grant)).is_ok());
 }
@@ -889,8 +922,8 @@ fn wmh_11_a_revoke_checks_the_number() {
     let reject = refused(world.decide(&by(user), &revoke(2)));
     assert_eq!(reject.reason, Reason::Changed { now: Rev(3) });
     // 権利のない人には、今の番号を知らせない
-    let reject = refused(world.decide(&by(b), &revoke(2)));
-    assert_eq!(reject.reason, Reason::NotEntrusted);
+    let got = why(world.decide(&by(b), &revoke(2)));
+    assert_eq!(got, (no_right(Kind::Task, &[]), vec![on.into()]));
     assert_eq!(world.run(&by(user), &revoke(3)).items[0].rev, Rev(4));
 }
 

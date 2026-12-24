@@ -211,6 +211,114 @@ pub fn check_source(world: &World, request: &Request, op: &Op, outcome: &Outcome
     assert_eq!(outcome.act.source.is_some(), !sources.is_empty(), "{op:?}");
 }
 
+/// 渡された対象が一つに決まる操作の、その対象。
+fn target_of(op: &Op) -> Option<Obj> {
+    Some(match op {
+        Op::ActorEdit(own) => own.actor.into(),
+        Op::ProjectEdit(own) => own.project.into(),
+        Op::GrantGive(own) => own.on.into(),
+        Op::GrantTakeOver(own) => own.on.into(),
+        Op::Visibility(own) if own.targets.len() == 1 => own.targets[0].0,
+        Op::TaskEdit(own) => own.task.into(),
+        Op::TaskReady(own) | Op::TaskTake(own) | Op::RunStart(own) => own.task.into(),
+        Op::TaskDepend(own) => own.task.into(),
+        Op::TaskWait(own) => own.task.into(),
+        Op::TaskCancel(own) => own.task.into(),
+        Op::TaskReopen(own) => own.task.into(),
+        Op::RunReport(own) => match own.on {
+            Reported::Run(id) => id.into(),
+            Reported::Task(id, _) => id.into(),
+        },
+        Op::RunSettle(own) => own.run.into(),
+        Op::TaskAccept(own) => own.task.into(),
+        Op::TaskReturn(own) => own.task.into(),
+        Op::TaskCorrect(own) => own.task.into(),
+        Op::GoalEdit(own) => own.goal.into(),
+        Op::GoalStart(own) => own.goal.into(),
+        Op::GoalRequire(own) => own.goal.into(),
+        Op::GoalAssess(own) => own.goal.into(),
+        Op::GoalAchieve(own) => own.goal.into(),
+        Op::GoalAbandon(own) | Op::GoalReopen(own) => own.goal.into(),
+        Op::QuestionEdit(own) => own.question.into(),
+        Op::QuestionAnswer(own) => own.question.into(),
+        Op::QuestionConclude(own) if own.items.len() == 1 => own.items[0].question.into(),
+        Op::QuestionDefer(own) => own.question.into(),
+        Op::QuestionWithdraw(own) | Op::QuestionReopen(own) => own.question.into(),
+        Op::ArtifactVersion(own) => own.artifact.into(),
+        Op::ArtifactIntegrated(own) => own.artifact.into(),
+        Op::DocRevise(own) => own.doc.into(),
+        Op::LinkAdd(own) | Op::LinkRemove(own) => own.from,
+        _ => return None,
+    })
+}
+
+/// 対象を渡されても、`refs` に示さなくてよい理由。
+fn may_be_silent(reason: Reason) -> bool {
+    use Reason::*;
+    matches!(
+        reason,
+        // 渡された項目の誤り。項目の名前で示す
+        Missing(_) | Unfit(_) | MalformedOrigin | OriginNotAllowed | NotReady(_) | CriteriaUnmet
+            // 操作する人と読む相手の誤り
+            | PersonByEnvironment | OtherActor | OtherReader | ReaderNotAllowed | Retired
+            | ProxyNotAllowed | ConversationUnreadable | NeedsPerson | NeedsPersonToLoosen
+            | NeedsPersonToLink | AutomationCannotDecide | AskedOnly | AskerCannotConclude
+            | PermitNotAllowed | PermitRecorder
+            // 渡された対象がないか、送れない
+            | NotFound | Withheld
+            // 妨げになる相手が送れなければ、あることを示さない
+            | StillWaiting | ChildrenOpen | RunsLeft | AlreadyCorrected | OwnResult
+            | ChildNotAchieved | EvidenceNotAccepted | EvidenceLost
+    )
+}
+
+/// WMH-8、17：断るときは、どの対象か、どの権利を、誰に任せてもらえばよいかを示す。送れないものは示さない。
+fn check_refusal(world: &World, request: &Request, op: &Op, reject: &Reject) {
+    let reader = tasks::reader_of(request);
+    if target_of(op).is_some() && !may_be_silent(reject.reason) {
+        assert!(!reject.refs.is_empty(), "{reject:?} {op:?}");
+    }
+    let Reason::NotEntrusted(needed) = reject.reason else {
+        return;
+    };
+    let refs: Vec<Obj> = reject.refs.iter().map(|own| own.0).collect();
+    let shows = |obj: Obj| tasks::shown(world, obj, reader);
+    assert!(refs.iter().all(|own| shows(*own)), "{reject:?} {op:?}");
+    let (_, who) = tasks::people(world, request).unwrap();
+    let on = refs.iter().rfind(|own| own.kind == needed.on);
+    let node = on.and_then(|own| match own.kind {
+        Kind::Goal => Some(Node::Goal(GoalId(own.id))),
+        Kind::Task => Some(Node::Task(TaskId(own.id))),
+        Kind::Doc => Some(Node::Doc(DocId(own.id))),
+        _ => None,
+    });
+    let owner = node.map(|on| rights::owner_of(world, on));
+    let root = match op {
+        Op::TaskAdd(own) if refs.is_empty() => own.requester,
+        Op::GrantGive(own) if needed.rights == [Right::Answer] => own.on_behalf_of.or(Some(who.id)),
+        Op::GrantRevoke(own) => {
+            assert_eq!(needed.rights, []);
+            match &world.handed[&own.grant].0 {
+                Handed::Grant(own) if own.right == Right::Answer => own.on_behalf_of,
+                _ => owner,
+            }
+        }
+        _ => owner,
+    };
+    assert_eq!(needed.root, root.filter(|id| shows((*id).into())), "{op:?}");
+    assert_eq!(needed.to_pass, matches!(op, Op::GrantGive(_)), "{op:?}");
+    let named = node.is_some() && !matches!(op, Op::GrantRevoke(_));
+    assert!(!named || !needed.rights.is_empty(), "{reject:?} {op:?}");
+    for right in needed.rights {
+        let asked = root.filter(|_| *right == Right::Answer);
+        if let Some(on) = node {
+            let key = (on, *right, asked);
+            let holds = rights::holds(world, &world.handed, who.id, key, needed.to_pass);
+            assert!(!holds, "{right:?} {reject:?} {op:?}");
+        }
+    }
+}
+
 /// 後から添えた文章は、どれも、その操作で足した行か履歴が指す。行が指す文章は、項目も、付ける相手も合う。
 pub fn check_words(outcome: &Outcome) {
     use Field::*;
@@ -956,8 +1064,10 @@ fn walk(
                 if concludes && reject.reason == Reason::AskedOnly {
                     seen.insert("印のある問いの代理の確定を断る".into());
                 }
+                check_refusal(&world, &request, &op, &reject);
                 let name = format!("{:?}", reject.reason);
-                seen.insert(name.split(' ').next().unwrap().into());
+                let name = name.split([' ', '{']).next().unwrap();
+                seen.insert(name.trim_end_matches("(Needed").into());
             }
             Err(stop) => panic!("{stop:?} {op:?}"),
         }
@@ -1064,6 +1174,9 @@ fn every_outcome_happens() {
         "前の担当が報告する",
         "替わった担当が報告する",
         "古い版で報告する",
+        "始めずに古い版で報告する",
+        "VersionMoved",
+        "OtherVersion",
         "不明にする",
         "不明を確定する",
         "GoalAdd",

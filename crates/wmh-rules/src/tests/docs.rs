@@ -1132,7 +1132,8 @@ fn wmh_8_23_who_writes_a_document() {
     }
     for who in [user, other] {
         let got = why(world.decide(&by(who), &op));
-        assert_eq!(got.0, Reason::NotEntrusted);
+        let no = no_right(Kind::Doc, &[Right::Manage]);
+        assert_eq!(got, (no, vec![id.into()]));
     }
     let own = link(id, PLACE);
     for op in [Op::DocAdd(add("本文")), op, own] {
@@ -1322,7 +1323,14 @@ fn wmh_8_who_links() {
                     false if who == automation => {
                         assert_eq!(why(got).0, Reason::AutomationCannotDecide);
                     }
-                    false => assert_eq!(why(got).0, Reason::NotEntrusted, "{from}"),
+                    false => {
+                        let rights: &[Right] = match from.kind {
+                            Kind::Goal | Kind::Task | Kind::Doc => &[Right::Manage],
+                            _ => &[],
+                        };
+                        let expected = (no_right(from.kind, rights), vec![from]);
+                        assert_eq!(why(got), expected, "{from}");
+                    }
                 }
             }
         }

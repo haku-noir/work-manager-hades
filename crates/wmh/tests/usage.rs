@@ -422,6 +422,175 @@ fn wmh_11_a_stale_number_is_a_conflict() {
     assert_eq!(show(&place, &[], &[&agent])[0]["title"], "二つ目");
 }
 
+/// WMH-1。作業へ直接報告すると、作業中になった時の版の報告になる。版が変わっていれば、どの版かを示させる
+#[test]
+fn wmh_1_a_direct_report_names_the_version_it_read() {
+    let (place, person, agent) = team();
+    let (human, own) = (place.with(&HUMAN), place.with(&CLAUDE));
+    let mut add = ready_task(json!({"all": "allow"}));
+    add["assignee"] = json!(agent);
+    let task = human.make("task add", &["--as", &person], add);
+    let at = |version: u64| format!("{task}@{version}");
+    own.ok("task take", &[&task, "--as", &agent], None);
+    let widen = |scope: &str| {
+        let args = [task.as_str(), "--as", &person, "--scope", scope];
+        human.ok("task edit", &args, None);
+    };
+    let told = |on: &str, result: &'static str| {
+        let texts = ["--result", result, "--summary", "要点", "--body", "本文"];
+        let args = [&[on, "--as", agent.as_str()][..], &texts].concat();
+        args.into_iter().map(String::from).collect::<Vec<_>>()
+    };
+    let report = |on: &str, result| {
+        let args = told(on, result);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        own.ok("run report", &args, None)
+    };
+    let refuse = |on: &str, code| {
+        let args = told(on, "failed");
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        own.refused("run report", &args, None, code)
+    };
+    let version_of = |done: &Value| {
+        let report = done["data"]["items"][1]["ref"].as_str().unwrap();
+        show(&place, &CLAUDE, &[report])[0]["detail"]["task"].clone()
+    };
+
+    let done = report(&task, "failed");
+    assert_eq!((version_of(&done), codes(&done)), (json!(at(1)), vec![]));
+    widen("範囲");
+    let error = refuse(&task, "conflict");
+    assert_eq!(
+        (&error["rule"], &error["refs"], &error["next"]),
+        (
+            &json!("WMH-1"),
+            &json!([at(2)]),
+            &json!(["show", "run report"])
+        )
+    );
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("<作業>@<版>"), "{message}");
+    let done = report(&at(1), "failed");
+    assert_eq!(
+        (version_of(&done), codes(&done)),
+        (json!(at(1)), vec!["older_version"])
+    );
+    let done = report(&at(2), "failed");
+    assert_eq!((version_of(&done), codes(&done)), (json!(at(2)), vec![]));
+    assert_eq!(refuse(&at(9), "not_found")["refs"], json!([at(9)]));
+
+    // 始めるときと、ほかの操作では、今の版だけを受け付ける（WMH-11）
+    let start = |on: &str| [on, "--as", agent.as_str()].map(String::from);
+    let error = own.refused(
+        "run start",
+        &start(&at(1)).each_ref().map(|own| own.as_str()),
+        None,
+        "conflict",
+    );
+    assert_eq!(
+        (&error["rule"], &error["refs"]),
+        (&json!("WMH-11"), &json!([at(2)]))
+    );
+    let begun = own.ok(
+        "run start",
+        &start(&at(2)).each_ref().map(|own| own.as_str()),
+        None,
+    );
+    let run = begun["data"]["items"][0]["ref"].as_str().unwrap();
+    widen("広い範囲");
+    let error = refuse(&at(3), "conflict");
+    assert_eq!(
+        (&error["rule"], &error["refs"]),
+        (&json!("WMH-1"), &json!([run, at(2)]))
+    );
+
+    // 版を省けば、今までどおり、動いている実行の版の報告になる。受け入れるには、今の条件も満たすと示す
+    let done = report(&task, "succeeded");
+    assert_eq!(
+        (version_of(&done), codes(&done)),
+        (json!(at(2)), vec!["older_version"])
+    );
+    let review = &human.ok("inbox", &["--as", &person], None)["data"]["items"][0];
+    assert_eq!(review["old_version"], json!(true), "{review}");
+    let made = done["data"]["items"][1]["ref"].as_str().unwrap();
+    let rev = show(&place, &CLAUDE, &[&task])[0]["rev"].to_string();
+    let accept = [&task, "--as", &person, "--expect", &rev, "--report", made];
+    human.refused("task accept", &accept, None, "blocked");
+}
+
+/// WMH-8、17。権利が足りないときは、要る権利と、任せてもらう相手を示す。送れない相手は、いることも示さない
+#[test]
+fn wmh_8_a_refusal_says_which_right_and_whom_to_ask() {
+    let (place, person, agent) = team();
+    let (human, claude) = (place.with(&HUMAN), place.with(&CLAUDE));
+    let me = ["--as", person.as_str()];
+    let draft = json!({"title": "架空の下書き", "assignee": agent});
+    let draft = human.make("task add", &me, draft);
+    let other = json!({"name": "ほかの担当", "kind": "agent"});
+    let other = human.make("actor add", &me, other);
+    let task = human.make("task add", &me, ready_task(json!({"all": "allow"})));
+    let ask = format!("決定権者（{person}）に、`grant give` で任せてもらってください");
+    for (op, args, refs, message) in [
+        (
+            "task ready",
+            vec![draft.as_str()],
+            json!([draft]),
+            format!("この操作には、作業の `manage` の権利が要る。{ask}"),
+        ),
+        (
+            "task wait",
+            vec![&task, "--kind", "external", "--text", "都合", "--blocks"],
+            json!([task]),
+            format!("担当でなければ、この操作には、作業の `plan` の権利が要る。{ask}"),
+        ),
+        (
+            "grant give",
+            vec![&task, "--right", "plan", "--to", &agent],
+            json!([task]),
+            format!(
+                "作業の `plan` を任せるには、自分が、さらに任せてよいと任されている必要がある。{ask}"
+            ),
+        ),
+    ] {
+        let args = [&args[..], &["--as", &other]].concat();
+        let error = claude.refused(op, &args, None, "not_permitted");
+        assert_eq!(
+            (&error["rule"], &error["refs"], &error["message"]),
+            (&json!("WMH-8"), &refs, &json!(message))
+        );
+    }
+    let error = claude.refused("task take", &[&draft, "--as", &agent], None, "blocked");
+    assert_eq!(error["refs"], json!([draft]));
+
+    // 決定権者の名前を送れなければ、いることを示さない
+    fs::write(
+        place.dir.join("ai.jsonl"),
+        json!({"ai": no_codex()}).to_string() + "\n",
+    )
+    .unwrap();
+    let source = format!("acz:thread/{OP}#turn=3");
+    let proxied = ["--as", &agent, "--decided-by", &person, "--source", &source];
+    let hidden = json!({"name": "架空の人", "kind": "person"});
+    let talk = claude.clone().set("WMH_AI", "@ai.jsonl");
+    let hidden = talk.make("actor add", &proxied, hidden);
+    let theirs = json!({"title": "架空の下書き", "ai": {"all": "allow"}});
+    let theirs = human.make("task add", &["--as", &hidden], theirs);
+    for (reader, tells) in [("ai:claude", true), ("ai:codex", false)] {
+        let own = place.with(&[("WMH_FOR", reader)]);
+        let error = own.refused(
+            "task ready",
+            &[&theirs, "--as", &other],
+            None,
+            "not_permitted",
+        );
+        let message = error["message"].as_str().unwrap();
+        assert_eq!(error["refs"], json!([theirs]));
+        assert_eq!(message.contains(&hidden), tells, "{message}");
+        assert_eq!(message.contains("決定権者"), tells, "{message}");
+        assert!(message.contains("`manage`"), "{message}");
+    }
+}
+
 /// WMH-25。代理の記録には、発端が要る。発端は、ファイルなら操作のたびに読む
 #[test]
 fn wmh_25_a_proxy_needs_a_source() {

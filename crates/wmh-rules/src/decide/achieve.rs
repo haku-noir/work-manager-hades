@@ -183,11 +183,8 @@ fn live_acceptance<V: View>(
 }
 
 /// 達成を確定してよい人か。
-pub(super) fn achieves<V: View>(view: &V, who: &Actor, id: GoalId) -> Result<(), Stop<V::Error>> {
-    match may(view, who.id, Right::Achieve, Node::Goal(id))? {
-        true => Ok(()),
-        false => Err(Reason::NotEntrusted.stop()),
-    }
+pub(super) fn achieves<V: View>(view: &V, who: &Actor, id: GoalId) -> Result<bool, Stop<V::Error>> {
+    may(view, who.id, Right::Achieve, Node::Goal(id))
 }
 
 impl<V: View> Desk<'_, V> {
@@ -201,7 +198,7 @@ impl<V: View> Desk<'_, V> {
             && !may(&self.now, who, Right::Plan, on)?
             && !may(&self.now, who, Right::Achieve, on)?
         {
-            return Err(Reason::NotEntrusted.stop());
+            return Err(self.lacks(on, &[Right::Plan, Right::Achieve]));
         }
         self.expect(assess.expect, Object::Goal(own.clone()).item(false))?;
         if own.now.state != GoalState::Active {
@@ -341,7 +338,10 @@ impl<V: View> Desk<'_, V> {
 
     fn may_achieve(&self, own: &Goal) -> Result<(), Stop<V::Error>> {
         self.needs_judgement()?;
-        achieves(&self.now, &self.judge, own.id)
+        match achieves(&self.now, &self.judge, own.id)? {
+            true => Ok(()),
+            false => Err(self.lacks(Node::Goal(own.id), &[Right::Achieve])),
+        }
     }
 
     /// 条件に必要な子の、今の達成。達成していない子があれば断る。読めない子は示さない（WMH-17）。

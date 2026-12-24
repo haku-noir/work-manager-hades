@@ -137,7 +137,7 @@ impl<V: View> Desk<'_, V> {
         )?;
         self.needs_judgement()?;
         if !may(&self.now, self.judge.id, Right::Manage, Node::Doc(id))? {
-            return Err(Reason::NotEntrusted.stop());
+            return Err(self.lacks(Node::Doc(id), &[Right::Manage]));
         }
         self.expect(revise.expect, Object::Doc(old.clone()).item(false))?;
         let (state, replaced_by) = self.succeeded(&old, revise)?;

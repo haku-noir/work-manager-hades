@@ -883,7 +883,7 @@ fn wmh_18_what_each_state_allows() {
                 Ok(_) => assert!(allowed, "{state:?} {op:?}"),
                 got => {
                     assert!(!allowed, "{state:?} {op:?} {got:?}");
-                    assert_eq!(why(got), (Reason::WrongState, vec![]));
+                    assert_eq!(why(got), (Reason::WrongState, vec![id.into()]));
                 }
             }
         }
@@ -1105,15 +1105,24 @@ fn wmh_8_who_changes_a_goal() {
             assign.clone(),
         ]
     };
+    // 担当だけを替えるには `plan`、ほかは `manage` が要る
+    let lacks = |op: &Op| {
+        let rights: &[Right] = match *op == assign {
+            true => &[Right::Plan],
+            false => &[Right::Manage],
+        };
+        no_right(Kind::Goal, rights)
+    };
     for op in ops(&world) {
         assert!(world.decide(&by(lead), &op).is_ok());
-        assert_eq!(why(world.decide(&by(worker), &op)).0, Reason::NotEntrusted);
+        let got = why(world.decide(&by(worker), &op));
+        assert_eq!(got, (lacks(&op), vec![id.into()]));
         assert!(world.decide(&by(automation), &op).is_err());
     }
     // 始めるのは、起票者でも `manage` が要る
     assert_eq!(
-        why(world.decide(&by(lead), &start_goal(id))).0,
-        Reason::NotEntrusted
+        why(world.decide(&by(lead), &start_goal(id))),
+        (no_right(Kind::Goal, &[Right::Manage]), vec![id.into()])
     );
     world.run(&by(user), &start_goal(id));
     for (right, allowed) in [
@@ -1122,7 +1131,7 @@ fn wmh_8_who_changes_a_goal() {
     ] {
         let mut world = world.clone();
         for op in ops(&world) {
-            assert_eq!(why(world.decide(&by(lead), &op)).0, Reason::NotEntrusted);
+            assert_eq!(why(world.decide(&by(lead), &op)).0, lacks(&op));
         }
         let give = GrantGive {
             on: Node::Goal(id),
@@ -1158,7 +1167,7 @@ fn wmh_8_the_owner_names_the_requester_once() {
     };
     assert_eq!(
         why(world.decide(&by(worker), &name(user))).0,
-        Reason::NotEntrusted
+        no_right(Kind::Goal, &[Right::Manage])
     );
     let got = world.decide(&by(lead), &name(automation));
     assert_eq!(why(got).0, Reason::Unfit(Input::Requester));

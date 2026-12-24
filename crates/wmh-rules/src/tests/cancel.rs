@@ -313,9 +313,13 @@ fn wmh_18_only_open_tasks_are_cancelled() {
             let got = world.decide(&by(user), &op);
             match expected {
                 true => assert!(got.is_ok(), "{got:?}"),
-                false => assert_eq!(why(got), (Reason::WrongState, vec![])),
+                false => assert_eq!(why(got), (Reason::WrongState, vec![task.into()])),
             }
-            assert_eq!(why(world.decide(&by(other), &op)).0, Reason::NotEntrusted);
+            let got = why(world.decide(&by(other), &op));
+            assert_eq!(
+                got,
+                (no_right(Kind::Task, &[Right::Manage]), vec![task.into()])
+            );
         }
     }
     let (mut world, [user, ..]) = team_of_five();
@@ -353,7 +357,11 @@ fn wmh_20_a_parent_takes_the_open_ones_along() {
     let all = [top, one, low, done, two, under];
     // 下のTaskの権利は、親の中止でだけ及ぶ
     for op in [cancel(one, &[], false), edit_title(one)] {
-        assert_eq!(why(world.decide(&by(user), &op)).0, Reason::NotEntrusted);
+        let got = why(world.decide(&by(user), &op));
+        assert_eq!(
+            got,
+            (no_right(Kind::Task, &[Right::Manage]), vec![one.into()])
+        );
     }
 
     let mut every = world.clone();
@@ -469,12 +477,12 @@ fn the_maker_cancels_only_a_draft() {
     );
     assert_eq!(
         why(asked.decide(&by(agent), &cancel(task, &[], false))).0,
-        Reason::NotEntrusted
+        no_right(Kind::Task, &[Right::Manage])
     );
     world.run(&by(agent), &cancel(task, &[], false));
     assert_eq!(
         why(world.decide(&by(agent), &reopen(task, false))).0,
-        Reason::NotEntrusted
+        no_right(Kind::Task, &[Right::Manage])
     );
     world.run(&proxy(agent, user), &reopen(task, false));
     assert_eq!(states(&world, [task]), [TaskState::Draft]);
@@ -503,7 +511,8 @@ fn wmh_20_a_task_comes_back_under_an_open_parent_only() {
     // 終わっていない親から外すには、親の `plan` が要る
     open.run(&by(worker), &cancel(low, &[], false));
     let got = open.decide(&by(worker), &reopen(low, true));
-    assert_eq!(why(got), (Reason::NotEntrusted, vec![top.into()]));
+    let no = no_right(Kind::Task, &[Right::Plan]);
+    assert_eq!(why(got), (no, vec![top.into()]));
     // 読めない親は、状態と、外すかどうかに関係なく、同じに断る
     let mut hidden = open.clone();
     deny_ai(&mut hidden, top.into(), "codex");
@@ -520,7 +529,7 @@ fn wmh_20_a_task_comes_back_under_an_open_parent_only() {
     // 親がなければ、外す指定は断る
     let free = open.put_fixed_task(user, None, TaskState::Cancelled);
     let got = open.decide(&by(user), &reopen(free, true));
-    assert_eq!(why(got), (Reason::NotTied, vec![]));
+    assert_eq!(why(got), (Reason::NotTied, vec![free.into()]));
 }
 
 fn for_human(person: ActorId) -> Request {
@@ -574,14 +583,14 @@ fn goals_are_tied_with_both_plans() {
     let [first, second] = [lead, user].map(|own| world.put_goal(own, &[]));
     let own = world.put_task(worker, None, &[second]);
     let both = || Some(vec![first, second, first]);
-    let no = |obj: Vec<Obj>| (Reason::NotEntrusted, obj);
+    let no = |obj: Obj| (no_right(obj.kind, &[Right::Plan]), vec![obj]);
     assert_eq!(
         why(world.decide(&by(lead), &tie(own, both(), None))),
-        no(vec![])
+        no(own.into())
     );
     assert_eq!(
         why(world.decide(&by(worker), &tie(own, both(), None))),
-        no(vec![first.into()])
+        no(first.into())
     );
     let give = |on: Node, to| {
         Op::GrantGive(GrantGive {
@@ -603,7 +612,7 @@ fn goals_are_tied_with_both_plans() {
     );
     // 挙げなかったものは外れるので、外すGoalの `plan` も要る
     let got = world.decide(&by(worker), &tie(own, Some(vec![first]), None));
-    assert_eq!(why(got), no(vec![second.into()]));
+    assert_eq!(why(got), no(second.into()));
     world.run(&by(user), &give(Node::Goal(second), worker));
     let mut ended = world.clone();
     let Some(Object::Goal(goal)) = ended.objects.get_mut(&second.into()) else {
@@ -677,11 +686,15 @@ fn wmh_22_a_tied_goal_entrusts_the_owner_below() {
     // `plan` だけでは、Projectは変えられない
     for who in [user, other] {
         let got = world.decide(&by(who), &tie(id, None, Some(vec![project])));
-        assert_eq!(why(got), (Reason::NotEntrusted, vec![]));
+        assert_eq!(
+            why(got),
+            (no_right(Kind::Task, &[Right::Manage]), vec![id.into()])
+        );
     }
     // Goalと一緒に指定しても、同じ
     let both = tie(id, Some(vec![goal]), Some(vec![project]));
-    assert_eq!(why(world.decide(&by(user), &both)).0, Reason::NotEntrusted);
+    let got = why(world.decide(&by(user), &both));
+    assert_eq!(got.0, no_right(Kind::Task, &[Right::Manage]));
     deny_ai(&mut world, project.into(), "codex");
     let mut request = by(worker);
     request.given.reader_env = Some(Reader::Ai(provider("claude")));
@@ -766,7 +779,7 @@ fn the_maker_ties_projects_only_in_a_draft() {
     let op = tie(id, None, Some(vec![project]));
     assert_eq!(
         why(world.decide(&by(agent), &op)),
-        (Reason::NotEntrusted, vec![])
+        (no_right(Kind::Task, &[Right::Manage]), vec![id.into()])
     );
     assert!(world.decide(&proxy(agent, user), &op).is_ok());
 }

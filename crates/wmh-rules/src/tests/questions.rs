@@ -1310,7 +1310,11 @@ fn wmh_18_what_each_state_allows() {
             let mut world = world.clone();
             let got = world.decide(&by(who), &op);
             if !allowed {
-                assert_eq!(why(got), (Reason::WrongState, vec![]), "{state:?} {op:?}");
+                assert_eq!(
+                    why(got),
+                    (Reason::WrongState, vec![id.into()]),
+                    "{state:?} {op:?}"
+                );
                 continue;
             }
             world.run(&by(who), &op);

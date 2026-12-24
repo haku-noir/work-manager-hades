@@ -615,7 +615,7 @@ fn wmh_3_18_only_listed_moves() {
             match expected {
                 None => assert_eq!(
                     why(world.decide(&by(user), &op)),
-                    (Reason::WrongState, vec![])
+                    (Reason::WrongState, vec![task.into()])
                 ),
                 Some(to) => {
                     world.run(&by(user), &op);
@@ -761,7 +761,7 @@ fn wmh_22_an_agent_needs_a_permit_for_its_own_result() {
     };
     let report = RunReport {
         executor: Some(user),
-        ..told(Reported::Task(recorded), Ending::Succeeded)
+        ..told(Reported::Task(recorded, None), Ending::Succeeded)
     };
     world.run(&request, &Op::RunReport(report));
     let got = world.decide(&by(lead), &accepting(&world, recorded));
@@ -885,7 +885,7 @@ fn wmh_22_25_three_marks() {
     };
     let report = RunReport {
         executor: Some(user),
-        ..told(Reported::Task(task), Ending::Succeeded)
+        ..told(Reported::Task(task, None), Ending::Succeeded)
     };
     world.run(&request, &Op::RunReport(report));
     for (who, expected) in [(lead, true), (worker, false), (other, false)] {

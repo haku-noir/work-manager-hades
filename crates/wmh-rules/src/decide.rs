@@ -12,7 +12,8 @@ use crate::{
     change::*,
     ids::*,
     refs::*,
-    reject::{Input, Reason, Stop},
+    reject::{Input, Needed, Reason, Stop},
+    rights::owner,
     rows::*,
     view::{Overlay, Source, View, actor, find, project, readable},
 };
@@ -244,7 +245,7 @@ pub fn decide<V: View>(
             filled(Some(&turn.reason), Input::Reason)?;
         }
     }
-    at_desk(view, ids, request, |desk| match op {
+    let done = at_desk(view, ids, request, |desk| match op {
         Op::ActorAdd(add) => desk.add_actor(add),
         Op::ActorEdit(edit) => desk.edit_actor(edit),
         Op::ProjectAdd(add) => desk.add_project(add),
@@ -290,7 +291,69 @@ pub fn decide<V: View>(
         Op::LinkAdd(step) => desk.relate(step, true),
         Op::LinkRemove(step) => desk.relate(step, false),
         Op::Review(review) => desk.review(review),
+    });
+    done.map_err(|stop| match (stop, op.target()) {
+        (Stop::Reject(own), Some(on)) => Stop::Reject(own.on(on)),
+        (stop, _) => stop,
     })
+}
+
+impl Op {
+    /// 渡された対象が一つに決まる操作の、その対象。
+    fn target(&self) -> Option<Obj> {
+        Some(match self {
+            Self::ActorEdit(own) => own.actor.into(),
+            Self::ProjectEdit(own) => own.project.into(),
+            Self::GrantGive(own) => own.on.into(),
+            Self::GrantTakeOver(own) => own.on.into(),
+            Self::Visibility(own) => match own.targets[..] {
+                [(obj, _)] => obj,
+                _ => return None,
+            },
+            Self::TaskEdit(own) => own.task.into(),
+            Self::TaskReady(own) | Self::TaskTake(own) | Self::RunStart(own) => own.task.into(),
+            Self::TaskDepend(own) => own.task.into(),
+            Self::TaskWait(own) => own.task.into(),
+            Self::TaskCancel(own) => own.task.into(),
+            Self::TaskReopen(own) => own.task.into(),
+            Self::RunReport(own) => match own.on {
+                Reported::Run(id) => id.into(),
+                Reported::Task(id, _) => id.into(),
+            },
+            Self::RunSettle(own) => own.run.into(),
+            Self::TaskAccept(own) => own.task.into(),
+            Self::TaskReturn(own) => own.task.into(),
+            Self::TaskCorrect(own) => own.task.into(),
+            Self::GoalEdit(own) => own.goal.into(),
+            Self::GoalStart(own) => own.goal.into(),
+            Self::GoalRequire(own) => own.goal.into(),
+            Self::GoalAssess(own) => own.goal.into(),
+            Self::GoalAchieve(own) => own.goal.into(),
+            Self::GoalAbandon(own) | Self::GoalReopen(own) => own.goal.into(),
+            Self::QuestionEdit(own) => own.question.into(),
+            Self::QuestionAnswer(own) => own.question.into(),
+            Self::QuestionConclude(own) => match &own.items[..] {
+                [item] => item.question.into(),
+                _ => return None,
+            },
+            Self::QuestionDefer(own) => own.question.into(),
+            Self::QuestionWithdraw(own) | Self::QuestionReopen(own) => own.question.into(),
+            Self::ArtifactVersion(own) => own.artifact.into(),
+            Self::ArtifactIntegrated(own) => own.artifact.into(),
+            Self::DocRevise(own) => own.doc.into(),
+            Self::LinkAdd(own) | Self::LinkRemove(own) => own.from,
+            // まだない対象を作るか、記録のIDを渡す。取り消す権利の対象は、断る所で示す
+            Self::ActorAdd(_)
+            | Self::ProjectAdd(_)
+            | Self::GrantRevoke(_)
+            | Self::TaskAdd(_)
+            | Self::GoalAdd(_)
+            | Self::QuestionAsk(_)
+            | Self::ArtifactAdd(_)
+            | Self::DocAdd(_)
+            | Self::Review(_) => return None,
+        })
+    }
 }
 
 /// 操作の相手と、判断の種類。相手は、最初のものに発端を結ぶ。
@@ -467,6 +530,51 @@ impl<V: View> Desk<'_, V> {
             }
         }
         Ok(())
+    }
+
+    /// `on` に要る権利と、任せてもらう相手。
+    fn needed(&self, on: Node, rights: &'static [Right]) -> Result<Needed, Stop<V::Error>> {
+        Ok(Needed {
+            on: Obj::from(on).kind,
+            rights,
+            to_pass: false,
+            root: self.sent_actor(owner(&self.now, on)?)?,
+        })
+    }
+
+    /// `on` の、`rights` のどれも任されていない。
+    fn lacks(&self, on: Node, rights: &'static [Right]) -> Stop<V::Error> {
+        match self.needed(on, rights) {
+            Ok(needed) => Reason::NotEntrusted(needed).about([(on.into(), None)].into()),
+            Err(stop) => stop,
+        }
+    }
+
+    /// 公開範囲か結び付きを、変えてよい人ではない。権利で決まるのは、Goal、Task、文書だけ。
+    fn not_in_charge(&self, object: &Object) -> Stop<V::Error> {
+        let on = match object {
+            Object::Goal(own) => Node::Goal(own.id),
+            Object::Task(own) => Node::Task(own.id),
+            Object::Doc(own) => Node::Doc(own.id),
+            _ => {
+                let needed = Needed {
+                    on: object.obj().kind,
+                    rights: &[],
+                    to_pass: false,
+                    root: None,
+                };
+                return Reason::NotEntrusted(needed).about([(object.obj(), None)].into());
+            }
+        };
+        self.lacks(on, &[Right::Manage])
+    }
+
+    /// 読む相手に送れるActorだけを示す（WMH-17）。
+    fn sent_actor(&self, id: Option<ActorId>) -> Result<Option<ActorId>, Stop<V::Error>> {
+        match id {
+            Some(own) if self.shown(own.into())? => Ok(id),
+            _ => Ok(None),
+        }
     }
 
     /// 依頼者を初めて決めると、決定権者が替わる。決められるのは、今の決定権者だけ（WMH-8）。

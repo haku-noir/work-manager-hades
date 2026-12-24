@@ -116,7 +116,13 @@ impl<V: View> Desk<'_, V> {
             None => owner(&self.now, on)?,
         };
         if !may_pass(&self.now, from, right, on, asked)? {
-            return Err(Reason::NotEntrusted.stop());
+            let needed = Needed {
+                on: object.obj().kind,
+                rights: right.alone(),
+                to_pass: true,
+                root: self.sent_actor(root)?,
+            };
+            return Err(Reason::NotEntrusted(needed).about([(on.into(), None)].into()));
         }
         self.can_receive(give, object, to)?;
         if to.id == from || Some(to.id) == root {
@@ -203,11 +209,17 @@ impl<V: View> Desk<'_, V> {
         };
         let who = self.judge.id;
         if who != handed.from() && who != handed.to() && Some(who) != root {
-            return Err(Reason::NotEntrusted.stop());
+            let needed = Needed {
+                on: object.obj().kind,
+                rights: &[],
+                to_pass: false,
+                root: self.sent_actor(root)?,
+            };
+            return Err(Reason::NotEntrusted(needed).about([(on.into(), None)].into()));
         }
         self.expect(revoke.expect, object.item(false))?;
         if !live {
-            return Err(Reason::AlreadyEnded.stop());
+            return Err(Reason::AlreadyEnded.about([(on.into(), None)].into()));
         }
 
         self.open(on.into())?;

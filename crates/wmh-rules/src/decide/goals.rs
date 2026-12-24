@@ -435,9 +435,10 @@ impl<V: View> Desk<'_, V> {
 
     pub(super) fn may_manage_goal(&self, own: &Goal) -> Result<(), Stop<V::Error>> {
         self.needs_judgement()?;
-        match may(&self.now, self.judge.id, Right::Manage, Node::Goal(own.id))? {
+        let on = Node::Goal(own.id);
+        match may(&self.now, self.judge.id, Right::Manage, on)? {
             true => Ok(()),
-            false => Err(Reason::NotEntrusted.stop()),
+            false => Err(self.lacks(on, &[Right::Manage])),
         }
     }
 
@@ -463,7 +464,7 @@ impl<V: View> Desk<'_, V> {
             (edit.assignee.is_some(), Right::Plan),
         ] {
             if needed && !makes && !may(&self.now, who, right, on)? {
-                return Err(Reason::NotEntrusted.stop());
+                return Err(self.lacks(on, right.alone()));
             }
         }
         if edit.requester.is_some() {

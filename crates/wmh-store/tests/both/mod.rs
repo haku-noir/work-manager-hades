@@ -552,7 +552,8 @@ impl Both {
             (Err(Stop::Reject(expected)), Err(ChangeError::Refused(reject))) => {
                 assert_eq!(reject, expected);
                 let reason = format!("{:?}", reject.reason);
-                Err(reason.split(' ').next().unwrap().into())
+                let reason = reason.split(' ').next().unwrap();
+                Err(reason.trim_end_matches("(Needed").into())
             }
             other => panic!("{other:?} {op:?}"),
         }
