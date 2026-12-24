@@ -679,12 +679,12 @@ impl<V: View> Desk<'_, V> {
                     own_result: self.own_result,
                     act: self.act,
                 })))?;
+                // 記録を残すのは、操作する人が読めることを確かめた相手だけなので、いつも示せる
+                warnings.push(Warning {
+                    code: WarningCode::ProxyUnreviewed,
+                    obj: Some((*obj, version)),
+                });
             }
-            // 記録がいくつでも、知らせは一度だけ
-            warnings.push(Warning {
-                code: WarningCode::ProxyUnreviewed,
-                obj: None,
-            });
         }
         Ok(Outcome {
             act: self.act,

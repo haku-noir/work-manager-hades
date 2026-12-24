@@ -5355,12 +5355,10 @@ fn wmh_25_a_proxied_change_asks_for_review() {
         claude.ok("task edit", &args, None)["warnings"].take()
     };
     let told = edit(&["--dry-run"]);
-    assert_eq!(told.as_array().unwrap().len(), 1, "{told}");
-    assert_eq!(
-        (&told[0]["code"], &told[0]["next"], &told[0]["ref"]),
-        (&json!("proxy_unreviewed"), &json!(["inbox"]), &Value::Null)
-    );
     let message = told[0]["message"].as_str().unwrap();
+    // 変えた後の版を示す
+    let row = |own: String| json!({"code": "proxy_unreviewed", "message": message, "ref": own});
+    assert_eq!(told, json!([row(format!("{one}@2"))]));
     let (person_name, agent_name) = (
         show(&place, &HUMAN, &[&person, "--as", &person])[0]["title"].take(),
         show(&place, &HUMAN, &[&agent, "--as", &person])[0]["title"].take(),
@@ -5378,17 +5376,20 @@ fn wmh_25_a_proxied_change_asks_for_review() {
     assert_eq!(edit(&["--dry-run"]), json!([]));
     assert_eq!(records(&place).len(), 1);
 
-    // 対象がいくつあっても、一度だけ。ほかの知らせの後に付ける
+    // 記録を残した対象ごとに、一つずつ付ける。変わらなかった対象には、記録も知らせもない
     let shut = json!({"ai": no_codex()}).to_string();
-    let args = [&[one.as_str(), two.as_str()][..], &proxied].concat();
-    let own = claude.ok("visibility", &args, Some(&shut));
-    let codes = codes(&own);
-    let count = codes
-        .iter()
-        .filter(|own| **own == "proxy_unreviewed")
-        .count();
-    assert_eq!((count, codes.last()), (1, Some(&"proxy_unreviewed")));
+    let three = task("三つ目");
+    let close = |all: &[&str]| {
+        let own = claude.ok("visibility", &[all, &proxied].concat(), Some(&shut));
+        let mut all = own["warnings"].as_array().unwrap().clone();
+        all.retain(|own| own["code"] == "proxy_unreviewed");
+        Value::from(all)
+    };
+    let both = json!([row(format!("{one}@2")), row(format!("{two}@1"))]);
+    assert_eq!(close(&[&one, &two]), both);
     assert_eq!(records(&place).len(), 3);
+    assert_eq!(close(&[&one, &three]), json!([row(format!("{three}@1"))]));
+    assert_eq!(records(&place).len(), 4);
 
     // 判断した人が操作する本人なら、代理ではない
     let own = ["--as", person.as_str(), "--decided-by", &person];
@@ -5398,7 +5399,7 @@ fn wmh_25_a_proxied_change_asks_for_review() {
         None,
     );
     assert_eq!(own["warnings"], json!([]));
-    assert_eq!(records(&place).len(), 3);
+    assert_eq!(records(&place).len(), 4);
 }
 
 /// WMH-25。まだ有効な判断は取り消す。ほかの判断は、印を付け、直す操作を知らせる
