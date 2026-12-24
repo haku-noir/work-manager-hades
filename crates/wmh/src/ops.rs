@@ -177,6 +177,83 @@ pub const OPERATIONS: &[Operation] = &[
     .texts(&["limit", "after"])
     .flags(&["show_restricted"]),
     op(
+        "goal add",
+        "目標を、候補として作る",
+        Run::Change(make::goal_add),
+        Refs::None,
+    )
+    .texts(&[
+        "title",
+        "summary",
+        "outcome",
+        "scope",
+        "out_of_scope",
+        "requester",
+        "assignee",
+        "external",
+    ])
+    .only_json(&["criteria", "projects", "ai", "derived_from"]),
+    op(
+        "goal edit",
+        "目標の内容、達成条件、担当、結び付きを変える",
+        Run::Change(make::goal_edit),
+        Refs::One,
+    )
+    .texts(&[
+        "title",
+        "summary",
+        "outcome",
+        "scope",
+        "out_of_scope",
+        "requester",
+        "assignee",
+        "reason",
+    ])
+    .only_json(&["criteria", "projects", "derived_from"]),
+    op(
+        "goal start",
+        "候補の目標に取り組む",
+        Run::Change(make::goal_start),
+        Refs::One,
+    ),
+    op(
+        "goal require",
+        "条件に、必要な子の目標を結ぶ。remove で外す",
+        Run::Change(make::goal_require),
+        Refs::One,
+    )
+    .texts(&["criterion", "child"])
+    .flags(&["remove"]),
+    op(
+        "goal assess",
+        "条件を満たしたかを、根拠を付けて評価する",
+        Run::Change(make::goal_assess),
+        Refs::One,
+    )
+    .texts(&["criterion", "result", "note"])
+    .only_json(&["evidence"]),
+    op(
+        "goal achieve",
+        "目標の達成を確定する",
+        Run::Change(make::goal_achieve),
+        Refs::One,
+    )
+    .texts(&["note"]),
+    op(
+        "goal abandon",
+        "目標を中止する",
+        Run::Change(make::goal_abandon),
+        Refs::One,
+    )
+    .texts(&["reason"]),
+    op(
+        "goal reopen",
+        "達成を取り消すか、中止した目標を戻す",
+        Run::Change(make::goal_reopen),
+        Refs::One,
+    )
+    .texts(&["reason"]),
+    op(
         "task add",
         "作業を起票する",
         Run::Change(make::task_add),

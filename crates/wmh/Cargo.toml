@@ -17,4 +17,5 @@ wmh-store = { path = "../wmh-store" }
 
 [dev-dependencies]
 regex.workspace = true
+rusqlite.workspace = true
 sha2.workspace = true

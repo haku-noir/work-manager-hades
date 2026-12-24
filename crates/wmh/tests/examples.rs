@@ -650,6 +650,46 @@ fn visibility_matches_the_examples() {
     }
 }
 
+/// 例の目標を変えるもの。互いに関わる例は、状態を作り直す
+#[test]
+fn goals_match_the_examples() {
+    for names in [
+        &[
+            "goal-add.ok",
+            "goal-achieve.automation",
+            "goal-achieve.unmet",
+        ][..],
+        &[
+            "goal-abandon.ok",
+            "goal-reopen.ok",
+            "goal-achieve.ok",
+            "goal-assess.by-child",
+        ],
+        &["goal-start.ok", "goal-assess.ok", "goal-assess.unmet"],
+        &["goal-edit.ok"],
+        // WMH-5、6
+        &["goal-require.ok"],
+    ] {
+        let place = Place::new();
+        World::full(&place);
+        for name in names {
+            same(&place, &example(name));
+        }
+    }
+}
+
+/// 達成できない条件の挙げ方は、文も例と同じ
+#[test]
+fn goals_are_shown_as_in_the_examples() {
+    let place = Place::new();
+    World::full(&place);
+    same(&place, &example("show.goal"));
+    let example = example("goal-achieve.unmet");
+    let got = play(&place, &example);
+    let missing = |own: &Value| own["error"]["missing"].clone();
+    assert_eq!(missing(&got), missing(&example["stdout"]));
+}
+
 /// WMH-41。控えの番号、日時、位置、件数、名前は、作るたびに違う。形、作り手、場所を比べる
 #[test]
 fn backups_match_the_examples() {

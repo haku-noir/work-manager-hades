@@ -531,6 +531,7 @@ dependencies = [
  "clap",
  "getrandom",
  "regex",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",
