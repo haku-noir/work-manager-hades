@@ -14,14 +14,6 @@ pub const OPERATIONS: &[&str] = &[
     "next",
     "links",
     "export",
-    "goal add",
-    "goal edit",
-    "goal start",
-    "goal require",
-    "goal assess",
-    "goal achieve",
-    "goal abandon",
-    "goal reopen",
     "question ask",
     "question edit",
     "question answer",
@@ -49,7 +41,7 @@ pub enum Part {
     BackupDryRun,
     /// `backup restore --dry-run`
     RestoreDryRun,
-    /// Actor、Project、Task、実行、報告、成果物のほかを `show` で開く
+    /// 問いか文書を `show` で開く
     ShowKind(Kind),
     /// `run report` と一緒の、成果物か、その版の登録
     NewArtifact,

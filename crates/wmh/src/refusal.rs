@@ -1,5 +1,7 @@
 //! 断る理由と、その文。文には、対象の題や中身、渡された値を入れない（WMH-17）。
 
+use std::borrow::Cow;
+
 use wmh_rules::change::WarningCode;
 use wmh_rules::reject::{Input, Reason, Reject, Stop};
 use wmh_store::{ChangeError, ConfigError, StoreError};
@@ -12,8 +14,8 @@ pub struct Refusal {
     pub message: String,
     /// `docs/detail.md` の9章の番号
     pub rule: Option<u8>,
-    /// 足りない項目の名前と、説明
-    pub missing: Vec<(&'static str, String)>,
+    /// 足りない項目の名前か、満たしていない条件のIDと、説明
+    pub missing: Vec<(Cow<'static, str>, String)>,
     pub next: Vec<&'static str>,
     pub refs: Vec<String>,
     /// 領域が決まる前に断ったか。返事の `space` を `null` にする
@@ -48,7 +50,7 @@ impl Refusal {
     /// 必ず要る項目がない
     pub fn lacking(field: &'static str, message: &str, hint: impl Into<String>) -> Self {
         Self {
-            missing: vec![(field, hint.into())],
+            missing: vec![(field.into(), hint.into())],
             ..Self::invalid(message)
         }
     }
@@ -86,7 +88,7 @@ impl From<Reject> for Refusal {
                 }
                 _ => format!("{}は必ず要る", label(input)),
             };
-            (input.name(), hint)
+            (input.name().into(), hint)
         });
         let mut missing: Vec<_> = missing.collect();
         // 合わない項目も、どれかが分かるように挙げる
@@ -95,8 +97,14 @@ impl From<Reject> for Refusal {
                 Input::OnBehalfOf => "answer のときだけ".into(),
                 _ => format!("{}を直す", label(input)),
             };
-            missing.push((input.name(), hint));
+            missing.push((input.name().into(), hint));
         }
+        // 満たしていない条件は、IDで挙げる。崩れた根拠は、目標を開くと分かる
+        let unmet = reject.criteria.iter().map(|own| {
+            let hint = "この条件を確かめていない";
+            (own.0.to_string().into(), hint.into())
+        });
+        missing.extend(unmet);
         Self {
             rule: reject.rule(),
             missing,

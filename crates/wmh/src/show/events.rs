@@ -4,11 +4,12 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value as Json, json};
-use wmh_rules::change::{EventKind, Value};
+use wmh_rules::change::{EventKind, Field, Value};
+use wmh_rules::ids::RefId;
 use wmh_rules::refs::{Kind, Ref};
 use wmh_rules::reject::Reason;
 use wmh_rules::{Given, Reader, View, audience_of, caller};
-use wmh_store::{DbView, Position, Recorded, Store};
+use wmh_store::{DbView, Position, Recorded};
 
 use super::page::{Item, Page, actor_ref, broken, is_limited, versions};
 use super::{deliver, is_ai, limit, parse};
@@ -64,7 +65,9 @@ pub fn changes(call: &Call) -> Result<Reply, Refusal> {
         ));
     };
     let wait = Duration::from_secs(wait.unwrap_or(0));
-    let found = watch(&store, after, &asked, wait, settings.changes_interval)?;
+    let interval = settings.changes_interval;
+    let look = |after| store.read(|view| read(view, after, &asked));
+    let found = watch(after, wait, interval, Instant::now, sleep, look)?;
     let position = found.position.to_string();
     Ok(Reply {
         limited: found.limited,
@@ -74,21 +77,22 @@ pub fn changes(call: &Call) -> Result<Reply, Refusal> {
     })
 }
 
-/// 返せる変化があるか、`wait` を過ぎるまで、間を置いて見る。
+/// 返せる変化があるか、`wait` を過ぎるまで、間を置いて `read` で見る。
 ///
 /// 見るたびに読み終えるので、待っている間は、鍵も読みの取引も持たない。合わなかった分は、次から調べない
 fn watch(
-    store: &Store,
     mut after: Position,
-    asked: &Asked,
     wait: Duration,
     interval: Duration,
+    now: impl Fn() -> Instant,
+    sleep: impl Fn(Duration),
+    mut read: impl FnMut(Position) -> Result<Found, Refusal>,
 ) -> Result<Found, Refusal> {
-    let deadline = Instant::now() + wait;
+    let deadline = now() + wait;
     let mut withheld = 0;
     loop {
-        let found = store.read(|view| read(view, after, asked));
-        let left = deadline.saturating_duration_since(Instant::now());
+        let found = read(after);
+        let left = deadline.saturating_duration_since(now());
         match found {
             Ok(mut found) => {
                 withheld += found.withheld;
@@ -214,11 +218,13 @@ pub fn history(call: &Call) -> Result<Reply, Refusal> {
 /// 履歴の1件。`source` は、その操作の発端
 fn event(page: &mut Page, own: Recorded) -> Result<Json, Refusal> {
     let (event, act) = (own.event, own.act);
+    // `link` で結んだものは、参照の行を指す
+    let links = event.kind == EventKind::Link && event.field == Some(Field::Reference);
     let mut value = json!({
         "at": rfc3339(act.at), "type": event.kind.name(), "ref": reference(event.obj, event.version),
         "actor": actor_ref(act.by), "decided_by": actor_ref(act.decided_by),
         "op": act.op.0.to_string(), "source": page.source(act)?,
-        "from": end(page, "from", event.from)?, "to": end(page, "to", event.to)?,
+        "from": end(page, "from", event.from, links)?, "to": end(page, "to", event.to, links)?,
         "reason": page.text("reason", event.reason)?,
     });
     if let Some(field) = event.field {
@@ -233,8 +239,13 @@ fn event(page: &mut Page, own: Recorded) -> Result<Json, Refusal> {
     Ok(value)
 }
 
-/// 前か後の値を、文字にする
-fn end(page: &mut Page, name: &'static str, own: Option<Value>) -> Result<Option<String>, Refusal> {
+/// 前か後の値を、文字にする。`links` は、記録の番号が参照の行のものか
+fn end(
+    page: &mut Page,
+    name: &'static str,
+    own: Option<Value>,
+    links: bool,
+) -> Result<Option<String>, Refusal> {
     Ok(Some(match own {
         None => return Ok(None),
         Some(Value::Text(id)) => return page.text(name, Some(id)),
@@ -247,6 +258,82 @@ fn end(page: &mut Page, name: &'static str, own: Option<Value>) -> Result<Option
             json!({"ai": ai_json(&own.ai), "external": own.external.name()}).to_string()
         }
         Some(Value::Flag(own)) => own.to_string(),
+        Some(Value::Record(id)) if links => {
+            let to = page.ever_cited(name, RefId(id))?;
+            return Ok(to.map(|own| own.to_string()));
+        }
         Some(Value::Record(id)) => id.to_string(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+
+    use wmh_rules::ids::Ulid;
+
+    use super::*;
+
+    const START: Position = Position {
+        generation: Ulid::from_bits(1),
+        seq: 0,
+    };
+
+    fn found(items: usize, withheld: usize, seq: u64) -> Result<Found, Refusal> {
+        Ok(Found {
+            items: vec![Json::Null; items],
+            withheld,
+            limited: 0,
+            position: Position { seq, ..START },
+        })
+    }
+
+    fn busy() -> Result<Found, Refusal> {
+        Err(Refusal::new("busy", "混雑"))
+    }
+
+    /// 1回ごとに `answers` を順に返し、10秒待つ間、3秒おきに見る。返ったものと、見た位置、寝た秒数
+    fn run(answers: Vec<Result<Found, Refusal>>) -> (Result<Found, Refusal>, Vec<u64>, Vec<u64>) {
+        let (begun, passed) = (Instant::now(), Cell::new(Duration::ZERO));
+        let (mut answers, mut asked) = (answers.into_iter(), Vec::new());
+        let slept = RefCell::new(Vec::new());
+        let sleep = |long: Duration| {
+            slept.borrow_mut().push(long.as_secs());
+            passed.set(passed.get() + long);
+        };
+        let [wait, interval] = [10, 3].map(Duration::from_secs);
+        let now = || begun + passed.get();
+        let own = watch(START, wait, interval, now, sleep, |after| {
+            asked.push(after.seq);
+            answers.next().unwrap()
+        });
+        (own, asked, slept.into_inner())
+    }
+
+    /// 混んでいた回は飛ばし、送れなかった分の件数を足し、調べ終えた所から続ける
+    #[test]
+    fn waiting_goes_on_through_busy_and_unmatched_looks() {
+        let (own, asked, slept) = run(vec![found(0, 2, 5), busy(), found(0, 1, 7), found(1, 0, 8)]);
+        let own = own.unwrap();
+        assert_eq!((own.items.len(), own.withheld, own.position.seq), (1, 3, 8));
+        assert_eq!((asked, slept), (vec![0, 5, 5, 7], vec![3, 3, 3]));
+    }
+
+    #[test]
+    fn waiting_ends_at_the_deadline() {
+        let (own, asked, slept) = run((0..5).map(|_| found(0, 0, 4)).collect());
+        assert_eq!(own.unwrap().position.seq, 4);
+        assert_eq!((asked.len(), slept), (5, vec![3, 3, 3, 1]));
+        // 期限になっても混んでいれば、変化がないとは言わない
+        let (own, ..) = run((0..5).map(|_| busy()).collect());
+        assert_eq!(own.err().unwrap().code, "busy");
+    }
+
+    #[test]
+    fn other_refusals_end_the_wait() {
+        let resync = Err(Refusal::new("resync", "読み直し"));
+        let (own, asked, slept) = run(vec![found(0, 0, 1), resync]);
+        assert_eq!(own.err().unwrap().code, "resync");
+        assert_eq!((asked.len(), slept.len()), (2, 1));
+    }
 }

@@ -50,300 +50,421 @@ pub enum Refs {
     Many,
 }
 
+/// 操作。使い方（`--help`）も、引数の解釈も、この表から作る
 pub struct Operation {
     pub name: &'static str,
+    /// 使い方に出す説明
+    pub about: &'static str,
     pub run: Run,
     pub refs: Refs,
     /// `--input` でなく、引数でも渡せる項目。値は文字
     pub texts: &'static [&'static str],
     /// 同じく、値は真偽
     pub flags: &'static [&'static str],
+    /// `--input` のJSONでだけ渡せる項目
+    pub only_json: &'static [&'static str],
+}
+
+/// 項目のない操作
+const fn op(name: &'static str, about: &'static str, run: Run, refs: Refs) -> Operation {
+    Operation {
+        name,
+        about,
+        run,
+        refs,
+        texts: &[],
+        flags: &[],
+        only_json: &[],
+    }
+}
+
+impl Operation {
+    const fn texts(mut self, all: &'static [&'static str]) -> Self {
+        self.texts = all;
+        self
+    }
+
+    const fn flags(mut self, all: &'static [&'static str]) -> Self {
+        self.flags = all;
+        self
+    }
+
+    const fn only_json(mut self, all: &'static [&'static str]) -> Self {
+        self.only_json = all;
+        self
+    }
 }
 
 pub const OPERATIONS: &[Operation] = &[
-    Operation {
-        name: "version",
-        run: Run::Version,
-        refs: Refs::None,
-        texts: &[],
-        flags: &[],
-    },
-    Operation {
-        name: "init",
-        run: Run::Init,
-        refs: Refs::None,
-        texts: &["admin_name"],
-        flags: &[],
-    },
-    Operation {
-        name: "backup create",
-        run: Run::Act(backup::create),
-        refs: Refs::None,
-        texts: &["to"],
-        flags: &[],
-    },
-    Operation {
-        name: "backup restore",
-        run: Run::Act(backup::restore),
-        refs: Refs::None,
-        texts: &["backup", "place"],
-        flags: &["accept_loss"],
-    },
-    Operation {
-        name: "backup list",
-        run: Run::Read(backup::list),
-        refs: Refs::None,
-        texts: &[],
-        flags: &[],
-    },
-    Operation {
-        name: "backup verify",
-        run: Run::Read(backup::verify),
-        refs: Refs::One,
-        texts: &[],
-        flags: &[],
-    },
-    Operation {
-        name: "actor add",
-        run: Run::Change(make::actor_add),
-        refs: Refs::None,
-        texts: &["name", "kind"],
-        flags: &["admin"],
-    },
-    Operation {
-        name: "actor edit",
-        run: Run::Change(make::actor_edit),
-        refs: Refs::One,
-        texts: &["name", "state"],
-        flags: &["admin"],
-    },
-    Operation {
-        name: "actor list",
-        run: Run::Read(show::actors),
-        refs: Refs::None,
-        texts: &["limit", "after"],
-        flags: &[],
-    },
-    Operation {
-        name: "project add",
-        run: Run::Change(make::project_add),
-        refs: Refs::None,
-        texts: &["title", "summary", "parent", "external"],
-        flags: &[],
-    },
-    Operation {
-        name: "project edit",
-        run: Run::Change(make::project_edit),
-        refs: Refs::One,
-        texts: &["title", "summary", "parent", "state"],
-        flags: &[],
-    },
-    Operation {
-        name: "project list",
-        run: Run::Read(show::projects),
-        refs: Refs::None,
-        texts: &["limit", "after"],
-        flags: &["show_restricted"],
-    },
-    Operation {
-        name: "task accept",
-        run: Run::Change(make::task_accept),
-        refs: Refs::One,
-        texts: &["report", "note"],
-        flags: &["meets_current"],
-    },
-    Operation {
-        name: "task return",
-        run: Run::Change(make::task_return),
-        refs: Refs::One,
-        texts: &["reason"],
-        flags: &[],
-    },
-    Operation {
-        name: "task correct",
-        run: Run::Change(make::task_correct),
-        refs: Refs::One,
-        texts: &["reason"],
-        flags: &[],
-    },
-    Operation {
-        name: "run start",
-        run: Run::Change(make::run_start),
-        refs: Refs::One,
-        texts: &[],
-        flags: &[],
-    },
-    Operation {
-        name: "run report",
-        run: Run::Change(make::run_report),
-        refs: Refs::One,
-        texts: &[
-            "result",
-            "summary",
-            "body",
-            "checked",
-            "unchecked",
-            "corrects",
-            "executor",
-            "external",
-        ],
-        flags: &[],
-    },
-    Operation {
-        name: "run settle",
-        run: Run::Change(make::run_settle),
-        refs: Refs::One,
-        texts: &["to", "reason"],
-        flags: &[],
-    },
-    Operation {
-        name: "visibility",
-        run: Run::ChangeEach(make::visibility),
-        refs: Refs::Many,
-        texts: &["external", "reason"],
-        flags: &["linked"],
-    },
-    Operation {
-        name: "grant give",
-        run: Run::Change(make::grant_give),
-        refs: Refs::One,
-        texts: &["right", "to", "on_behalf_of"],
-        flags: &["may_delegate"],
-    },
-    Operation {
-        name: "grant revoke",
-        run: Run::Change(make::grant_revoke),
-        refs: Refs::Inside,
-        texts: &["grant", "reason"],
-        flags: &[],
-    },
-    Operation {
-        name: "grant take-over",
-        run: Run::Change(make::grant_take_over),
-        refs: Refs::One,
-        texts: &[],
-        flags: &[],
-    },
-    Operation {
-        name: "grant list",
-        run: Run::Read(show::grants),
-        refs: Refs::None,
-        texts: &["to", "limit", "after"],
-        flags: &[],
-    },
-    Operation {
-        name: "resolve",
-        run: Run::Read(show::resolve),
-        refs: Refs::Many,
-        texts: &[],
-        flags: &[],
-    },
-    Operation {
-        name: "changes",
-        run: Run::Read(show::changes),
-        refs: Refs::None,
-        texts: &["after", "type", "wait", "limit"],
-        flags: &[],
-    },
-    Operation {
-        name: "history",
-        run: Run::Read(show::history),
-        refs: Refs::One,
-        texts: &["limit", "after"],
-        flags: &[],
-    },
-    Operation {
-        name: "show",
-        run: Run::Read(show::show),
-        refs: Refs::Many,
-        texts: &[],
-        flags: &[],
-    },
-    Operation {
-        name: "task add",
-        run: Run::Change(make::task_add),
-        refs: Refs::None,
-        texts: &[
-            "title",
-            "summary",
-            "purpose",
-            "scope",
-            "out_of_scope",
-            "integrate_into",
-            "parent",
-            "requester",
-            "assignee",
-            "external",
-        ],
-        flags: &["ready", "start"],
-    },
-    Operation {
-        name: "task edit",
-        run: Run::Change(make::task_edit),
-        refs: Refs::One,
-        texts: &[
-            "title",
-            "summary",
-            "purpose",
-            "scope",
-            "out_of_scope",
-            "integrate_into",
-            "parent",
-            "requester",
-            "assignee",
-            "reason",
-        ],
-        flags: &[],
-    },
-    Operation {
-        name: "task ready",
-        run: Run::Change(make::task_ready),
-        refs: Refs::One,
-        texts: &[],
-        flags: &[],
-    },
-    Operation {
-        name: "task take",
-        run: Run::Change(make::task_take),
-        refs: Refs::One,
-        texts: &[],
-        flags: &[],
-    },
-    Operation {
-        name: "task check",
-        run: Run::Read(show::check),
-        refs: Refs::One,
-        texts: &[],
-        flags: &[],
-    },
-    Operation {
-        name: "task wait",
-        run: Run::Change(make::task_wait),
-        refs: Refs::One,
-        texts: &["kind", "on", "text", "clear"],
-        flags: &["blocks"],
-    },
-    Operation {
-        name: "task depend",
-        run: Run::Change(make::task_depend),
-        refs: Refs::One,
-        texts: &["on", "kind", "reason"],
-        flags: &["remove"],
-    },
-    Operation {
-        name: "task cancel",
-        run: Run::Change(make::task_cancel),
-        refs: Refs::One,
-        texts: &["reason"],
-        flags: &["end_runs"],
-    },
-    Operation {
-        name: "task reopen",
-        run: Run::Change(make::task_reopen),
-        refs: Refs::One,
-        texts: &["reason"],
-        flags: &["detach"],
-    },
+    op(
+        "version",
+        "製品、約束、DBの形の版を示す",
+        Run::Version,
+        Refs::None,
+    ),
+    op("init", "領域と、最初の管理者を作る", Run::Init, Refs::None).texts(&["admin_name"]),
+    op(
+        "backup create",
+        "控えを作る。to があれば、ほかの場所に書く",
+        Run::Act(backup::create),
+        Refs::None,
+    )
+    .texts(&["to"]),
+    op(
+        "backup restore",
+        "控えから戻す",
+        Run::Act(backup::restore),
+        Refs::None,
+    )
+    .texts(&["backup", "place"])
+    .flags(&["accept_loss"]),
+    op(
+        "backup list",
+        "控えの一覧",
+        Run::Read(backup::list),
+        Refs::None,
+    ),
+    op(
+        "backup verify",
+        "控えが壊れていないかを確かめる",
+        Run::Read(backup::verify),
+        Refs::One,
+    ),
+    op(
+        "actor add",
+        "人、エージェント、自動処理を登録する",
+        Run::Change(make::actor_add),
+        Refs::None,
+    )
+    .texts(&["name", "kind"])
+    .flags(&["admin"]),
+    op(
+        "actor edit",
+        "Actorの名前、管理者の印、状態を変える",
+        Run::Change(make::actor_edit),
+        Refs::One,
+    )
+    .texts(&["name", "state"])
+    .flags(&["admin"]),
+    op(
+        "actor list",
+        "Actorの一覧",
+        Run::Read(show::actors),
+        Refs::None,
+    )
+    .texts(&["limit", "after"]),
+    op(
+        "project add",
+        "Projectを登録する",
+        Run::Change(make::project_add),
+        Refs::None,
+    )
+    .texts(&["title", "summary", "parent", "external"])
+    .only_json(&["ai", "derived_from"]),
+    op(
+        "project edit",
+        "Projectの題、要点、親、状態を変える",
+        Run::Change(make::project_edit),
+        Refs::One,
+    )
+    .texts(&["title", "summary", "parent", "state"]),
+    op(
+        "project list",
+        "Projectの一覧",
+        Run::Read(show::projects),
+        Refs::None,
+    )
+    .texts(&["limit", "after"])
+    .flags(&["show_restricted"]),
+    op(
+        "goal add",
+        "目標を、候補として作る",
+        Run::Change(make::goal_add),
+        Refs::None,
+    )
+    .texts(&[
+        "title",
+        "summary",
+        "outcome",
+        "scope",
+        "out_of_scope",
+        "requester",
+        "assignee",
+        "external",
+    ])
+    .only_json(&["criteria", "projects", "ai", "derived_from"]),
+    op(
+        "goal edit",
+        "目標の内容、達成条件、担当、結び付きを変える",
+        Run::Change(make::goal_edit),
+        Refs::One,
+    )
+    .texts(&[
+        "title",
+        "summary",
+        "outcome",
+        "scope",
+        "out_of_scope",
+        "requester",
+        "assignee",
+        "reason",
+    ])
+    .only_json(&["criteria", "projects", "derived_from"]),
+    op(
+        "goal start",
+        "候補の目標に取り組む",
+        Run::Change(make::goal_start),
+        Refs::One,
+    ),
+    op(
+        "goal require",
+        "条件に、必要な子の目標を結ぶ。remove で外す",
+        Run::Change(make::goal_require),
+        Refs::One,
+    )
+    .texts(&["criterion", "child"])
+    .flags(&["remove"]),
+    op(
+        "goal assess",
+        "条件を満たしたかを、根拠を付けて評価する",
+        Run::Change(make::goal_assess),
+        Refs::One,
+    )
+    .texts(&["criterion", "result", "note"])
+    .only_json(&["evidence"]),
+    op(
+        "goal achieve",
+        "目標の達成を確定する",
+        Run::Change(make::goal_achieve),
+        Refs::One,
+    )
+    .texts(&["note"]),
+    op(
+        "goal abandon",
+        "目標を中止する",
+        Run::Change(make::goal_abandon),
+        Refs::One,
+    )
+    .texts(&["reason"]),
+    op(
+        "goal reopen",
+        "達成を取り消すか、中止した目標を戻す",
+        Run::Change(make::goal_reopen),
+        Refs::One,
+    )
+    .texts(&["reason"]),
+    op(
+        "task add",
+        "作業を起票する",
+        Run::Change(make::task_add),
+        Refs::None,
+    )
+    .texts(&[
+        "title",
+        "summary",
+        "purpose",
+        "scope",
+        "out_of_scope",
+        "integrate_into",
+        "parent",
+        "requester",
+        "assignee",
+        "external",
+    ])
+    .flags(&["ready", "start"])
+    .only_json(&[
+        "conditions",
+        "inputs",
+        "goals",
+        "projects",
+        "ai",
+        "derived_from",
+    ]),
+    op(
+        "task edit",
+        "作業の内容、担当、結び付きを変える",
+        Run::Change(make::task_edit),
+        Refs::One,
+    )
+    .texts(&[
+        "title",
+        "summary",
+        "purpose",
+        "scope",
+        "out_of_scope",
+        "integrate_into",
+        "parent",
+        "requester",
+        "assignee",
+        "reason",
+    ])
+    .only_json(&["conditions", "inputs", "goals", "projects", "derived_from"]),
+    op(
+        "task ready",
+        "下書きを、依頼できる状態にする",
+        Run::Change(make::task_ready),
+        Refs::One,
+    ),
+    op(
+        "task take",
+        "作業を引き受ける",
+        Run::Change(make::task_take),
+        Refs::One,
+    ),
+    op(
+        "task check",
+        "依頼に足りないものと、気を付けることを示す",
+        Run::Read(show::check),
+        Refs::One,
+    ),
+    op(
+        "task wait",
+        "待つ理由を足す。clear で外す",
+        Run::Change(make::task_wait),
+        Refs::One,
+    )
+    .texts(&["kind", "on", "text", "clear"])
+    .flags(&["blocks"]),
+    op(
+        "task depend",
+        "先の作業への依存を足す。remove で外す",
+        Run::Change(make::task_depend),
+        Refs::One,
+    )
+    .texts(&["on", "kind", "reason"])
+    .flags(&["remove"]),
+    op(
+        "task accept",
+        "受入待ちの報告を受け入れ、作業を完了する",
+        Run::Change(make::task_accept),
+        Refs::One,
+    )
+    .texts(&["report", "note"])
+    .flags(&["meets_current"]),
+    op(
+        "task return",
+        "受入待ちの報告を差し戻す",
+        Run::Change(make::task_return),
+        Refs::One,
+    )
+    .texts(&["reason"]),
+    op(
+        "task correct",
+        "受入を取り消し、作業中に戻す",
+        Run::Change(make::task_correct),
+        Refs::One,
+    )
+    .texts(&["reason"]),
+    op(
+        "task cancel",
+        "作業を中止する",
+        Run::Change(make::task_cancel),
+        Refs::One,
+    )
+    .texts(&["reason"])
+    .flags(&["end_runs"])
+    .only_json(&["keep"]),
+    op(
+        "task reopen",
+        "中止した作業を、下書きに戻す",
+        Run::Change(make::task_reopen),
+        Refs::One,
+    )
+    .texts(&["reason"])
+    .flags(&["detach"]),
+    op(
+        "run start",
+        "実行を始める",
+        Run::Change(make::run_start),
+        Refs::One,
+    ),
+    op(
+        "run report",
+        "実行の結果を報告する。Taskを渡すと、動いている実行か、新しい実行の報告になる",
+        Run::Change(make::run_report),
+        Refs::One,
+    )
+    .texts(&[
+        "result",
+        "summary",
+        "body",
+        "checked",
+        "unchecked",
+        "corrects",
+        "executor",
+        "external",
+    ])
+    .only_json(&["artifacts", "ai", "derived_from"]),
+    op(
+        "run settle",
+        "報告の届かない実行の結果を決める",
+        Run::Change(make::run_settle),
+        Refs::One,
+    )
+    .texts(&["to", "reason"]),
+    op(
+        "visibility",
+        "公開範囲を変える",
+        Run::ChangeEach(make::visibility),
+        Refs::Many,
+    )
+    .texts(&["external", "reason"])
+    .flags(&["linked"])
+    .only_json(&["ai"]),
+    op(
+        "grant give",
+        "権利か、自分の結果を受け入れてよいという許可を任せる",
+        Run::Change(make::grant_give),
+        Refs::One,
+    )
+    .texts(&["right", "to", "on_behalf_of"])
+    .flags(&["may_delegate"]),
+    op(
+        "grant revoke",
+        "任せた権利を取り消すか、返す",
+        Run::Change(make::grant_revoke),
+        Refs::Inside,
+    )
+    .texts(&["grant", "reason"]),
+    op(
+        "grant take-over",
+        "管理者が、対象の権利を引き取る",
+        Run::Change(make::grant_take_over),
+        Refs::One,
+    ),
+    op(
+        "grant list",
+        "任せた権利の一覧",
+        Run::Read(show::grants),
+        Refs::None,
+    )
+    .texts(&["to", "limit", "after"]),
+    op(
+        "resolve",
+        "参照の、題と今の状態を確かめる",
+        Run::Read(show::resolve),
+        Refs::Many,
+    ),
+    op(
+        "show",
+        "参照を開き、全体を読む",
+        Run::Read(show::show),
+        Refs::Many,
+    ),
+    op(
+        "changes",
+        "位置の後に変わったものを読む。--after がなければ、今の位置だけを示す",
+        Run::Read(show::changes),
+        Refs::None,
+    )
+    .texts(&["after", "type", "wait", "limit"]),
+    op(
+        "history",
+        "一つの対象の履歴",
+        Run::Read(show::history),
+        Refs::One,
+    )
+    .texts(&["limit", "after"]),
 ];
 
 pub fn version() -> Reply {
@@ -401,4 +522,40 @@ pub fn init(call: &Call) -> Result<Reply, Refusal> {
         warnings: warnings(&own),
         ..Reply::new(json!({"data_root": root, "settings": settings, "admin": admin}))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use serde_json::Value;
+
+    use super::*;
+
+    /// 表の項目は、約束の入力の形にある項目と、過不足なく同じ
+    #[test]
+    fn items_are_the_ones_in_the_contract() {
+        let read = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+        let ops = read(include_str!("../../../contracts/wmh-io/ops.json"));
+        let schema = read(include_str!("../../../contracts/wmh-io/wmh.schema.json"));
+        for own in ops["ops"].as_array().unwrap() {
+            let name = own["op"].as_str().unwrap();
+            let Some(input) = own["input"].as_str() else {
+                continue;
+            };
+            let Some(operation) = OPERATIONS.iter().find(|own| own.name == name) else {
+                continue;
+            };
+            let shape = &schema["$defs"][input];
+            let each = shape["anyOf"].as_array();
+            let shapes = each.map_or(vec![shape], |all| all.iter().collect());
+            let wanted = shapes
+                .iter()
+                .flat_map(|own| own["properties"].as_object().unwrap());
+            let wanted: BTreeSet<&str> = wanted.map(|(name, _)| name.as_str()).collect();
+            let all = [operation.texts, operation.flags, operation.only_json].concat();
+            assert_eq!(BTreeSet::from_iter(all.iter().copied()), wanted, "{name}");
+            assert_eq!(all.len(), wanted.len(), "{name}");
+        }
+    }
 }

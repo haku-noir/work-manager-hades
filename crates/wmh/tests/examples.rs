@@ -67,8 +67,10 @@ fn even(mut reply: Value) -> Value {
             warning["ref"] = "作られたもの".into();
         }
     }
-    if reply["data"]["admin"].is_string() {
-        reply["data"]["admin"] = Value::Null;
+    for key in ["grant", "admin"] {
+        if reply["data"][key].is_string() {
+            reply["data"][key] = "作られたもの".into();
+        }
     }
     reply
 }
@@ -101,8 +103,7 @@ fn actors_match_the_examples() {
 #[test]
 fn task_add_matches_the_examples() {
     let place = Place::new();
-    let mut world = World::new(&place);
-    world.tasks();
+    World::full(&place);
     // どれも断られるか、ほかの例に関わらない。WMH-33、40
     for name in [
         "task-add.no-actor",
@@ -226,7 +227,8 @@ fn set_readonly(file: &std::path::Path, own: bool) {
 fn project_and_actor_are_shown_as_in_the_example() {
     let place = Place::new();
     let mut world = World::new(&place);
-    let project = format!("wmh:project/{}", world.project().0);
+    world.project();
+    let project = common::world::reference("P");
     let mut example = example("show.others");
     example["argv"].as_array_mut().unwrap().drain(2..5);
     example["stdout"]["data"]["items"]
@@ -258,7 +260,7 @@ fn projects_match_the_examples() {
 #[test]
 fn tasks_match_the_examples() {
     let place = Place::new();
-    World::new(&place).tasks();
+    World::full(&place);
     for name in [
         // 断るものと、読むだけのもの。状態は変わらない
         "task-ready.missing",
@@ -283,7 +285,7 @@ fn tasks_match_the_examples() {
         "task-edit.detach",
     ] {
         let place = Place::new();
-        World::new(&place).tasks();
+        World::full(&place);
         same(&place, &example(name));
     }
 }
@@ -292,7 +294,7 @@ fn tasks_match_the_examples() {
 #[test]
 fn task_check_says_what_the_examples_say() {
     let place = Place::new();
-    World::new(&place).tasks();
+    World::full(&place);
     for name in ["task-check.missing", "task-check.notes"] {
         let example = example(name);
         assert_eq!(play(&place, &example), example["stdout"], "{name}");
@@ -302,30 +304,24 @@ fn task_check_says_what_the_examples_say() {
 #[test]
 fn cancelling_matches_the_examples() {
     let place = Place::new();
-    World::new(&place).tasks();
+    World::full(&place);
     // WMH-2
     same(&place, &example("task-cancel.running"));
     same(&place, &example("task-cancel.with-children"));
 }
 
-/// WMH-5。例の利用者は、親にしようとするTaskの `plan` を持たないので、先に権利で断られる。
-/// 任せた後は、例と同じになる
+/// WMH-5
 #[test]
-fn a_cycle_matches_the_example_once_entrusted() {
+fn a_cycle_matches_the_example() {
     let place = Place::new();
-    let mut world = World::new(&place);
-    world.tasks();
-    let example = example("task-edit.cycle");
-    let refused = play(&place, &example);
-    assert_eq!(refused["error"]["code"], "not_permitted");
-    world.give_plan(2, "T2", 0);
-    same(&place, &example);
+    World::full(&place);
+    same(&place, &example("task-edit.cycle"));
 }
 
 #[test]
 fn runs_match_the_examples() {
     let place = Place::new();
-    World::new(&place).tasks();
+    World::full(&place);
     // WMH-15。問いは保存できないので、例の二つの相手のうち、先のTaskだけを待つ
     let mut waiting = example("run-start.waiting");
     waiting["stdout"]["error"]["refs"]
@@ -340,7 +336,7 @@ fn runs_match_the_examples() {
         "run-report.conversation-value",
     ] {
         let place = Place::new();
-        World::new(&place).tasks();
+        World::full(&place);
         let example = example(name);
         let file = place.dir.join("run/thread-K/ai.jsonl");
         fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -360,7 +356,7 @@ fn runs_match_the_examples() {
 #[test]
 fn a_used_operation_id_matches_the_example() {
     let place = Place::new();
-    World::new(&place).tasks();
+    World::full(&place);
     let example = example("run-start.op-mismatch");
     let op = example["stdout"]["op"].as_str().unwrap();
     let lead = "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y";
@@ -373,107 +369,61 @@ fn a_used_operation_id_matches_the_example() {
 #[test]
 fn a_report_with_new_artifacts_is_not_supported_yet() {
     let place = Place::new();
-    World::new(&place).tasks();
+    World::full(&place);
     let before = fs::read(place.db()).unwrap();
     let got = play(&place, &example("run-report.succeeded"));
     assert_eq!(got["error"]["code"], "unsupported");
     assert_eq!(fs::read(place.db()).unwrap(), before);
 }
 
-/// `keys` のほかを、例と比べる
-fn same_but(place: &Place, name: &str, keys: &[&str]) {
-    let example = example(name);
-    let without = |mut reply: Value| {
-        for item in reply["data"]["items"].as_array_mut().unwrap() {
-            for part in [&["detail"][..], &[]] {
-                let own = part.iter().fold(&mut *item, |own, key| &mut own[*key]);
-                let own = own.as_object_mut().unwrap();
-                own.retain(|key, _| !keys.contains(&key.as_str()));
-            }
-        }
-        even(reply)
-    };
-    let got = play(place, &example);
-    assert_eq!(without(got), without(example["stdout"].clone()), "{name}");
-}
-
 #[test]
 fn reports_are_shown_as_in_the_examples() {
     let place = Place::new();
-    World::new(&place).tasks();
-    same(&place, &example("show.report"));
-    same(&place, &example("show.report-interrupted"));
-    // 例では、差し戻しと受入の後も、報告の更新番号と日時が、報告した時のまま
-    for name in ["show.report-returned", "show.report-for-index"] {
-        same_but(&place, name, &["rev", "updated_at"]);
+    World::full(&place);
+    for name in [
+        "show.report",
+        "show.report-interrupted",
+        "show.report-returned",
+        "show.report-for-index",
+    ] {
+        same(&place, &example(name));
     }
 }
 
-/// 定義の文章と、まだ作れない相手（Goal、文書）、Projectのほかを比べる
 #[test]
 fn tasks_are_shown_as_in_the_examples() {
     let place = Place::new();
-    World::new(&place).tasks();
-    let texts = [
-        "summary",
-        "source",
-        "purpose",
-        "scope",
-        "out_of_scope",
-        "conditions",
-        "inputs",
-        "goals",
-        "projects",
-    ];
-    for name in ["show.task", "show.task-accepted"] {
-        same_but(&place, name, &texts);
-    }
+    World::full(&place);
+    same(&place, &example("show.task"));
+    same(&place, &example("show.task-accepted"));
 }
 
-/// 文書のほかの4件。成果物は手で登録したので、作った実行などが違う
+/// 文書はまだ開けないので、ほかの4件を比べる。報告と一緒に登録する成果物には、要点を付けられず、発端は
+/// 報告のものになる
 #[test]
 fn others_are_shown_as_in_the_example() {
     let place = Place::new();
-    let mut world = World::new(&place);
-    world.project();
-    world.tasks();
+    World::full(&place);
     let mut example = example("show.others");
     example["argv"].as_array_mut().unwrap().remove(2);
-    let mut expected = example["stdout"]["data"]["items"].take();
-    expected.as_array_mut().unwrap().remove(0);
-    let mut got = play(&place, &example)["data"]["items"].take();
-    for own in [&mut got[0], &mut expected[0]] {
-        for key in ["summary", "rev"] {
-            own[key] = Value::Null;
-        }
-        for key in ["source", "made_by"] {
-            own["detail"][key] = Value::Null;
-        }
-    }
-    assert_eq!(got, expected);
+    let items = example["stdout"]["data"]["items"].as_array_mut().unwrap();
+    items.remove(0);
+    items[0]["summary"] = Value::Null;
+    items[0]["detail"]["source"] = common::world::own("R1")["source"].clone();
+    same(&place, &example);
 }
 
-/// 問いと文書は保存できないので、ほかの5件を比べる
+/// 問いはまだ置かないので、ほかの件を比べる
 #[test]
 fn resolving_matches_the_example() {
     let place = Place::new();
-    World::new(&place).tasks();
+    World::full(&place);
     let mut example = example("resolve.ok");
+    let asks = |own: &Value| own.as_str().unwrap().starts_with("wmh:question");
     let argv = example["argv"].as_array_mut().unwrap();
-    argv.retain(|own| {
-        !["wmh:question", "wmh:doc"]
-            .iter()
-            .any(|kind| own.as_str().unwrap().starts_with(kind))
-    });
+    argv.retain(|own| !asks(own));
     let items = example["stdout"]["data"]["items"].as_array_mut().unwrap();
-    items.retain(|own| {
-        !["wmh:question", "wmh:doc"]
-            .iter()
-            .any(|kind| own["ref"].as_str().unwrap().starts_with(kind))
-    });
-    // 要点は、置いていない
-    items[0]["summary"] = Value::Null;
-    example["stdout"]["more"]["withheld"] = 0.into();
+    items.retain(|own| !asks(&own["ref"]));
     same(&place, &example);
 }
 
@@ -501,7 +451,7 @@ fn position(place: &Place) -> u64 {
 #[test]
 fn positions_match_the_examples() {
     let place = Place::new();
-    World::new(&place).tasks();
+    World::full(&place);
     let now = position(&place).to_string();
     let at = |name: &str, more: &[(&str, &str)]| {
         replaced(
@@ -518,37 +468,42 @@ fn positions_match_the_examples() {
     same(&place, &example("changes.resync"));
 }
 
-/// 報告した操作の変化を、例の3件と比べる。例の成果物とGoalの分は、ほかの操作で作るか、まだ作れない。
-/// 操作IDは選べず、例の発端は、同じ例の実行と報告の発端と食い違うので、比べない
+/// 例の5件は、二つの操作の変化。操作IDで選んで比べる。`source` は対象の発端で、報告と一緒に
+/// 登録した成果物では、報告のもの
 #[test]
 fn changes_match_the_examples() {
     let place = Place::new();
-    World::new(&place).tasks();
-    let index = place.with(&[("WMH_FOR", "index")]);
-    let me = ["--as", "wmh:actor/01QAP386009DMAPE27ZVD7TV32"];
+    World::full(&place);
+    let human = place.with(&[("WMH_FOR", "human")]);
+    let person = common::world::reference("U");
     let from = |seq: u64| format!("{}:{seq}", common::world::GENERATION);
-    let all = index.ok(
-        "changes",
-        &[&me[..], &["--after", &from(0), "--limit", "200"]].concat(),
-        None,
-    );
-    let all = all["data"]["items"].as_array().unwrap();
-    let wanted = example("changes.ok")["stdout"]["data"]["items"].take();
-    let wanted: Vec<Value> = [0, 1, 3].iter().map(|at| wanted[*at].clone()).collect();
-    let part = |own: &Value| json!([own["ref"], own["type"], own["actor"], own["at"]]);
-    let first = all
-        .iter()
-        .position(|own| part(own) == part(&wanted[0]))
-        .unwrap();
-    let got: Vec<Value> = all[first..first + 3].iter().map(part).collect();
-    assert_eq!(got, wanted.iter().map(part).collect::<Vec<_>>());
+    let read = |after: &str, more: &[&str]| {
+        let args = ["--as", &person, "--after", after];
+        human.ok("changes", &[&args[..], more].concat(), None)
+    };
+    let (mut all, mut after) = (Vec::new(), from(0));
+    loop {
+        let page = read(&after, &["--limit", "200"]);
+        all.extend(page["data"]["items"].as_array().unwrap().clone());
+        after = page["data"]["position"].as_str().unwrap().into();
+        if page["more"]["limited"] == 0 {
+            break;
+        }
+    }
+    let mut wanted = example("changes.ok")["stdout"]["data"]["items"].take();
+    wanted[2]["source"] = common::world::own("R1")["source"].clone();
+    // 一つの操作の中では、例は報告を先に、規則は成果物の版を先に書く
+    wanted.as_array_mut().unwrap().swap(1, 2);
+    let wanted = wanted.as_array().unwrap();
+    let ops: Vec<&Value> = wanted.iter().map(|own| &own["op"]).collect();
+    let got: Vec<&Value> = all.iter().filter(|own| ops.contains(&&own["op"])).collect();
+    assert_eq!(got, wanted.iter().collect::<Vec<_>>());
 
     // 上限で切った返事の、残りと位置（`changes.more`）
-    let after = first as u64;
-    let left = all.len() as u64 - after - 2;
-    let args = ["--after", &from(after), "--limit", "2"];
-    let own = index.ok("changes", &[&me[..], &args].concat(), None);
-    let next = from(after + 2);
+    let at = all.iter().position(|own| *own == wanted[0]).unwrap() as u64;
+    let own = read(&from(at), &["--limit", "2"]);
+    assert_eq!(own["data"]["items"], json!(wanted[..2]));
+    let (next, left) = (from(at + 2), all.len() as u64 - at - 2);
     assert_eq!(own["data"]["position"], next);
     assert_eq!(
         own["more"],
@@ -556,21 +511,19 @@ fn changes_match_the_examples() {
     );
 }
 
-/// 受入を取り消し、その変化を読む（`changes.acceptance`）。発端は、この世界のTaskに付けていない
+/// 受入を取り消し、その変化を読む（`changes.acceptance`）。取り消した操作のIDと時刻は選べない
 #[test]
 fn a_withdrawn_acceptance_matches_the_examples() {
     let place = Place::new();
-    World::new(&place).tasks();
+    World::full(&place);
     let from = format!("{}:{}", common::world::GENERATION, position(&place));
-    // 根拠にしているGoalを作れないので、使っている対象の知らせはない
-    let mut correct = example("task-correct.ok");
-    correct["stdout"]["warnings"] = json!([]);
-    same_but_rev(&place, &correct);
+    same(&place, &example("task-correct.ok"));
     let read = example("changes.acceptance");
     let read = replaced(&read, &[("01QAP30VM0WSGZ9J9NX2JTGCT9:412", &from)]);
     let part = |reply: &Value| {
         let items = reply["data"]["items"].as_array().unwrap().iter();
-        let items = items.map(|own| ["ref", "type", "actor"].map(|key| own[key].clone()));
+        let keys = ["ref", "type", "actor", "source"];
+        let items = items.map(|own| keys.map(|key| own[key].clone()));
         items.collect::<Vec<_>>()
     };
     let got = play(&place, &read);
@@ -582,74 +535,56 @@ fn a_withdrawn_acceptance_matches_the_examples() {
     );
 }
 
-/// 報告の更新番号のほかを比べる。例では、判断された後も増えていない
-fn same_but_rev(place: &Place, example: &Value) {
-    let part = |mut reply: Value| {
-        for own in reply["data"]["items"].as_array_mut().into_iter().flatten() {
-            if own["ref"].as_str().unwrap().starts_with("wmh:report") {
-                own["rev"] = Value::Null;
-            }
-        }
-        even(reply)
-    };
-    let got = play(place, example);
-    assert_eq!(
-        part(got),
-        part(example["stdout"].clone()),
-        "{}",
-        example["name"]
-    );
-}
-
 #[test]
 fn acceptance_matches_the_examples() {
     let place = Place::new();
-    World::new(&place).tasks();
+    World::full(&place);
     // WMH-1、4、8、11、22
     for name in [
         "task-accept.children",
         "task-accept.conflict",
         "task-accept.not-permitted",
         "task-accept.old-version",
+        "task-accept.own-result",
     ] {
         same(&place, &example(name));
     }
-    // 許可を出せる上のGoalを作れないので、参照は挙がらない
-    let mut own = example("task-accept.own-result");
-    own["stdout"]["error"]["refs"] = json!([]);
-    same(&place, &own);
     for name in ["task-accept.meets-current", "task-accept.ok"] {
         same(&place, &example(name));
     }
     let place = Place::new();
-    World::new(&place).tasks();
+    World::full(&place);
     same(&place, &example("task-return.ok"));
 }
 
-/// 例は、版が決まったことと状態の変化を1件にまとめ、差し戻しをTaskの側に示す。規則は別々に残し、
-/// 差し戻しは報告の側に残すので、作ったことと、最後の状態の変化だけを比べる
+/// 例の履歴には、題と権利の直しが載っていないので、ほかの種類だけを比べる。報告を届けた操作の発端は、例の
+/// 中で、履歴と、報告を開いたときとで食い違うので、比べない
 #[test]
-fn history_matches_the_example() {
+fn history_matches_the_examples() {
     let place = Place::new();
-    World::new(&place).tasks();
-    let example = example("history.ok");
-    let got = play(&place, &example);
+    World::full(&place);
     let part = |own: &Value| {
-        let keys = ["at", "type", "ref", "actor", "from", "to"];
-        keys.map(|key| own[key].clone())
+        let mut own = own.clone();
+        for event in own["data"]["events"].as_array_mut().unwrap() {
+            if event["to"] == "in_review" || event["to"] == "pending" {
+                event["source"] = Value::Null;
+            }
+        }
+        own
     };
-    let ends = |own: &Value| {
-        let all = own["data"]["events"].as_array().unwrap();
-        [part(&all[0]), part(all.last().unwrap())]
-    };
-    assert_eq!(ends(&got), ends(&example["stdout"]));
-    assert_eq!(got["data"]["ref"], example["stdout"]["data"]["ref"]);
+    for name in ["history.ok", "history.report-returned"] {
+        let example = example(name);
+        let mut got = play(&place, &example);
+        let events = got["data"]["events"].as_array_mut().unwrap();
+        events.retain(|own| !["edited", "rights"].contains(&own["type"].as_str().unwrap()));
+        assert_eq!(part(&got), part(&example["stdout"]), "{name}");
+    }
 }
 
 #[test]
 fn refused_visibility_and_grants_match_the_examples() {
     let place = Place::new();
-    World::new(&place).tasks();
+    World::full(&place);
     for name in [
         // 人だけができること（WMH-25、26）
         "visibility.agent-loosens",
@@ -663,96 +598,96 @@ fn refused_visibility_and_grants_match_the_examples() {
     }
 }
 
-/// 互いに関わらないTaskを変えるもの
+/// 一覧の例には順の決まりがない。返事はIDの順なので、例も並べ直して比べる
 #[test]
 fn grants_match_the_examples() {
     let place = Place::new();
-    World::new(&place).tasks();
-    let known = |example: Value| {
-        let mut own = example["data"]["grants"].as_array().unwrap().clone();
-        own.retain(|own| own["target"] == "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93");
-        own
-    };
-    // 任せた対象のGoalはまだ作れないので、T1の1件を比べる
-    let list = example("grant-list.ok");
-    assert_eq!(known(play(&place, &list)), known(list["stdout"].clone()));
+    World::full(&place);
+    let mut list = example("grant-list.ok");
+    let grants = list["stdout"]["data"]["grants"].as_array_mut().unwrap();
+    grants.sort_by_key(|own| own["id"].to_string());
+    same(&place, &list);
     for name in [
-        // リードがディレクターに何かを任せると、許可を受けられなくなるので、先に試す（WMH-22）
+        // 互いに関わらないTaskを変えるもの。リードがディレクターに何かを任せると、許可を受けられなくなるので、
+        // 先に試す（WMH-22）
         "grant-give.own-results-by-director",
         "grant-give.own-results",
         "grant-give.ok",
         "grant-give.answer",
         "grant-revoke.ok",
     ] {
-        let example = example(name);
-        let mut got = play(&place, &example);
-        assert_eq!(got["ok"], true, "{name}: {got}");
-        let mut wanted = example["stdout"].clone();
-        // 新しい権利のIDは、約束の形だけを確かめてある
-        for own in [&mut got, &mut wanted] {
-            let own = own["data"].as_object_mut().unwrap();
-            assert_eq!(
-                own.remove("grant").is_some(),
-                name.starts_with("grant-give")
-            );
-        }
-        assert_eq!(got, wanted, "{name}");
+        same(&place, &example(name));
     }
     let place = Place::new();
-    World::new(&place).tasks();
+    World::full(&place);
     same(&place, &example("grant-take-over.ok"));
 }
 
-/// 問いは保存できず、作った実行のない成果物には伝わらない。報告と成果物の更新番号は、例と始まりが違う。
-/// 残りを、順番も含めて比べる
+/// 問いはまだ置かないので、除く
 #[test]
 fn visibility_matches_the_examples() {
-    for (name, missing) in [
-        ("visibility.person-loosens", &[][..]),
-        ("visibility.stricter", &["wmh:question", "wmh:artifact"]),
-        ("visibility.only-this", &["wmh:artifact"]),
-        ("visibility.report", &[]),
-        ("visibility.note-failed", &[]),
+    for name in [
+        "visibility.person-loosens",
+        "visibility.stricter",
+        "visibility.only-this",
+        "visibility.report",
+        "visibility.note-failed",
     ] {
         let place = Place::new();
-        let mut world = World::new(&place);
-        world.tasks();
-        if name == "visibility.only-this" {
-            // 例の利用者は、T2の公開範囲を変える権利を持たない。任せてから比べる
-            let refused = play(&place, &example(name));
-            assert_eq!(refused["error"]["code"], "not_permitted");
-            world.give(2, "T2", wmh_rules::rows::Right::Manage, 0);
-        }
+        World::full(&place);
         let mut example = example(name);
-        if ["visibility.report", "visibility.note-failed"].contains(&name) {
-            // 作った実行のない成果物を変えられるのは、登録した人だけ
-            let [lead, worker] = [2, 3].map(|at| world.actors[at].0.to_string());
-            example = replaced(&example, &[(&lead, &worker)]);
-        }
-        let part = |mut reply: Value| {
-            let items = reply["data"]["items"].as_array_mut().unwrap();
-            items.retain(|own| {
-                let own = own["ref"].as_str().unwrap();
-                !missing.iter().any(|kind| own.starts_with(kind))
-            });
-            for own in items {
-                let to = own["ref"].as_str().unwrap();
-                if !to.starts_with("wmh:task") || name == "visibility.only-this" {
-                    own["rev"] = Value::Null;
-                }
-            }
-            even(reply)
-        };
+        let items = example["stdout"]["data"]["items"].as_array_mut().unwrap();
+        items.retain(|own| !own["ref"].as_str().unwrap().starts_with("wmh:question"));
         if name == "visibility.note-failed" {
+            // 写した世界では場所が変わったので、先に一つ変えて、番号の上限を書かせておく
+            same(&place, &self::example("task-ready.ok"));
             // 記録と同じ名前のフォルダがあると、書けない
             let notes = place.db().with_file_name("backups").join("notes.jsonl");
             fs::remove_file(&notes).unwrap();
             fs::create_dir(&notes).unwrap();
         }
-        let got = play(&place, &example);
-        assert_eq!(got["ok"], true, "{name}: {got}");
-        assert_eq!(part(got), part(example["stdout"].clone()), "{name}");
+        same(&place, &example);
     }
+}
+
+/// 例の目標を変えるもの。互いに関わる例は、状態を作り直す
+#[test]
+fn goals_match_the_examples() {
+    for names in [
+        &[
+            "goal-add.ok",
+            "goal-achieve.automation",
+            "goal-achieve.unmet",
+        ][..],
+        &[
+            "goal-abandon.ok",
+            "goal-reopen.ok",
+            "goal-achieve.ok",
+            "goal-assess.by-child",
+        ],
+        &["goal-start.ok", "goal-assess.ok", "goal-assess.unmet"],
+        &["goal-edit.ok"],
+        // WMH-5、6
+        &["goal-require.ok"],
+    ] {
+        let place = Place::new();
+        World::full(&place);
+        for name in names {
+            same(&place, &example(name));
+        }
+    }
+}
+
+/// 達成できない条件の挙げ方は、文も例と同じ
+#[test]
+fn goals_are_shown_as_in_the_examples() {
+    let place = Place::new();
+    World::full(&place);
+    same(&place, &example("show.goal"));
+    let example = example("goal-achieve.unmet");
+    let got = play(&place, &example);
+    let missing = |own: &Value| own["error"]["missing"].clone();
+    assert_eq!(missing(&got), missing(&example["stdout"]));
 }
 
 /// WMH-41。控えの番号、日時、位置、件数、名前は、作るたびに違う。形、作り手、場所を比べる

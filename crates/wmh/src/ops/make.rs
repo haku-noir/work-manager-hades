@@ -3,11 +3,11 @@
 use serde_json::Value;
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj, Ref};
-use wmh_rules::rows::{ActorKind, Life, Node};
+use wmh_rules::rows::{ActorKind, Assessed, Life, Node};
 use wmh_rules::*;
 
 use super::Target;
-use crate::input::{Fields, SUMMARY, TITLE};
+use crate::input::{Fields, SUMMARY, TITLE, criterion};
 use crate::refusal::Refusal;
 use crate::unsupported::Part;
 
@@ -84,6 +84,115 @@ pub fn project_edit(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made
         parent: parent.map(|own| own.map(|own| ProjectId(own.id))),
         state: fields.named("state", Life::from_name)?,
     }))
+}
+
+fn goal(text: &str) -> Result<GoalId, Refusal> {
+    on(text, Kind::Goal).map(GoalId)
+}
+
+fn goal_definition(fields: &mut Fields) -> Result<GoalFields, Refusal> {
+    Ok(GoalFields {
+        outcome: fields.text("outcome")?,
+        scope: fields.text("scope")?,
+        out_of_scope: fields.text("out_of_scope")?,
+        criteria: fields.all("criteria", criterion)?,
+    })
+}
+
+pub fn goal_add(fields: &mut Fields, _: &str, _: Option<Rev>) -> Made {
+    let requester = fields.object("requester", Kind::Actor)?;
+    let assignee = fields.unset_or_object("assignee", Kind::Actor)?.flatten();
+    let projects = fields.objects("projects", Kind::Project)?;
+    Ok(Op::GoalAdd(GoalAdd {
+        title: fields.line("title", TITLE)?.unwrap_or_default(),
+        summary: fields.line("summary", SUMMARY)?,
+        fields: goal_definition(fields)?,
+        requester: requester.map(|own| ActorId(own.id)),
+        assignee: assignee.map(|own| ActorId(own.id)),
+        projects: ids(projects.unwrap_or_default(), ProjectId),
+        ai: fields.ai()?,
+        external: fields.external()?,
+        derived_from: fields.derived_from()?,
+    }))
+}
+
+pub fn goal_edit(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    let requester = fields.object("requester", Kind::Actor)?;
+    let assignee = fields.unset_or_object("assignee", Kind::Actor)?;
+    let projects = fields.objects("projects", Kind::Project)?;
+    Ok(Op::GoalEdit(GoalEdit {
+        goal: goal(own)?,
+        expect,
+        title: fields.line("title", TITLE)?,
+        summary: fields.line("summary", SUMMARY)?,
+        fields: goal_definition(fields)?,
+        requester: requester.map(|own| ActorId(own.id)),
+        assignee: assignee.map(|own| own.map(|own| ActorId(own.id))),
+        projects: projects.map(|own| ids(own, ProjectId)),
+        derived_from: fields.derived_from()?,
+        reason: fields.text("reason")?,
+    }))
+}
+
+pub fn goal_start(_: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    let goal = goal(own)?;
+    Ok(Op::GoalStart(GoalStep { goal, expect }))
+}
+
+/// 条件のID。どの条件かは、目標を開くと分かる
+fn criterion_id(fields: &mut Fields) -> Result<CriterionId, Refusal> {
+    let own = fields.named("criterion", Ulid::parse)?;
+    let own = needed(own, "criterion", "条件のID", "条件のIDは必ず要る")?;
+    Ok(CriterionId(own))
+}
+
+pub fn goal_require(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    let child = fields.object("child", Kind::Goal)?;
+    Ok(Op::GoalRequire(GoalRequire {
+        goal: goal(own)?,
+        expect,
+        criterion: criterion_id(fields)?,
+        child: GoalId(needed(child, "child", "子の目標", "子の目標は必ず要る")?.id),
+        remove: fields.flag("remove")?.unwrap_or(false),
+    }))
+}
+
+pub fn goal_assess(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    let result = fields.named("result", Assessed::from_name)?;
+    let hint = "met、unmet、unknown のどれかが要る";
+    Ok(Op::GoalAssess(GoalAssess {
+        goal: goal(own)?,
+        expect,
+        criterion: criterion_id(fields)?,
+        result: needed(result, "result", "評価の結果", hint)?,
+        evidence: fields.refs("evidence")?.unwrap_or_default(),
+        note: fields.text("note")?,
+    }))
+}
+
+/// 要る更新番号は、規則が、なければ断る（WMH-11）
+pub fn goal_achieve(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    Ok(Op::GoalAchieve(GoalAchieve {
+        goal: goal(own)?,
+        expect,
+        note: fields.text("note")?,
+    }))
+}
+
+fn goal_turn(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Result<GoalTurn, Refusal> {
+    Ok(GoalTurn {
+        goal: goal(own)?,
+        expect,
+        reason: fields.text("reason")?.unwrap_or_default(),
+    })
+}
+
+pub fn goal_abandon(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    goal_turn(fields, own, expect).map(Op::GoalAbandon)
+}
+
+pub fn goal_reopen(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    goal_turn(fields, own, expect).map(Op::GoalReopen)
 }
 
 fn definition(fields: &mut Fields) -> Result<TaskFields, Refusal> {
