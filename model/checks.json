@@ -263,7 +263,7 @@
   "Restore_carried": {
    "spec": "WmhRestore",
    "status": "holds",
-   "distinct": 72263
+   "distinct": 47657
   },
   "Weak_restore_days": {
    "spec": "WmhRestore",
@@ -307,7 +307,18 @@
    "property": "WMH36_NeverOtherContent",
    "steps": 13
   },
-  "Known_restore_old_mark": {
+  "Restore_carried_twice": {
+   "spec": "WmhRestore",
+   "status": "holds",
+   "distinct": 1881455
+  },
+  "Weak_restore_since_backup": {
+   "spec": "WmhRestore",
+   "status": "violated",
+   "property": "WMH36_NeverOtherContent",
+   "steps": 17
+  },
+  "Weak_restore_same_time": {
    "spec": "WmhRestore",
    "status": "violated",
    "property": "WMH36_NeverOtherContent",
