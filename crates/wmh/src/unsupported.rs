@@ -9,8 +9,6 @@ pub enum DryRun {
     Init,
     /// `backup create --dry-run`
     Backup,
-    /// `backup restore --dry-run`
-    Restore,
     /// `export --dry-run`
     Export,
 }
@@ -20,7 +18,6 @@ impl From<DryRun> for Refusal {
         let message = match own {
             DryRun::Init => "init の --dry-run は、この版では扱えない",
             DryRun::Backup => "backup create の --dry-run は、この版では扱えない",
-            DryRun::Restore => "backup restore の --dry-run は、この版では扱えない",
             DryRun::Export => "export の --dry-run は、この版では扱えない",
         };
         Self::new("unsupported", message)

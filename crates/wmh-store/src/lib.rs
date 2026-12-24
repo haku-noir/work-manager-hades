@@ -43,7 +43,7 @@ pub use export::Exported;
 pub use listed::Listed;
 pub use redact::{ERASED, Outside, OutsideKind, Place, Redacted, What, Words};
 pub use request::{ChangeError, Done, Input, Reply};
-pub use restore::{Restored, Source};
+pub use restore::{Database, Preview, Restored, Source};
 pub use show::{Achieved, DocText, Integrated};
 pub use store::Store;
 pub use uses::{Use, Used};

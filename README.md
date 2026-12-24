@@ -106,13 +106,13 @@ wmh backup create --as <自分>
 wmh backup verify <控え> --as <自分>
 ```
 
-`<控え>` は、返事の `id` です。`wmh backup restore --backup <控え> --as <自分>` で、その時の内容に戻せます。控えは、その日の最初の変更の前にも、自動で作られます。別の装置に置くときは、`backup create` に `--to <フォルダ>` を付けます。
+`<控え>` は、返事の `id` です。`wmh backup restore --backup <控え> --as <自分>` で、その時の内容に戻せます。`--dry-run` を付けると、戻さずに、何が変わるかだけを見られます。控えは、その日の最初の変更の前にも、自動で作られます。別の装置に置くときは、`backup create` に `--to <フォルダ>` を付けます。
 
 ## 使い方の調べ方
 
 - `wmh --help` で操作の一覧を、`wmh <操作> --help` で、渡せる項目、選べる値、JSONの形を見られます。
 - 断られたときは、理由と、足りない項目と、次にできることが出ます。
-- 何が変わるかを先に見るには、`--dry-run` を付けます。`init`、`backup create`、`backup restore`、`export` では使えません。
+- 何が変わるかを先に見るには、`--dry-run` を付けます。`init`、`backup create`、`export` では使えません。
 - 一部のAIに送れないようにした記録は、読む相手を示さないと出ません。自分が読むときは、`--for human` を付けます。
 - 日々の出発点は、`wmh next`（自分の作業）、`wmh inbox`（自分が答えるか、決めるもの）、`wmh list goal --assignee <自分>`（自分が進める目標）です。
 

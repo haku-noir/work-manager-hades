@@ -5,7 +5,7 @@ use wmh_rules::caller;
 use wmh_rules::ids::Ulid;
 use wmh_rules::refs::{Kind, Obj};
 use wmh_rules::reject::Stop;
-use wmh_store::{Backup, Input, Source, Store, StoreError};
+use wmh_store::{Backup, Database, Input, Preview, Restored, Source, Store, StoreError};
 
 use crate::call::{Call, troubles};
 use crate::refusal::Refusal;
@@ -40,9 +40,6 @@ pub fn create(call: &Call) -> Result<Reply, Refusal> {
 
 /// 控えから戻す。番号か、ほかの場所のファイルの、どちらか一つで示す
 pub fn restore(call: &Call) -> Result<Reply, Refusal> {
-    if call.args.has("dry-run") {
-        return Err(DryRun::Restore.into());
-    }
     let mut fields = call.fields()?;
     let content = json!({"fields": fields.value()});
     let (id, place) = (fields.text("backup")?, fields.text("place")?);
@@ -63,8 +60,67 @@ pub fn restore(call: &Call) -> Result<Reply, Refusal> {
         return Err(refusal);
     }
     let input = Input::new("backup restore", &content);
+    if call.args.has("dry-run") {
+        let own = store.preview_restore(&request, &input, from, accept_loss)?;
+        return Ok(match own.ok_or_else(missing)? {
+            Preview::Tried(own, now) => tried(&own, now),
+            Preview::Done(own) => restored(&own),
+        });
+    }
     let own = store.restore(&request, &input, from, accept_loss)?;
-    let own = own.ok_or_else(missing)?;
+    Ok(restored(&own.ok_or_else(missing)?))
+}
+
+/// 戻したときの返事と同じ形。戻すまで決まらない、位置と、戻す前の内容の控えの場所は `null`。ほかに、今のDBの
+/// 様子（`database`）と、前の位置が使えなくなること（`resync`）を足す
+fn tried(own: &Restored, now: Database) -> Reply {
+    let mut reply = restored(own);
+    for name in ["position", "previous_place"] {
+        reply.data[name] = Value::Null;
+    }
+    reply.data["database"] = now.name().into();
+    reply.data["resync"] = true.into();
+    for warning in &mut reply.warnings {
+        if warning["code"] == "restore_may_miss" {
+            let message = "今のDBが読めない。控えの場所の記録に書けなかったことがあれば、戻しても当て直せない";
+            warning["message"] = message.into();
+        }
+    }
+    let (numbers, reapplied) = (own.skipped, (own.visibility, own.redacted));
+    let notes = [
+        "試しただけで、まだ戻していない。--dry-run を外すと戻す".to_owned(),
+        format!(
+            "  戻る先: {} の控え（対象は{}件）",
+            rfc3339(own.backup.at),
+            own.backup.objects
+        ),
+        format!(
+            "  当て直すもの: 公開範囲 {}件、消した文章 {}件",
+            reapplied.0, reapplied.1
+        ),
+        match numbers {
+            true => "  番号: 引き継げない対象があり、先の番号まで飛ばす".into(),
+            false => "  番号: 引き継ぐ".into(),
+        },
+        match own.complete {
+            true => "  控えの後の記録: そろっている".into(),
+            false => {
+                "  控えの後の記録: そろっていない。当て直せず、緩むか、消した文章が戻ることがある"
+                    .into()
+            }
+        },
+        match now {
+            Database::Readable => "  今のDB: 読める。戻す前に、今の内容の控えを作る".into(),
+            Database::Broken => "  今のDB: 読めない。ファイルは、控えの場所に移して残す".into(),
+            Database::Missing => "  今のDB: ない".into(),
+        },
+        "  変化の位置: 世代が替わる。changes の前の位置は使えなくなり、読み直しになる".into(),
+    ];
+    reply.notes = notes.into();
+    reply
+}
+
+fn restored(own: &Restored) -> Reply {
     let numbers = if own.skipped { "skipped" } else { "carried" };
     let mut warnings: Vec<Value> = troubles(&own.troubles).collect();
     if own.may_miss {
@@ -77,10 +133,10 @@ pub fn restore(call: &Call) -> Result<Reply, Refusal> {
         "reapplied": {"visibility": own.visibility, "redacted": own.redacted},
         "previous_place": own.previous, "complete": own.complete,
     });
-    Ok(Reply {
+    Reply {
         warnings,
         ..Reply::new(data)
-    })
+    }
 }
 
 fn number(text: &str) -> Result<Ulid, Refusal> {

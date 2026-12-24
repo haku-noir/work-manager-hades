@@ -936,33 +936,12 @@ impl Store {
             Err(Unopened::Later) => return Err(StoreError::Busy),
             Err(Unopened::Broken) => return Ok(false),
         };
-        let all: BTreeMap<String, Row> = rows(&conn)?
-            .into_iter()
-            .map(|own| (own.text.clone(), own))
-            .collect();
-        let mut new = Vec::new();
-        for task in tasks {
-            let Some(own) = all.get(&task.text) else {
-                continue;
-            };
-            if own.erasures < task.erasures {
-                let body = match &task.body {
-                    Some(body) => body.clone(),
-                    None => whole(&conn, &task.text)?,
-                };
-                new.push((own, body, task.erasures));
-            }
-        }
+        let new = due(&conn, tasks)?;
         if new.is_empty() {
             return Ok(false);
         }
         drop(conn);
-        self.rewrite_backup(name, deadline, |conn| {
-            for (own, body, erasures) in &new {
-                erase(conn, &own.text, own.of, body, *erasures)?;
-            }
-            Ok(())
-        })?;
+        self.rewrite_backup(name, deadline, |conn| erase_due(conn, &new))?;
         Ok(true)
     }
 
@@ -1366,6 +1345,43 @@ pub(crate) fn after_restore(tx: &Transaction, lines: &[Value]) -> Result<(), Sto
         }
     }
     begin_packing(tx)
+}
+
+/// 控えの中の、まだ直していない文章と、直した後の本文、消した回数
+fn due(copy: &Connection, tasks: &[Task]) -> Result<Vec<(Row, String, i64)>, StoreError> {
+    let all = rows(copy)?.into_iter();
+    let mut all: BTreeMap<String, Row> = all.map(|own| (own.text.clone(), own)).collect();
+    let mut new = Vec::new();
+    for task in tasks {
+        let Some(own) = all.remove(&task.text) else {
+            continue;
+        };
+        if own.erasures < task.erasures {
+            let body = match &task.body {
+                Some(body) => body.clone(),
+                None => whole(copy, &task.text)?,
+            };
+            new.push((own, body, task.erasures));
+        }
+    }
+    Ok(new)
+}
+
+fn erase_due(copy: &Connection, new: &[(Row, String, i64)]) -> Result<(), StoreError> {
+    for (own, body, erasures) in new {
+        erase(copy, &own.text, own.of, body, *erasures)?;
+    }
+    Ok(())
+}
+
+/// 残っている片付けが、控えに済んだのと同じ形にする。どちらも、試すときの写しに限る。`copy` が、決まった
+/// 場所の控えの写しでなければ、片付けは届かないので、渡さない
+pub(crate) fn finish_in(now: &Connection, copy: Option<&Connection>) -> Result<(), StoreError> {
+    if let Some(copy) = copy {
+        erase_due(copy, &due(copy, &tasks(now)?)?)?;
+    }
+    now.execute_batch("DELETE FROM erasing; DELETE FROM unpacked;")?;
+    Ok(())
 }
 
 /// まだ直していない控えにある文章の、消した回数と、消した後の本文

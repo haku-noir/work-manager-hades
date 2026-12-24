@@ -6,9 +6,10 @@
 //! そこにその行がなければ、記録が失われたか、別に進んだ写しに替わったとみなし、前の行のない行から
 //! 続ける。前からある行は、消さず、書き換えない。
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fs::{self, File};
-use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
+use std::io::{self, Cursor, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, Transaction};
@@ -78,6 +79,57 @@ struct End {
     closed: bool,
 }
 
+/// 控えの後の記録の置き場所
+pub(crate) struct Book<'a> {
+    folder: &'a Path,
+    /// 試すだけのときの、記録の写し。書き足すのは、この写しだけで、ファイルは変えない
+    trial: Option<RefCell<Vec<u8>>>,
+}
+
+impl<'a> Book<'a> {
+    pub fn new(folder: &'a Path) -> Self {
+        let trial = None;
+        Self { folder, trial }
+    }
+
+    /// 今の記録の写しに書く
+    pub fn trial(folder: &'a Path) -> Result<Self, StoreError> {
+        let trial = Some(RefCell::new(whole(folder)?.0));
+        Ok(Self { folder, trial })
+    }
+
+    pub fn whole(&self) -> Result<Record, StoreError> {
+        match &self.trial {
+            Some(own) => Ok(Record(own.borrow().clone())),
+            None => whole(self.folder),
+        }
+    }
+
+    fn find(&self, memory: Option<&Memory>) -> io::Result<End> {
+        match &self.trial {
+            Some(own) => find(&mut Cursor::new(&own.borrow()[..]), memory),
+            None => match File::open(self.folder.join(FOLDER).join(FILE)) {
+                Err(error) if error.kind() == ErrorKind::NotFound => {
+                    find(&mut Cursor::new([]), memory)
+                }
+                file => find(&mut file?, memory),
+            },
+        }
+    }
+
+    /// 書き足した最後の行の位置と照合値を返す
+    fn append(&self, end: End, bodies: &[String]) -> io::Result<(u64, String)> {
+        match &self.trial {
+            Some(own) => {
+                let (text, at, sum) = joined(end, bodies);
+                own.borrow_mut().extend(text.bytes());
+                Ok((at, sum))
+            }
+            None => append(self.folder, end, bodies),
+        }
+    }
+}
+
 /// `effect` を記録し、記憶装置に届いたことを確かめる。DBに確定する前に、鍵を持って呼ぶ。
 ///
 /// 番号を使うのに、要る上限を書けなければ断る。厳しくしたことを書けなければ、足りない分をDBに覚えて
@@ -85,6 +137,16 @@ struct End {
 pub(crate) fn note(
     tx: &Transaction,
     folder: &Path,
+    at: Time,
+    effect: &Effect,
+    met: &Met,
+) -> Result<bool, StoreError> {
+    note_in(tx, &Book::new(folder), at, effect, met)
+}
+
+pub(crate) fn note_in(
+    tx: &Transaction,
+    book: &Book,
     at: Time,
     effect: &Effect,
     met: &Met,
@@ -100,7 +162,7 @@ pub(crate) fn note(
         json!({"kind": "gone", "text": text, "erasures": erasures, "at": time, "op": effect.op})
             .to_string()
     }));
-    if write(tx, folder, at, effect.top, &told, met)? {
+    if write_in(tx, book, at, effect.top, &told, met)? {
         tx.execute("DELETE FROM unsaid", [])?;
         return Ok(false);
     }
@@ -128,9 +190,20 @@ pub(crate) fn write(
     told: &[String],
     met: &Met,
 ) -> Result<bool, StoreError> {
+    write_in(tx, &Book::new(folder), at, top, told, met)
+}
+
+pub(crate) fn write_in(
+    tx: &Transaction,
+    book: &Book,
+    at: Time,
+    top: u64,
+    told: &[String],
+    met: &Met,
+) -> Result<bool, StoreError> {
     let memory = Memory::read(tx)?;
-    let end = find(&folder.join(FOLDER).join(FILE), memory.as_ref());
-    let here = place(folder)?;
+    let end = book.find(memory.as_ref());
+    let here = place(book.folder)?;
     let lost = end.as_ref().is_ok_and(|end| end.sum.is_none());
     let (known, old) = (memory.is_some(), memory.as_ref().map_or(0, |own| own.top));
     let moved = memory.is_some_and(|own| own.place != here);
@@ -151,7 +224,7 @@ pub(crate) fn write(
     if bodies.is_empty() {
         return Ok(true);
     }
-    match end.and_then(|end| append(folder, end, &bodies)) {
+    match end.and_then(|end| book.append(end, &bodies)) {
         Ok((at, sum)) => {
             let (top, place) = (limit, here);
             Memory {
@@ -176,7 +249,7 @@ pub(crate) fn write(
 }
 
 /// 読んだ記録の全体
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 pub(crate) struct Record(Vec<u8>);
 
 pub(crate) fn read(folder: &Path) -> io::Result<Record> {
@@ -197,11 +270,11 @@ pub(crate) fn whole(folder: &Path) -> Result<Record, StoreError> {
 /// いる行を、書いた後も進めない。控えに覚えさせる行も、同じになる
 pub(crate) fn beside<T>(
     tx: &Transaction,
-    folder: &Path,
+    book: &Book,
     write: impl FnOnce() -> Result<T, StoreError>,
 ) -> Result<T, StoreError> {
     // 読めなければ、先に進んでいるかが分からない。控えは作れるので断らず、進んでいるものとして扱う
-    let settled = match whole(folder) {
+    let settled = match book.whole() {
         Err(_) => false,
         Ok(record) => {
             let (ahead, whole) = record.ahead(tx)?;
@@ -371,18 +444,8 @@ impl Memory {
     }
 }
 
-/// ファイルの終わりを調べる。DBが覚えている行がその場所にあれば、そこから後だけを読む
-fn find(path: &Path, memory: Option<&Memory>) -> io::Result<End> {
-    let mut file = match File::open(path) {
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            return Ok(End {
-                sum: None,
-                len: 0,
-                closed: true,
-            });
-        }
-        found => found?,
-    };
+/// 記録の終わりを調べる。DBが覚えている行がその場所にあれば、そこから後だけを読む
+fn find(file: &mut (impl Read + Seek), memory: Option<&Memory>) -> io::Result<End> {
     let from = memory.map_or(0, |own| own.at);
     let mut bytes = Vec::new();
     let len = file.seek(SeekFrom::End(0))?;
@@ -435,13 +498,8 @@ pub(crate) fn lines(bytes: &[u8], from: u64) -> Vec<Line<'_>> {
 fn append(folder: &Path, end: End, bodies: &[String]) -> io::Result<(u64, String)> {
     let backups = folder.join(FOLDER);
     fs::create_dir_all(&backups)?;
-    let mut text = String::from(if end.closed { "" } else { "\n" });
-    let (mut at, mut sum) = (0, end.sum.unwrap_or_else(none));
-    for body in bodies {
-        let rest = format!("{sum} {body}");
-        (at, sum) = (end.len + text.len() as u64, digest(rest.as_bytes()));
-        text += &format!("{sum} {rest}\n");
-    }
+    let first = end.len == 0;
+    let (text, at, sum) = joined(end, bodies);
     let path = backups.join(FILE);
     let mut file = File::options().append(true).create(true).open(path)?;
     #[cfg(test)]
@@ -450,13 +508,25 @@ fn append(folder: &Path, end: End, bodies: &[String]) -> io::Result<(u64, String
     #[cfg(test)]
     crate::stop::at("note:written");
     file.sync_all()?;
-    if end.len == 0 {
+    if first {
         sync_folder(&backups)?;
         sync_folder(folder)?;
     }
     #[cfg(test)]
     crate::stop::at("note:synced");
     Ok((at, sum))
+}
+
+/// 書き足す行のすべてと、最後の行の位置と照合値
+fn joined(end: End, bodies: &[String]) -> (String, u64, String) {
+    let mut text = String::from(if end.closed { "" } else { "\n" });
+    let (mut at, mut sum) = (0, end.sum.unwrap_or_else(none));
+    for body in bodies {
+        let rest = format!("{sum} {body}");
+        (at, sum) = (end.len + text.len() as u64, digest(rest.as_bytes()));
+        text += &format!("{sum} {rest}\n");
+    }
+    (text, at, sum)
 }
 
 /// 前の行がないことを示す照合値
@@ -471,7 +541,11 @@ fn digest(bytes: &[u8]) -> String {
 
 /// その場所で使い続けている記録かを見分ける値。パスそのものは残さない
 fn place(folder: &Path) -> Result<String, StoreError> {
-    let own = fs::canonicalize(folder)?;
+    let own = match fs::canonicalize(folder) {
+        // 控えから戻すのを試すときは、フォルダがまだなくても、作らない
+        Err(error) if error.kind() == ErrorKind::NotFound => std::path::absolute(folder)?,
+        own => own?,
+    };
     Ok(digest(own.as_os_str().as_encoded_bytes()))
 }
 

@@ -62,19 +62,13 @@ const PARTLY: [(&str, &str); 20] = [
     ),
 ];
 
-/// まだ `unsupported` を返す呼び方と、そのわけ
-const UNSUPPORTED: [(&str, &str); 4] = [
-    (
-        "backup create --dry-run",
-        "控えを作る操作の、試す形を作っていない",
-    ),
-    (
-        "backup restore --dry-run",
-        "戻す操作の、試す形を作っていない",
-    ),
-    ("export --dry-run", "書き出す操作の、試す形を作っていない"),
-    ("init --dry-run", "領域を作る操作の、試す形を作っていない"),
+/// `unsupported` を返す呼び方と、そのわけ
+const UNSUPPORTED: [(&str, &str); 3] = [
+    ("backup create --dry-run", NEW_FILE),
+    ("export --dry-run", NEW_FILE),
+    ("init --dry-run", NEW_FILE),
 ];
+const NEW_FILE: &str = "今ある内容を変えず、新しいファイルを作るだけの操作";
 
 fn examples() -> BTreeMap<String, Value> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/wmh-io/examples");
@@ -213,20 +207,28 @@ fn every_operation_works() {
             let example = examples.iter().find(|(name, own)| {
                 let plain = own["env"]["WMH_AI"].is_null() && !own.to_string().contains("--after");
                 own["op"] == op
+                    // 今のDBが読めない場面は、`usage.rs` で作る
+                    && *name != "backup-restore.database-broken"
                     && own["stdout"]["ok"] == true
                     && (plain || *name == "changes.start")
             });
             let (_, example) = example.unwrap_or_else(|| panic!("成功の例がない: {op}"));
+            let mut example = example.clone();
             let place = Place::new();
             World::full(&place);
-            let mut args = argv(&place, example);
+            let mut args = argv(&place, &example);
             if changes && !args.iter().any(|own| own == "--dry-run") {
                 args.push("--dry-run".into());
             }
-            if op == "backup verify" {
+            if ["backup verify", "backup restore"].contains(&op) {
                 let made = place.with(&[]).ok("backup list", &[], None);
-                args[2] = made["data"]["backups"][0]["id"].as_str().unwrap().into();
+                let made = &made["data"]["backups"][0]["id"];
+                match op {
+                    "backup verify" => args[2] = made.as_str().unwrap().into(),
+                    _ => example["input"]["backup"] = made.clone(),
+                }
             }
+            let example = &example;
             let before = saved(&place);
             let json = |args: &[String]| {
                 let out = call(&place, example, &[args, &["--json".into()]].concat());

@@ -2910,9 +2910,138 @@ fn wmh_36_a_version_lost_by_a_restore_is_told() {
         (&["--place", "ない"], "not_found"),
         (&["--backup", id, "--place", "x"], "invalid_input"),
         (&[], "invalid_input"),
-        (&["--backup", id, "--dry-run"], "unsupported"),
     ] {
-        human.refused("backup restore", &[&by[..], args].concat(), None, code);
+        for dry in [&[][..], &["--dry-run"]] {
+            let args = [&by[..], args, dry].concat();
+            human.refused("backup restore", &args, None, code);
+        }
+    }
+}
+
+/// WMH-37、41。試すと、戻したときと同じ形で、どの控えに戻り、何を当て直すかを返す。まだ決まらないものは
+/// `null`。人の権利と、断り方も、戻すときと同じ。DBも控えも記録も、何も変えない
+#[test]
+fn wmh_37_41_a_restore_is_tried_without_changing_anything() {
+    let (place, person, agent) = team();
+    let human = place.with(&HUMAN);
+    let by = ["--as", person.as_str()];
+    let open = json!({"all": "allow", "except": {}});
+    let task = human.make("task add", &by, ready_task(open));
+    let made = human.ok("backup create", &by, None)["data"]["backup"].take();
+    let id = made["id"].as_str().unwrap();
+    let shut = json!({"ai": no_codex()}).to_string();
+    human.ok("visibility", &[&task, "--as", &person], Some(&shut));
+    let words = "消す文章";
+    let doc = json!({"title": "文書", "body": words});
+    human.make("doc add", &by, doc);
+    let late = human.ok("backup create", &by, None)["data"]["backup"]["id"].take();
+    let redact = [
+        "redact", "--match", "-", "--reason", "誤り", "--as", &person, "--json",
+    ];
+    human.reply("redact", &redact, Some(words));
+
+    let folder = place.db().parent().unwrap().to_owned();
+    let files = || {
+        let mut all = Vec::new();
+        let mut todo = vec![folder.clone()];
+        while let Some(own) = todo.pop() {
+            for own in fs::read_dir(own).unwrap() {
+                let path = own.unwrap().path();
+                let name = path.to_str().unwrap().to_owned();
+                match path.is_dir() {
+                    true => todo.push(path),
+                    // 共有メモリは、読むだけでも変わる
+                    false if name.ends_with("-shm") => {}
+                    false => all.push((name, fs::read(path).unwrap())),
+                }
+            }
+        }
+        all.retain(|(name, bytes)| !(name.ends_with("-wal") && bytes.is_empty()));
+        all.sort();
+        all
+    };
+    let before = files();
+    let args = [&by[..], &["--backup", id]].concat();
+    let dry = [&args[..], &["--dry-run"]].concat();
+    let tried = human.ok("backup restore", &dry, None);
+    let told = json!({
+        "backup": made, "position": null, "numbers": "carried", "previous_place": null,
+        "reapplied": {"visibility": 1, "redacted": 0}, "complete": true,
+        "database": "readable", "resync": true,
+    });
+    assert_eq!((&tried["data"], &tried["warnings"]), (&told, &json!([])));
+    // 消した文章は、控えも直してあるので、当て直さない
+    let args_late = [&by[..], &["--backup", late.as_str().unwrap(), "--dry-run"]].concat();
+    let other = human.ok("backup restore", &args_late, None);
+    assert_eq!(
+        other["data"]["reapplied"],
+        json!({"visibility": 0, "redacted": 0})
+    );
+    // 人向けの文
+    let words = ["backup", "restore"].into_iter().chain(dry.iter().copied());
+    let out = human.run(&words.collect::<Vec<_>>(), None);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    for word in [
+        "まだ戻していない",
+        "対象は3件",
+        "公開範囲 1件",
+        "引き継ぐ",
+        "そろっている",
+        "読める",
+        "世代が替わる",
+    ] {
+        assert!(out.stdout.contains(word), "{word}: {}", out.stdout);
+    }
+    // 権利の確かめは、戻すときと同じ
+    let claude = place.with(&[("WMH_FOR", "ai:claude")]);
+    let refused = |own: &Caller, by: &str, dry: &[&str]| {
+        let args = [&["--as", by, "--backup", id][..], dry].concat();
+        own.call("backup restore", &args, None)["error"].clone()
+    };
+    let error = refused(&claude, &agent, &["--dry-run"]);
+    assert_eq!(
+        (&error["code"], &error["rule"]),
+        (&json!("needs_person"), &json!("WMH-41"))
+    );
+    assert_eq!(error, refused(&claude, &agent, &[]));
+    assert!(files() == before, "ファイルが変わった");
+
+    // 今のDBが読めず、記録もなければ、承知した印が要ることを、断る文で示す
+    let notes = folder.join("backups/notes.jsonl");
+    let (record, whole) = (fs::read(&notes).unwrap(), fs::read(place.db()).unwrap());
+    fs::remove_file(&notes).unwrap();
+    fs::write(place.db(), "壊れた").unwrap();
+    let before = files();
+    let error = refused(&human, &person, &["--dry-run"]);
+    assert_eq!(error["next"], json!(["backup restore --accept-loss"]));
+    let own = human.ok(
+        "backup restore",
+        &[&dry[..], &["--accept-loss"]].concat(),
+        None,
+    );
+    assert_eq!(
+        (
+            &own["data"]["complete"],
+            &own["data"]["numbers"],
+            &own["data"]["database"]
+        ),
+        (&json!(false), &json!("skipped"), &json!("broken"))
+    );
+    assert_eq!(codes(&own), ["restore_may_miss"]);
+    assert!(
+        !own["warnings"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("戻した")
+    );
+    assert!(files() == before, "ファイルが変わった");
+    fs::write(&notes, record).unwrap();
+    fs::write(place.db(), whole).unwrap();
+
+    // 戻すと、試したとおりになる
+    let done = human.ok("backup restore", &args, None)["data"].take();
+    for name in ["backup", "numbers", "reapplied", "complete"] {
+        assert_eq!(done[name], tried["data"][name], "{name}");
     }
 }
 

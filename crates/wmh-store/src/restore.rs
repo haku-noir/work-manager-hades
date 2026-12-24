@@ -1,10 +1,13 @@
 //! 控えから戻す（docs/detail.md 12章）。控えの写しの中で、番号、公開範囲、消した文章を直してから、SQLiteの
 //! 控えの機能で、今のDBへ一度に書き戻す。書き戻すまで、今のDBは、控えを一つ作るほかは変わらない。
+//!
+//! 試すとき（`--dry-run`）も同じ道を通す。今のDB、控え、控えの後の記録をメモリに写し、直すのも書くのも、その
+//! 写しだけにして、書き戻す手前で終わる。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rusqlite::backup::{Backup as Copy, StepResult};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
@@ -18,13 +21,13 @@ use wmh_rules::{Audience, External, Request, Special, View, authorize};
 
 use crate::apply::{facts, own_audience, version_of};
 use crate::backup::{
-    Backup, Local, Made, Making, Met, RESTORING, TAIL, describe, finish_with, from_note, look,
-    new_id, problems, to_note,
+    Backup, Local, Made, Making, Met, RESTORING, TAIL, describe, finish_with, from_note, in_memory,
+    look, new_id, open, problems, tell, to_note,
 };
 use crate::codec::{ai_text, broken, event_value, named, number, read_ai_value, ulid};
 use crate::erasures::{self, Mark};
 use crate::lock::Lock;
-use crate::notes::{self, FOLDER};
+use crate::notes::{self, Book, FOLDER};
 use crate::redact::{self, versions_with, whole};
 use crate::request::{Key, Record};
 use crate::store::Replacing;
@@ -48,8 +51,10 @@ const PAGES: i32 = 50;
 /// ごとの時間（ミリ秒）
 const START: u64 = 1_767_225_600_000;
 const EACH: u64 = 100;
-/// 読めなかったDBを、もう一度見るまでの間
+/// 読めなかったDBを、もう一度見るまでの間。試すときに、ほかの変更が落ち着くのを待つ間にも使う
 const RETRY: Duration = Duration::from_millis(200);
+/// 試すときに、記録がDBより先に進んで見えるのを、ほかの変更の途中ではないとみなすまでに見る回数
+const LOOKS: u32 = 5;
 
 /// 戻す控え
 #[derive(Debug, Clone, Copy)]
@@ -118,7 +123,35 @@ struct Fixed {
     told: BTreeSet<Mark>,
 }
 
+/// 戻したら、どうなるか
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Preview {
+    /// まだ戻していない。`previous` と `troubles` は空で、`position` は、戻すたびに変わる
+    Tried(Restored, Database),
+    /// 同じ操作で、もう戻してある。その返事
+    Done(Restored),
+}
+
 /// 今のDBの様子
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Database {
+    Readable,
+    Broken,
+    /// ファイルがない
+    Missing,
+}
+
+impl Database {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Readable => "readable",
+            Self::Broken => "broken",
+            Self::Missing => "missing",
+        }
+    }
+}
+
+/// 今のDBの様子と、読めた分だけの行
 enum Now {
     Sound,
     /// 開けないか、中が壊れている。読めた分だけの、まだ記録に書けていない行を持つ
@@ -145,33 +178,77 @@ impl Store {
         from: Source,
         accept_loss: bool,
     ) -> Result<Option<Restored>, ChangeError> {
+        let done = self.restore_or_try(request, input, from, accept_loss, false)?;
+        Ok(done.map(|(own, _)| own))
+    }
+
+    /// 戻したらどうなるかを、[`Store::restore`] と同じ道で確かめる。同じ理由で断る。
+    ///
+    /// 鍵を取らず、ほかの操作を待たせない。DB、控え、控えの後の記録を、何も変えない。控えの場所に書けないことの
+    /// ような、書いてみるまで分からないことは、確かめない
+    pub fn preview_restore(
+        &self,
+        request: &Request,
+        input: &Input,
+        from: Source,
+        accept_loss: bool,
+    ) -> Result<Option<Preview>, ChangeError> {
+        let done = self.restore_or_try(request, input, from, accept_loss, true)?;
+        Ok(done.map(|(own, now)| match now {
+            Some(now) => Preview::Tried(own, now),
+            None => Preview::Done(own),
+        }))
+    }
+
+    /// 今のDBの様子も返す。同じ操作の再送なら、最初の返事だけを返す
+    fn restore_or_try(
+        &self,
+        request: &Request,
+        input: &Input,
+        from: Source,
+        accept_loss: bool,
+        trial: bool,
+    ) -> Result<Option<(Restored, Option<Database>)>, ChangeError> {
         let (deadline, met) = (self.deadline(), Met::default());
         // PCごと失った後は、写した控えだけがあり、フォルダもない
         match from {
+            Source::Place(place) if Path::new(place).is_file() && trial => Ok(()),
             Source::Place(place) if Path::new(place).is_file() => fs::create_dir_all(&self.folder),
             _ if self.folder.is_dir() => Ok(()),
             _ => return Err(StoreError::Missing.into()),
         }
         .map_err(StoreError::from)?;
-        let _lock = Lock::acquire(&self.folder.join("lock"), deadline)?;
+        let lock = || Lock::acquire(&self.folder.join("lock"), deadline);
+        let _lock = (!trial).then(lock).transpose()?;
         let judge = |view: &DbView| {
             let own = authorize(view, &request.given, request.decided_by, Special::Restore)?;
             Ok::<_, ChangeError>(own.id)
         };
-        let now = self.look_at_now()?;
-        let mut live = match now {
-            Now::Sound => Some(self.open_to_write(deadline)?),
-            _ => None,
+        let (book, now, mut live) = match trial {
+            true => self.now_in_memory()?,
+            false => {
+                let now = self.look_at_now()?;
+                let live = matches!(now, Now::Sound).then(|| self.open_to_write(deadline));
+                (Book::new(&self.folder), now, live.transpose()?)
+            }
+        };
+        let database = match now {
+            Now::Sound => Database::Readable,
+            Now::Broken(_) => Database::Broken,
+            Now::Missing => Database::Missing,
         };
         if let Some(conn) = &mut live {
-            // 控えが直っていれば、戻すときに、消した分を探さなくてよい
-            self.finish_erasing(conn, deadline)?;
+            if !trial {
+                // 控えが直っていれば、戻すときに、消した分を探さなくてよい
+                self.finish_erasing(conn, deadline)?;
+            }
             let tx = conn.transaction().map_err(StoreError::from)?;
             let key = Key::of(&DbView(&tx), request, input);
             if let Some(record) = Record::find(&tx, request.op)? {
                 let own = serde_json::from_str(record.reply(&key?)?).ok();
                 let own = own.and_then(|own: Value| read_reply(&own["restored"]));
-                return Ok(Some(placed(own.ok_or_else(broken)?, from)));
+                let own = placed(own.ok_or_else(broken)?, from);
+                return Ok(Some((own, None)));
             }
             judge(&DbView(&tx))?;
             key?;
@@ -181,14 +258,21 @@ impl Store {
         };
 
         // 控えを写して、壊れていないかを確かめる
-        self.remove_unfinished_backups()?;
-        self.remove_unfinished()?;
-        let part = self.folder.join(FOLDER);
-        fs::create_dir_all(&part).map_err(StoreError::from)?;
-        let part = part.join(format!("{RESTORING}{}{TAIL}", new_id(request.at)?));
         let mut made = Made::default();
-        made.create(&part)?;
-        let mut own = self.copy(&path, &part, deadline)?;
+        let mut own = if trial {
+            in_memory(&open(&path)?)?
+        } else {
+            self.remove_unfinished_backups()?;
+            self.remove_unfinished()?;
+            let part = self.folder.join(FOLDER);
+            fs::create_dir_all(&part).map_err(StoreError::from)?;
+            let part = part.join(format!("{RESTORING}{}{TAIL}", new_id(request.at)?));
+            made.create(&part)?;
+            self.copy(&path, &part, deadline)?
+        };
+        if let Some(conn) = live.as_ref().filter(|_| trial) {
+            redact::finish_in(conn, self.is_here(&path).then_some(&own))?;
+        }
         let (backup, seen) = describe(&own, place)?;
         if !problems(&own, &backup)?.is_empty() {
             return Err(unavailable("控えが壊れている").into());
@@ -202,7 +286,7 @@ impl Store {
         };
         let key = Key::of(&view, request, input)?;
         let erasures = {
-            let mut lines = notes::whole(&self.folder)?.bodies();
+            let mut lines = book.whole()?.bodies();
             if let Now::Broken(own) = &now {
                 lines.extend(own.iter().cloned());
             }
@@ -217,7 +301,9 @@ impl Store {
             return Err(ChangeError::OpMismatch);
         }
         #[cfg(test)]
-        crate::stop::at("restore:copied");
+        if !trial {
+            crate::stop::at("restore:copied");
+        }
 
         let local = Local::of(&own, request.at)?;
         let (mut ahead, mut sure, mut top) = (Vec::new(), true, 0);
@@ -228,7 +314,7 @@ impl Store {
                 let tx = conn
                     .transaction_with_behavior(TransactionBehavior::Immediate)
                     .map_err(StoreError::from)?;
-                (ahead, sure) = notes::whole(&self.folder)?.ahead(&tx)?;
+                (ahead, sure) = book.whole()?.ahead(&tx)?;
                 let making = Making {
                     tx: &tx,
                     at: request.at,
@@ -236,7 +322,11 @@ impl Store {
                     deadline,
                     met: &met,
                 };
-                previous = Some(self.make_here(&making, &local)?.place);
+                match trial {
+                    // 作るはずの控えのことを、記録の写しに書く。始め直すことになるかも、これで決まる
+                    true => _ = tell(&making, &book, &json!({"kind": "backup"}))?,
+                    false => previous = Some(self.make_here(&making, &local)?.place),
+                }
                 // まだ当てていない行があるのに、覚えている行を進めて確定すると、ここで止まったときに、次に戻す
                 // ときには見落とす
                 match sure && ahead.is_empty() {
@@ -246,14 +336,16 @@ impl Store {
                 unsaid = notes::unsaid(conn)?;
                 top = notes::Record::default().limit(conn)?;
                 #[cfg(test)]
-                crate::stop::at("restore:backed_up");
+                if !trial {
+                    crate::stop::at("restore:backed_up");
+                }
             }
             (None, Now::Broken(own)) => unsaid = own,
             (None, _) => {}
         }
 
-        let linked = self.link(seen)?;
-        let record = notes::whole(&self.folder)?;
+        let linked = self.link(&book, seen)?;
+        let record = book.whole()?;
         let limit = record.limit(&own)?.max(top);
         let limit = match linked.whole && sure {
             true => Ok(limit),
@@ -299,7 +391,7 @@ impl Store {
         // 控えの中と空き領域に、消したものが残っていることがある
         if behind || fixed.redacted > 0 {
             let lines = match behind {
-                true => notes::whole(&self.folder)?.bodies(),
+                true => book.whole()?.bodies(),
                 false => Vec::new(),
             };
             redact::after_restore(&tx, &[lines, unsaid.clone()].concat())?;
@@ -309,7 +401,9 @@ impl Store {
             .and_then(|_| tx.execute("UPDATE meta SET generation = ?1", [&generation]))
             .map_err(StoreError::from)?;
         #[cfg(test)]
-        crate::stop::at("restore:fixed");
+        if !trial {
+            crate::stop::at("restore:fixed");
+        }
         // まだ記録に書けていなかった分と、元にした記録から伝えた分は、書き戻す前に記録する。読めないファイルを
         // 移すと、もう拾えない。移す先も、後で消せるよう、先に記録する
         let time = number(request.at.0)?;
@@ -321,14 +415,14 @@ impl Store {
                 .map(|(obj, own)| notes::shut(*obj, own, time)),
         );
         let mut folder = None;
-        if live.is_none() {
+        if live.is_none() && !trial {
             folder = self.aside(&local)?;
             previous = folder.as_ref().map(|own| format!("{FOLDER}/{own}"));
             let line = |own| json!({"kind": "broken", "folder": own, "at": time}).to_string();
             lines.extend(folder.iter().map(line));
         }
         // 上限の次から始める番号があれば、書き戻す前に、先の上限を書く
-        if !notes::write(&tx, &self.folder, request.at, fixed.top, &lines, &met)? {
+        if !notes::write_in(&tx, &book, request.at, fixed.top, &lines, &met)? {
             return Err(unavailable("戻す前に要ることを、控えの場所に記録できない").into());
         }
         tx.execute("DELETE FROM unsaid", [])
@@ -365,6 +459,9 @@ impl Store {
         .map_err(StoreError::from)?;
         tx.commit().map_err(StoreError::from)?;
         finish_with(&own)?;
+        if trial {
+            return Ok(Some((placed(done, from), Some(database))));
+        }
         #[cfg(test)]
         crate::stop::at("restore:noted");
 
@@ -397,9 +494,50 @@ impl Store {
         done.troubles = met.all();
         // もう書き戻したので、確かめられないだけの失敗も、途中で止まったのと同じに扱い、送り直してもらう
         match self.generation() {
-            Ok(own) if own == generation => Ok(Some(placed(done, from))),
+            Ok(own) if own == generation => Ok(Some((placed(done, from), Some(database)))),
             _ => Err(unavailable("戻したDBを確かめられない。もう戻っているかもしれない").into()),
         }
+    }
+
+    /// 記録と今のDBを、同じ時点のものとして、メモリに写す。
+    ///
+    /// 鍵を取らないので、ほかの変更の途中を見ることがある。変更は、記録を書いてからDBに確定するので、途中では、
+    /// 記録の方が進んで見える。間を置いて読み直し、それでも進んでいれば、本当に進んでいるとみなす
+    fn now_in_memory(&self) -> Result<(Book<'_>, Now, Option<Connection>), StoreError> {
+        let deadline = self.deadline();
+        let mut looks = 0;
+        loop {
+            let book = Book::trial(&self.folder)?;
+            let now = self.look_at_now()?;
+            let mut live = match now {
+                Now::Sound => Some(self.read_until(deadline, |tx| in_memory(tx))?),
+                _ => None,
+            };
+            let record = book.whole()?;
+            let still = notes::whole(&self.folder)? == record;
+            let settled = match &mut live {
+                Some(conn) => {
+                    let (ahead, sure) = record.ahead(&conn.transaction()?)?;
+                    sure && ahead.is_empty()
+                }
+                None => true,
+            };
+            looks += 1;
+            if still && (settled || looks >= LOOKS) {
+                return Ok((book, now, live));
+            }
+            if Instant::now() >= deadline && looks >= LOOKS {
+                return Err(StoreError::Busy);
+            }
+            std::thread::sleep(RETRY);
+        }
+    }
+
+    /// 決まった場所にある控えか。消した後の片付けは、ここにあるものだけに届く
+    fn is_here(&self, path: &Path) -> bool {
+        let folder = fs::canonicalize(self.folder.join(FOLDER));
+        let own = path.parent().map(fs::canonicalize);
+        own.is_some_and(|own| own.is_ok() && own.ok() == folder.ok())
     }
 
     /// 今のDBを、変えずに、中まで調べる。待てば済むものと、新しい形のDBは、壊れているとは見ない
@@ -430,8 +568,8 @@ impl Store {
 
     /// 控えより後の記録。そろっているのは、この場所で使い続けた記録に、控えが覚えている行があり、その後に途切れ
     /// がないときだけ。控えと組の記録は、控えが覚えている分より後のことを持たないので、読まない
-    fn link(&self, seen: Option<String>) -> Result<Linked, StoreError> {
-        let home = notes::whole(&self.folder)?;
+    fn link(&self, book: &Book, seen: Option<String>) -> Result<Linked, StoreError> {
+        let home = book.whole()?;
         let here = home.is_kept_at(&self.folder)? && home.ends_whole();
         let seen = seen.unwrap_or_default();
         // 写したものを置いて使い続けた記録には、写した後の、元の場所の分がない

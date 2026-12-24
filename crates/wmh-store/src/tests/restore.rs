@@ -23,9 +23,20 @@ use crate::backup::Met;
 use crate::notes;
 use crate::{Backup, DbView, Input, Position, Restored, Source};
 
+mod preview;
+
 type Done = Result<Option<Restored>, ChangeError>;
 
+/// 先に試して、何も変えずに、戻したときと同じに答えることを確かめてから、戻す
 fn restore_by(store: &Store, request: &Request, from: Source, accept: bool) -> Done {
+    let tried = preview::unchanged(store, || preview::try_by(store, request, from, accept));
+    let done = restore_only(store, request, from, accept);
+    preview::same(&tried, &done);
+    done
+}
+
+/// 試さずに戻す。戻す途中で止めるときと、書けないようにして断らせるときに使う
+fn restore_only(store: &Store, request: &Request, from: Source, accept: bool) -> Done {
     let input = Input::new("backup restore", &json!(format!("{from:?} {accept}")));
     store.restore(request, &input, from, accept)
 }
@@ -229,7 +240,7 @@ fn wmh_36_37_what_is_gone_comes_back_from_the_record() {
     let record = backups(&root).join("notes.jsonl");
     super::backup::read_only(&record, true);
     let request = by_person(&store, NOON);
-    let refused = restore_by(&store, &request, Source::Id(backup.id), true);
+    let refused = restore_only(&store, &request, Source::Id(backup.id), true);
     super::backup::read_only(&record, false);
     let unavailable = matches!(refused, Err(ChangeError::Store(StoreError::Unavailable(_))));
     assert!(unavailable, "{refused:?}");
@@ -742,7 +753,7 @@ fn a_replacement_stopped_midway_can_be_done_again() {
                 let mut child = Process::start(&own.root, Some(point), &task);
                 child.wait_for(REACHED);
                 let short = super::store(&own.root, Duration::ZERO);
-                let busy = restore_by(&short, &own.request, Source::Id(own.backup.id), false);
+                let busy = restore_only(&short, &own.request, Source::Id(own.backup.id), false);
                 assert_eq!(busy, Err(ChangeError::Store(StoreError::Busy)), "{point}");
                 child.kill();
 
@@ -982,7 +993,7 @@ fn wmh_37_unsaid_notes_are_saved_from_a_broken_database() {
     let record = backups(&own.root).join("notes.jsonl");
     let before = super::contents(&own.root);
     super::backup::read_only(&record, true);
-    let refused = restore_by(&own.store, &own.request, from, false);
+    let refused = restore_only(&own.store, &own.request, from, false);
     super::backup::read_only(&record, false);
     assert!(refused.is_err());
     assert!(super::contents(&own.root) == before);
@@ -1199,7 +1210,7 @@ fn wmh_32_a_restored_relation_follows_its_source() {
     let record = backups(&root).join("notes.jsonl");
     let before = view(&store, |view| view.position().unwrap());
     super::backup::read_only(&record, true);
-    let refused = restore_by(&store, &by_person(&store, NOON), Source::Id(tied.id), false);
+    let refused = restore_only(&store, &by_person(&store, NOON), Source::Id(tied.id), false);
     super::backup::read_only(&record, false);
     assert!(refused.is_err());
     assert_eq!(view(&store, |view| view.position().unwrap()), before);

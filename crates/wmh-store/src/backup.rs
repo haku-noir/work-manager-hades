@@ -18,7 +18,7 @@ use wmh_rules::{Request, Special, authorize};
 use crate::codec::{broken, number, optional_ulid, ulid};
 use crate::export::part_of;
 use crate::lock::Lock;
-use crate::notes::{self, Effect, FOLDER};
+use crate::notes::{self, Book, Effect, FOLDER};
 use crate::request::{Key, Record};
 use crate::schema::OBJECTS;
 use crate::store::{
@@ -255,6 +255,16 @@ pub(crate) fn count(conn: &Connection) -> Result<u64, StoreError> {
     u64::try_from(sum).map_err(|_| broken())
 }
 
+/// 内容を、メモリに写す。試すときに使い、ファイルは作らない
+pub(crate) fn in_memory(from: &Connection) -> Result<Connection, StoreError> {
+    let mut own = Connection::open_in_memory()?;
+    if Copy::new(from, &mut own)?.step(-1)? != StepResult::Done {
+        return Err(StoreError::Busy);
+    }
+    configure(&own)?;
+    Ok(own)
+}
+
 /// 控えのファイルを、変えずに開く
 pub(crate) fn open(path: &Path) -> Result<Connection, StoreError> {
     check_mark(&read_header(path)?)?;
@@ -457,18 +467,7 @@ impl Store {
         crate::stop::at("backup:copied");
         // 前の操作で書けなかった分は、この控えの後に書くと、人が緩めたものまで、戻すときに厳しくなる。書け
         // なくても、控えは使える。控えが覚えている行は、写したときのまま
-        let line = to_note(&own).to_string();
-        let written = notes::beside(making.tx, &self.folder, || {
-            notes::note(
-                making.tx,
-                &self.folder,
-                making.at,
-                &Effect::default(),
-                making.met,
-            )?;
-            notes::write(making.tx, &self.folder, making.at, 0, &[line], making.met)
-        })?;
-        if written {
+        if tell(making, &Book::new(&self.folder), &to_note(&own))? {
             notes::remember(making.tx, &conn)?;
         }
         finish(conn, &part, &own)?;
@@ -542,11 +541,7 @@ impl Store {
 
     /// ほかの場所に書くファイルのことを、控えの後の記録に書く。前に書けなかった分も足す。書けなければ偽
     pub(crate) fn tell_elsewhere(&self, making: &Making, line: &Value) -> Result<bool, StoreError> {
-        let Making { tx, at, met, .. } = *making;
-        notes::beside(tx, &self.folder, || {
-            notes::note(tx, &self.folder, at, &Effect::default(), met)?;
-            notes::write(tx, &self.folder, at, 0, &[line.to_string()], met)
-        })
+        tell(making, &Book::new(&self.folder), line)
     }
 
     /// DBの、確定した内容を写す。書いている接続からは写せないので、読むだけの別の接続を使う
@@ -696,7 +691,7 @@ impl Store {
             }
             let tell = |line: String| {
                 let write = || notes::write(tx, &self.folder, at, 0, &[line], met);
-                notes::beside(tx, &self.folder, write)
+                notes::beside(tx, &Book::new(&self.folder), write)
             };
             if !tell(json!({"kind": "broken_gone", "folder": name}).to_string())? {
                 continue;
@@ -841,6 +836,15 @@ impl Found {
         });
         found.unwrap_or_else(|_| vec!["控えとして開けない".into()])
     }
+}
+
+/// 作る控えのことを、控えの後の記録に書く。前に書けなかった分も足す。書けなければ偽
+pub(crate) fn tell(making: &Making, book: &Book, line: &Value) -> Result<bool, StoreError> {
+    let Making { tx, at, met, .. } = *making;
+    notes::beside(tx, book, || {
+        notes::note_in(tx, book, at, &Effect::default(), met)?;
+        notes::write_in(tx, book, at, 0, &[line.to_string()], met)
+    })
 }
 
 /// 頼まれた場所の書き方で、場所を示す
