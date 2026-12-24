@@ -1671,6 +1671,8 @@ enum Act {
     Lose,
     /// 控えと、今のDBに起きること（[`Walk::restore`]）
     Restore(usize, usize),
+    /// 最後に戻す前の内容の控えから戻す
+    Undo(usize),
 }
 
 struct Walk {
@@ -1693,6 +1695,8 @@ struct Walk {
     /// 場面の残りの手と、場面で作った控え
     plan: VecDeque<Act>,
     marks: [Option<Ulid>; 2],
+    /// 最後に戻す前の内容の控え
+    previous: Option<Ulid>,
     revs: BTreeMap<(TaskId, u32), String>,
     versions: BTreeMap<(TaskId, u32), TaskDef>,
     /// 消した部分。文章のIDと、その中の印
@@ -1734,6 +1738,7 @@ impl Walk {
             names: Vec::new(),
             plan: VecDeque::new(),
             marks: [None; 2],
+            previous: None,
             revs: BTreeMap::new(),
             versions: BTreeMap::new(),
             erased: BTreeSet::new(),
@@ -1762,7 +1767,7 @@ impl Walk {
                     let act = self.plan.pop_front().unwrap();
                     self.act(act);
                 }
-                0..=6 if quiet => self.plan(),
+                0..=9 if quiet => self.plan(),
                 0..=8 if few && self.tasks.len() < TASKS => self.add(),
                 0..=8 => self.edit_any(),
                 9 => self.judge_any(),
@@ -1786,7 +1791,7 @@ impl Walk {
     fn plan(&mut self) {
         let root = self.dice.roll(ROOTS);
         let harm = self.dice.roll(4);
-        let scene = if self.lossy { 2 } else { self.dice.roll(3) };
+        let scene = if self.lossy { 2 } else { self.dice.roll(4) };
         self.plan = match scene {
             // 元の関係のない控えへ戻した間に元を閉じ、関係のある控えへ戻す。元だけを緩めて、また戻す
             0 | 1 if self.tasks.len() < TASKS => {
@@ -1802,7 +1807,7 @@ impl Walk {
                     Act::Judge(root, true),
                     Act::Restore(1, harm),
                     Act::Judge(root, false),
-                    Act::Restore(1, self.dice.roll(2) * 3),
+                    Act::Restore(1, 0),
                 ];
                 all.into()
             }
@@ -1816,6 +1821,18 @@ impl Walk {
                     Act::Lose,
                     Act::Restore(0, 0),
                     Act::Edit(task, None),
+                ];
+                all.into()
+            }
+            // 今のDBが、閉じる前の古い写しに替わったまま戻し、その時の今の内容の控えへ、また戻す
+            3 => {
+                let all = [
+                    Act::Judge(root, false),
+                    Act::Backup(0),
+                    Act::Snapshot,
+                    Act::Judge(root, true),
+                    Act::Restore(0, 1),
+                    Act::Undo(0),
                 ];
                 all.into()
             }
@@ -1850,6 +1867,7 @@ impl Walk {
             Act::Snapshot => self.snapshot(),
             Act::Lose => self.lose(1),
             Act::Restore(slot, harm) => self.restore(self.marks[slot], Some(harm)),
+            Act::Undo(harm) => self.restore(self.previous, Some(harm)),
             _ => {}
         }
     }
@@ -2149,6 +2167,9 @@ impl Walk {
             self.follow(id, (harm > 0).then_some(&opened));
         }
         self.last = Some(id);
+        let mut all = items(&self.store).into_iter();
+        let previous = all.find(|own| Some(&own.0.place) == done.previous.as_ref());
+        self.previous = previous.map(|own| own.0.id);
         self.unsaid = false;
         self.done.push((request, id, done));
         self.count("restored");
