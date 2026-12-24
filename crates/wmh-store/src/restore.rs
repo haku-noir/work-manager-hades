@@ -41,7 +41,7 @@ const TABLES: [(Kind, &str, bool); 9] = [
     (Kind::Question, "questions", true),
 ];
 /// 全体を消した文章
-const ERASED: &str = "［消去］";
+pub(crate) const ERASED: &str = "［消去］";
 /// 書き戻すときに、一度に写すページの数。鍵は、終わるまで放さない
 const PAGES: i32 = 50;
 /// 使った番号の分からない控えから戻すときに、番号を数え始める時刻（2026年1月1日0時、UTC）と、番号を一つ進める

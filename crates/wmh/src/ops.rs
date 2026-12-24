@@ -14,7 +14,7 @@ use crate::refusal::Refusal;
 use crate::reply::{CONTRACT, Reply, reference};
 use crate::show;
 use crate::stamp::{NewIds, now};
-use crate::unsupported::Part;
+use crate::unsupported::DryRun;
 use crate::value_file::ValueFile;
 
 mod make;
@@ -70,6 +70,8 @@ pub struct Operation {
     pub only_json: &'static [&'static str],
     /// 読んだときの更新番号が、必ず要るか（WMH-11）
     pub needs_expect: bool,
+    /// 対象に付けた版が、どの版への操作かを示すか。ほかの操作では、今の版と違えば断る
+    pub names_version: bool,
 }
 
 /// 項目のない操作
@@ -84,6 +86,7 @@ const fn op(name: &'static str, about: &'static str, run: Run, refs: Refs) -> Op
         flags: &[],
         only_json: &[],
         needs_expect: false,
+        names_version: false,
     }
 }
 
@@ -105,6 +108,11 @@ impl Operation {
 
     const fn needs_expect(mut self) -> Self {
         self.needs_expect = true;
+        self
+    }
+
+    const fn names_version(mut self) -> Self {
+        self.names_version = true;
         self
     }
 
@@ -503,6 +511,78 @@ pub const OPERATIONS: &[Operation] = &[
     )
     .texts(&["to", "reason"]),
     op(
+        "artifact add",
+        "成果物を登録する",
+        Run::Change(make::artifact_add),
+        Refs::None,
+    )
+    .texts(&[
+        "title",
+        "kind",
+        "summary",
+        "place",
+        "digest",
+        "availability",
+        "external",
+    ])
+    .only_json(&["made_from", "ai", "derived_from"]),
+    op(
+        "artifact version",
+        "成果物に新しい版を足す。内容が今の版と同じなら、状態だけを変える",
+        Run::Change(make::artifact_version),
+        Refs::One,
+    )
+    .texts(&["place", "digest", "availability"])
+    .only_json(&["made_from"]),
+    // 項目の `as` は、操作する人の `--as` と重なるので、JSONでだけ渡せる
+    op(
+        "artifact integrated",
+        "成果物の版を取り込んだことを記録する。対象には版を付ける",
+        Run::Change(make::artifact_integrated),
+        Refs::One,
+    )
+    .texts(&["into"])
+    .only_json(&["as"])
+    .names_version(),
+    op(
+        "doc add",
+        "文書を足す",
+        Run::Change(make::doc_add),
+        Refs::None,
+    )
+    .texts(&["title", "body", "summary", "state", "external"])
+    .only_json(&["projects", "ai", "derived_from"]),
+    op(
+        "doc revise",
+        "文書を直す。本文を変えると、新しい版になる",
+        Run::Change(make::doc_revise),
+        Refs::One,
+    )
+    .texts(&["title", "body", "summary", "state", "replaced_by", "note"])
+    .only_json(&["projects", "derived_from"])
+    .needs_expect(),
+    op(
+        "link add",
+        "決定を反映した場所か、関係するものを結ぶ",
+        Run::Change(make::link_add),
+        Refs::One,
+    )
+    .texts(&["to", "role"]),
+    op(
+        "link remove",
+        "結び付きを外す",
+        Run::Change(make::link_remove),
+        Refs::One,
+    )
+    .texts(&["to", "role"]),
+    op(
+        "review",
+        "自分の判断として代わりに記録されたものを、認めるか、取り消す",
+        Run::Change(make::review),
+        Refs::None,
+    )
+    .only_json(&["items"]),
+    op(
         "visibility",
         "公開範囲を変える",
         Run::ChangeEach(make::visibility),
@@ -597,7 +677,7 @@ pub fn version() -> Reply {
 /// 領域と最初の管理者を作る。断るものは、`cosmos.toml` を書く前に、できるだけ確かめる
 pub fn init(call: &Call) -> Result<Reply, Refusal> {
     if call.args.has("dry-run") {
-        return Err(Part::InitDryRun.into());
+        return Err(DryRun::Init.into());
     }
     let mut fields = call.fields()?;
     let content = json!({"fields": fields.value()});

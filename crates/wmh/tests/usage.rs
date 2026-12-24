@@ -5,7 +5,7 @@ mod common;
 use std::fs;
 
 use common::world::World;
-use common::{Place, contract, no_codex};
+use common::{Place, contract, no_codex, records};
 use serde_json::{Value, json};
 use wmh_rules::ids::{ArtifactId, Ver};
 use wmh_rules::refs::{Kind, Obj, Ref};
@@ -768,7 +768,6 @@ fn references_are_answered_one_by_one() {
     }
     own.refused("show", &vec![ready.as_str(); 51], None, "invalid_input");
     own.refused("show", &[], None, "invalid_input");
-    own.refused("show", &[&format!("wmh:doc/{OP}")], None, "unsupported");
     // 中身を開かない `resolve` は、どの種類も受ける
     let own = own.ok("resolve", &[&ready, &format!("wmh:goal/{OP}")], None);
     let items = &own["data"]["items"];
@@ -1231,7 +1230,7 @@ fn a_run_is_started_reported_and_settled() {
         ),
         (
             json!({"result": "failed", "summary": "要点", "body": "本文", "artifacts": [{"artifact": format!("wmh:artifact/{OP}"), "place": "x"}]}),
-            "unsupported",
+            "not_found",
         ),
     ] {
         claude.refused("run report", &base, Some(&input.to_string()), code);
@@ -4557,4 +4556,857 @@ fn history_tells_dependencies_and_origins_apart() {
     );
     let codex = links(&[("WMH_FOR", "ai:codex")]);
     assert_eq!(codex, json!([["dependency", null, ["to"]], from]));
+}
+
+// ---- 成果物と文書 ----
+
+fn first(own: &Value) -> &Value {
+    &own["data"]["items"][0]
+}
+
+/// 登録し、版を足し、状態だけを変え、前の版の取り込みを記録する（WMH-13、16）
+#[test]
+fn an_artifact_goes_from_added_to_integrated() {
+    let (place, person, agent) = team();
+    let claude = place.with(&CLAUDE);
+    let me = ["--as", agent.as_str()];
+    let path = "git:abcdef0@abcdef0:a.csv";
+    let input = json!({"kind": "data", "title": "表", "summary": "要点", "place": "file:a.csv", "digest": "sha256:00", "made_from": [path]});
+    let own = claude.make("artifact add", &me, input);
+    let detail = |on: &str| show(&place, &CLAUDE, &[on])[0].take();
+    let shown = detail(&own);
+    assert_eq!(
+        (&shown["summary"], &shown["state"]),
+        (&json!("要点"), &json!("available"))
+    );
+    let part = &shown["detail"];
+    assert_eq!(
+        (&part["kind"], &part["digest"], &part["made_from"]),
+        (&json!("data"), &json!("sha256:00"), &json!([path]))
+    );
+
+    let version = |args: &[&str], input: Value| {
+        let done = claude.ok(
+            "artifact version",
+            &[&[own.as_str()][..], &me, args].concat(),
+            Some(&input.to_string()),
+        );
+        (
+            first(&done)["version"].clone(),
+            first(&done)["state"].clone(),
+        )
+    };
+    // 内容が同じなら、版は増えず、状態だけが変わる
+    assert_eq!(
+        version(
+            &["--place", "file:a.csv", "--availability", "lost"],
+            json!({})
+        ),
+        (json!(1), json!("lost"))
+    );
+    assert_eq!(
+        version(
+            &["--place", "file:b.csv"],
+            json!({"made_from": [format!("{own}@1")]})
+        ),
+        (json!(2), json!("available"))
+    );
+    let (now, before) = (detail(&own), detail(&format!("{own}@1")));
+    assert_eq!(
+        (&now["detail"]["place"], &before["detail"]["place"]),
+        (&json!("file:b.csv"), &json!("file:a.csv"))
+    );
+    assert_eq!(
+        (&now["detail"]["digest"], &now["detail"]["made_from"]),
+        (&Value::Null, &json!([format!("{own}@1")]))
+    );
+
+    // どの版を取り込んだかは、対象の版で示す。今の版でなくてよい
+    let input = json!({"into": "本体 main", "as": path}).to_string();
+    let old = format!("{own}@1");
+    let done = claude.ok(
+        "artifact integrated",
+        &[&[old.as_str()][..], &me].concat(),
+        Some(&input),
+    );
+    assert_eq!(codes(&done), ["not_accepted"]);
+    let told = detail(&own)["detail"]["integrations"].take();
+    assert_eq!(
+        (
+            &told[0]["version"],
+            &told[0]["into"],
+            &told[0]["as"],
+            &told[0]["accepted"]
+        ),
+        (&json!(1), &json!("本体 main"), &json!(path), &json!(false))
+    );
+    let error = claude.refused(
+        "artifact integrated",
+        &[&[own.as_str()][..], &me].concat(),
+        Some(&input),
+        "invalid_input",
+    );
+    assert!(error["message"].as_str().unwrap().contains("版"));
+    claude.refused(
+        "artifact integrated",
+        &[&[format!("{own}@9").as_str()][..], &me].concat(),
+        Some(&input),
+        "not_found",
+    );
+    // ほかの操作は、今の版だけを受ける（WMH-11）
+    claude.refused(
+        "artifact version",
+        &[&[old.as_str()][..], &me, &["--place", "x"]].concat(),
+        None,
+        "conflict",
+    );
+
+    for (op, on, input) in [
+        ("artifact add", None, json!({"title": "表"})),
+        (
+            "artifact add",
+            None,
+            json!({"title": "表", "kind": "data", "availability": "秘"}),
+        ),
+        (
+            "artifact add",
+            None,
+            json!({"title": "表", "kind": "data", "made_from": ["秘"]}),
+        ),
+        ("artifact version", Some(&own), json!({"digest": "x"})),
+        (
+            "artifact version",
+            Some(&own),
+            json!({"place": "x", "title": "秘"}),
+        ),
+        ("artifact version", Some(&person), json!({"place": "x"})),
+        ("artifact integrated", Some(&old), json!({"into": "本体"})),
+        ("artifact integrated", Some(&old), json!({"as": path})),
+    ] {
+        let args: Vec<&str> = on.map(String::as_str).into_iter().chain(me).collect();
+        let error = claude.refused(op, &args, Some(&input.to_string()), "invalid_input");
+        assert!(!error.to_string().contains('秘'), "{op} {error}");
+    }
+}
+
+/// WMH-1、13。報告に、前からある版、前からあるものの新しい版、新しい成果物を、一緒に挙げる
+#[test]
+fn a_report_registers_what_its_run_made() {
+    let (place, _, agent) = team();
+    let claude = place.with(&CLAUDE);
+    let me = ["--as", agent.as_str()];
+    let add = |title: &str| {
+        claude.make(
+            "artifact add",
+            &me,
+            json!({"title": title, "kind": "data", "place": "file:a"}),
+        )
+    };
+    let (kept, grown) = (add("前からある表"), add("育てる表"));
+    let mut input = ready_task(json!({"all": "allow"}));
+    (input["requester"], input["start"]) = (agent.clone().into(), true.into());
+    let task = claude.make("task add", &me, input);
+    let report = |artifacts: Value| {
+        let args = [
+            &[task.as_str()][..],
+            &me,
+            &[
+                "--result",
+                "succeeded",
+                "--summary",
+                "要点",
+                "--body",
+                "本文",
+            ],
+        ]
+        .concat();
+        claude.call(
+            "run report",
+            &args,
+            Some(&json!({"artifacts": artifacts}).to_string()),
+        )
+    };
+    for wrong in [
+        json!([{"ref": kept}]),
+        json!([{"ref": format!("{kept}@1"), "place": "秘"}]),
+        json!([{"artifact": grown, "kind": "秘", "place": "x"}]),
+        json!([{"artifact": grown}]),
+        json!([{"title": "新しい表", "place": "x"}]),
+        json!([{"title": "新しい表", "kind": "data", "place": "x", "summary": "秘"}]),
+        json!([{"artifact": grown, "place": "x"}, {"artifact": grown, "place": "y"}]),
+        json!(["秘"]),
+    ] {
+        let error = report(wrong.clone());
+        assert_eq!(error["error"]["code"], "invalid_input", "{wrong}: {error}");
+        assert!(!error.to_string().contains('秘'));
+    }
+    let done = report(json!([
+        {"ref": format!("{kept}@1")}, {"artifact": grown, "place": "file:b"},
+        {"title": "新しい表", "kind": "data", "place": "file:c", "made_from": [format!("{kept}@1")], "availability": "unverified"},
+    ]));
+    let items = done["data"]["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{done}"))
+        .iter();
+    let of = |kind: &str| {
+        items
+            .clone()
+            .filter(|own| own["ref"].as_str().unwrap().starts_with(kind))
+            .collect::<Vec<_>>()
+    };
+    let (made, reports) = (of("wmh:artifact/"), of("wmh:report/"));
+    assert_eq!(
+        made.iter()
+            .map(|own| (&own["version"], &own["made"]))
+            .collect::<Vec<_>>(),
+        [(&json!(2), &json!(false)), (&json!(1), &json!(true))]
+    );
+    let new = made[1]["ref"].as_str().unwrap();
+    let shown = show(&place, &CLAUDE, &[reports[0]["ref"].as_str().unwrap(), new]);
+    assert_eq!(
+        shown[0]["detail"]["artifacts"],
+        json!([format!("{kept}@1"), format!("{grown}@2"), new])
+    );
+    assert_eq!(
+        (&shown[1]["state"], &shown[1]["detail"]["made_by"]),
+        (&json!("unverified"), &shown[0]["detail"]["run"])
+    );
+}
+
+/// 文書を足し、直し、置き換える。前の版も開ける（WMH-11、13）
+#[test]
+fn a_document_is_revised_and_replaced() {
+    let (place, person, agent) = team();
+    let claude = place.with(&CLAUDE);
+    let me = ["--as", agent.as_str()];
+    let project = place.with(&HUMAN).make(
+        "project add",
+        &["--as", &person],
+        json!({"title": "計画", "ai": {"all": "allow"}}),
+    );
+    let doc = claude.make(
+        "doc add",
+        &me,
+        json!({"title": "検討", "body": "初めの本文", "projects": [project]}),
+    );
+    let next = claude.make(
+        "doc add",
+        &me,
+        json!({"title": "次の検討", "body": "本文", "state": "current"}),
+    );
+    let ask = json!({"kind": "decide", "to": person, "title": "採るか", "text": "本文", "targets": [format!("{doc}@1")]});
+    let question = claude.make("question ask", &me, ask);
+    let detail = |on: &str| show(&place, &CLAUDE, &[on])[0].take();
+    let revise = |on: &str, args: &[&str], input: Value| {
+        claude.call(
+            "doc revise",
+            &[&[on][..], &me, args].concat(),
+            Some(&input.to_string()),
+        )
+    };
+    let part = |own: &Value| {
+        json!([
+            first(own)["version"],
+            first(own)["state"],
+            first(own)["rev"]
+        ])
+    };
+
+    let lacking = revise(&doc, &["--body", "次"], json!({}));
+    assert_eq!(
+        (
+            &lacking["error"]["code"],
+            &lacking["error"]["missing"][0]["field"]
+        ),
+        (&json!("invalid_input"), &json!("expect"))
+    );
+    let done = revise(
+        &doc,
+        &[
+            "--expect",
+            "1",
+            "--body",
+            "次の本文",
+            "--note",
+            "直した",
+            "--state",
+            "current",
+        ],
+        json!({}),
+    );
+    assert_eq!(part(&done), json!([2, "current", 2]));
+    assert_eq!(
+        (&done["warnings"][0]["code"], &done["warnings"][0]["ref"]),
+        (&json!("used_by"), &json!(format!("{question}@1")))
+    );
+    // 題とProjectだけなら、版は増えない
+    assert_eq!(
+        part(&revise(
+            &doc,
+            &["--expect", "2", "--title", "読み方の検討"],
+            json!({"projects": []})
+        )),
+        json!([2, "current", 3])
+    );
+    let (now, before) = (detail(&doc), detail(&format!("{doc}@1")));
+    assert_eq!(
+        (
+            &now["title"],
+            &now["detail"]["body"],
+            &now["detail"]["note"]
+        ),
+        (&json!("読み方の検討"), &json!("次の本文"), &json!("直した"))
+    );
+    assert_eq!(
+        (
+            &before["detail"]["body"],
+            &before["detail"]["note"],
+            &before["changed"]
+        ),
+        (&json!("初めの本文"), &Value::Null, &json!(true))
+    );
+    assert_eq!(
+        (&now["detail"]["projects"], &now["detail"]["owner"]),
+        (&json!([]), &json!(agent))
+    );
+
+    assert_eq!(
+        revise(&doc, &["--expect", "2", "--title", "題"], json!({}))["error"]["code"],
+        "conflict"
+    );
+    assert_eq!(
+        revise(
+            &format!("{doc}@1"),
+            &["--expect", "3", "--title", "題"],
+            json!({})
+        )["error"]["code"],
+        "conflict"
+    );
+    let done = revise(&doc, &["--expect", "3", "--replaced-by", &next], json!({}));
+    assert_eq!(part(&done), json!([2, "replaced", 4]));
+    assert_eq!(detail(&doc)["replaced_by"], json!(next));
+    // WMH-5
+    let error = revise(&next, &["--expect", "1", "--replaced-by", &doc], json!({}));
+    assert_eq!(
+        (&error["error"]["code"], &error["error"]["rule"]),
+        (&json!("blocked"), &json!("WMH-5"))
+    );
+
+    for (op, args, input) in [
+        ("doc add", vec![], json!({"title": "題"})),
+        ("doc add", vec![], json!({"body": "本文"})),
+        (
+            "doc add",
+            vec![],
+            json!({"title": "題", "body": "本文", "state": "replaced"}),
+        ),
+        (
+            "doc add",
+            vec![],
+            json!({"title": "題", "body": "本文", "state": "秘"}),
+        ),
+        (
+            "doc add",
+            vec![],
+            json!({"title": "題", "body": "本文", "projects": [doc]}),
+        ),
+        (
+            "doc revise",
+            vec![doc.as_str(), "--expect", "4"],
+            json!({"state": "current", "replaced_by": next}),
+        ),
+        (
+            "doc revise",
+            vec![doc.as_str(), "--expect", "4"],
+            json!({"body": " "}),
+        ),
+        (
+            "doc revise",
+            vec![doc.as_str(), "--expect", "4"],
+            json!({"external": "none"}),
+        ),
+        (
+            "doc revise",
+            vec![question.as_str(), "--expect", "1"],
+            json!({"title": "題"}),
+        ),
+    ] {
+        let error = claude.refused(
+            op,
+            &[&args[..], &me].concat(),
+            Some(&input.to_string()),
+            "invalid_input",
+        );
+        assert!(!error.to_string().contains('秘'), "{op} {error}");
+    }
+}
+
+/// 本文をまとめて消した版は `lost` になり、題は返す。一部だけを消した版は、残りを返す。消す操作はまだないので、
+/// 表を直に書き換える
+#[test]
+fn an_emptied_body_is_told_as_lost() {
+    let (place, _, agent) = team();
+    let claude = place.with(&CLAUDE);
+    let me = ["--as", agent.as_str()];
+    let doc = claude.make("doc add", &me, json!({"title": "検討", "body": "消す本文"}));
+    let args = [
+        doc.as_str(),
+        "--as",
+        &agent,
+        "--expect",
+        "1",
+        "--body",
+        "消す本文と残り",
+    ];
+    claude.ok("doc revise", &args, None);
+    let mut input = ready_task(json!({"all": "allow"}));
+    (input["requester"], input["start"]) = (agent.clone().into(), true.into());
+    let task = claude.make("task add", &me, input);
+    let args = [
+        &[task.as_str()][..],
+        &me,
+        &[
+            "--result",
+            "failed",
+            "--summary",
+            "要点",
+            "--body",
+            "報告の本文",
+        ],
+    ]
+    .concat();
+    let report = claude.ok("run report", &args, None);
+    let report = report["data"]["items"][1]["ref"].as_str().unwrap();
+    let (first, second) = (format!("{doc}@1"), format!("{doc}@2"));
+    let read = |op: &str| {
+        let own = claude.ok(op, &[&first, &second, &doc, report], None);
+        let items = own["data"]["items"].as_array().unwrap().iter();
+        items
+            .map(|own| own["status"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    // 書いた人が、消した印と同じ文字を書いただけなら、失われていない
+    claude.make(
+        "doc add",
+        &me,
+        json!({"title": "印の説明", "body": "［消去］"}),
+    );
+    assert_eq!(read("show"), ["ok"; 4]);
+    erase(&place, "消す本文");
+    erase(&place, "報告の本文");
+    let conn = rusqlite::Connection::open(place.db()).unwrap();
+    let sql = "UPDATE texts SET body = '［消去］と残り', erasures = erasures + 1 WHERE body = '消す本文と残り'";
+    assert_eq!(conn.execute(sql, []).unwrap(), 1);
+    assert_eq!(read("show"), ["lost", "ok", "ok", "lost"]);
+    assert_eq!(read("resolve"), ["lost", "ok", "ok", "lost"]);
+    let shown = show(&place, &CLAUDE, &[&first, &second]);
+    assert_eq!(
+        (&shown[0]["title"], shown[0].get("detail")),
+        (&json!("検討"), None)
+    );
+    assert_eq!(shown[1]["detail"]["body"], "［消去］と残り");
+}
+
+/// WMH-17。文書と成果物に結んだもの、注記、作った元は、送れるものだけを見せる
+#[test]
+fn wmh_17_documents_and_artifacts_show_only_what_the_reader_may_know() {
+    let (place, person, agent) = team();
+    let (human, claude) = (place.with(&HUMAN), place.with(&CLAUDE));
+    let me = ["--as", person.as_str()];
+    let open = json!({"all": "allow"});
+    let project = human.make("project add", &me, json!({"title": "計画", "ai": open}));
+    let source = human.make(
+        "doc add",
+        &me,
+        json!({"title": "元の文書", "body": "本文", "ai": open}),
+    );
+    let doc = claude.make(
+        "doc add",
+        &["--as", &agent],
+        json!({"title": "検討", "body": "本文", "projects": [project]}),
+    );
+    let made = json!({"title": "図", "kind": "図", "place": "file:a", "made_from": [format!("{source}@1#sec=預かった見出し")]});
+    let artifact = human.make("artifact add", &me, made);
+    let integrated = json!({"into": "預かった取り込み先", "as": format!("{source}@1")}).to_string();
+    human.ok(
+        "artifact integrated",
+        &[&format!("{artifact}@1"), "--as", &person],
+        Some(&integrated),
+    );
+    fs::write(
+        place.dir.join("ai.jsonl"),
+        json!({"ai": no_codex()}).to_string() + "\n",
+    )
+    .unwrap();
+    // 会話の中の注記は、注記だけが、会話の値を持つ。本文を変えなければ、履歴の理由になる（WMH-33）
+    let talk = claude.clone().set("WMH_AI", "@ai.jsonl");
+    let args = [
+        &doc,
+        "--as",
+        &agent,
+        "--expect",
+        "1",
+        "--state",
+        "current",
+        "--note",
+        "預かった注記",
+    ];
+    talk.ok("doc revise", &args, None);
+    let codex = place.with(&[("WMH_FOR", "ai:codex")]);
+    let close = |on: &str| {
+        let args = [on, "--as", &person, "--linked", "no"];
+        human.ok(
+            "visibility",
+            &args,
+            Some(&json!({"ai": no_codex()}).to_string()),
+        )
+    };
+    close(&project);
+    let shown = codex.ok("show", &[&doc], None);
+    let own = first(&shown);
+    assert_eq!(
+        (&own["status"], &own["detail"]["projects"], &own["hidden"]),
+        (&json!("ok"), &json!([]), &json!(["projects"]))
+    );
+    let history = codex.ok("history", &[&doc], None);
+    assert!(!history.to_string().contains("預かった"), "{history}");
+    // 会話の中で本文と注記を書くと、文書も厳しくなる。人が文書を緩めても、注記は会話の値のまま
+    let args = [
+        &doc,
+        "--as",
+        &agent,
+        "--expect",
+        "2",
+        "--body",
+        "次の本文",
+        "--note",
+        "預かった注記",
+    ];
+    talk.ok("doc revise", &args, None);
+    assert_eq!(
+        first(&codex.ok("show", &[&doc], None))["status"],
+        "withheld"
+    );
+    human.ok(
+        "visibility",
+        &[&doc, "--as", &person],
+        Some(&json!({"ai": open}).to_string()),
+    );
+    let shown = codex.ok("show", &[&doc], None);
+    let own = &first(&shown)["detail"];
+    assert_eq!(
+        (&own["body"], &own["note"]),
+        (&json!("次の本文"), &Value::Null)
+    );
+    assert_eq!(first(&shown)["hidden"], json!(["projects", "note"]));
+    assert_eq!(
+        show(&place, &CLAUDE, &[&doc])[0]["detail"]["note"],
+        "預かった注記"
+    );
+    // 元の文書を厳しくすると、元にした成果物も厳しくなる（WMH-26、32）
+    close(&source);
+    assert_eq!(
+        first(&codex.ok("show", &[&artifact], None))["status"],
+        "withheld"
+    );
+    let shown = show(&place, &CLAUDE, &[&artifact]);
+    assert_eq!(
+        (
+            &shown[0]["ai"],
+            &shown[0]["detail"]["integrations"][0]["into"]
+        ),
+        (&no_codex(), &json!("預かった取り込み先"))
+    );
+}
+
+/// どの種類にも結べ、外せる。もう結んであるものと、ないものは断る（WMH-8、11、17）
+#[test]
+fn links_are_added_and_removed() {
+    let (place, person, agent) = team();
+    let (human, claude) = (place.with(&HUMAN), place.with(&CLAUDE));
+    let me = ["--as", person.as_str()];
+    let open = json!({"all": "allow"});
+    let doc = human.make(
+        "doc add",
+        &me,
+        json!({"title": "検討", "body": "本文", "ai": open}),
+    );
+    let ask = json!({"kind": "decide", "to": person, "title": "題", "text": "本文", "ai": open, "conclusion": {"text": "決めた"}});
+    let question = human.make("question ask", &me, ask);
+    let task = human.make("task add", &me, ready_task(open.clone()));
+    let link = |op: &str, on: &str, to: &str, role: &str| {
+        human.call(op, &[on, "--as", &person, "--to", to, "--role", role], None)
+    };
+    let path = "git:abcdef0@abcdef0:docs/a.md";
+    let pinned = format!("{doc}@1#sec=見出し");
+    for to in [path, pinned.as_str()] {
+        assert_eq!(
+            first(&link("link add", &question, to, "reflected_in"))["made"],
+            false
+        );
+    }
+    assert_eq!(
+        show(&place, &CLAUDE, &[&question])[0]["detail"]["reflected_in"],
+        json!([path, pinned])
+    );
+    assert_eq!(
+        link("link add", &question, path, "reflected_in")["error"]["code"],
+        "blocked"
+    );
+    assert_eq!(
+        first(&link("link add", &question, path, "related"))["rev"],
+        4
+    );
+    assert_eq!(
+        first(&link("link remove", &question, path, "reflected_in"))["rev"],
+        5
+    );
+    assert_eq!(
+        link("link remove", &question, path, "reflected_in")["error"]["code"],
+        "blocked"
+    );
+    assert_eq!(
+        show(&place, &CLAUDE, &[&question])[0]["detail"]["reflected_in"],
+        json!([pinned])
+    );
+    for on in [&task, &doc] {
+        assert_eq!(
+            first(&link(
+                "link add",
+                on,
+                "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=3",
+                "related"
+            ))["ref"]
+                .as_str()
+                .unwrap()
+                .split('@')
+                .next()
+                .unwrap(),
+            on
+        );
+    }
+    // 反映した場所は、後から変わらない形だけ
+    for (on, to, role) in [
+        (&question, doc.as_str(), "reflected_in"),
+        (&question, "wmh:doc/秘", "related"),
+        (&question, path, "秘"),
+        (&person, path, "related"),
+    ] {
+        let error = link("link add", on, to, role);
+        assert_eq!(error["error"]["code"], "invalid_input", "{error}");
+        assert!(!error.to_string().contains('秘'));
+    }
+    for args in [&["--to", path][..], &["--role", "related"]] {
+        human.refused(
+            "link add",
+            &[&[question.as_str()][..], &me, args].concat(),
+            None,
+            "invalid_input",
+        );
+    }
+    // 結べるのは、公開範囲を厳しくできる人
+    let args = [
+        task.as_str(),
+        "--as",
+        &agent,
+        "--to",
+        path,
+        "--role",
+        "related",
+    ];
+    assert_eq!(
+        claude.refused("link add", &args, None, "not_permitted")["rule"],
+        "WMH-8"
+    );
+    // 相手を送れなければ、結ぶことも、結んであるかを知ることもできない
+    let args = [&doc, "--as", &person, "--linked", "no"];
+    human.ok(
+        "visibility",
+        &args,
+        Some(&json!({"ai": no_codex()}).to_string()),
+    );
+    let codex = place.with(&[("WMH_FOR", "ai:codex")]);
+    let shown = codex.ok("show", &[&question], None);
+    assert_eq!(
+        (
+            &first(&shown)["detail"]["reflected_in"],
+            &first(&shown)["hidden"]
+        ),
+        (&json!([]), &json!(["reflected_in"]))
+    );
+    for op in ["link add", "link remove"] {
+        let args = [
+            question.as_str(),
+            "--as",
+            &agent,
+            "--to",
+            &pinned,
+            "--role",
+            "reflected_in",
+        ];
+        codex.refused(op, &args, None, "withheld");
+    }
+}
+
+/// WMH-17。送れない成果物と文書への操作は、どれも同じに断る
+#[test]
+fn wmh_17_refusals_on_withheld_documents_are_all_alike() {
+    let (place, person, agent) = team();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let artifact = human.make(
+        "artifact add",
+        &me,
+        json!({"title": "図", "kind": "図", "place": "x", "ai": no_codex()}),
+    );
+    let doc = human.make(
+        "doc add",
+        &me,
+        json!({"title": "題", "body": "本文", "ai": no_codex()}),
+    );
+    let link: &[&str] = &["--to", "git:abcdef0@abcdef0:a.md", "--role", "related"];
+    always_withheld(
+        &place,
+        &agent,
+        &artifact,
+        &[
+            ("artifact version", &["--place", "y"]),
+            ("link add", link),
+            ("link remove", link),
+            ("history", &[]),
+        ],
+    );
+    always_withheld(
+        &place,
+        &agent,
+        &doc,
+        &[("link add", link), ("history", &[])],
+    );
+    let codex = place.with(&[("WMH_FOR", "ai:codex")]);
+    let mut answers = Vec::new();
+    for (version, expect) in [("", "1"), ("", "99"), ("@1", "1"), ("@9", "99")] {
+        let args = [
+            &format!("{doc}{version}"),
+            "--as",
+            &agent,
+            "--expect",
+            expect,
+            "--title",
+            "題",
+        ];
+        answers.push(codex.refused("doc revise", &args, None, "withheld"));
+    }
+    let input = json!({"into": "本体", "as": "git:abcdef0@abcdef0:a.md"}).to_string();
+    for version in ["@1", "@9"] {
+        let args = [&format!("{artifact}{version}"), "--as", &agent];
+        answers.push(codex.refused("artifact integrated", &args, Some(&input), "withheld"));
+    }
+    assert!(answers.iter().all(|own| *own == answers[0]), "{answers:#?}");
+}
+
+// ---- 代理の記録の確認 ----
+
+/// WMH-25。まだ有効な判断は取り消す。ほかの判断は、印を付け、直す操作を知らせる
+#[test]
+fn wmh_25_a_person_reviews_what_was_recorded_for_them() {
+    let (place, person, agent) = team();
+    let (human, claude) = (place.with(&HUMAN), place.with(&CLAUDE));
+    let source = "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=3";
+    let proxied = [
+        "--as",
+        agent.as_str(),
+        "--decided-by",
+        &person,
+        "--source",
+        source,
+    ];
+    let by = |op: &str, args: &[&str], input: Value| {
+        claude.ok(op, &[args, &proxied].concat(), Some(&input.to_string()))
+    };
+    let review = |items: Value, more: &[&str]| {
+        let args = [&["--as", person.as_str()], more].concat();
+        human.call("review", &args, Some(&json!({"items": items}).to_string()))
+    };
+    let open = json!({"all": "allow"});
+    let ask = json!({"kind": "decide", "to": person, "title": "題", "text": "本文", "ai": open});
+    let question = human.make("question ask", &["--as", &person], ask);
+    let task = human.make("task add", &["--as", &person], ready_task(open));
+    by(
+        "question conclude",
+        &[&question, "--expect", "1", "--text", "決めた"],
+        json!({}),
+    );
+    by("task edit", &[&task, "--purpose", "次の目的"], json!({}));
+    by("task edit", &[&task, "--title", "次の題"], json!({}));
+    let [concluded, purpose, title] = &records(&place)[..] else {
+        panic!()
+    };
+
+    // 人が本人として行う。理由は、まだ有効な判断を取り消すときに要る
+    let item =
+        |record: &str, action: &str| json!({"record": record, "action": action, "reason": "違う"});
+    let input = json!({"items": [item(concluded, "cancel")]}).to_string();
+    let error = claude.refused("review", &["--as", &agent], Some(&input), "needs_person");
+    assert_eq!(error["rule"], "WMH-25");
+    let lacking = review(json!([{"record": concluded, "action": "cancel"}]), &[]);
+    assert_eq!(lacking["error"]["missing"][0]["field"], "reason");
+    for wrong in [
+        json!([]),
+        json!([{"action": "confirm"}]),
+        json!([{"record": concluded}]),
+        json!([{"record": "秘", "action": "confirm"}]),
+        json!([{"record": concluded, "action": "秘"}]),
+        json!([{"record": concluded, "action": "confirm", "秘": 1}]),
+        json!([item(concluded, "confirm"), item(concluded, "cancel")]),
+    ] {
+        let error = review(wrong.clone(), &[]);
+        assert_eq!(error["error"]["code"], "invalid_input", "{wrong}: {error}");
+        assert!(!error.to_string().contains('秘'));
+    }
+    assert_eq!(
+        review(json!([item(OP, "confirm")]), &[])["error"]["code"],
+        "not_found"
+    );
+
+    // 答えは取り消され、問いは次の版で未解決に戻る。前の版の答えには、認めなかったことが残る
+    let done = review(json!([item(concluded, "cancel")]), &[]);
+    assert_eq!(
+        (
+            &first(&done)["state"],
+            &first(&done)["version"],
+            codes(&done)
+        ),
+        (&json!("open"), &json!(2), vec![])
+    );
+    let before =
+        show(&place, &CLAUDE, &[&format!("{question}@1")])[0]["detail"]["conclusion"].take();
+    assert_eq!(
+        (&before["text"], &before["proxy"]),
+        (&json!("決めた"), &json!("rejected"))
+    );
+    assert_eq!(
+        review(json!([item(concluded, "confirm")]), &[])["error"]["code"],
+        "blocked"
+    );
+
+    // 定義の直しは、印を付けるだけで、直す操作を知らせる。試すときと、直した後の送り直しでは知らせない
+    let both = json!([item(purpose, "cancel"), item(title, "confirm")]);
+    assert_eq!(codes(&review(both.clone(), &["--dry-run"])), [""; 0]);
+    let done = review(both.clone(), &["--op", OP]);
+    let told = &done["warnings"][0];
+    assert_eq!(
+        (&told["code"], &told["ref"], &told["next"]),
+        (&json!("not_undone"), &json!(task), &json!(["task edit"]))
+    );
+    assert_eq!(done["warnings"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        show(&place, &CLAUDE, &[&task])[0]["detail"]["purpose"],
+        "次の目的"
+    );
+    assert_eq!(review(both, &["--op", OP])["data"], done["data"]);
+    assert_eq!(records(&place), [""; 0]);
+    let history = human.ok("history", &[&task, "--as", &person], None);
+    let events = history["data"]["events"].as_array().unwrap().iter();
+    let marks: Vec<&Value> = events.filter_map(|own| own.get("proxy")).collect();
+    assert_eq!(marks, ["rejected", "confirmed"]);
 }

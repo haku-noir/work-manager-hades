@@ -1,16 +1,16 @@
 //! 入力から、規則に渡す操作を作る。形だけを確かめ、できるかは規則に任せる。
 
-use serde_json::Value;
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::reject::Input;
-use wmh_rules::rows::{ActorKind, AnswerKind, Assessed, Life, Node, QuestionKind};
+use wmh_rules::rows::{
+    ActorKind, AnswerKind, Assessed, Availability, DocState, Life, Node, QuestionKind,
+};
 use wmh_rules::*;
 
 use super::Target;
 use crate::input::{Fields, SUMMARY, TITLE, criterion};
 use crate::refusal::Refusal;
-use crate::unsupported::Part;
 
 type Made = Result<Op, Refusal>;
 
@@ -361,25 +361,48 @@ pub fn run_start(_: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
     Ok(Op::RunStart(TaskStep { task, expect }))
 }
 
-/// 報告に挙げる成果物
-enum Listed {
-    Known(ArtifactId, Ver),
-    /// 報告と一緒に登録するもの
-    New,
+/// 成果物の版の内容
+fn content(fields: &mut Fields) -> Result<ArtifactContent, Refusal> {
+    Ok(ArtifactContent {
+        place: fields.text("place")?,
+        digest: fields.text("digest")?,
+        made_from: fields.refs("made_from")?,
+        availability: fields.named("availability", Availability::from_name)?,
+    })
 }
 
-fn listed(value: &Value) -> Option<Listed> {
-    let own = value.as_object()?;
-    let Some(to) = own.get("ref") else {
-        let new = own.contains_key("artifact") || own.contains_key("title");
-        return new.then_some(Listed::New);
-    };
-    match Ref::parse(to.as_str()?)? {
-        Ref::Wmh(obj, Some(version), _) if obj.kind == Kind::Artifact && own.len() == 1 => {
-            Some(Listed::Known(ArtifactId(obj.id), version))
+/// 報告に挙げる成果物。前からある版か、実行が作った新しい版か、新しい成果物
+fn listed(mut own: Fields) -> Result<ReportedArtifact, Refusal> {
+    let listed = if own.has("ref") {
+        match own.reference("ref")? {
+            Some(Ref::Wmh(obj, Some(version), _)) if obj.kind == Kind::Artifact => {
+                ReportedArtifact::Listed(ArtifactId(obj.id), version)
+            }
+            _ => {
+                return Err(Refusal::invalid(
+                    "artifacts の ref は、wmh:artifact/<ID>@<版> の形で渡す",
+                ));
+            }
         }
-        _ => None,
-    }
+    } else if let Some(obj) = own.object("artifact", Kind::Artifact)? {
+        if own.has("kind") {
+            return Err(Refusal::invalid(
+                "前からある成果物の種類は、変えられない。kind を外してください",
+            ));
+        }
+        ReportedArtifact::Version {
+            artifact: ArtifactId(obj.id),
+            content: content(&mut own)?,
+        }
+    } else {
+        ReportedArtifact::New {
+            title: own.line("title", TITLE)?.unwrap_or_default(),
+            kind: own.text("kind")?.unwrap_or_default(),
+            content: content(&mut own)?,
+        }
+    };
+    own.finish()?;
+    Ok(listed)
 }
 
 pub fn run_report(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
@@ -392,15 +415,8 @@ pub fn run_report(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
         };
     let result = fields.named("result", Ending::from_name)?;
     let hint = "succeeded、failed、interrupted のどれかが要る";
-    let mut artifacts = Vec::new();
-    for own in fields.all("artifacts", listed)?.unwrap_or_default() {
-        match own {
-            Listed::Known(id, version) => {
-                artifacts.push(ReportedArtifact::Listed(id, version));
-            }
-            Listed::New => return Err(Part::NewArtifact.into()),
-        }
-    }
+    let artifacts = fields.inners("artifacts")?.unwrap_or_default();
+    let artifacts = artifacts.into_iter().map(listed);
     let corrects = fields.object("corrects", Kind::Report)?;
     let executor = fields.object("executor", Kind::Actor)?;
     Ok(Op::RunReport(RunReport {
@@ -411,7 +427,7 @@ pub fn run_report(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
         body: fields.text("body")?.unwrap_or_default(),
         checked: fields.text("checked")?,
         unchecked: fields.text("unchecked")?,
-        artifacts,
+        artifacts: artifacts.collect::<Result<_, _>>()?,
         corrects: corrects.map(|own| ReportId(own.id)),
         executor: executor.map(|own| ActorId(own.id)),
         ai: fields.ai()?,
@@ -428,6 +444,113 @@ pub fn run_settle(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
         expect,
         to: needed(to, "to", "決める状態", hint)?,
         reason: fields.text("reason")?.unwrap_or_default(),
+    }))
+}
+
+pub fn artifact_add(fields: &mut Fields, _: &str, _: Option<Rev>) -> Made {
+    Ok(Op::ArtifactAdd(ArtifactAdd {
+        title: fields.line("title", TITLE)?.unwrap_or_default(),
+        summary: fields.line("summary", SUMMARY)?,
+        kind: fields.text("kind")?.unwrap_or_default(),
+        content: content(fields)?,
+        ai: fields.ai()?,
+        external: fields.external()?,
+        derived_from: fields.derived_from()?,
+    }))
+}
+
+pub fn artifact_version(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    Ok(Op::ArtifactVersion(ArtifactVersionAdd {
+        artifact: ArtifactId(on(own, Kind::Artifact)?),
+        expect,
+        content: content(fields)?,
+    }))
+}
+
+/// どの版を取り込んだかを、対象の版で示す。今の版でなくてよい
+pub fn artifact_integrated(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    let Some(Ref::Wmh(obj, Some(version), None)) = Ref::parse(own) else {
+        return Err(Refusal::invalid(
+            "対象は、取り込んだ版を付けて、wmh:artifact/<ID>@<版> の形で渡す",
+        ));
+    };
+    let integrated_as = fields.reference("as")?;
+    let hint = "取り込んだ後の版の参照は、必ず要る";
+    Ok(Op::ArtifactIntegrated(ArtifactIntegrated {
+        artifact: ArtifactId(on(&obj.to_string(), Kind::Artifact)?),
+        version,
+        expect,
+        into: fields.text("into")?.unwrap_or_default(),
+        integrated_as: needed(integrated_as, "as", "取り込んだ後の版", hint)?,
+    }))
+}
+
+pub fn doc_add(fields: &mut Fields, _: &str, _: Option<Rev>) -> Made {
+    let projects = fields.objects("projects", Kind::Project)?;
+    Ok(Op::DocAdd(DocAdd {
+        title: fields.line("title", TITLE)?.unwrap_or_default(),
+        summary: fields.line("summary", SUMMARY)?,
+        body: fields.text("body")?.unwrap_or_default(),
+        state: fields.named("state", DocState::from_name)?,
+        projects: ids(projects.unwrap_or_default(), ProjectId),
+        ai: fields.ai()?,
+        external: fields.external()?,
+        derived_from: fields.derived_from()?,
+    }))
+}
+
+pub fn doc_revise(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    let projects = fields.objects("projects", Kind::Project)?;
+    let replaced_by = fields.object("replaced_by", Kind::Doc)?;
+    Ok(Op::DocRevise(DocRevise {
+        doc: DocId(on(own, Kind::Doc)?),
+        expect,
+        title: fields.line("title", TITLE)?,
+        body: fields.text("body")?,
+        summary: fields.line("summary", SUMMARY)?,
+        projects: projects.map(|own| ids(own, ProjectId)),
+        state: fields.named("state", DocState::from_name)?,
+        replaced_by: replaced_by.map(|own| DocId(own.id)),
+        note: fields.text("note")?,
+        derived_from: fields.derived_from()?,
+    }))
+}
+
+fn link(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Result<LinkStep, Refusal> {
+    let to = fields.reference("to")?;
+    let role = fields.named("role", LinkRole::from_name)?;
+    let bad = || Refusal::invalid("対象は、wmh:<種類>/<ID> の形で渡す");
+    Ok(LinkStep {
+        from: object(own).ok_or_else(bad)?,
+        expect,
+        to: needed(to, "to", "結ぶ相手", "結ぶ相手の参照は必ず要る")?,
+        role: needed(role, "role", "結び方", "reflected_in か related が要る")?,
+    })
+}
+
+pub fn link_add(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    link(fields, own, expect).map(Op::LinkAdd)
+}
+
+pub fn link_remove(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
+    link(fields, own, expect).map(Op::LinkRemove)
+}
+
+pub fn review(fields: &mut Fields, _: &str, _: Option<Rev>) -> Made {
+    let all = fields.inners("items")?.unwrap_or_default().into_iter();
+    let items = all.map(|mut own| {
+        let record = own.named("record", Ulid::parse)?;
+        let action = own.named("action", ReviewAction::from_name)?;
+        let item = ReviewItem {
+            record: ProxyId(needed(record, "record", "代理の記録のID", "必ず要る")?),
+            action: needed(action, "action", "認めるか", "confirm か cancel が要る")?,
+            reason: own.text("reason")?,
+        };
+        own.finish()?;
+        Ok(item)
+    });
+    Ok(Op::Review(ProxyReview {
+        items: items.collect::<Result<_, Refusal>>()?,
     }))
 }
 

@@ -21,7 +21,7 @@ use crate::place::{bad_variable, places, variable};
 use crate::refusal::{Refusal, trouble, warning};
 use crate::reply::{Reply, SPACE, reference};
 use crate::secret;
-use crate::show::versions;
+use crate::show::{self, versions};
 use crate::stamp::{NewIds, now};
 use crate::value_file::ValueFile;
 
@@ -228,7 +228,7 @@ impl Call {
             for (own, expect) in &mut current {
                 // 必ず要る番号がなければ、版の違いより先に、規則がそれを示す
                 let lacks = operation.needs_expect && expect.is_none();
-                if !lacks && is_outdated(view, own)? {
+                if !lacks && !operation.names_version && is_outdated(view, own)? {
                     *expect = Some(Rev(0));
                 }
             }
@@ -244,7 +244,14 @@ impl Call {
         };
         match secret.filter(|_| stopped.get()) {
             Some(refusal) => Err(refusal),
-            None => Ok(changed(done?)),
+            None => {
+                let mut reply = changed(done?);
+                if let (Op::Review(review), false) = (&op, self.args.has("dry-run")) {
+                    let told = show::remedies(&store, &request.given, review);
+                    reply.warnings.extend(told);
+                }
+                Ok(reply)
+            }
         }
     }
 }
