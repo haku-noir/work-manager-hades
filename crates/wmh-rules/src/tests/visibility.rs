@@ -438,7 +438,7 @@ pub fn check(
     assert!(bodies.eq(wanted.map(|body| (body, targets[0]))));
     let reason = written.first();
     // 初めに指定した値より厳しくはならないので、知らせることはない
-    assert_eq!(outcome.warnings, []);
+    assert_eq!(others(outcome), []);
     let pairs = pairs(old);
     for (root, after) in turns.iter().filter(|_| limit.is_some()) {
         // WMH-17：一緒に緩めたなら、変わらなかったものも含めて、届く対象のすべてが読めた

@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::io::Read;
 
 use serde_json::{Value, json};
+use wmh_rules::change::WarningCode;
 use wmh_rules::ids::{ActorId, OpId, Rev, Ulid};
 use wmh_rules::refs::{Kind, Ref};
 use wmh_rules::reject::{Reason, Stop};
@@ -289,6 +290,9 @@ pub fn warnings(reply: &wmh_store::Reply) -> Vec<Value> {
         let mut value = json!({"code": own.code.name(), "message": warning(own.code)});
         if let Some((obj, version)) = own.obj {
             value["ref"] = reference(obj, version).into();
+        }
+        if own.code == WarningCode::ProxyUnreviewed {
+            value["next"] = json!(["inbox"]);
         }
         value
     });

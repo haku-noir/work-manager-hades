@@ -636,7 +636,7 @@ fn check(
     };
     visibility::check_values(world, old, &edited, false, None);
     assert_eq!(
-        outcome.warnings,
+        others(outcome),
         Vec::from_iter(closer(world, old, request, op, by.kind).then_some(Warning {
             code: WarningCode::StricterApplied,
             obj: Some((target, None)),

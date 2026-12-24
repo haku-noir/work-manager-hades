@@ -415,5 +415,8 @@ pub fn warning(code: WarningCode) -> &'static str {
             "厳しくしたことか消したことを、控えの場所の記録に書けなかった。次の操作で足す"
         }
         WarningCode::RevokeSecret => "消しても届かない所がある。秘密そのものを無効にしてください",
+        WarningCode::ProxyUnreviewed => {
+            "代わりに記録した。判断した本人に、inbox で確かめてもらってください"
+        }
     }
 }

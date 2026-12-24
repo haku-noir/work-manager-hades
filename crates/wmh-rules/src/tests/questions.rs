@@ -868,7 +868,7 @@ pub fn check(
             (own.rev(), flow::version_of(own), made)
         );
     }
-    let warnings = outcome.warnings.iter().map(|own| (own.code, own.obj));
+    let warnings = others(outcome).iter().map(|own| (own.code, own.obj));
     let expected = warned
         .iter()
         .map(|obj| (WarningCode::StricterApplied, Some((*obj, None))));

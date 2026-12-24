@@ -513,7 +513,7 @@ pub fn check(
         obj: Some((obj, None)),
     };
     assert_eq!(
-        outcome.warnings,
+        others(outcome),
         Vec::from_iter((closed != first).then_some(warning))
     );
     now.held.audience = new.now.held.audience.clone();

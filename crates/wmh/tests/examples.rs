@@ -76,7 +76,15 @@ fn even(mut reply: Value) -> Value {
 }
 
 fn same(place: &Place, example: &Value) {
-    let got = play(place, example);
+    let mut got = play(place, example);
+    // 代わりに記録したことの知らせは、例にあるときだけ比べる。付く条件は usage.rs で確かめる
+    let unreviewed = |own: &Value| own["code"] == "proxy_unreviewed";
+    let warnings = example["stdout"]["warnings"].as_array();
+    if !warnings.is_some_and(|all| all.iter().any(unreviewed))
+        && let Some(all) = got["warnings"].as_array_mut()
+    {
+        all.retain(|own| !unreviewed(own));
+    }
     assert_eq!(
         even(got),
         even(example["stdout"].clone()),

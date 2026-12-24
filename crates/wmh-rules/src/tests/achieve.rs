@@ -321,8 +321,7 @@ pub fn check(
         }
         seen.extend((uses && shows).then(|| "使った親がいる".into()));
     }
-    let told: Vec<_> = outcome
-        .warnings
+    let told: Vec<_> = others(outcome)
         .iter()
         .map(|own| (own.code, own.obj.unwrap()))
         .collect();

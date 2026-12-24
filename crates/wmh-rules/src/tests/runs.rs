@@ -629,7 +629,7 @@ pub fn check(
         all.sort();
         all
     };
-    let missing = warned.iter().filter(|own| !outcome.warnings.contains(own));
+    let missing = warned.iter().filter(|own| !others(outcome).contains(own));
     let missing: Vec<Obj> = missing.map(|own| own.obj.unwrap().0).collect();
     assert!(
         missing
@@ -637,11 +637,8 @@ pub fn check(
             .all(|obj| quiet.len() > 1 && quiet.contains(obj)),
         "{op:?}"
     );
-    warned.retain(|own| outcome.warnings.contains(own));
-    assert_eq!(
-        (set(&outcome.warnings), outcome.grant),
-        (set(&warned), None)
-    );
+    warned.retain(|own| others(outcome).contains(own));
+    assert_eq!((set(others(outcome)), outcome.grant), (set(&warned), None));
 
     // 履歴。理由は、確定した実行にだけ付く
     let mut reason = None;

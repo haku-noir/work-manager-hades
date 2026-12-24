@@ -79,6 +79,8 @@ names! {
         ValueFileFailed = "value_file_failed",
         BackupNoteFailed = "backup_note_failed",
         RevokeSecret = "revoke_secret",
+        /// 代わりに記録したので、本人の確かめを待っている。
+        ProxyUnreviewed = "proxy_unreviewed",
     }
 }
 
