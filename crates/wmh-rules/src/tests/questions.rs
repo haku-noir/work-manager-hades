@@ -645,7 +645,7 @@ pub fn check(
                     Ref::Wmh(to, ..) => Some(Value::Obj(to)),
                     _ => None,
                 };
-                told_here.push((EventKind::Link, None, None, to));
+                told_here.push((EventKind::Link, Some(Field::DerivedFrom), None, to));
             }
             if let Some(mark) = edit.person_only.filter(|on| *on != was.now.person_only) {
                 let [from, to] = [was.now.person_only, mark].map(|on| Some(Value::Flag(on)));

@@ -459,7 +459,7 @@ pub fn check(
                 Ref::Wmh(to, ..) => Some(Value::Obj(to)),
                 _ => None,
             };
-            told.push((EventKind::Link, None, None, to));
+            told.push((EventKind::Link, Some(Field::DerivedFrom), None, to));
         }
     }
     if let Op::GoalAdd(add) = op {

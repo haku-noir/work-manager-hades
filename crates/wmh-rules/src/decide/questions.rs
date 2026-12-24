@@ -3,7 +3,10 @@
 use alloc::collections::BTreeSet;
 
 use super::{conclude::ConclusionInput, parts::*, visibility::Basis, *};
-use crate::view::{TextAudience, question, question_definition};
+use crate::{
+    shown::text_value,
+    view::{question, question_definition},
+};
 
 /// 選択肢。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -205,18 +208,8 @@ pub fn shows_group_title<V: View>(
     reader: &Reader,
     group: GroupId,
 ) -> Result<bool, Stop<V::Error>> {
-    let (title, all) = view.group(group)?.ok_or(Stop::Broken("組がない"))?;
-    for id in all {
-        let own = question(view, id)?.ok_or(Stop::Broken("組の問いがない"))?;
-        if !own.now.held.audience.readable(reader) {
-            return Ok(false);
-        }
-    }
-    match view.text_audience(title)? {
-        TextAudience::Missing => Err(Stop::Broken("組の題がない")),
-        TextAudience::Follows => Ok(true),
-        TextAudience::Own(value) => Ok(value.readable(reader)),
-    }
+    let (title, _) = view.group(group)?.ok_or(Stop::Broken("組がない"))?;
+    Ok(text_value(view, title)?.readable(reader))
 }
 
 /// 尋ねる前に確かめたこと。

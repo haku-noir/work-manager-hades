@@ -709,7 +709,7 @@ pub struct Proxy {
     pub version: Option<Ver>,
     /// 判断の記録が別の行にあるときの、そのID。
     pub record: Option<Ulid>,
-    /// 実行した本人か、本人が任せた相手が、その結果の受入を記録した。
+    /// 実行した本人、報告を記録した人、本人が任せた相手のどれかが、その結果の受入を記録した。
     pub own_result: bool,
     pub act: Act,
 }

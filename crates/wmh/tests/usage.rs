@@ -7,8 +7,13 @@ use std::fs;
 use common::world::World;
 use common::{Place, contract, no_codex};
 use serde_json::{Value, json};
+use wmh_rules::ids::{ArtifactId, Ver};
 use wmh_rules::refs::{Kind, Obj, Ref};
-use wmh_rules::{Ai, LinkRole, LinkStep, Op, Permission, Provider, Visibility};
+use wmh_rules::rows::QuestionKind;
+use wmh_rules::{
+    Ai, ArtifactAdd, ArtifactContent, ArtifactIntegrated, DocAdd, LinkRole, LinkStep, Op,
+    Permission, Provider, QuestionAsk, QuestionDraft, Visibility,
+};
 
 const OP: &str = "01QAP8QZ00YYPN7BZNJT28ZW04";
 const HUMAN: [(&str, &str); 1] = [("WMH_FOR", "human")];
@@ -1461,6 +1466,123 @@ fn wmh_17_a_report_does_not_give_away_its_task() {
     assert_eq!(own["data"]["items"][0]["title"], "預かった題（1回目）");
     let file = fs::read_to_string(place.dir.join("ai.jsonl")).unwrap();
     assert!(file.contains("deny"), "{file}");
+}
+
+/// WMH-17。待つ問いか、取り込んだ後の版の対象を送れなければ、一緒に示す文章も、`show`、`history` に出さず、元にして
+/// 書いたものの値と知らせにも、会話の値のファイルにも表れない
+#[test]
+fn wmh_17_words_follow_what_they_are_shown_with() {
+    let place = Place::new();
+    let mut world = World::new(&place);
+    let [person, agent] = [0, 3].map(|at| format!("wmh:actor/{}", world.actors[at].0));
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let deny = |names: &[&str]| {
+        let names = names.iter().map(|own| Provider::parse(own).unwrap());
+        Ai::new(
+            Permission::Allow,
+            names.map(|own| (own, Permission::Deny)).collect(),
+        )
+    };
+    let made = |reply: wmh_store::Reply| reply.items[0].obj;
+    let ask = QuestionDraft {
+        kind: QuestionKind::Decide,
+        to: Some(world.actors[0]),
+        title: "架空の問い".into(),
+        summary: None,
+        text: "どちらにするか".into(),
+        options: vec![],
+        recommended: None,
+        recommended_reason: None,
+        targets: vec![],
+        links: vec![],
+        person_only: false,
+        requester: None,
+        ai: Some(deny(&["codex"])),
+        external: None,
+        derived_from: vec![],
+        conclusion: None,
+    };
+    let ask = QuestionAsk {
+        group_title: None,
+        questions: vec![ask],
+    };
+    let question = made(world.step(0, 90, Op::QuestionAsk(ask)));
+    let doc = DocAdd {
+        title: "架空の文書".into(),
+        body: "本文".into(),
+        ai: Some(deny(&["codex"])),
+        ..DocAdd::default()
+    };
+    let doc = made(world.step(0, 91, Op::DocAdd(doc)));
+    let artifact = ArtifactAdd {
+        title: "架空の成果物".into(),
+        summary: None,
+        kind: "図".into(),
+        content: ArtifactContent::default(),
+        ai: None,
+        external: None,
+        derived_from: vec![],
+    };
+    let artifact = made(world.step(0, 92, Op::ArtifactAdd(artifact)));
+    let integrated = ArtifactIntegrated {
+        artifact: ArtifactId(artifact.id),
+        version: Ver::new(1).unwrap(),
+        expect: None,
+        into: "伏せる取り込み先".into(),
+        integrated_as: Ref::Wmh(doc, Ver::new(1), None),
+    };
+    world.step(0, 93, Op::ArtifactIntegrated(integrated));
+    let artifact = artifact.to_string();
+    let task = human.make("task add", &me, ready_task(json!({"all": "allow"})));
+    let question = question.to_string();
+    let wait = [
+        &task, "--as", &person, "--kind", "question", "--on", &question,
+    ];
+    let more = ["--text", "伏せる控え", "--blocks", "no"];
+    human.ok("task wait", &[&wait[..], &more].concat(), None);
+
+    let codex = place.with(&[("WMH_FOR", "ai:codex")]);
+    let own = codex.ok("show", &[&task, &artifact], None);
+    let items = &own["data"]["items"];
+    assert_eq!(
+        (&items[0]["detail"]["waits"], &items[0]["hidden"]),
+        (&json!([]), &json!(["waits"]))
+    );
+    assert_eq!(
+        (&items[1]["detail"]["integrations"], &items[1]["hidden"]),
+        (&json!([]), &json!(["integrations"]))
+    );
+    assert_eq!(own["warnings"], json!([]));
+    for own in [&task, &artifact] {
+        let history = codex.ok("history", &[own], None);
+        assert!(!history.to_string().contains("伏せる"), "{history}");
+        // 元にして書いても、表れない
+        let input = json!({"title": "題", "derived_from": [own]}).to_string();
+        let new = codex.ok("task add", &["--as", &agent], Some(&input));
+        let new_ref = new["data"]["items"][0]["ref"].as_str().unwrap();
+        let shown = show(&place, &HUMAN, &[new_ref, "--as", &person]);
+        let open = json!({"all": "allow", "except": {}});
+        assert_eq!((&new["warnings"], &shown[0]["ai"]), (&json!([]), &open));
+    }
+
+    // 送れる相手には示し、一緒に読む対象の値も、会話の値に加え、元にして書いたものに合わせる
+    let file = place.dir.join("ai.jsonl");
+    for (own, words) in [(&task, "伏せる控え"), (&artifact, "伏せる取り込み先")] {
+        fs::write(&file, "{\"ai\":{\"all\":\"allow\"}}\n").unwrap();
+        let claude = place.with(&CLAUDE);
+        let told = claude.clone().set("WMH_AI", "@ai.jsonl");
+        let shown = told.ok("show", &[own], None);
+        assert!(shown.to_string().contains(words), "{shown}");
+        let file = fs::read_to_string(&file).unwrap();
+        assert!(file.contains(r#""codex":"deny""#), "{file}");
+        let input = json!({"title": "題", "derived_from": [own]}).to_string();
+        let new = claude.ok("task add", &["--as", &agent], Some(&input));
+        assert_eq!(new["warnings"][0]["code"], "stricter_applied");
+        let new = new["data"]["items"][0]["ref"].as_str().unwrap();
+        let shown = show(&place, &HUMAN, &[new, "--as", &person]);
+        assert_eq!(shown[0]["ai"], no_codex());
+    }
 }
 
 /// 実行の題は、長さの上限いっぱいの題のTaskでも、約束の長さに収まる

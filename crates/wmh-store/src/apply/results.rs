@@ -52,18 +52,18 @@ pub(super) struct Judged {
     /// 判断の記録のある行
     record: Ulid,
     obj: Obj,
-    /// 受入なら、受け入れた報告を実行した人
-    executor: Option<ActorId>,
+    /// 受入なら、受け入れた報告を、実行した人と記録した人
+    makers: Option<[ActorId; 2]>,
 }
 
 impl Judged {
     pub(super) fn new(decision: Decision, record: Ulid, obj: Obj) -> Self {
-        let executor = None;
+        let makers = None;
         Self {
             decision,
             record,
             obj,
-            executor,
+            makers,
         }
     }
 }
@@ -408,7 +408,7 @@ impl Writer<'_> {
                 ));
             }
             judged.extend(judgement.map(|(decision, record)| Judged {
-                executor: (decision == Decision::Accept).then_some(now.executor),
+                makers: (decision == Decision::Accept).then_some([now.executor, now.made.by]),
                 ..Judged::new(decision, record, now.task.into())
             }));
         }
@@ -475,9 +475,9 @@ impl Writer<'_> {
             return Err(internal("代理で変えた問いと、代理の記録の対象が合わない"));
         }
         let fits = |judged: &Judged, own: &Proxy| {
-            // 実行した本人が受入を記録したら、必ず印を付ける。本人が任せた相手かは、規則が決める
-            let marked = match judged.executor {
-                Some(executor) => own.own_result || self.act.by != executor,
+            // 実行した本人か、報告を記録した人が受入を記録したら、必ず印を付ける。本人が任せた相手かは、規則が決める
+            let marked = match judged.makers {
+                Some(makers) => own.own_result || !makers.contains(&self.act.by),
                 None => !own.own_result,
             };
             let row = (own.decision, own.record, own.obj);

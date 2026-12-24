@@ -14,6 +14,7 @@
 |---|---|
 | ビルド | `cargo build` |
 | 試験 | `cargo test` |
+| 長く流す試験 | `cargo test -p wmh-rules --lib -- --ignored everything`、`cargo test -p wmh-store --test same_as_rules -- --ignored everything` |
 | 検査の全部 | `python -I -B tools/check.py` |
 
 `tools/check.py` は次を順に流し、一つでも失敗したら終了コード1で終わる。
@@ -27,6 +28,8 @@
 7. 全部のcrateのライセンスの記載
 8. 検査の道具の試験（`tools/test_check.py`）
 
+すべての操作を混ぜた無作為の列は、短いものを `cargo test` で、長いものを上の命令で流す。`tools/check.py` は、長いものを流さない。状態、権利、公開範囲の決まりか、表を変えたときは、長いものも流す。
+
 ## 部品
 
 | crate | 内容 |
@@ -38,6 +41,7 @@
 - `wmh-rules` の `lib.rs` の先頭には、`#![no_std]` と `#![forbid(unsafe_code)]` を条件なしで置く。
 - `wmh-rules` で `std` を取り込めるのは試験のときだけで、書き方は `#[cfg(test)] extern crate std;` に限る。`env!`、`option_env!`、`include!`、`include_str!`、`include_bytes!`、`#[path` は使わない。ただし、試験データを読む `include_str!` は、`#[cfg(test)] mod tests;` で取り込む `tests.rs` と `tests/` の下でだけ使える。
 - `wmh-rules` の `src/tests/world.rs` は、メモリの上の世界と、無作為の操作の列。公開している名前だけを使い、`use wmh_rules::…` で書く。ほかのcrateの試験は、`#[path]` でこのファイルを読み込み、同じ列を流して比べる（例は `crates/wmh-rules/tests/shared_world.rs`）。そのための `#[cfg(test)] extern crate self as wmh_rules;` は、`lib.rs` にだけ置く。
+- `src/tests/always.rs` は、`docs/detail.md` の9章のうち、いつも成り立つはずの決まりを、当てた後の行だけから番号ごとに確かめる。どの無作為の列でも、通った操作のたびに呼ぶ。
 - 文字の検査とビルドは、うっかり入る形を止めるもので、わざと抜ける書き方のすべては防がない。
 - `wmh-rules` で対象を読むときは、必ず `view::find` を通す。頼んだものと違う対象が返ったら、そこで止めるため。`View::object` を直接呼ぶ書き方は、`crates/wmh-rules/clippy.toml` で禁じている。
 - `wmh-rules` の依存を足すときは、DB、時刻、ファイル、環境変数に触れないことを確かめ、`tools/check.py` の `RULES_DEPENDENCIES` に足す。試験だけで使うものは `[dev-dependencies]` に書き、`RULES_TEST_DEPENDENCIES` に足す。

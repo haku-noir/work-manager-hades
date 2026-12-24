@@ -61,6 +61,7 @@ names! {
         Place = "place",
         Into = "into",
         Artifacts = "artifacts",
+        MadeFrom = "made_from",
         State = "state",
         ReplacedBy = "replaced_by",
     }
@@ -259,6 +260,10 @@ pub enum Reason {
     AlreadyHolds,
     /// 同じものを、もう任せている。
     AlreadyGiven,
+    /// 判断したとされた本人ではない。代理の記録を確かめるのは、その本人だけ。
+    NotJudge,
+    /// 代理の記録は、もう確かめてある。
+    AlreadyReviewed,
     /// もう取り消してある。
     AlreadyEnded,
     /// 消す文章がない。
@@ -288,7 +293,8 @@ impl Reason {
             | Self::NotOwner
             | Self::NotAssignee
             | Self::NotExecutor => (NotPermitted, Some(8), &[]),
-            Self::ProxyNotAllowed => (NotPermitted, Some(25), &[]),
+            Self::ProxyNotAllowed | Self::NotJudge => (NotPermitted, Some(25), &[]),
+            Self::AlreadyReviewed => (Blocked, Some(25), &[]),
             Self::ConversationUnreadable => (Unavailable, Some(33), &[]),
             Self::NotFound => (NotFound, None, &[]),
             Self::Withheld => (Withheld, Some(17), &[]),

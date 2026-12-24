@@ -38,6 +38,10 @@ names! {
         Note = "note",
         /// 参照の中の、パスや見出しなど。
         Reference = "reference",
+        /// 先のTask。`link` の履歴だけに付ける。
+        Dependency = "dependency",
+        /// 内容の元。`link` の履歴だけに付ける。
+        DerivedFrom = "derived_from",
     }
     /// 履歴の種類。
     EventKind {

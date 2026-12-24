@@ -260,7 +260,7 @@ impl<V: View> Desk<'_, V> {
 
     /// 終結からの再開は、同じ内容の次の版になる。前の版の答えは、そのまま残る。
     pub(super) fn reopen_question(&mut self, turn: &QuestionTurn) -> Done<V> {
-        let mut own = self.question(turn.question)?;
+        let own = self.question(turn.question)?;
         let obj = Obj::from(own.id);
         self.needs_judgement()?;
         let ended = self.may_reopen(&own)?;
@@ -270,7 +270,19 @@ impl<V: View> Desk<'_, V> {
         }
 
         self.open(obj)?;
-        let reason = self.write_reason(obj, Some(&turn.reason))?;
+        self.unsettle(own, ended.as_ref(), &turn.reason)?;
+        Ok(([obj].into(), Decision::Reopen))
+    }
+
+    /// 未解決に戻し、書いた理由を返す。`ended` は、取り消す答え。
+    pub(super) fn unsettle(
+        &mut self,
+        mut own: Question,
+        ended: Option<&Conclusion>,
+        reason: &String,
+    ) -> Result<Option<TextId>, Stop<V::Error>> {
+        let obj = Obj::from(own.id);
+        let reason = self.write_reason(obj, Some(reason))?;
         let mut events = Vec::new();
         if let Some(ended) = ended {
             let def = question_definition(&self.now, &own)?;
@@ -283,7 +295,7 @@ impl<V: View> Desk<'_, V> {
         let version = own.now.version.now;
         self.put(Object::Question(own))?;
         self.tell_at(version, events, reason)?;
-        Ok(([obj].into(), Decision::Reopen))
+        Ok(reason)
     }
 
     /// 再開できる人か。終結していれば、取り消す答えを返す。宛先本人が確定した答えは、認められた相手には

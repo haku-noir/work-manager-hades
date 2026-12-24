@@ -27,18 +27,20 @@ use wmh_rules::{
     ConcludeItem, ConclusionInput, OptionInput, QuestionAnswer, QuestionAsk, QuestionConclude,
     QuestionDefer, QuestionDraft, QuestionEdit, QuestionTurn,
 };
-use wmh_rules::{DocAdd, DocRevise, LinkRole, LinkStep};
+use wmh_rules::{
+    DocAdd, DocRevise, LinkRole, LinkStep, ProxyReview, ReviewAction, ReviewItem, TEXT_COLUMNS,
+};
 use wmh_store::{Position, StoreError};
 
 mod both;
 
-use both::Both;
 use both::desk::{Desk, accept, hand_in_result};
 use both::world::{
     add_project, by, close_only, deny, dice, fixed, from, provider, proxy, read, read_all,
-    read_only_artifacts, read_only_docs, read_only_goals, read_only_questions,
-    read_only_visibility,
+    read_only_artifacts, read_only_docs, read_only_goals, read_only_questions, read_only_reviews,
+    read_only_visibility, read_whole,
 };
+use both::{Both, scenes};
 
 /// 権利と許可を渡し、それぞれを取り消す
 fn hand_and_end(both: &mut Both) {
@@ -941,6 +943,11 @@ fn pass_artifact_steps(both: &mut Both) {
         None,
     );
 
+    // 版を足す成果物自身を元にするなら、どの版かが要る
+    let own = Ref::Wmh(first.into(), None, None);
+    let op = version(first, content("file:z.mp4", Some(own)));
+    step(both, lead, op, Some("Unfit(MadeFrom)"));
+
     let integrate = |artifact, no| {
         Op::ArtifactIntegrated(ArtifactIntegrated {
             artifact,
@@ -1059,8 +1066,10 @@ fn pass_doc_steps(both: &mut Both) {
         let mut own = DocRevise {
             doc,
             expect: Some(own.now.held.rev),
+            title: None,
             body: None,
             summary: None,
+            projects: None,
             state: None,
             replaced_by: None,
             note: Some("架空の注記".into()),
@@ -1075,7 +1084,10 @@ fn pass_doc_steps(both: &mut Both) {
         to: Ref::Wmh(third.into(), None, None),
         audience: None,
     };
-    let steps: [(DocId, Edit, Option<&str>); 9] = [
+    let steps: [(DocId, Edit, Option<&str>); 12] = [
+        (first, &|own| own.title = Some("別の架空の題".into()), None),
+        (first, &|own| own.projects = Some(vec![]), None),
+        (first, &|own| own.projects = Some(vec![project]), None),
         (first, &|own| own.body = Some("直した本文".into()), None),
         (first, &|own| own.body = Some("直した本文".into()), None),
         (first, &|own| own.summary = Some(" ".into()), None),
@@ -1174,6 +1186,312 @@ fn pass_doc_steps(both: &mut Both) {
     assert_eq!(both.world.refs.len(), before - 2);
 }
 
+/// `World::with_proxies` と同じ判断を、代理で残す
+fn pass_proxied_steps(both: &mut Both) {
+    let [person, lead, worker] = [0, 2, 4].map(|at| both.world.actors[at]);
+    let told = proxy(lead, person);
+    let step = |both: &mut Both, request: &Request, op: Op| {
+        assert_eq!(both.step(request, &op), Ok(()), "{op:?}");
+    };
+    let last_task = |both: &Both| match both.world.nodes.last() {
+        Some(Node::Task(id)) => *id,
+        other => panic!("{other:?}"),
+    };
+    let ready = |both: &mut Both, parent| {
+        let add = TaskAdd {
+            title: "架空の作業".into(),
+            fields: TaskFields {
+                purpose: Some("架空の目的".into()),
+                conditions: Some(vec!["架空の条件".into()]),
+                ..TaskFields::default()
+            },
+            requester: Some(person),
+            assignee: Some(worker),
+            parent,
+            ready: true,
+            ..TaskAdd::default()
+        };
+        step(both, &told, Op::TaskAdd(add));
+        last_task(both)
+    };
+    let hand_in = |both: &mut Both, task| {
+        let take = TaskStep { task, expect: None };
+        step(both, &by(worker), Op::TaskTake(take));
+        let report = RunReport {
+            on: Reported::Task(task),
+            expect: None,
+            result: Ending::Succeeded,
+            summary: "架空の要点".into(),
+            body: "架空の本文".into(),
+            checked: None,
+            unchecked: None,
+            artifacts: vec![],
+            corrects: None,
+            executor: None,
+            ai: None,
+            external: None,
+            derived_from: vec![],
+        };
+        step(both, &by(worker), Op::RunReport(report));
+        let Object::Task(own) = &both.world.objects[&task.into()] else {
+            panic!()
+        };
+        let accept = TaskAccept {
+            task,
+            expect: Some(own.now.held.rev),
+            report: own.now.in_review.unwrap(),
+            meets_current: false,
+            note: None,
+        };
+        step(both, &told, Op::TaskAccept(accept));
+    };
+    // 依頼した親と子、受け入れた親と子、中止した親と子
+    let top = ready(both, None);
+    ready(both, Some(top));
+    let parent = ready(both, None);
+    let child = ready(both, Some(parent));
+    hand_in(both, child);
+    hand_in(both, parent);
+    let user = ready(both, None);
+    let take = TaskStep {
+        task: user,
+        expect: None,
+    };
+    let depend = TaskDepend {
+        task: user,
+        expect: None,
+        on: child,
+        kind: DependKind::Done,
+        remove: false,
+        reason: None,
+    };
+    step(both, &told, Op::TaskDepend(depend));
+    step(both, &by(worker), Op::TaskTake(take.clone()));
+    step(both, &by(worker), Op::RunStart(take));
+    let parent = ready(both, None);
+    let child = ready(both, Some(parent));
+    for task in [child, parent] {
+        let cancel = TaskCancel {
+            task,
+            expect: None,
+            reason: "架空の理由".into(),
+            keep: vec![],
+            end_runs: false,
+        };
+        step(both, &told, Op::TaskCancel(cancel));
+    }
+    // 始めた、達成した、中止したGoal
+    for kind in 0..4 {
+        let add = GoalAdd {
+            title: "架空の目標".into(),
+            fields: GoalFields {
+                criteria: Some(vec![CriterionInput {
+                    id: None,
+                    text: "一".into(),
+                    requires: None,
+                }]),
+                ..GoalFields::default()
+            },
+            requester: Some(person),
+            assignee: Some(lead),
+            ..GoalAdd::default()
+        };
+        step(both, &told, Op::GoalAdd(add));
+        let Some(Node::Goal(goal)) = both.world.nodes.last().copied() else {
+            panic!()
+        };
+        if kind < 3 {
+            step(both, &told, Op::GoalStart(GoalStep { goal, expect: None }));
+        }
+        if kind == 1 {
+            let Object::Goal(own) = &both.world.objects[&goal.into()] else {
+                panic!()
+            };
+            let (criterion, rev) = (both.world.goal_now(own).criteria[0].0, own.now.held.rev);
+            let assess = GoalAssess {
+                goal,
+                expect: None,
+                criterion,
+                result: Assessed::Met,
+                evidence: vec![Ref::parse("git:9f1c2d3@1111aaaa:docs/list.md").unwrap()],
+                note: None,
+            };
+            step(both, &told, Op::GoalAssess(assess));
+            let achieve = GoalAchieve {
+                goal,
+                expect: Some(Rev(rev.0 + 1)),
+                note: None,
+            };
+            step(both, &told, Op::GoalAchieve(achieve));
+        }
+        if kind > 1 {
+            let turn = GoalTurn {
+                goal,
+                expect: None,
+                reason: "架空の理由".into(),
+            };
+            step(both, &told, Op::GoalAbandon(turn));
+        }
+    }
+    // 確定した問い、渡した権利と許可、厳しくした対象
+    let question = both.place(|world| world.put_question(lead, person, &[]));
+    let conclude = QuestionConclude {
+        items: vec![ConcludeItem {
+            question,
+            expect: Some(Rev(1)),
+            answer: ConclusionInput {
+                text: Some("架空の答え".into()),
+                ..ConclusionInput::default()
+            },
+            for_old_target: false,
+        }],
+    };
+    step(both, &told, Op::QuestionConclude(conclude));
+    for power in [Power::Right(Right::Accept), Power::OwnResults] {
+        let give = GrantGive {
+            on: Node::Task(top),
+            expect: None,
+            power,
+            to: worker,
+            may_delegate: false,
+            on_behalf_of: None,
+        };
+        step(both, &told, Op::GrantGive(give));
+    }
+    step(both, &told, close_only(question.into(), "codex"));
+    both.compare();
+}
+
+/// 種類の違う代理の記録を、すべてまとめて確かめても、答えと状態が同じになる。二度は確かめられない
+#[test]
+fn wmh_25_reviews_are_the_same_in_the_database() {
+    let mut both = Both::with_nodes("same-reviews");
+    pass_proxied_steps(&mut both);
+    let person = both.world.actors[0];
+    let mut request = by(person);
+    request.given.reader_arg = Some(Reader::Human);
+    let items = both
+        .world
+        .proxies
+        .values()
+        .enumerate()
+        .map(|(at, (own, _))| {
+            // 動いている実行のあるTaskの依頼は、取り消せない
+            let running = own.obj.kind == Kind::Task
+                && both.world.running(TaskId(own.obj.id)).unwrap().is_some();
+            ReviewItem {
+                record: own.id,
+                action: match running {
+                    true => ReviewAction::Confirm,
+                    false => ReviewAction::Cancel,
+                },
+                // 取り違えに気付けるように、記録ごとに変える
+                reason: Some(format!("架空の理由{at}")),
+            }
+        });
+    let items: Vec<ReviewItem> = items.collect();
+    let op = Op::Review(ProxyReview {
+        items: items.clone(),
+    });
+    let old = both.world.clone();
+    let outcome = scenes::Stage::see(&mut both, &request, &op);
+    scenes::check_reasons(&old, &items, &outcome);
+    both.compare();
+    assert_eq!(both.world.unreviewed(person), Ok(vec![]));
+    assert_eq!(both.step(&request, &op), Err("AlreadyReviewed".into()));
+}
+
+/// すべての操作を混ぜた長い列を、並べて流す
+fn mix_everything(count: usize, steps: usize) {
+    let all = fixed(many(dice(), steps), count);
+    let seen: Vec<BTreeMap<String, usize>> = std::thread::scope(|scope| {
+        let parts = all
+            .chunks(count.div_ceil(8))
+            .enumerate()
+            .map(|(part, all)| {
+                scope.spawn(move || {
+                    let mut seen = BTreeMap::new();
+                    for (at, steps) in all.iter().enumerate() {
+                        let mut both = Both::with_nodes(&format!("mixed-{part}-{at}"));
+                        if at % 2 == 1 {
+                            pass_proxied_steps(&mut both);
+                        }
+                        for (at, dice) in steps.iter().enumerate() {
+                            let (request, op) = read_whole(dice, &both.world);
+                            if both.step(&request, &op).is_ok() {
+                                let name = format!("{op:?}").split('(').next().unwrap().into();
+                                *seen.entry(name).or_default() += 1;
+                            }
+                            // 答えは毎回比べる。すべての行は、間を置いて比べる
+                            if at % 25 == 24 {
+                                both.compare();
+                            }
+                        }
+                        both.compare();
+                        both.check_text_columns();
+                    }
+                    seen
+                })
+            });
+        let parts: Vec<_> = parts.collect();
+        parts.into_iter().map(|own| own.join().unwrap()).collect()
+    });
+    let mut passed: BTreeMap<String, usize> = BTreeMap::new();
+    for (name, count) in seen.into_iter().flatten() {
+        *passed.entry(name).or_default() += count;
+    }
+    assert!(passed.len() >= 45, "{} {passed:?}", passed.len());
+}
+
+/// ふだん流す分
+#[test]
+fn everything_mixed_is_the_same_in_the_database() {
+    mix_everything(24, 500);
+}
+
+/// 長く流す分。`cargo test -p wmh-store --test same_as_rules -- --ignored` で流す
+#[test]
+#[ignore = "長い。変える前後に、別に流す"]
+fn everything_mixed_for_long_is_the_same_in_the_database() {
+    mix_everything(48, 1_000);
+}
+
+/// 代理の判断と、その確かめの無作為の列でも、答えと状態が同じになる
+#[test]
+fn proxies_are_the_same_in_the_database() {
+    let all = fixed(many(dice(), 30), 16);
+    let seen: Vec<BTreeSet<String>> = std::thread::scope(|scope| {
+        let parts = all.chunks(2).enumerate().map(|(part, sequences)| {
+            scope.spawn(move || {
+                let mut seen = BTreeSet::new();
+                for (at, steps) in sequences.iter().enumerate() {
+                    let mut both = Both::with_nodes(&format!("same-proxies-{part}-{at}"));
+                    pass_proxied_steps(&mut both);
+                    for (at, dice) in steps.iter().enumerate() {
+                        let (request, op) = match at % 3 {
+                            0 => read_all(dice, &both.world),
+                            _ => read_only_reviews(dice, &both.world),
+                        };
+                        let name = match both.step(&request, &op) {
+                            Ok(()) => format!("{op:?}").split('(').next().unwrap().into(),
+                            Err(reason) => reason,
+                        };
+                        seen.insert(name);
+                        both.compare();
+                    }
+                }
+                seen
+            })
+        });
+        let parts: Vec<_> = parts.collect();
+        parts.into_iter().map(|own| own.join().unwrap()).collect()
+    });
+    let seen: BTreeSet<String> = seen.into_iter().flatten().collect();
+    for name in ["Review", "AlreadyReviewed", "RunsLeft", "Missing(Reason)"] {
+        assert!(seen.contains(name), "{name} {seen:?}");
+    }
+}
+
 /// 文書の版を、問い、Task、Goalから挙げ、挙げている相手が終わる前と後に、新しい版を足す
 fn pass_citing_steps(both: &mut Both) {
     let person = both.world.actors[0];
@@ -1190,8 +1508,10 @@ fn pass_citing_steps(both: &mut Both) {
         let op = Op::DocRevise(DocRevise {
             doc,
             expect: Some(own.now.held.rev),
+            title: None,
             body: Some(text.into()),
             summary: None,
+            projects: None,
             state: None,
             replaced_by: None,
             note: None,
@@ -2251,4 +2571,135 @@ fn positions_are_written_and_read_back() {
         let wrong = format!("{}:{end}", &text[..26]);
         assert_eq!(Position::parse(&wrong), None, "{wrong}");
     }
+}
+
+/// 規則の側と同じ場面を、DBを通して演じる。並べて流せるように、場面ごとに分ける
+fn play(name: &str, scene: fn(&mut dyn scenes::Stage)) {
+    let mut both = Both::team(name);
+    scene(&mut both);
+    both.compare();
+    both.check_text_columns();
+}
+
+#[test]
+fn wmh_26_33_made_from_carries_words_in_the_database() {
+    play("made-from", scenes::made_from_carries_words);
+}
+
+#[test]
+fn wmh_26_33_shared_reasons_are_carried_in_the_database() {
+    play("shared-reasons", scenes::shared_reasons_are_carried);
+}
+
+#[test]
+fn wmh_26_33_shared_sources_are_carried_in_the_database() {
+    play("shared-sources", scenes::shared_sources_are_carried);
+}
+
+#[test]
+fn wmh_17_26_group_titles_are_carried_in_the_database() {
+    play("group-titles", scenes::group_titles_are_carried_when_shown);
+}
+
+#[test]
+fn wmh_26_33_notes_and_titles_are_carried_in_the_database() {
+    play("notes-and-titles", scenes::notes_and_titles_are_carried);
+}
+
+#[test]
+fn wmh_16_integrations_name_their_version_in_the_database() {
+    play("integrations", scenes::integrations_name_their_version);
+}
+
+#[test]
+fn wmh_11_link_events_name_the_row_in_the_database() {
+    play("link-events", scenes::link_events_name_the_row);
+}
+
+#[test]
+fn wmh_17_unseen_parents_do_not_change_the_order_in_the_database() {
+    play(
+        "unseen-parents",
+        scenes::unseen_parents_do_not_change_the_order,
+    );
+}
+
+#[test]
+fn any_order_is_refused_alike_in_the_database() {
+    play("any-order", scenes::any_order_is_refused_alike);
+}
+
+#[test]
+fn remedies_restore_links_in_the_database() {
+    play("restore-links", scenes::links_are_restored);
+}
+
+#[test]
+fn remedies_restore_waiting_in_the_database() {
+    play("restore-waiting", scenes::waiting_is_restored);
+}
+
+#[test]
+fn remedies_restore_edits_in_the_database() {
+    play("restore-edits", scenes::edits_are_restored);
+}
+
+#[test]
+fn remedies_restore_turns_in_the_database() {
+    play("restore-turns", scenes::turns_are_restored);
+}
+
+#[test]
+fn wmh_17_26_words_along_unseen_partners_are_not_carried_in_the_database() {
+    play(
+        "unseen-partners",
+        scenes::words_along_unseen_partners_are_not_carried,
+    );
+}
+
+#[test]
+fn remedies_stop_when_restored_in_the_database() {
+    play("restored", scenes::remedies_stop_when_restored);
+}
+
+/// 名前は文章のようで、`texts` を指さない列。決まった名前か、文章そのものか、控えの後の記録
+const NOT_TEXTS: [&str; 4] = [
+    "entrustments.reason",
+    "notes.place",
+    "texts.body",
+    "unsaid.body",
+];
+
+/// 文章を指す列は、どれも一覧に載っている。新しい列を足したら、`TEXT_COLUMNS` と `docs/detail.md` の7章の表に、
+/// 誰に示してよいかを足す
+#[test]
+fn wmh_17_every_text_column_is_listed() {
+    let both = Both::team("text-columns");
+    let conn = both.raw();
+    let sql = "SELECT tables.name || '.' || keys.\"from\"
+               FROM sqlite_schema tables, pragma_foreign_key_list(tables.name) keys
+               WHERE tables.type = 'table' AND keys.\"table\" = 'texts'
+                 AND (keys.\"to\" IS NULL OR keys.\"to\" = 'id')";
+    let mut found = conn.prepare(sql).unwrap();
+    let found = found.query_map([], |row| row.get(0)).unwrap();
+    let found: BTreeSet<String> = found.map(Result::unwrap).collect();
+    let listed = TEXT_COLUMNS.iter().map(|own| own.column.to_string());
+    assert_eq!(found, listed.collect());
+    // 外部キーを付け忘れた列も、名前から見つける
+    let sql = "SELECT tables.name || '.' || own.name
+               FROM sqlite_schema tables, pragma_table_info(tables.name) own
+               WHERE tables.type = 'table'
+                 AND (own.name GLOB '*text' OR own.name GLOB '*note' OR own.name GLOB '*reason'
+                      OR own.name IN ('title', 'summary', 'name', 'body', 'place', 'digest'))";
+    let mut named = conn.prepare(sql).unwrap();
+    let named = named.query_map([], |row| row.get(0)).unwrap();
+    let named: BTreeSet<String> = named.map(Result::unwrap).collect();
+    let left: Vec<_> = named.difference(&found).map(String::as_str).collect();
+    // `texts` の文章ではないもの
+    assert_eq!(left, NOT_TEXTS);
+}
+
+#[test]
+fn wmh_17_remedies_tell_nothing_unseen_in_the_database() {
+    play("remedies-unseen", scenes::remedies_tell_nothing_unseen);
 }

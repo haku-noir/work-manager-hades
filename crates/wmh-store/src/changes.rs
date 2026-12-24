@@ -157,15 +157,15 @@ fn unsigned(row: &Row, column: &str) -> Result<u64, StoreError> {
     value.try_into().map_err(|_| broken())
 }
 
-/// 対象の発端は、まだ入れない
-fn recorded(row: &Row) -> Result<Recorded, StoreError> {
+/// 履歴の1件
+pub(crate) fn event(row: &Row) -> Result<Event, StoreError> {
     let obj = Obj {
         kind: named(row, "obj_kind", Kind::from_name)?,
         id: ulid(row, "obj_id")?,
     };
     let version: Option<u32> = row.get("version")?;
     let field: Option<String> = row.get("field")?;
-    let event = Event {
+    Ok(Event {
         kind: named(row, "kind", EventKind::from_name)?,
         obj,
         version: version.and_then(Ver::new),
@@ -175,10 +175,14 @@ fn recorded(row: &Row) -> Result<Recorded, StoreError> {
         from: read_event_value(row, obj.kind, "from_value", "from_text")?,
         to: read_event_value(row, obj.kind, "to_value", "to_text")?,
         reason: optional_ulid(row, "reason")?.map(TextId),
-    };
+    })
+}
+
+/// 対象の発端は、まだ入れない
+fn recorded(row: &Row) -> Result<Recorded, StoreError> {
     Ok(Recorded {
         seq: unsigned(row, "place")?,
-        event,
+        event: event(row)?,
         act: act(row)?,
         origin: None,
     })
