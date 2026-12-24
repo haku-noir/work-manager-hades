@@ -648,17 +648,21 @@ fn a_closed_object_is_told_like_the_example() {
         text(0, "op"),
     ];
     human.ok("visibility", &args, Some(&shut));
-    let args = ["--target", text(2, "ref"), "--reason", "誤って書いた"];
-    let args = [&args[..], &["--as", &person, "--op", text(2, "op")]].concat();
+    let last = items.len() - 1;
+    let args = ["--target", text(last, "ref"), "--reason", "誤って書いた"];
+    let args = [&args[..], &["--as", &person, "--op", text(last, "op")]].concat();
     human.ok("redact", &args, None);
     let from = format!(":{start}");
     let mut got = play(&place, &replaced(&wanted, &[(":412", &from)]));
     let mut wanted = wanted["stdout"].clone();
-    // 報告を閉じると、報告に挙げた成果物にも伝わる。例の位置は4件分進むが、例にはこの1件が載っていない
-    let film = got["data"]["items"].as_array_mut().unwrap().remove(2);
-    let artifact = common::world::reference("A1");
-    assert_eq!(film["type"], "visibility");
-    assert_eq!(film["ref"], format!("{artifact}@2"));
+    // 例の誤り4。報告を閉じると、報告に挙げた成果物にも伝わる。例の位置は4件分進むが、この1件が載って
+    // いない。直った束では、そのまま比べる
+    if items.len() == 3 {
+        let made = got["data"]["items"].as_array_mut().unwrap().remove(2);
+        let artifact = common::world::reference("A1");
+        assert_eq!(made["type"], "visibility");
+        assert_eq!(made["ref"], format!("{artifact}@2"));
+    }
     for own in [&mut got, &mut wanted] {
         own["data"]["position"] = Value::Null;
         let items = own["data"]["items"].as_array_mut().unwrap();
