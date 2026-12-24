@@ -58,7 +58,7 @@ pub fn restore(call: &Call) -> Result<Reply, Refusal> {
     Ok(Reply::new(json!({
         "backup": shown(&own.backup), "position": own.position.to_string(), "numbers": numbers,
         "reapplied": {"visibility": own.visibility, "redacted": own.redacted},
-        "previous_place": own.previous,
+        "previous_place": own.previous, "complete": own.complete,
     })))
 }
 

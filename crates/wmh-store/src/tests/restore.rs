@@ -34,6 +34,19 @@ fn restore(store: &Store, id: Ulid, time: u64) -> Restored {
     done.unwrap().unwrap()
 }
 
+/// 子のプロセスで、読めないDBの代わりに戻す。操作する人は、DBから読めないので渡す
+pub fn rescue(store: &Store, task: &str) {
+    let (id, by) = task.split_once(' ').unwrap();
+    let mut request = Request {
+        at: Time(NOON + 1),
+        ..request(ActorId(Ulid::parse(by).unwrap()))
+    };
+    request.given.reader_arg = Some(Reader::Human);
+    let from = Source::Id(Ulid::parse(id).unwrap());
+    let done = restore_by(store, &request, from, false).unwrap().unwrap();
+    println!("result={}", done.position);
+}
+
 /// 子のプロセスで、控えから戻す
 pub fn child(store: &Store, id: &str) {
     let done = restore(store, Ulid::parse(id).unwrap(), NOON + 1);
@@ -116,7 +129,7 @@ fn wmh_36_a_restore_brings_back_content_with_new_numbers() {
     // 戻す前の内容の控え
     let previous = items(&store)
         .into_iter()
-        .find(|own| own.0.place == done.previous);
+        .find(|own| Some(&own.0.place) == done.previous.as_ref());
     let (previous, whole) = previous.unwrap();
     assert!(whole);
     assert_eq!(
@@ -481,7 +494,7 @@ fn wmh_41_only_an_administrator_restores() {
         assert_eq!(reason(restore_by(&store, &request, from, true)), expected);
     }
     let refused = restore_by(&store, &by(late), from, true);
-    let expected = ChangeError::Store(StoreError::NotAdminThen);
+    let expected = ChangeError::Store(StoreError::NotAdminThen(vec![admin(&store)]));
     assert_eq!(refused, Err(expected));
     let request = by_person(&store, NOON);
     assert_eq!(
@@ -522,10 +535,445 @@ fn a_copy_elsewhere_can_be_restored() {
     let done = restore_by(&store, &request, Source::Place(&own.place), false);
     let done = done.unwrap().unwrap();
     assert_eq!((done.backup, title(&store, project)), (own, old));
-    let request = by_person(&store, NOON);
-    let refused = restore_by(&store, &request, Source::Place(&strange.place), false);
-    assert!(refused.is_err());
+
+    // ほかのDBの控え。今の記録につながらないので、承知した印が要り、番号を飛ばす
+    let from = Source::Place(&strange.place);
+    let by_them = Request {
+        at: Time(NOON + 2 * DAY),
+        ..by_person(&theirs, NOON)
+    };
+    let refused = restore_by(&store, &by_them, from, true);
+    assert!(refused.is_err(), "今のDBの管理者ではない");
     assert!(object(&store, project).is_some());
+}
+
+/// 一つのProjectを閉じる前の控えと、閉じた後の、書き込み途中のファイルの残ったDB
+struct Broken {
+    dir: TempDir,
+    root: PathBuf,
+    store: Store,
+    project: ProjectId,
+    backup: Backup,
+    /// 壊す前に作った、戻す操作
+    request: Request,
+}
+
+/// DBの壊し方
+#[derive(Clone, Copy, Debug)]
+enum Harm {
+    Head,
+    Short,
+    Middle,
+    /// 本体がなく、書き込み途中のファイルだけがある
+    OnlyWal,
+    Nothing,
+}
+
+const HARMS: [Harm; 5] = [
+    Harm::Head,
+    Harm::Short,
+    Harm::Middle,
+    Harm::OnlyWal,
+    Harm::Nothing,
+];
+
+impl Broken {
+    fn new(name: &str) -> Self {
+        let dir = TempDir::new(name);
+        let root = made(&dir, "root");
+        let store = patient(&root);
+        let project = new_project(&store, NOON);
+        let backup = now(&store, NOON);
+        turn(&store, project, Permission::Deny, NOON);
+        let request = by_person(&store, NOON + 1);
+        // 確定した後に落ちて、書き込み途中のファイルが残る
+        let mut child = Process::start(&root, Some("change:committed"), "same");
+        child.wait_for(REACHED);
+        child.kill();
+        assert!(fs::metadata(wal(&root)).unwrap().len() > 0);
+        Self {
+            dir,
+            root,
+            store,
+            project,
+            backup,
+            request,
+        }
+    }
+
+    fn harm(&self, how: Harm) {
+        let mut bytes = fs::read(db(&self.root)).unwrap();
+        match how {
+            Harm::Head => bytes[..200].fill(7),
+            Harm::Short => bytes.truncate(5000),
+            Harm::Middle => {
+                // 先頭は読めるが、中が壊れている
+                fs::remove_file(wal(&self.root)).unwrap();
+                let half = bytes.len() / 8192 * 4096;
+                bytes[half..half + 4096 * 3].fill(0);
+            }
+            Harm::OnlyWal => return fs::remove_file(db(&self.root)).unwrap(),
+            Harm::Nothing => {
+                fs::remove_file(db(&self.root)).unwrap();
+                fs::remove_file(wal(&self.root)).unwrap();
+                let shm = folder(&self.root).join("wmh.sqlite3-shm");
+                return fs::remove_file(shm).unwrap();
+            }
+        }
+        fs::write(db(&self.root), bytes).unwrap();
+    }
+
+    fn restore(&self, accept: bool) -> Done {
+        restore_by(
+            &self.store,
+            &self.request,
+            Source::Id(self.backup.id),
+            accept,
+        )
+    }
+
+    /// 移したフォルダにある、DBのファイル
+    fn aside(&self, name: &str) -> Vec<(String, Vec<u8>)> {
+        let folder = folder(&self.root).join(name);
+        let all = names(&folder).into_iter();
+        all.map(|own| (own.clone(), fs::read(folder.join(own)).unwrap()))
+            .filter(|own| !own.0.ends_with("-shm") && !own.1.is_empty())
+            .collect()
+    }
+}
+
+/// WMH-31、36、37。今のDBが読めなければ、控えの中の管理者が戻す。番号は上限の次から、公開範囲は記録から
+/// 決める。読めないファイルは、組のまま移して残す
+#[test]
+fn wmh_36_37_a_broken_database_is_replaced() {
+    for how in HARMS {
+        let own = Broken::new("broken-database");
+        own.harm(how);
+        let kept: Vec<_> = ["wmh.sqlite3", "wmh.sqlite3-wal"]
+            .into_iter()
+            .filter_map(|name| {
+                Some((
+                    name.to_owned(),
+                    fs::read(folder(&own.root).join(name)).ok()?,
+                ))
+            })
+            .collect();
+        assert!(
+            run(&own.store, &own.request, &add_agent()).is_err(),
+            "{how:?}"
+        );
+        let done = own.restore(false).unwrap().unwrap();
+        assert!(done.skipped && done.complete, "{how:?}");
+        assert_eq!((done.visibility, &done.backup), (1, &own.backup));
+        assert!(!open(&own.store, own.project), "{how:?}");
+        assert_eq!(rev(&own.store, own.project), 1001);
+        assert_eq!(limits(&own.root).into_iter().max(), Some(2000));
+        match (&done.previous, how) {
+            (None, Harm::Nothing) => {}
+            (Some(name), _) => {
+                assert!(name.starts_with("backups/broken-"), "{name}");
+                assert!(own.aside(name) == kept, "{how:?}");
+            }
+            other => panic!("{other:?}"),
+        }
+        // 返事は、送り直しでも返る
+        assert_eq!(own.restore(false), Ok(Some(done.clone())));
+        assert_eq!(
+            view(&own.store, |view| view.position().unwrap()),
+            done.position
+        );
+        applied(edit(&own.store, own.project, NOON + DAY));
+        assert_eq!(super::contents(&own.root).len(), 2, "{how:?}");
+        assert_eq!(
+            names(&backups(&own.root))
+                .iter()
+                .filter(|own| own.contains("restoring"))
+                .count(),
+            0
+        );
+        for (item, _) in items(&own.store) {
+            assert_eq!(own.store.verify(item.id).unwrap().unwrap().1, [""; 0]);
+        }
+    }
+}
+
+/// 移して作り直す途中のどこで止まっても、空のDBも、二つの内容が混ざったDBもできない。もう一度戻せて、番号を
+/// 使い回さず、緩まない。移したファイルの組も残る
+#[test]
+fn a_replacement_stopped_midway_can_be_done_again() {
+    let placing = ["init:ready", "init:checked", "init:placed"];
+    let points = ["restore:copied", "restore:fixed", "restore:noted"];
+    std::thread::scope(|scope| {
+        for point in points.into_iter().chain(stop::REBUILD).chain(placing) {
+            scope.spawn(move || {
+                let own = Broken::new("rebuild-stop");
+                own.harm(Harm::Head);
+                let main = fs::read(db(&own.root)).unwrap();
+                let left = fs::read(wal(&own.root)).unwrap();
+                let task = format!("rescue {} {}", own.backup.id, admin_of(&own));
+                let mut child = Process::start(&own.root, Some(point), &task);
+                child.wait_for(REACHED);
+                let short = super::store(&own.root, Duration::ZERO);
+                let busy = restore_by(&short, &own.request, Source::Id(own.backup.id), false);
+                assert_eq!(busy, Err(ChangeError::Store(StoreError::Busy)), "{point}");
+                child.kill();
+
+                let done = point == "init:placed";
+                // 書き込み途中のファイルを失った本体は、どの時点にもない
+                let old = fs::read(db(&own.root)).is_ok_and(|own| own == main);
+                let beside = fs::read(wal(&own.root)).is_ok_and(|own| own == left);
+                assert!(!old || beside, "{point}");
+                assert_eq!(own.store.generation().is_ok(), done, "{point}");
+                let again = init(&own.store, OTHER_GENERATION);
+                assert!(again.is_err(), "{point}");
+                assert_eq!(own.store.generation().is_ok(), done, "{point}");
+                let used = if done {
+                    rev(&own.store, own.project)
+                } else {
+                    1000
+                };
+                let restored = own.restore(false).unwrap().unwrap();
+                assert!(
+                    restored.complete && !open(&own.store, own.project),
+                    "{point}"
+                );
+                assert!(rev(&own.store, own.project) > used, "{point}");
+                assert!(
+                    limits(&own.root).into_iter().max().unwrap()
+                        >= rev(&own.store, own.project).into()
+                );
+                let kept = names(&backups(&own.root)).into_iter();
+                let kept = kept.filter(|name| name.starts_with("broken-"));
+                let whole = kept.filter(|name| {
+                    let all = own.aside(&format!("backups/{name}"));
+                    all.len() == 2 && all[0].1 == main && all[1].1 == left
+                });
+                assert_eq!(whole.count(), 1, "{point}");
+                applied(edit(&own.store, own.project, NOON + DAY));
+                assert_eq!(super::contents(&own.root).len(), 2, "{point}");
+            });
+        }
+    });
+}
+
+fn admin_of(own: &Broken) -> String {
+    own.request.given.actor_arg.unwrap().0.to_string()
+}
+
+/// WMH-37、41。記録がなければ、承知した印が要る。控えにいない人は断り、控えの中の管理者を示す。断ったら、
+/// 読めないDBにも触れない
+#[test]
+fn wmh_37_41_a_broken_database_needs_its_record_and_administrator() {
+    let own = Broken::new("needs");
+    let agent = applied(run(&own.store, &at(&own.store, NOON), &add_agent()));
+    let agent = ActorId(agent.items[0].obj.id);
+    own.harm(Harm::Head);
+    fs::remove_file(backups(&own.root).join("notes.jsonl")).unwrap();
+    let before = (super::contents(&own.root), names(&backups(&own.root)));
+    let from = Source::Id(own.backup.id);
+    assert_eq!(
+        own.restore(false),
+        Err(ChangeError::Store(StoreError::CannotReapply))
+    );
+    let known = own.request.given.actor_arg.unwrap();
+    let strange = Request {
+        at: Time(NOON),
+        ..request(agent)
+    };
+    let refused = restore_by(&own.store, &strange, from, true);
+    let expected = StoreError::NotAdminThen(vec![known]);
+    assert_eq!(refused, Err(ChangeError::Store(expected)));
+    assert!((super::contents(&own.root), names(&backups(&own.root))) == before);
+
+    // 写したものと同じに、日数に1を足した数の10万倍を飛ばす
+    let late = Request {
+        at: Time(NOON + 3 * DAY + 1),
+        ..own.request.clone()
+    };
+    let done = restore_by(&own.store, &late, from, true).unwrap().unwrap();
+    assert!(done.skipped && !done.complete);
+    assert!(open(&own.store, own.project));
+    assert_eq!(rev(&own.store, own.project), 1000 + 400_000 + 1);
+    assert_eq!(limits(&own.root), [402_000]);
+}
+
+/// WMH-36。記録が失われて始め直した後は、前の控えが覚えている行がない。使った番号が分からないので、飛ばす
+#[test]
+fn wmh_36_an_old_backup_does_not_trust_a_new_record() {
+    let own = Broken::new("new-record");
+    fs::remove_file(backups(&own.root).join("notes.jsonl")).unwrap();
+    applied(edit(&own.store, own.project, NOON));
+    own.harm(Harm::Head);
+    let _ = fs::remove_file(wal(&own.root));
+    let done = own.restore(true).unwrap().unwrap();
+    assert!(done.skipped && !done.complete);
+    assert_eq!(rev(&own.store, own.project), 1000 + 100_000 + 1);
+}
+
+/// WMH-36、37。PCごと失った後に、ほかの場所の控えだけから戻す。写した後のことは分からないので、承知した印が
+/// 要り、番号を飛ばす
+#[test]
+fn wmh_36_37_a_copy_alone_can_start_again() {
+    let own = Broken::new("alone");
+    let to = own.dir.join("to");
+    fs::create_dir(&to).unwrap();
+    let copy = back_up(&own.store, &by_person(&own.store, NOON), to.to_str()).unwrap();
+    // 写した後に緩めても、写しの後の記録にはない
+    turn(&own.store, own.project, Permission::Allow, NOON);
+    let fresh = own.dir.join("fresh");
+    let store = patient(&fresh);
+    let from = Source::Place(&copy.place);
+    let refused = restore_by(&store, &own.request, from, false);
+    assert_eq!(refused, Err(ChangeError::Store(StoreError::CannotReapply)));
+    assert_eq!(store.generation(), Err(StoreError::Missing));
+    let late = Request {
+        at: Time(NOON + DAY),
+        ..own.request.clone()
+    };
+    let done = restore_by(&store, &late, from, true).unwrap().unwrap();
+    assert_eq!(
+        (done.previous, done.complete, done.skipped),
+        (None, false, true)
+    );
+    assert!(!open(&store, own.project));
+    assert_eq!(rev(&store, own.project), 1000 + 200_000 + 1);
+    applied(edit(&store, own.project, NOON + DAY));
+    assert_eq!(limits(&fresh), [202_000]);
+    // 戻した後の控えと記録は、この場所のもの
+    let next = now(&store, NOON + DAY);
+    turn(&store, own.project, Permission::Allow, NOON + DAY);
+    turn(&store, own.project, Permission::Deny, NOON + DAY);
+    fs::write(db(&fresh), "壊れた").unwrap();
+    // 控えの中にある操作のIDは、もう使えない
+    let from = Source::Id(next.id);
+    let used = restore_by(&store, &late, from, false);
+    assert_eq!(used, Err(ChangeError::OpMismatch));
+    let late = Request {
+        op: wmh_rules::ids::OpId(Fresh.next()),
+        ..late
+    };
+    let done = restore_by(&store, &late, from, false);
+    assert!(done.unwrap().unwrap().complete);
+    assert!(!open(&store, own.project));
+}
+
+/// WMH-36、37。写した記録を置いただけか、最後の行が壊れていれば、そろっているとは見ない
+#[test]
+fn wmh_36_37_a_record_that_may_lack_its_end_is_not_trusted() {
+    for how in ["carried", "last", "moved"] {
+        let own = Broken::new("not-trusted");
+        let record = backups(&own.root).join("notes.jsonl");
+        let mut bytes = fs::read(&record).unwrap();
+        if how == "carried" {
+            let to = own.dir.join("to");
+            fs::create_dir(&to).unwrap();
+            back_up(&own.store, &by_person(&own.store, NOON), to.to_str()).unwrap();
+            let name = names(&to).into_iter().find(|own| own.ends_with(".jsonl"));
+            bytes = fs::read(to.join(name.unwrap())).unwrap();
+        }
+        if how == "last" {
+            // 後から作った控えの行を除いて、厳しくした行を最後にする
+            let last = notes::lines(&bytes, 0).pop().unwrap().at as usize;
+            bytes.truncate(last);
+            bytes[last - 5] ^= 1;
+        }
+        fs::write(&record, bytes).unwrap();
+        own.harm(Harm::Head);
+        let root = own.dir.join("elsewhere");
+        let store = match how {
+            "moved" => {
+                fs::rename(&own.root, &root).unwrap();
+                patient(&root)
+            }
+            _ => own.store.clone(),
+        };
+        let from = Source::Id(own.backup.id);
+        let refused = restore_by(&store, &own.request, from, false);
+        assert_eq!(
+            refused,
+            Err(ChangeError::Store(StoreError::CannotReapply)),
+            "{how}"
+        );
+        let done = restore_by(&store, &own.request, from, true);
+        assert!(!done.unwrap().unwrap().complete, "{how}");
+        let least = if how == "last" { 1001 } else { 101_001 };
+        assert_eq!(rev(&store, own.project), least, "{how}");
+        assert_eq!(open(&store, own.project), how == "last", "{how}");
+    }
+}
+
+/// WMH-37。まだ記録に書けていない分は、中が壊れたDBからも拾う
+#[test]
+fn wmh_37_unsaid_notes_are_saved_from_a_broken_database() {
+    let dir = TempDir::new("saved-unsaid");
+    let root = made(&dir, "root");
+    let store = patient(&root);
+    let project = new_project(&store, NOON);
+    let backup = now(&store, NOON);
+    let record = backups(&root).join("notes.jsonl");
+    super::backup::read_only(&record, true);
+    turn(&store, project, Permission::Deny, NOON);
+    super::backup::read_only(&record, false);
+    let request = by_person(&store, NOON);
+    let whole = fs::read(db(&root)).unwrap();
+    // まだ書けていない行は読めて、ほかが壊れているページ
+    let harmed = (1..whole.len() / 4096).find(|page| {
+        let mut bytes = whole.clone();
+        bytes[page * 4096..(page + 1) * 4096].fill(0);
+        fs::write(db(&root), bytes).unwrap();
+        let read = |conn: &Connection| {
+            let own = notes::unsaid(conn).is_ok_and(|own| own.len() == 1);
+            own && !crate::backup::look(conn).is_ok_and(|own| own.is_empty())
+        };
+        store
+            .read_until(Instant::now(), |tx| Ok(read(tx)))
+            .unwrap_or(false)
+    });
+    assert!(harmed.is_some());
+    let done = restore_by(&store, &request, Source::Id(backup.id), false);
+    assert!(done.unwrap().unwrap().previous.unwrap().contains("broken"));
+    assert!(!open(&store, project));
+    applied(edit(&store, project, NOON));
+    let all = notes::read(&folder(&root)).unwrap().bodies();
+    assert_eq!(all.iter().filter(|own| own["kind"] == "shut").count(), 1);
+}
+
+/// 待てば済むものと、新しい形のDBは、壊れているとは見ない。移したDBは、30日を過ぎたら、WMHのファイルだけ消す
+#[test]
+fn only_a_broken_database_is_moved_and_it_goes_after_a_month() {
+    let own = Broken::new("moved-aside");
+    applied(edit(&own.store, own.project, NOON));
+    let sound = fs::read(db(&own.root)).unwrap();
+    set_newer(&raw(&own.root));
+    let newer = own.restore(true);
+    let newer = matches!(
+        newer,
+        Err(ChangeError::Store(StoreError::NewerSchema { .. }))
+    );
+    assert!(newer);
+    fs::write(db(&own.root), sound).unwrap();
+    let _ = fs::remove_file(wal(&own.root));
+
+    own.harm(Harm::Short);
+    let first = own.restore(false).unwrap().unwrap().previous.unwrap();
+    fs::write(db(&own.root), "壊れた").unwrap();
+    let again = Request {
+        op: wmh_rules::ids::OpId(Fresh.next()),
+        ..own.request.clone()
+    };
+    let from = Source::Id(own.backup.id);
+    let second = restore_by(&own.store, &again, from, false)
+        .unwrap()
+        .unwrap();
+    let second = second.previous.unwrap();
+    assert_ne!(first, second);
+    let [first, second] = [first, second].map(|own_name| folder(&own.root).join(own_name));
+    fs::write(second.join("メモ.txt"), "人のファイル").unwrap();
+    change_at(&own.store, NOON + 30 * DAY);
+    assert!(first.join("wmh.sqlite3").exists());
+    change_at(&own.store, NOON + 31 * DAY);
+    assert!(!first.exists());
+    assert_eq!(names(&second), ["メモ.txt"]);
 }
 
 /// 無作為の数
@@ -644,7 +1092,13 @@ fn random(seed: u64) {
                 let own: Vec<Ulid> = items(&store).into_iter().map(|own| own.0.id).collect();
                 if !own.is_empty() {
                     let id = own[dice.roll(own.len())];
-                    restore(&store, id, time);
+                    // 三度に一度は、今のDBが読めない
+                    if dice.roll(3) == 0 {
+                        let _ = fs::remove_file(wal(&root));
+                        fs::write(db(&root), "壊れた").unwrap();
+                    }
+                    let done = restore_by(&store, &request, Source::Id(id), false);
+                    assert!(done.unwrap().unwrap().complete);
                     back = Some(id);
                     restored += 1;
                 }

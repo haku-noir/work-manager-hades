@@ -19,7 +19,9 @@ use crate::lock::Lock;
 use crate::notes::{self, Effect, FOLDER};
 use crate::request::{Key, Record};
 use crate::schema::OBJECTS;
-use crate::store::{check_mark, configure, connect, read_header, set_journal_mode, sync_folder};
+use crate::store::{
+    DB, ENDS, check_mark, configure, connect, read_header, set_journal_mode, sync_folder,
+};
 use crate::{ChangeError, DbView, Input, Position, Store, StoreError};
 
 /// 控えの名前の初めと終わり。間は、PCの時刻の `年月日-時分`
@@ -31,6 +33,8 @@ const RECORD: &str = ".notes.jsonl";
 const MAKING: &str = "making-";
 /// 戻す前に直している、控えの写しの名前の初め。後にIDが続く
 pub(crate) const RESTORING: &str = "restoring-";
+/// 読めなくなって、戻すときに移したDBのフォルダの名前の初め
+const BROKEN: &str = "broken-";
 /// 自動では消さない日数と、各月の最初の1個を残す月の数
 const DAYS: i64 = 30;
 const MONTHS: i64 = 12;
@@ -169,7 +173,7 @@ pub(crate) fn expired(
 
 /// 自分が作ったファイル。最後まで進まなければ消す
 #[derive(Default)]
-pub(crate) struct Made(Vec<PathBuf>);
+pub(crate) struct Made(pub Vec<PathBuf>);
 
 impl Made {
     /// 今あるファイルには触れず、新しく作る
@@ -190,7 +194,7 @@ impl Drop for Made {
 
 /// DBのファイルと、SQLiteが隣に作るファイルを消す。消せなければ、次に任せる
 fn remove_whole(path: &Path) {
-    for end in ["", "-journal", "-wal", "-shm"] {
+    for end in ENDS {
         let _ = fs::remove_file(beside(path, end));
     }
 }
@@ -223,7 +227,7 @@ pub(crate) fn problems(conn: &Connection, own: &Backup) -> Result<Vec<String>, S
 }
 
 /// 対象の数のほかの検査
-fn look(conn: &Connection) -> Result<Vec<String>, StoreError> {
+pub(crate) fn look(conn: &Connection) -> Result<Vec<String>, StoreError> {
     let mut all = Vec::new();
     let check: String = conn.query_row("PRAGMA integrity_check(1)", [], |row| row.get(0))?;
     if check != "ok" {
@@ -562,6 +566,53 @@ impl Store {
         }
     }
 
+    /// 控えから戻している途中で止まったままか。戻せば消える
+    pub(crate) fn is_restoring(&self) -> Result<bool, StoreError> {
+        let all = match fs::read_dir(self.backups_folder()) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+            all => all?,
+        };
+        for entry in all {
+            let name = entry?.file_name().into_string().unwrap_or_default();
+            if name.starts_with(RESTORING) && name.ends_with(TAIL) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// 読めないDBを移すフォルダを作る。場所と名前を返す
+    pub(crate) fn broken_folder(&self, now: &Local) -> Result<(PathBuf, String), StoreError> {
+        let mut number = 1;
+        loop {
+            let name = match number {
+                1 => format!("{BROKEN}{}", now.stamp),
+                _ => format!("{BROKEN}{}-{number}", now.stamp),
+            };
+            let path = self.backups_folder().join(&name);
+            match fs::create_dir(&path) {
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => number += 1,
+                made => {
+                    return Ok((path, name)).and_then(|own| made.map(|()| own).map_err(Into::into));
+                }
+            }
+        }
+    }
+
+    /// 移してから30日を過ぎた、読めないDBを消す。消すのは、記録にあるフォルダの、DBのファイルだけ
+    fn prune_broken(&self, conn: &Connection, now: &Local, lines: &[Value]) {
+        for own in lines.iter().filter(|own| own["kind"] == "broken") {
+            let (Some(name), Some(at)) = (own["folder"].as_str(), own["at"].as_u64()) else {
+                continue;
+            };
+            if Local::of(conn, Time(at)).is_ok_and(|own| now.day - own.day > DAYS) {
+                let folder = self.backups_folder().join(name);
+                remove_whole(&folder.join(DB));
+                let _ = fs::remove_dir(folder);
+            }
+        }
+    }
+
     /// 途中で落ちた、作りかけの控えと、戻しかけの写しを消す。自分の写しを消さないよう、操作の初めにだけ呼ぶ
     pub(crate) fn remove_unfinished_backups(&self) -> Result<(), StoreError> {
         let all = match fs::read_dir(self.backups_folder()) {
@@ -577,9 +628,7 @@ impl Store {
                 let (id, end) = own.split_at_checked(26)?;
                 let end = end.strip_prefix(TAIL)?;
                 Ulid::parse(id)?;
-                ["", "-journal", "-wal", "-shm"]
-                    .contains(&end)
-                    .then_some(())
+                ENDS.contains(&end).then_some(())
             });
             if ours.is_some() {
                 fs::remove_file(entry.path())?;
@@ -621,6 +670,7 @@ impl Store {
     /// 古い控えを消す。自分が作ったと確かめられないものには、触れない
     fn prune(&self, conn: &Connection, now: &Local) -> Result<(), StoreError> {
         let lines = notes::read(&self.folder).unwrap_or_default();
+        self.prune_broken(conn, now, &lines.bodies());
         let mut all = self.found(&lines.bodies())?;
         all.retain(|own| own.ours);
         let mut kept = Vec::new();

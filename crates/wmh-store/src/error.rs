@@ -1,5 +1,7 @@
 use std::fmt;
 
+use wmh_rules::ids::ActorId;
+
 /// 保存の側の断りと失敗。文に、渡された値、パス、記録の中身を入れない（WMH-17）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreError {
@@ -16,8 +18,9 @@ pub enum StoreError {
     /// 控えの後の記録がそろわず、戻すと、厳しくした公開範囲と消した本文が元に戻り得る（`blocked`。
     /// WMH-37）
     CannotReapply,
-    /// 戻す人が、控えの中では管理者でない。戻した後に、誰の操作かを残せない（`not_permitted`）
-    NotAdminThen,
+    /// 戻す人が、控えの中では管理者でない。戻した後に、誰の操作かを残せない（`not_permitted`）。
+    /// 持つのは、控えの中の管理者
+    NotAdminThen(Vec<ActorId>),
     /// DBかフォルダを開けない、読み書きできない（`unavailable`）
     Unavailable(String),
     /// 起こらないはずの失敗（`internal`）
@@ -38,7 +41,7 @@ impl fmt::Display for StoreError {
             Self::CannotReapply => f.write_str(
                 "控えの後の記録がそろわない。戻すと、控えの後に厳しくした公開範囲と、消した本文が、元に戻ることがある。承知の上なら続けられる",
             ),
-            Self::NotAdminThen => f.write_str(
+            Self::NotAdminThen(_) => f.write_str(
                 "控えを作ったときに、この人は管理者でなかった。そのときの管理者が戻す",
             ),
             Self::Unavailable(why) => write!(f, "DBを開けない（{why}）"),

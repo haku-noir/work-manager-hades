@@ -58,6 +58,13 @@ pub const RESTORE: [&str; 6] = [
     "restore:writing",
     "restore:written",
 ];
+/// 今のDBが読めずに、移して作り直すとき。[`RESTORE`] の `restore:noted` の後に着く
+pub const REBUILD: [&str; 4] = [
+    "rebuild:built",
+    "rebuild:saved",
+    "rebuild:moved",
+    "rebuild:cleared",
+];
 pub const CLAIM: [&str; 2] = ["claim:written", "claim:placed"];
 /// 止める試験はなく、割り込みだけに使う
 pub const READ: [&str; 1] = ["read:files"];
@@ -78,6 +85,7 @@ pub fn at(point: &str) {
     let known = [
         &INIT[..],
         &RESTORE,
+        &REBUILD,
         &CHANGE,
         &NOTE,
         &BACKUP,

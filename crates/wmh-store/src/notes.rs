@@ -175,7 +175,42 @@ pub(crate) fn read(folder: &Path) -> io::Result<Record> {
     fs::read(folder.join(FOLDER).join(FILE)).map(Record)
 }
 
+/// 今のDBが読めずに戻すとき、控えが覚えていた行の続きにする。`limit` は、使ったかもしれない番号の上限で、
+/// `unsaid` は、読めないDBから拾えた分
+pub(crate) fn adopt(tx: &Transaction, limit: u32, unsaid: &[Value]) -> Result<(), StoreError> {
+    tx.execute("UPDATE notes SET top = max(top, ?1)", [limit])?;
+    for own in unsaid {
+        tx.execute("INSERT INTO unsaid(body) VALUES (?1)", [own.to_string()])?;
+    }
+    Ok(())
+}
+
 impl Record {
+    /// 最後の上限が、この場所で書いたものか。写したものを置いただけなら偽
+    pub fn is_kept_at(&self, folder: &Path) -> Result<bool, StoreError> {
+        let here = place(folder)?;
+        let all = self.bodies();
+        let last = all.iter().rev().find(|own| own["kind"] == "limit");
+        Ok(last.is_some_and(|own| own["place"] == *here))
+    }
+
+    /// 最後の行が、壊れていないか。書いている途中で切れた行は、確定していないので、壊れているとは見ない
+    pub fn ends_whole(&self) -> bool {
+        let last = self.0.split_inclusive(|own| *own == b'\n').next_back();
+        last.is_none_or(|own| !own.ends_with(b"\n") || !lines(own, 0).is_empty())
+    }
+
+    pub fn holds(&self, seen: &str) -> bool {
+        lines(&self.0, 0).iter().any(|own| own.sum == seen)
+    }
+
+    /// 照合値が `seen` の行より後に、ほかの場所へ写したことを示す行があるか
+    pub fn is_carried_after(&self, seen: &str) -> bool {
+        let all = lines(&self.0, 0).into_iter();
+        let mut after = all.skip_while(|own| own.sum != seen);
+        after.any(|own| own.body.contains("\"carried\""))
+    }
+
     /// 読める行の中身
     pub fn bodies(&self) -> Vec<Value> {
         let all = lines(&self.0, 0).into_iter();

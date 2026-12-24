@@ -5,6 +5,7 @@ use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use rusqlite::backup::{Backup as Copy, StepResult};
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use wmh_rules::change::Outcome;
@@ -25,7 +26,9 @@ use crate::{ChangeError, DbView, Done, Input, Reply, SCHEMA_VERSION, Settings, S
 pub(crate) const APPLICATION_ID: i32 = 0x574d_4864;
 
 /// DBのファイルの名前
-const DB: &str = "wmh.sqlite3";
+pub(crate) const DB: &str = "wmh.sqlite3";
+/// DBの本体と、SQLiteが隣に作るファイルの、名前の終わり
+pub(crate) const ENDS: [&str; 4] = ["", "-journal", "-wal", "-shm"];
 /// 作っている途中のDBの名前の、世代の前の部分
 const UNFINISHED: &str = "wmh.sqlite3.init-";
 
@@ -71,6 +74,10 @@ impl Store {
             Err(error) => return Err(error.into()),
             Ok(None) => return Err(StoreError::AlreadyExists.into()),
             Ok(Some(record)) => return record.replay(key),
+        }
+        if self.is_restoring()? {
+            let why = "控えから戻している途中で止まっている。もう一度戻す";
+            return Err(unavailable(why).into());
         }
         self.remove_unfinished()?;
         let made = self.create(&generation.to_string(), deadline, key, settings, decide);
@@ -295,8 +302,72 @@ impl Store {
         }
     }
 
+    /// DBの本体か、書き込み途中のファイルがあるか
+    pub(crate) fn has_files(&self) -> Result<bool, StoreError> {
+        for end in ENDS {
+            if exists(&self.folder.join(format!("{DB}{end}")))? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// 今のDBのファイルを `aside` に移し、`from` の内容で、DBを新しく作る。
+    ///
+    /// どこで止まっても、本体だけか、前の書き込み途中のファイルと新しい本体の組が、DBとして開けることは
+    /// ない。本体を動かす前に、ほかのファイルの写しを `aside` にそろえ、新しい本体を置く前に、元を消す
+    pub(crate) fn rebuild(
+        &self,
+        from: &Connection,
+        generation: &str,
+        aside: Option<&Path>,
+        deadline: Instant,
+    ) -> Result<(), StoreError> {
+        let unfinished = self.folder.join(format!("{UNFINISHED}{generation}"));
+        File::create_new(&unfinished)?;
+        let mut conn = connect(&unfinished, OpenFlags::SQLITE_OPEN_READ_WRITE, deadline)?;
+        configure(&conn)?;
+        if Copy::new(from, &mut conn)?.step(-1)? != StepResult::Done {
+            return Err(StoreError::Busy);
+        }
+        set_journal_mode(&conn, "wal")?;
+        conn.close().map_err(|(_, error)| StoreError::from(error))?;
+        #[cfg(test)]
+        crate::stop::at("rebuild:built");
+        if let Some(aside) = aside {
+            let own = |end: &str| self.folder.join(format!("{DB}{end}"));
+            let others = ENDS.iter().filter(|end| !end.is_empty());
+            for end in others.clone() {
+                if exists(&own(end))? {
+                    let to = aside.join(format!("{DB}{end}"));
+                    fs::copy(own(end), &to)?;
+                    File::options().write(true).open(to)?.sync_all()?;
+                }
+            }
+            sync_folder(aside)?;
+            #[cfg(test)]
+            crate::stop::at("rebuild:saved");
+            if exists(&self.db)? {
+                fs::rename(&self.db, aside.join(DB))?;
+                sync_folder(aside)?;
+                sync_folder(&self.folder)?;
+            }
+            #[cfg(test)]
+            crate::stop::at("rebuild:moved");
+            for end in others {
+                if exists(&own(end))? {
+                    fs::remove_file(own(end))?;
+                }
+            }
+            sync_folder(&self.folder)?;
+        }
+        #[cfg(test)]
+        crate::stop::at("rebuild:cleared");
+        self.place(&unfinished, generation)
+    }
+
     /// 途中で落ちた `init` が残したファイルを消す。鍵を持って呼ぶ
-    fn remove_unfinished(&self) -> Result<(), StoreError> {
+    pub(crate) fn remove_unfinished(&self) -> Result<(), StoreError> {
         for entry in fs::read_dir(&self.folder)? {
             let entry = entry?;
             let name = entry.file_name();
@@ -304,8 +375,7 @@ impl Store {
                 .to_str()
                 .and_then(|name| name.strip_prefix(UNFINISHED)?.split_at_checked(26))
                 .is_some_and(|(generation, end)| {
-                    Ulid::parse(generation).is_some()
-                        && ["", "-journal", "-wal", "-shm"].contains(&end)
+                    Ulid::parse(generation).is_some() && ENDS.contains(&end)
                 });
             if ours {
                 fs::remove_file(entry.path())?;

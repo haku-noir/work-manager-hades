@@ -891,8 +891,16 @@ fn restores_match_the_examples() {
         (&wanted["numbers"], &json!(id))
     );
     assert_eq!(own["reapplied"], json!({"visibility": 0, "redacted": 0}));
-    let keys = |own: &Value| own.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
-    assert_eq!(keys(own), keys(wanted));
+    // `complete` は、WMHが足した項目
+    let keys = |own: &Value| {
+        let all = own
+            .as_object()
+            .unwrap()
+            .keys()
+            .filter(|own| *own != "complete");
+        all.cloned().collect::<Vec<_>>()
+    };
+    assert_eq!((keys(own), &own["complete"]), (keys(wanted), &json!(true)));
     let previous = own["previous_place"].as_str().unwrap();
     assert!(previous.starts_with("backups/wmh-") && previous.ends_with(".sqlite3"));
 
@@ -912,7 +920,45 @@ fn restores_match_the_examples() {
     );
     let args = [&args[..], &["--accept-loss"]].concat();
     let done = human.ok("backup restore", &args, None);
-    assert_eq!(done["data"]["numbers"], "skipped");
+    assert_eq!(
+        (&done["data"]["numbers"], &done["data"]["complete"]),
+        (&json!("skipped"), &json!(false))
+    );
+
+    // 今のDBが読めない
+    fs::write(place.db(), "壊れた").unwrap();
+    let (got, expected) = play_restore("backup-restore.database-broken");
+    assert_eq!(got["ok"], false, "失われた記録につながらない: {got}");
+    assert_eq!(
+        got["error"]["next"],
+        json!(["backup restore --accept-loss"])
+    );
+    let latest = place.with(&[]).ok("backup list", &[], None);
+    let latest = latest["data"]["backups"].as_array().unwrap().iter();
+    let latest = latest.filter(|own| own["reapplicable"] == true);
+    let latest = latest.max_by_key(|own| own["at"].to_string()).unwrap()["id"]
+        .as_str()
+        .unwrap();
+    let args = ["--as", person.as_str(), "--backup", latest];
+    let got = even(human.ok("backup restore", &args, None));
+    let (own, wanted) = (&got["data"], &expected["data"]);
+    assert_eq!(
+        (keys(own), &own["numbers"]),
+        (keys(wanted), &wanted["numbers"])
+    );
+    let previous = own["previous_place"].as_str().unwrap();
+    assert!(previous.starts_with("backups/broken-"), "{previous}");
+    assert_eq!(own["complete"], true);
+
+    // 控えにいない人には、控えの中の管理者を示す
+    fs::write(place.db(), "壊れた").unwrap();
+    let nobody = "wmh:actor/01QAP8QZ00YYPN7BZNJT28ZW04";
+    let args = ["--as", nobody, "--backup", latest];
+    let refused = human.refused("backup restore", &args, None, "not_permitted");
+    assert_eq!(
+        (&refused["refs"], &refused["rule"]),
+        (&json!([person]), &json!("WMH-41"))
+    );
 }
 
 /// 戻す前の位置は、読み直しになる

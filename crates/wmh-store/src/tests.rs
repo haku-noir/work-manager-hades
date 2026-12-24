@@ -140,6 +140,7 @@ fn child_process() {
         "init" => println!("result={:?}", init(&patient(root), GENERATION)),
         "claim" => println!("result={:?}", claim_data_root(&places(root))),
         task if task.starts_with("back ") => backup::child(&patient(root), &task[5..]),
+        task if task.starts_with("rescue ") => restore::rescue(&patient(root), &task[7..]),
         task if task.starts_with("restore ") => restore::child(&patient(root), &task[8..]),
         task if task.starts_with("shut ") => notes::child(&patient(root), &task[5..]),
         task => change::child(&patient(root), task),
