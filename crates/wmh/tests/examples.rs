@@ -7,8 +7,9 @@ mod common;
 use std::fs::{self, File};
 
 use common::world::World;
-use common::{Place, contract, no_codex};
+use common::{Place, contract};
 use serde_json::{Value, json};
+use wmh_rules::{Reader, unreviewed};
 
 fn example(name: &str) -> Value {
     contract(&format!("wmh-io/examples/{name}.json"))
@@ -148,18 +149,11 @@ fn init_matches_the_examples() {
     assert!(!place.dir.join("other").exists());
 }
 
-/// 文書はまだ開けないので、同じ公開範囲のTaskに替えて呼ぶ。対象の中身のほかを比べる（WMH-17、34、40）
+/// 会話の値のファイルと、読む相手（WMH-17、34、40）
 #[test]
 fn reading_for_ai_matches_the_examples() {
     let place = Place::new();
-    let world = World::new(&place);
-    let me = format!("wmh:actor/{}", world.actors[0].0);
-    let person = place.with(&[("WMH_FOR", "human")]);
-    let make = |ai: Value| {
-        let task = json!({"title": "架空の題", "purpose": "目的", "conditions": ["条件"], "ready": true, "ai": ai});
-        person.make("task add", &["--as", &me], task)
-    };
-    let (open, limited) = (make(json!({"all": "allow"})), make(no_codex()));
+    World::full(&place);
     let file = place.dir.join("run/thread-K/ai.jsonl");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     let written = |lines: &Value| {
@@ -174,36 +168,14 @@ fn reading_for_ai_matches_the_examples() {
         "show.index-keeps-value-file",
         "show.other-reader",
     ] {
-        let mut example = example(name);
-        for (doc, task) in [
-            ("wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV", &open),
-            ("wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE", &limited),
-        ] {
-            if example.to_string().contains(doc) {
-                example = replaced(&example, &[(doc, task)]);
-            }
-        }
+        let example = example(name);
         let lines = &example["ai_file"];
         let unwritable = name.ends_with("failed");
         if !lines.is_null() {
             fs::write(&file, written(&lines["before"])).unwrap();
             set_readonly(&file, unwritable);
         }
-        let without_contents = |mut reply: Value| {
-            for item in reply["data"]["items"].as_array_mut().into_iter().flatten() {
-                let keep = ["ref", "status", "ai", "external", "changed"];
-                item.as_object_mut()
-                    .unwrap()
-                    .retain(|key, _| keep.contains(&key.as_str()));
-            }
-            even(reply)
-        };
-        let got = play(&place, &example);
-        assert_eq!(
-            without_contents(got),
-            without_contents(example["stdout"].clone()),
-            "{name}"
-        );
+        same(&place, &example);
         if !lines.is_null() {
             let read = fs::read_to_string(&file).unwrap();
             assert_eq!(read, written(&lines["after"]), "{name}");
@@ -360,15 +332,89 @@ fn a_used_operation_id_matches_the_example() {
     same(&place, &example);
 }
 
-/// 成果物の登録は、まだ扱えない。扱えないと断り、何も変えない
+/// 実行と一緒に、新しい成果物も登録する
 #[test]
-fn a_report_with_new_artifacts_is_not_supported_yet() {
+fn a_report_with_a_new_artifact_matches_the_example() {
     let place = Place::new();
     World::full(&place);
-    let before = fs::read(place.db()).unwrap();
-    let got = play(&place, &example("run-report.succeeded"));
-    assert_eq!(got["error"]["code"], "unsupported");
-    assert_eq!(fs::read(place.db()).unwrap(), before);
+    same(&place, &example("run-report.succeeded"));
+}
+
+#[test]
+fn artifacts_match_the_examples() {
+    let place = Place::new();
+    World::full(&place);
+    for name in [
+        "artifact-add.ok",
+        // WMH-16
+        "artifact-integrated.not-accepted",
+        "artifact-integrated.ok",
+    ] {
+        same(&place, &example(name));
+    }
+    let place = Place::new();
+    World::full(&place);
+    same(&place, &example("artifact-version.ok"));
+}
+
+/// 秘密の例の本文は、鍵の代わりの文なので、鍵の形の文字に替えて呼ぶ（WMH-28）
+#[test]
+fn documents_match_the_examples() {
+    for name in ["doc-revise.ok", "doc-revise.title"] {
+        let place = Place::new();
+        World::full(&place);
+        same(&place, &example(name));
+    }
+    let place = Place::new();
+    World::full(&place);
+    same(&place, &example("doc-add.ok"));
+    same(&place, &example("show.doc-replaced"));
+    let mut secret = example("doc-add.secret");
+    secret["input"]["body"] = format!("つなぎ方\nsk-{}", "a1B2".repeat(12)).into();
+    assert_eq!(play(&place, &secret), secret["stdout"]);
+}
+
+/// 外す例は、初めに結んであるものを外す。この世界では、結ぶと更新番号が例より進むので、番号は比べない
+#[test]
+fn links_match_the_examples() {
+    let place = Place::new();
+    World::full(&place);
+    same(&place, &example("link-add.ok"));
+    let place = Place::new();
+    World::full(&place);
+    let remove = example("link-remove.ok");
+    let mut add = remove.clone();
+    add["argv"][2] = "add".into();
+    add["op"] = "link add".into();
+    let op = "01QAP8QZ00KXPWZNCZD2D0RY74";
+    let argv = add["argv"].as_array_mut().unwrap();
+    let at = argv.iter().position(|own| own == "--op").unwrap();
+    argv[at + 1] = op.into();
+    play(&place, &add);
+    let [got, wanted] = [play(&place, &remove), remove["stdout"].clone()].map(|mut own| {
+        own["data"]["items"][0]["rev"].take();
+        own
+    });
+    assert_eq!(got, wanted);
+}
+
+/// WMH-25。例の記録のIDは、この世界でのIDに替える
+#[test]
+fn reviews_match_the_examples() {
+    for name in ["review.confirm", "review.cancel"] {
+        let place = Place::new();
+        let world = World::full(&place);
+        let person = world.actors[0];
+        let own = world
+            .store
+            .read(|view| unreviewed(view, &Reader::Human, person));
+        let question = common::world::reference("Q3");
+        let mut own = own.unwrap().shown.into_iter();
+        let own = own.find(|own| own.obj.to_string() == question).unwrap();
+        let mut example = example(name);
+        example["input"]["items"][0]["record"] = own.id.0.to_string().into();
+        same(&place, &example);
+    }
 }
 
 #[test]
@@ -393,18 +439,15 @@ fn tasks_are_shown_as_in_the_examples() {
     same(&place, &example("show.task-accepted"));
 }
 
-/// 文書はまだ開けないので、ほかの4件を比べる。報告と一緒に登録する成果物には、要点を付けられず、発端は
-/// 報告のものになる
+/// 報告と一緒に登録する成果物には、要点を付けられず、発端は報告のものになる
 #[test]
 fn others_are_shown_as_in_the_example() {
     let place = Place::new();
     World::full(&place);
     let mut example = example("show.others");
-    example["argv"].as_array_mut().unwrap().remove(2);
-    let items = example["stdout"]["data"]["items"].as_array_mut().unwrap();
-    items.remove(0);
-    items[0]["summary"] = Value::Null;
-    items[0]["detail"]["source"] = common::world::own("R1")["source"].clone();
+    let artifact = &mut example["stdout"]["data"]["items"][1];
+    artifact["summary"] = Value::Null;
+    artifact["detail"]["source"] = common::world::own("R1")["source"].clone();
     same(&place, &example);
 }
 
