@@ -562,6 +562,17 @@ impl<'a, 'b> Page<'a, 'b> {
     /// 参照。WMHの対象なら、その対象も送れるときだけ返す
     fn cited(&mut self, name: &'static str, id: RefId) -> Result<Option<Ref>, Refusal> {
         let to = self.reference(name, id)?;
+        self.reached(name, to)
+    }
+
+    /// [`Page::cited`] と同じ。後で外した参照も返す
+    pub fn ever_cited(&mut self, name: &'static str, id: RefId) -> Result<Option<Ref>, Refusal> {
+        let (.., to) = self.view.ever_reference(id)?.ok_or_else(broken)?;
+        let to = self.words(name, to)?;
+        self.reached(name, to)
+    }
+
+    fn reached(&mut self, name: &'static str, to: Option<Ref>) -> Result<Option<Ref>, Refusal> {
         if let Some(Ref::Wmh(obj, ..)) = &to
             && self.link(name, Some(*obj))?.is_none()
         {

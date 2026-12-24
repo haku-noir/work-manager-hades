@@ -8,7 +8,7 @@ use common::world::World;
 use common::{Place, contract, no_codex};
 use serde_json::{Value, json};
 use wmh_rules::refs::{Kind, Obj, Ref};
-use wmh_rules::{Ai, Op, Permission, Provider, Visibility};
+use wmh_rules::{Ai, LinkRole, LinkStep, Op, Permission, Provider, Visibility};
 
 const OP: &str = "01QAP8QZ00YYPN7BZNJT28ZW04";
 const HUMAN: [(&str, &str); 1] = [("WMH_FOR", "human")];
@@ -1575,50 +1575,66 @@ fn changes_are_followed_from_a_position() {
     }
 }
 
-/// 待っている間も、ほかの操作は待たされない。合わない変化では、待ち続ける
+/// 変化があれば返り、合わない変化では待ち続ける。どちらの確かめも、PCの速さに頼らない
 #[test]
 fn waiting_returns_when_something_changes() {
     let (place, person, _) = team();
     let human = place.with(&HUMAN);
     let me = ["--as", person.as_str()];
-    let start = human.ok("changes", &me, None)["data"]["position"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    fs::create_dir_all(place.dir.join("conf")).unwrap();
-    let own_settings = "lock_wait_seconds = 0\nchanges_interval_seconds = 0.05\n";
-    fs::write(place.dir.join("conf/wmh.toml"), own_settings).unwrap();
-    let quick = human.clone().set("WMH_CONFIG", &place.path("conf"));
-    std::thread::scope(|scope| {
-        let wait = |kind: &'static str, seconds: &'static str| {
-            let args = [
-                "--as", &person, "--after", &start, "--type", kind, "--wait", seconds,
-            ];
-            let args = args.map(str::to_owned);
-            let quick = quick.clone();
-            scope.spawn(move || {
-                let begun = std::time::Instant::now();
-                let args = args.each_ref().map(String::as_str);
-                (
-                    quick.ok("changes", &args, None),
-                    begun.elapsed().as_millis(),
-                )
-            })
-        };
-        let (found, missed) = (wait("created", "60"), wait("rights", "2"));
-        std::thread::sleep(std::time::Duration::from_millis(700));
-        assert!(!found.is_finished() && !missed.is_finished());
-        // 鍵を待たない設定なので、待つ側が鍵を持っていれば、断られる
-        let task = quick.make("task add", &me, json!({"title": "題"}));
-        let (found, took) = found.join().unwrap();
-        assert_eq!(types(&found), [("created".to_owned(), task)]);
-        assert!(took < 30_000, "{took}");
-        let (missed, took) = missed.join().unwrap();
-        assert!(took >= 2000, "{took}");
-        assert_eq!(missed["data"]["items"], json!([]));
-        // 調べ終えた所まで進む
-        assert_eq!(missed["data"]["position"], found["data"]["position"]);
+    let start = human.ok("changes", &me, None)["data"]["position"].take();
+    let after = ["--after", start.as_str().unwrap()];
+    let args = [&me[..], &after, &["--type", "created", "--wait", "600"]].concat();
+    let (found, task) = std::thread::scope(|scope| {
+        let wait = scope.spawn(|| human.ok("changes", &args, None));
+        // 変化がないうちは、遅い速いに関わらず、返らない
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!wait.is_finished());
+        let task = human.make("task add", &me, json!({"title": "題"}));
+        (wait.join().unwrap(), task)
     });
+    assert_eq!(types(&found), [("created".to_owned(), task)]);
+
+    let begun = std::time::Instant::now();
+    let args = [&me[..], &after, &["--type", "rights", "--wait", "1"]].concat();
+    let missed = human.ok("changes", &args, None);
+    assert!(begun.elapsed().as_millis() >= 1000);
+    assert_eq!(missed["data"]["items"], json!([]));
+    // 調べ終えた所まで進む
+    assert_eq!(missed["data"]["position"], found["data"]["position"]);
+}
+
+/// 読む操作と見回りは、変更の鍵を取らない。ほかの操作が鍵を持ち続けていても、待たずに読める
+#[test]
+fn reading_and_waiting_do_not_take_the_lock() {
+    let (place, person, _) = team();
+    fs::create_dir_all(place.dir.join("conf")).unwrap();
+    fs::write(place.dir.join("conf/wmh.toml"), "lock_wait_seconds = 0\n").unwrap();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let start = human.ok("changes", &me, None)["data"]["position"].take();
+    let lock = fs::File::open(place.db().with_file_name("lock")).unwrap();
+    lock.lock().unwrap();
+    let args = [
+        &me[..],
+        &["--after", start.as_str().unwrap(), "--wait", "1"],
+    ]
+    .concat();
+    assert_eq!(human.ok("changes", &args, None)["data"]["items"], json!([]));
+    human.ok("show", &[&person, "--as", &person], None);
+    let quick = human.clone().set("WMH_CONFIG", &place.path("conf"));
+    quick.refused(
+        "task add",
+        &[
+            "--as",
+            &person,
+            "--title",
+            "題",
+            "--data",
+            place.root().to_str().unwrap(),
+        ],
+        None,
+        "busy",
+    );
 }
 
 /// WMH-17、39。送れない対象の変化は件数だけを示す。公開範囲の変化は、送れなくなったものも参照を示す。
@@ -2703,5 +2719,166 @@ fn wmh_36_a_version_lost_by_a_restore_is_told() {
         (&["--backup", id, "--dry-run"], "unsupported"),
     ] {
         human.refused("backup restore", &[&by[..], args].concat(), None, code);
+    }
+}
+
+// ---- 使い方と、引数の順 ----
+
+/// 使い方は、人向けの文章で標準出力に出す。`--json` があっても、領域がなくても同じ
+#[test]
+fn help_is_shown_for_every_operation() {
+    let place = Place::new();
+    let schema = contract("wmh-io/wmh.schema.json");
+    let ops = contract("wmh-io/ops.json");
+    let help = |words: &str, more: &[&str]| {
+        let words = words.split(' ').filter(|own| !own.is_empty());
+        let out = place.run(&words.chain(more.iter().copied()).collect::<Vec<_>>());
+        assert_eq!((out.code, out.stderr.as_str()), (0, ""), "{more:?}");
+        out.stdout
+    };
+    let help_for = |words: &str| help(words, &["--help"]);
+    for words in ["", "task add"] {
+        for more in [
+            &["--help", "--json"][..],
+            &["--as", "--help"],
+            &["--title", "題", "--help"],
+        ] {
+            assert_eq!(help(words, more), help_for(words));
+        }
+    }
+    let all = help_for("");
+    let mut known = 0;
+    for own in ops["ops"].as_array().unwrap() {
+        let name = own["op"].as_str().unwrap();
+        // まだ扱えない操作は、一覧に出さない
+        let Some(line) = all
+            .lines()
+            .find(|line| line.trim_start().starts_with(&format!("{name}  ")))
+        else {
+            continue;
+        };
+        known += 1;
+        let own_help = help_for(name);
+        let about = line.trim_start()[name.len()..].trim();
+        assert!(own_help.starts_with(about), "{name}");
+        assert!(own_help.contains(&format!("使い方: wmh {name}")));
+        // 約束の項目は、どれも載る
+        if let Some(input) = own["input"].as_str() {
+            let shape = &schema["$defs"][input];
+            let shape = shape["anyOf"].get(0).unwrap_or(shape);
+            for item in shape["properties"].as_object().unwrap().keys() {
+                let listed = own_help.contains(item) || own_help.contains(&item.replace('_', "-"));
+                assert!(listed, "{name} {item}");
+            }
+        }
+    }
+    assert!(known > 30, "{known}");
+    let task = help_for("task");
+    assert!(task.contains("task add") && !task.contains("actor add"));
+    // 知らない語は、一覧を出すだけで、文に出さない
+    assert_eq!(help_for("秘"), all);
+    assert_eq!(fs::read_dir(&place.dir).unwrap().count(), 0);
+}
+
+/// 対象と指定は、どちらを先に置いてもよい。真偽の指定の後に対象が続いても、その値とは読まない
+#[test]
+fn targets_and_options_come_in_any_order() {
+    let (place, person, _) = team();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let [one, two] =
+        [(); 2].map(|()| human.make("task add", &me, ready_task(json!({"all": "allow"}))));
+    let first = human.ok("show", &[&one, &two, "--as", &person], None);
+    for args in [["--as", &person, &one, &two], [&one, "--as", &person, &two]] {
+        assert_eq!(human.ok("show", &args, None), first, "{args:?}");
+    }
+    human.ok(
+        "task edit",
+        &["--title", "次の題", &one, "--as", &person],
+        None,
+    );
+    assert_eq!(show(&place, &[], &[&one])[0]["title"], "次の題");
+
+    let shut = json!({"ai": no_codex()}).to_string();
+    for args in [
+        ["--linked", &one, "--dry-run", &two, "--as", &person].as_slice(),
+        &[&one, &two, "--as", &person, "--linked", "--dry-run"],
+        &["--dry-run", "--linked", "yes", &one, "--as", &person, &two],
+    ] {
+        let own = human.ok("visibility", args, Some(&shut));
+        assert_eq!(refs_of(&own), [one.clone(), two.clone()], "{args:?}");
+    }
+    let edit = [
+        person.as_str(),
+        "--as",
+        &person,
+        "--name",
+        "名前",
+        "--dry-run",
+    ];
+    for flag in [&["--admin"][..], &["--admin", "yes"], &["--admin=yes"]] {
+        human.ok("actor edit", &[flag, &edit].concat(), None);
+    }
+}
+
+/// 結んだ相手は、保存の行のIDでなく、参照で示す。外した結び付きも同じ。送れない相手は伏せる（WMH-17）
+#[test]
+fn history_shows_what_a_link_points_to() {
+    let place = Place::new();
+    let mut world = World::new(&place);
+    let person = person_of(&world);
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let task = human.make("task add", &me, json!({"title": "題"}));
+    let hidden = human.make(
+        "task add",
+        &me,
+        json!({"title": "預かった題", "ai": no_codex()}),
+    );
+    let path = "git:abcdef0@abcdef0:docs/a.md#sec=見出し";
+    let step = |to: &str| {
+        let Some(Ref::Wmh(from, ..)) = Ref::parse(&task) else {
+            panic!("{task}")
+        };
+        let role = LinkRole::Related;
+        LinkStep {
+            from,
+            expect: None,
+            to: Ref::parse(to).unwrap(),
+            role,
+        }
+    };
+    for to in [path, &hidden] {
+        world.step(0, 90, &[], Op::LinkAdd(step(to)));
+        world.step(0, 91, &[], Op::LinkRemove(step(to)));
+    }
+    let read = |env: &[(&str, &str)], more: &[&str]| {
+        let own = place
+            .with(env)
+            .ok("history", &[&[task.as_str()][..], more].concat(), None);
+        let events = own["data"]["events"].as_array().unwrap().clone();
+        let links = events.into_iter().filter(|own| own["type"] == "link");
+        links.collect::<Vec<Value>>()
+    };
+    let ends = |own: &Value| [own["from"].clone(), own["to"].clone()];
+    let all: Vec<_> = read(&HUMAN, &me).iter().map(ends).collect();
+    let (path, hidden) = (json!(path), json!(hidden));
+    let none = Value::Null;
+    assert_eq!(
+        all,
+        [
+            [none.clone(), path.clone()],
+            [path, none.clone()],
+            [none.clone(), hidden.clone()],
+            [hidden, none.clone()],
+        ]
+    );
+    let codex = read(&[("WMH_FOR", "ai:codex")], &[]);
+    assert_eq!(codex[..2].iter().map(ends).collect::<Vec<_>>(), all[..2]);
+    for (own, end) in codex[2..].iter().zip(["to", "from"]) {
+        assert_eq!(
+            (ends(own), &own["hidden"]),
+            ([none.clone(), none.clone()], &json!([end]))
+        );
     }
 }
