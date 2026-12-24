@@ -94,12 +94,15 @@ impl Trouble {
         tx.execute("DELETE FROM troubles WHERE code = ?1", [self.name()])?;
         Ok(())
     }
+}
 
-    fn all(tx: &Transaction) -> Result<Vec<(Self, Time)>, StoreError> {
+impl DbView<'_> {
+    /// 控えの場所で最後に起きたことと、その時刻。DBだけを読み、控えのファイルは見ない
+    pub fn troubles(&self) -> Result<Vec<(Trouble, Time)>, StoreError> {
         let sql = "SELECT code, at FROM troubles ORDER BY code";
-        DbView(tx).all(sql, [], |row| {
+        self.all(sql, [], |row| {
             let (code, at): (String, i64) = (row.get("code")?, row.get("at")?);
-            let own = Self::ALL.into_iter().find(|own| own.name() == code);
+            let own = Trouble::ALL.into_iter().find(|own| own.name() == code);
             let at = at.try_into().map_err(|_| broken())?;
             Ok((own.ok_or_else(broken)?, Time(at)))
         })
@@ -719,7 +722,7 @@ impl Store {
         let found = self.found(&lines.bodies())?;
         // 今のDBが読めなければ、記録の行だけから決める
         let now = self.read_until(self.deadline(), |tx| {
-            Ok((lines.is_current(tx)?, Trouble::all(tx)?))
+            Ok((lines.is_current(tx)?, DbView(tx).troubles()?))
         });
         let (current, troubles) = match now {
             Ok(now) => now,

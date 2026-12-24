@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::io::Read;
 
 use serde_json::{Value, json};
-use wmh_rules::ids::{ActorId, OpId, Rev, Ulid};
+use wmh_rules::ids::{ActorId, OpId, Rev, Time, Ulid};
 use wmh_rules::refs::{Kind, Ref};
 use wmh_rules::reject::{Reason, Stop};
 use wmh_rules::rows::Channel;
@@ -15,7 +15,7 @@ use crate::args::Args;
 use crate::input::Fields;
 use crate::ops::{self, Run, Target};
 use crate::place::{bad_variable, places, variable};
-use crate::refusal::{Refusal, warning};
+use crate::refusal::{Refusal, trouble, warning};
 use crate::reply::{Reply, SPACE, reference};
 use crate::show::versions;
 use crate::stamp::{NewIds, now};
@@ -196,7 +196,30 @@ impl Call {
             true => store.preview(&request, &input, work)?,
             false => store.change(&request, &input, work)?,
         };
-        Ok(changed(done))
+        let mut reply = changed(done);
+        if !self.args.has("dry-run") {
+            reply.warnings.extend(self.troubles(&store, None));
+        }
+        Ok(reply)
+    }
+
+    /// この操作の間に、控えの場所で起きたこと。`at` は、起きたかもしれない時刻で、なければ、記録した操作の
+    /// 時刻にする。
+    ///
+    /// DBは最後に起きたものだけを覚えているので、時刻の合うものだけを、この操作のものとする。操作はもう
+    /// 確定しているので、読めなくても失敗にはしない。続いていることは `backup list` で分かる
+    pub fn troubles(&self, store: &Store, at: Option<Time>) -> Vec<Value> {
+        let found = store.read(|view| {
+            let own = match (at, self.op) {
+                (None, Some(op)) => view.acted_at(op)?,
+                (at, _) => at,
+            };
+            let all = view.troubles()?.into_iter();
+            Ok::<_, StoreError>(all.filter(|(_, at)| Some(*at) == own).collect::<Vec<_>>())
+        });
+        let all = found.unwrap_or_default().into_iter();
+        all.map(|(own, _)| json!({"code": own.name(), "message": trouble(own)}))
+            .collect()
     }
 }
 

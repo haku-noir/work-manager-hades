@@ -2722,6 +2722,68 @@ fn wmh_36_a_version_lost_by_a_restore_is_told() {
     }
 }
 
+fn codes(own: &Value) -> Vec<&str> {
+    let all = own["warnings"].as_array().unwrap().iter();
+    all.map(|own| own["code"].as_str().unwrap()).collect()
+}
+
+/// 控えの場所で起きたことは、それが起きた操作の返事だけで知らせる。送り直しても、同じに知らせる
+#[test]
+fn trouble_with_backups_is_told_once() {
+    let (place, person, _) = team();
+    let human = place.with(&HUMAN);
+    let folder = place.db().with_file_name("backups");
+    let add = |op: &str| {
+        let args = ["--as", person.as_str(), "--title", "題", "--op", op];
+        human.ok("task add", &args, None)
+    };
+    let [first, second, third] = [1, 2, 3].map(|no| format!("01QAP8QZ00YYPN7BZNJT28ZW0{no}"));
+    for own in fs::read_dir(&folder).unwrap() {
+        let own = own.unwrap();
+        if own.file_name().to_str().unwrap().starts_with("wmh-") {
+            fs::remove_file(own.path()).unwrap();
+        }
+    }
+    // 作りかけの控えを片付けられないので、その日の控えを作れない。変更は保存される
+    let stuck = folder.join(format!("making-{OP}.sqlite3"));
+    fs::create_dir(&stuck).unwrap();
+    let dry = ["--as", person.as_str(), "--title", "題", "--dry-run"];
+    assert_eq!(codes(&human.ok("task add", &dry, None)), [""; 0]);
+    let told = add(&first);
+    assert_eq!(codes(&told), ["backup_failed"]);
+    assert_eq!(add(&first), told);
+    fs::remove_dir(&stuck).unwrap();
+    assert_eq!(codes(&add(&second)), [""; 0]);
+
+    // 控えの後の記録が消えた
+    fs::remove_file(folder.join("notes.jsonl")).unwrap();
+    let told = add(&third);
+    assert_eq!(codes(&told), ["backup_note_restarted"]);
+    assert_eq!(add(&third), told);
+    assert_eq!(codes(&add(OP)), [""; 0]);
+    fs::remove_file(folder.join("notes.jsonl")).unwrap();
+    let args = [
+        "--as",
+        person.as_str(),
+        "--op",
+        &first.replace("01QAP8", "01QAP9"),
+    ];
+    let told = human.ok("backup create", &args, None);
+    assert_eq!(codes(&told), ["backup_note_restarted"]);
+    assert_eq!(human.ok("backup create", &args, None), told);
+
+    // 今のDBが読めないまま、控えから戻した
+    let id = told["data"]["backup"]["id"].as_str().unwrap();
+    let args = ["--as", person.as_str(), "--backup", id];
+    assert_eq!(codes(&human.ok("backup restore", &args, None)), [""; 0]);
+    fs::write(place.db(), "壊れた").unwrap();
+    let last = OP.replace("01QAP8", "01QAPA");
+    let args = [&args[..], &["--op", &last, "--accept-loss"]].concat();
+    let done = human.ok("backup restore", &args, None);
+    assert_eq!(codes(&done), ["restore_may_miss"]);
+    assert_eq!(human.ok("backup restore", &args, None), done);
+}
+
 // ---- 使い方と、引数の順 ----
 
 /// 使い方は、人向けの文章で標準出力に出す。`--json` があっても、領域がなくても同じ

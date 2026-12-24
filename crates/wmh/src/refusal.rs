@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use wmh_rules::change::WarningCode;
 use wmh_rules::reject::{Input, Reason, Reject, Stop};
-use wmh_store::{ChangeError, ConfigError, StoreError};
+use wmh_store::{ChangeError, ConfigError, StoreError, Trouble};
 
 use crate::reply::reference;
 
@@ -351,6 +351,19 @@ fn sentence(reason: Reason) -> String {
         Reason::PermitNotNeeded => "その相手には、許可が要らないか、許可を出せない",
     };
     text.into()
+}
+
+/// 控えの場所で起きたことの知らせ
+pub fn trouble(own: Trouble) -> &'static str {
+    match own {
+        Trouble::BackupFailed => {
+            "その日の自動の控えを作れなかった。変更は保存した。次の変更でまた試す"
+        }
+        Trouble::NotesRestarted => {
+            "控えの後の記録が、消えたか壊れていたので、新しく始めた。これより前の控えから戻すとき、\
+             今のDBも読めなければ、当て直せないものがある"
+        }
+    }
 }
 
 /// 変更の操作の知らせ。再送でも同じ文になるよう、版の番号やプロバイダの名前を入れない

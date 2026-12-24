@@ -57,6 +57,16 @@ impl DbView<'_> {
         Ok(found?.pop())
     }
 
+    /// 操作の時刻。何も変えなかった操作では `None`
+    pub fn acted_at(&self, op: OpId) -> Result<Option<Time>, StoreError> {
+        let sql = "SELECT at FROM acts WHERE op_id = ?1";
+        let mut found = self.all(sql, [op.0.to_string()], |row| {
+            let at: i64 = row.get("at")?;
+            at.try_into().map(Time).map_err(|_| broken())
+        })?;
+        Ok(found.pop())
+    }
+
     /// 達成条件の、その改訂への最後の評価
     pub fn assessment(
         &self,
