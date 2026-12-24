@@ -115,10 +115,10 @@ pub fn open(
     let Some(object) = view.object(obj)? else {
         return Ok(Item::closed(asked, "not_found"));
     };
-    let Audience { ai, external } = match audience_of(view, &object)? {
-        own if own.readable(reader) => own,
-        _ => return Ok(Item::closed(asked, "withheld")),
-    };
+    let value = audience_of(view, &object)?;
+    if !value.readable(reader) {
+        return Ok(Item::closed(asked, "withheld"));
+    }
     let versions = versions(&object);
     let lost = match version.filter(|own| Some(*own) != versions.now) {
         Some(own) if own.number() > versions.used => {
@@ -131,7 +131,7 @@ pub fn open(
     // 本文をまとめて消した版も、同じに示す。一部だけを消したものは、残りを返す
     let lost = lost || view.is_emptied(obj, version.or(versions.now))?;
     let mut page = Page::new(view, reader);
-    page.add(&ai);
+    page.add(&value);
     let title = page.title(&object)?;
     let Some(title) = title else {
         return Ok(Item::closed(asked, "withheld"));
@@ -153,7 +153,7 @@ pub fn open(
         "version": number(shown), "current_version": number(versions.now),
         "changed": shown != versions.now, "rev": rev.0, "replaced_by": replaced_by,
         "updated_at": rfc3339(view.updated_at(obj)?.ok_or_else(broken)?),
-        "ai": ai_json(&ai), "external": external.name(),
+        "ai": ai_json(&value.ai), "external": value.external.name(),
     });
     if let Object::Actor(own) = &object {
         json["actor_kind"] = own.kind.name().into();
@@ -195,6 +195,8 @@ pub struct Page<'a, 'b> {
     pub view: &'a DbView<'b>,
     pub reader: &'a Reader,
     pub values: Vec<Ai>,
+    /// 返す中身のすべてを合わせた値。まだ何も返していなければ、制限しない
+    pub whole: Audience,
     pub hidden: Vec<&'static str>,
 }
 
@@ -204,6 +206,7 @@ impl<'a, 'b> Page<'a, 'b> {
             view,
             reader,
             values: Vec::new(),
+            whole: Audience::unrestricted(),
             hidden: Vec::new(),
         }
     }
@@ -227,20 +230,38 @@ impl<'a, 'b> Page<'a, 'b> {
         })
     }
 
-    fn hide(&mut self, name: &'static str) {
+    /// 結んだ対象と、その題。相手を送れなければ、伏せる
+    pub fn titled<T: Into<Obj>>(
+        &mut self,
+        name: &'static str,
+        to: T,
+    ) -> Result<Option<(Object, String)>, Refusal> {
+        let to = to.into();
+        if !self.can_read(to)? {
+            self.hide(name);
+            return Ok(None);
+        }
+        let object = self.view.object(to)?.ok_or_else(broken)?;
+        // 題は、対象の値に従うので、対象を送れれば送れる
+        let title = self.title(&object)?.ok_or_else(broken)?;
+        Ok(Some((object, title)))
+    }
+
+    pub fn hide(&mut self, name: &'static str) {
         if !self.hidden.contains(&name) {
             self.hidden.push(name);
         }
     }
 
     /// 返す中身の値を加える
-    fn add(&mut self, ai: &Ai) {
-        if !self.values.contains(ai) {
-            self.values.push(ai.clone());
+    pub fn add(&mut self, value: &Audience) {
+        self.whole = self.whole.strictest(value);
+        if !self.values.contains(&value.ai) {
+            self.values.push(value.ai.clone());
         }
     }
 
-    fn can_read(&self, obj: Obj) -> Result<bool, Refusal> {
+    pub fn can_read(&self, obj: Obj) -> Result<bool, Refusal> {
         let object = self.view.object(obj)?.ok_or_else(broken)?;
         Ok(readable(self.view, &object, self.reader)?)
     }
@@ -260,7 +281,7 @@ impl<'a, 'b> Page<'a, 'b> {
             self.hide(name);
             return Ok(None);
         }
-        self.add(&value.ai);
+        self.add(&value);
         let own = self.view.text(id)?.ok_or_else(broken)?;
         Ok(Some(own.body))
     }
@@ -315,16 +336,55 @@ impl<'a, 'b> Page<'a, 'b> {
         Ok(Some(to.map(|_| read.next().unwrap_or_default())))
     }
 
+    /// 示す定義。`version` がなければ今のもので、下書きがあれば下書き
+    pub fn goal_shown(&self, own: &Goal, version: Option<Ver>) -> Result<GoalDef, Refusal> {
+        if let (None, Some(draft)) = (version, &own.now.draft) {
+            return Ok(draft.clone());
+        }
+        let at = version.or(own.now.version.now).ok_or_else(broken)?;
+        let def = self.view.goal_definition(own.id, Some(at))?;
+        def.ok_or_else(broken)
+    }
+
+    /// [`Page::goal_shown`] と同じ
+    pub fn task_shown(&self, own: &Task, version: Option<Ver>) -> Result<TaskDef, Refusal> {
+        if let (None, Some(draft)) = (version, &own.now.draft) {
+            return Ok(draft.clone());
+        }
+        let at = version.or(own.now.version.now).ok_or_else(broken)?;
+        let def = self.view.task_definition(own.id, Some(at))?;
+        def.ok_or_else(broken)
+    }
+
+    /// 範囲。依頼できる状態にしたTaskで省くと、「目的のとおり」になる
+    pub fn task_scope(
+        &mut self,
+        own: &Task,
+        version: Option<Ver>,
+        def: &TaskDef,
+    ) -> Result<Option<String>, Refusal> {
+        let ready = version.is_some() || own.now.draft.is_none();
+        match def.scope.is_none() && ready {
+            true => Ok(Some("目的のとおり".into())),
+            false => self.text("scope", def.scope),
+        }
+    }
+
+    /// 受入条件の、IDと文
+    pub fn conditions(&mut self, def: &TaskDef) -> Result<Vec<Value>, Refusal> {
+        let mut all = Vec::new();
+        for (id, text) in &def.conditions {
+            if let Some(text) = self.text("conditions", Some(*text))? {
+                all.push(json!({"id": id.0.to_string(), "text": text}));
+            }
+        }
+        Ok(all)
+    }
+
     /// 目標の全体。`version` があれば、その版の定義と、その条件への最後の評価
     fn goal(&mut self, own: &Goal, version: Option<Ver>) -> Result<Value, Refusal> {
         let (view, obj, now) = (self.view, Obj::from(own.id), &own.now);
-        let def = match (version, &now.draft) {
-            (None, Some(draft)) => draft.clone(),
-            _ => {
-                let at = version.or(now.version.now).ok_or_else(broken)?;
-                view.goal_definition(own.id, Some(at))?.ok_or_else(broken)?
-            }
-        };
+        let def = self.goal_shown(own, version)?;
         let criteria = self.criteria(own.id, &def.criteria)?;
         let parents = view.above(Node::Goal(own.id))?.into_iter().map(Obj::from);
         let projects = view.projects(obj)?.into_iter().map(Obj::from);
@@ -519,29 +579,13 @@ impl<'a, 'b> Page<'a, 'b> {
 
     fn task(&mut self, own: &Task, version: Option<Ver>) -> Result<Value, Refusal> {
         let (view, obj, now) = (self.view, Obj::from(own.id), &own.now);
-        let def = match (version, &now.draft) {
-            (None, Some(draft)) => draft.clone(),
-            _ => {
-                let at = version.or(now.version.now).ok_or_else(broken)?;
-                view.task_definition(own.id, Some(at))?.ok_or_else(broken)?
-            }
-        };
-        let mut conditions = Vec::new();
-        for (id, text) in &def.conditions {
-            if let Some(text) = self.text("conditions", Some(*text))? {
-                conditions.push(json!({"id": id.0.to_string(), "text": text}));
-            }
-        }
+        let def = self.task_shown(own, version)?;
+        let conditions = self.conditions(&def)?;
         let mut inputs = Vec::new();
         for id in &def.inputs {
             inputs.extend(self.compared("inputs", *id)?);
         }
-        // 依頼できる状態にしたTaskで範囲を省くと、「目的のとおり」になる
-        let whole = def.scope.is_none() && (version.is_some() || now.draft.is_none());
-        let scope = match whole {
-            true => Some("目的のとおり".into()),
-            false => self.text("scope", def.scope)?,
-        };
+        let scope = self.task_scope(own, version, &def)?;
         let goals = view.above(Node::Task(own.id))?.into_iter();
         let goals = goals
             .filter(|on| matches!(on, Node::Goal(_)))
@@ -618,7 +662,7 @@ impl<'a, 'b> Page<'a, 'b> {
     }
 
     /// 送れない相手に何かが起きたことは、伏せた印も付けずに省く
-    fn needs_review(&mut self, standing: &Standing) -> Result<Vec<Value>, Refusal> {
+    pub fn needs_review(&mut self, standing: &Standing) -> Result<Vec<Value>, Refusal> {
         let mut all = Vec::new();
         for own in &standing.review {
             let (code, on) = match *own {
@@ -781,7 +825,7 @@ impl<'a, 'b> Page<'a, 'b> {
     }
 
     /// 参照。WMHの対象なら、その対象も送れるときだけ返す
-    fn cited(&mut self, name: &'static str, id: RefId) -> Result<Option<Ref>, Refusal> {
+    pub fn cited(&mut self, name: &'static str, id: RefId) -> Result<Option<Ref>, Refusal> {
         let to = self.reference(name, id)?;
         self.reached(name, to)
     }
@@ -793,7 +837,7 @@ impl<'a, 'b> Page<'a, 'b> {
         self.reached(name, to)
     }
 
-    fn reached(&mut self, name: &'static str, to: Option<Ref>) -> Result<Option<Ref>, Refusal> {
+    pub fn reached(&mut self, name: &'static str, to: Option<Ref>) -> Result<Option<Ref>, Refusal> {
         if let Some(Ref::Wmh(obj, ..)) = &to
             && self.link(name, Some(*obj))?.is_none()
         {

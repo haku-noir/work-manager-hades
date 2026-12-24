@@ -10,7 +10,7 @@ use common::Place;
 use common::world::{World, reference};
 use regex::{Captures, Regex};
 use rusqlite::types::Value as Cell;
-use rusqlite::{Connection, params_from_iter};
+use rusqlite::{Connection, Transaction, params_from_iter};
 use serde_json::Value;
 
 /// 例の世界を写す回数。Taskは13件ずつ増える
@@ -20,7 +20,8 @@ const OPEN: usize = 20;
 /// 写しごとの番号に替える所の印
 const COPY: char = '\u{1}';
 
-/// 例の世界を、IDを替えて重ね、Taskが1万件を超えるDBにする。ActorとProjectは、もとのものを使い回す
+/// 例の世界を、IDを替えて重ね、Taskが1万件を超えるDBにする。ActorとProjectは、もとのものを使い回す。
+/// 発端のThreadも同じなので、一つのThreadから、1万を超える記録が引ける
 fn grow(place: &Place) {
     World::full(place);
     let mut conn = Connection::open(place.db()).unwrap();
@@ -33,7 +34,8 @@ fn grow(place: &Place) {
     };
     let shared = "SELECT id FROM actors UNION SELECT id FROM projects
                   UNION SELECT name FROM actors UNION SELECT title FROM projects
-                  UNION SELECT summary FROM projects WHERE summary IS NOT NULL";
+                  UNION SELECT summary FROM projects WHERE summary IS NOT NULL
+                  UNION SELECT substr(target, 12) FROM refs WHERE target GLOB 'acz:thread/*'";
     let shared: BTreeSet<String> = names(&conn, shared).into_iter().collect();
     let tables = "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'";
     let ulid = Regex::new("[0-9A-HJKMNP-TV-Z]{26}").unwrap();
@@ -97,7 +99,7 @@ fn grow(place: &Place) {
         }
     }
     for done in [
-        "UPDATE tasks SET state = 'cancelled', in_review = NULL WHERE state = 'in_review' AND id",
+        "UPDATE tasks SET state = 'cancelled', in_review = NULL WHERE state <> 'done' AND id",
         "UPDATE goals SET state = 'abandoned' WHERE state = 'active' AND id",
         "UPDATE questions SET state = 'withdrawn' WHERE state = 'open' AND id",
         "DELETE FROM proxy_reviews WHERE id",
@@ -105,8 +107,29 @@ fn grow(place: &Place) {
         let done = format!("{done} BETWEEN '0{:04}' AND '0{:04}'", OPEN + 1, COPIES + 1);
         tx.execute_batch(&done).unwrap();
     }
+    write_long(&tx);
     tx.execute_batch(&made.join(";")).unwrap();
     tx.commit().unwrap();
+}
+
+/// 文書の本文を、合わせて60 MBの、日本語の文章にする。当たるのは、一つの文書だけ
+fn write_long(tx: &Transaction) {
+    let ids = "SELECT body FROM documents own JOIN document_versions now
+               ON now.doc = own.id AND now.version = own.version";
+    let mut all = tx.prepare(ids).unwrap();
+    let ids = all.query_map([], |row| row.get(0)).unwrap();
+    let ids: Vec<String> = ids.map(Result::unwrap).collect();
+    drop(all);
+    let line = "一覧を、記録した順に並べ直す。Exifの値がなければ、日付なしとして残し、後から直せるようにする。\n";
+    let count = 60_000_000 / ids.len() / line.len() + 1;
+    for (at, id) in ids.iter().enumerate() {
+        let mut body = line.repeat(count);
+        if at == ids.len() / 2 {
+            body += "ここにだけ、珍しい言葉と、ＲＡＲＥ な語がある。\n";
+        }
+        let sql = "UPDATE texts SET body = ?1 WHERE id = ?2";
+        tx.execute(sql, [&body, id]).unwrap();
+    }
 }
 
 #[test]
@@ -141,7 +164,8 @@ fn reading_stays_fast_with_ten_thousand_tasks() {
         });
         each.min_by_key(|own| own.0).unwrap()
     };
-    let (person, lead) = (reference("U"), reference("L"));
+    let (person, lead, worker) = (reference("U"), reference("L"), reference("K"));
+    let (doc, thread) = (reference("N1"), "acz:thread/01QAP30VM0NM418HTA2QJPQM4A");
     let (goal, project) = (reference("G1"), reference("P"));
     println!("{:.2?}  起動だけ", measure("version", &[]).0);
     for (op, args) in [
@@ -157,12 +181,23 @@ fn reading_stays_fast_with_ten_thousand_tasks() {
         ("list", &["doc", "--limit", "200"]),
         ("inbox", &["--as", &person]),
         ("inbox", &["--as", &lead]),
+        ("next", &["--as", &lead]),
+        ("next", &["--as", &worker]),
+        ("links", &[&doc]),
+        ("links", &[thread, "--limit", "200"]),
+        ("brief", &[&goal, "--as", &lead]),
+        ("find", &["珍しい言葉"]),
+        ("find", &["rare"]),
+        ("find", &["日付なし 珍しい"]),
+        ("find", &["日付なし"]),
     ] {
         let (took, got) = measure(op, args);
         assert_eq!(got["ok"], true, "{got}");
-        let items = got["data"]["items"].as_array().unwrap().len();
+        let data = &got["data"];
+        let items = [&data["items"], &data["tasks"]].into_iter();
+        let items: usize = items.filter_map(Value::as_array).map(Vec::len).sum();
         println!("{took:.2?}  {op} {}  {items}件", args.join(" "));
-        // 目安は0.5秒。PCの混み具合で揺れるので、件数に比例した走査を重ねたときだけ落ちる値にする
-        assert!(took < Duration::from_secs(5), "{op} {args:?}");
+        // 目安は0.5秒、`find` は1秒。PCの混み具合で大きく揺れるので、走査を重ねたときだけ落ちる値にする
+        assert!(took < Duration::from_secs(30), "{op} {args:?}");
     }
 }

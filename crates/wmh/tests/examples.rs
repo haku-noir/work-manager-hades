@@ -172,6 +172,8 @@ fn reading_for_ai_matches_the_examples() {
         "list.already-limited",
         "list.restricted",
         "list.show-restricted",
+        "find.restricted",
+        "links.restricted",
         "show.conversation-value",
         "show.conversation-value-failed",
         "show.no-value-file",
@@ -414,6 +416,78 @@ fn lists_match_the_examples() {
         "list.reports-for-index",
         "list.unsupported",
     ] {
+        same(&place, &example(name));
+    }
+}
+
+#[test]
+fn searches_match_the_examples() {
+    let place = Place::new();
+    World::full(&place);
+    for name in [
+        "find.ok",
+        "find.decision",
+        "find.none",
+        "diff.doc",
+        "links.ok",
+        "links.unclear",
+    ] {
+        same(&place, &example(name));
+    }
+    // 例の世界では、結ぶ側の更新番号が、結んでも増えていない。ほかの例に響くので、ここで結ぶ
+    let lead = common::world::reference("L");
+    for (from, to) in [("N5", "2#t=500-520"), ("N4", "1#t=505-515")] {
+        let [from, film] = [from, "A3"].map(common::world::reference);
+        let to = format!("{film}@{to}");
+        let args = [&from, "--as", &lead, "--to", &to, "--role", "related"];
+        place
+            .with(&[("WMH_FOR", "ai:claude")])
+            .ok("link add", &args, None);
+    }
+    same(&place, &example("links.range"));
+    // 例の世界では、第2版で挙げた資料が、第1版を決めた後にできている。その違いだけが、例にない
+    let example = example("diff.task");
+    let mut got = play(&place, &example);
+    let more = got["data"]["changes"].as_array_mut().unwrap().pop();
+    let to = format!("{}@2", common::world::reference("N1"));
+    let inputs = json!({"field": "inputs", "before": [], "after": [to]});
+    assert_eq!(more, Some(inputs));
+    assert_eq!(got, example["stdout"]);
+}
+
+/// 残りの件数と、頁の切れ目は、例の世界の中身と合わないので、返すものの形と役割だけを比べる
+#[test]
+fn a_thread_is_looked_up_like_the_example() {
+    let place = Place::new();
+    World::full(&place);
+    let example = example("links.thread");
+    let got = play(&place, &example);
+    assert_eq!(got["data"]["ref"], example["stdout"]["data"]["ref"]);
+    let items = got["data"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    let thread = got["data"]["ref"].as_str().unwrap();
+    for own in items {
+        assert_eq!(
+            (&own["role"], &own["match"]),
+            (&json!("source"), &json!("object"))
+        );
+        assert!(
+            own["to"]
+                .as_str()
+                .unwrap()
+                .starts_with(&format!("{thread}#turn="))
+        );
+    }
+    let last = items[1]["ref"].as_str().unwrap();
+    let next = got["more"]["next"].as_str().unwrap();
+    assert!(last.contains(next), "{last} {next}");
+}
+
+#[test]
+fn work_at_hand_matches_the_examples() {
+    let place = Place::new();
+    World::full(&place);
+    for name in ["next.worker", "next.lead", "brief.task", "brief.goal"] {
         same(&place, &example(name));
     }
 }

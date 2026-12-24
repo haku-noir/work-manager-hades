@@ -153,7 +153,13 @@ fn compare(value: &Value, shape: &Value, defs: &Value, at: &str, found: &mut Vec
                 }
                 continue;
             }
-            "const" | "enum" | "minimum" | "minItems" => {}
+            "minProperties"
+                if (value.as_object().map_or(0, serde_json::Map::len) as u64)
+                    < own.as_u64().unwrap() =>
+            {
+                wrong(found, at, "項目が少なすぎる");
+            }
+            "const" | "enum" | "minimum" | "minItems" | "minProperties" => {}
             other if NOTES.contains(&other) => {}
             other => panic!("知らない書き方: {other}"),
         }

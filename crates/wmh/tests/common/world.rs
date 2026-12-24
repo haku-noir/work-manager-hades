@@ -459,10 +459,18 @@ impl World {
         let add = DocAdd {
             title: words(key, "title").unwrap(),
             summary: summary.clone(),
-            body: if versions == 1 {
-                body.clone()
-            } else {
-                "初めの本文".into()
+            body: match (versions, key) {
+                (1, _) => body.clone(),
+                // 二つの版の違いを示す例に合わせる
+                (_, "N1") => {
+                    let (now, first) = (
+                        "日付なしとする。ファイルの更新日は使わない。",
+                        "ファイルの更新日を使う。",
+                    );
+                    assert!(body.contains(now));
+                    body.replace(now, first)
+                }
+                _ => "初めの本文".into(),
             },
             state: match replaced {
                 true => Some(DocState::Current),
@@ -487,8 +495,12 @@ impl World {
             derived_from: Vec::new(),
         };
         let updated = own["updated"].as_u64().unwrap();
-        // 置き換えは、後の文書を作ってから行う
-        let bumps = if replaced { 0 } else { revs - versions };
+        // 置き換えと、`N6` から `N1` への結び付きは、相手を作ってから行う
+        let bumps = match key {
+            _ if replaced => 0,
+            "N6" => revs - versions - 1,
+            _ => revs - versions,
+        };
         for no in 1..=bumps {
             let text = if no == bumps {
                 summary.clone()
@@ -520,6 +532,13 @@ impl World {
                 ..revise(None, None)
             };
             self.revise("L", 42, next);
+            let link = LinkStep {
+                from: obj("N6"),
+                expect: None,
+                to: Ref::parse(&format!("{}@2#line=3-5", obj("N1"))).unwrap(),
+                role: LinkRole::Related,
+            };
+            self.plain("L", 19, Op::LinkAdd(link));
         }
     }
 

@@ -240,7 +240,7 @@ fn bad_usage(error: clap::Error) -> Refusal {
 // ---- 使い方 ----
 
 /// 指定の説明。項目には、名前だけを出す
-const ABOUT: [(&str, &str); 20] = [
+const ABOUT: [(&str, &str); 23] = [
     ("json", "返事を、約束の形のJSONで出す"),
     ("space", "データの領域。扱えるのは main だけ"),
     ("data", "データの根元。絶対パス"),
@@ -266,6 +266,12 @@ const ABOUT: [(&str, &str); 20] = [
     ("wait", "変化があるまで待つ秒数。3600まで"),
     ("to", "相手"),
     ("show_restricted", "制限のあるものも、題を出す"),
+    (
+        "depth",
+        "direct、children（内訳も）、subgoals（子の目標のものも）",
+    ),
+    ("all", "置き換え済みと却下の文書、差し戻された報告も探す"),
+    ("same_version", "同じ版へ結んだものだけにする"),
     ("help", "この使い方"),
 ];
 

@@ -168,6 +168,40 @@ pub const OPERATIONS: &[Operation] = &[
     ])
     .flags(&["show_restricted"]),
     op(
+        "find",
+        "語で探す。空白で区切ると、すべてを含むものを返す",
+        Run::Read(show::find),
+        Refs::Many,
+    )
+    .texts(&["kind", "limit", "after"])
+    .flags(&["all", "show_restricted"]),
+    op(
+        "links",
+        "その参照を使っているものを引く。箇所を付けると、重なるものだけを返す",
+        Run::Read(show::links),
+        Refs::One,
+    )
+    .texts(&["limit", "after"])
+    .flags(&["same_version", "show_restricted"]),
+    op(
+        "diff",
+        "同じ対象の、二つの版の違い",
+        Run::Read(show::diff),
+        Refs::Many,
+    ),
+    op(
+        "brief",
+        "GoalかTaskの、今の仕事。項目ごとに大きさを付ける",
+        Run::Read(show::brief),
+        Refs::One,
+    ),
+    op(
+        "next",
+        "担当のTaskと、始められない理由",
+        Run::Read(show::next),
+        Refs::None,
+    ),
+    op(
         "actor add",
         "人、エージェント、自動処理を登録する",
         Run::Change(make::actor_add),
