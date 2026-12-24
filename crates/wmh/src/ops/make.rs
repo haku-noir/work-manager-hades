@@ -3,6 +3,7 @@
 use serde_json::Value;
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj, Ref};
+use wmh_rules::reject::Input;
 use wmh_rules::rows::{ActorKind, AnswerKind, Assessed, Life, Node, QuestionKind};
 use wmh_rules::*;
 
@@ -35,6 +36,11 @@ fn task(text: &str) -> Result<TaskId, Refusal> {
 
 fn ids<T>(all: Vec<Obj>, id: fn(Ulid) -> T) -> Vec<T> {
     all.into_iter().map(|own| id(own.id)).collect()
+}
+
+/// 対象を省いたとき
+pub fn no_target(hint: &str) -> Refusal {
+    Refusal::lacking(Input::Target.name(), "対象がない", hint)
 }
 
 /// 必ず要る項目
@@ -579,7 +585,7 @@ pub fn question_conclude(fields: &mut Fields, targets: &[Target]) -> Made {
             each.collect::<Result<_, Refusal>>()?
         }
         (None, [target]) => vec![answer(fields, target)?],
-        (None, _) => return Err(Refusal::invalid("対象の問いを、引数か items で示す")),
+        (None, _) => return Err(no_target("引数か items で示す")),
     };
     Ok(Op::QuestionConclude(QuestionConclude { items }))
 }

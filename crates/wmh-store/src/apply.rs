@@ -44,6 +44,7 @@ pub(crate) fn apply(
         items: outcome.items.clone(),
         grant: outcome.grant,
         warnings: outcome.warnings.clone(),
+        troubles: Vec::new(),
         settings,
     };
     let op = act.op.0.to_string();

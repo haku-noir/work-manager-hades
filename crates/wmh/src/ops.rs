@@ -18,6 +18,7 @@ use crate::unsupported::Part;
 use crate::value_file::ValueFile;
 
 mod make;
+pub use make::no_target;
 
 /// 入力と、対象、読んだときの更新番号から、規則に渡す操作を作る
 pub type Make = fn(&mut Fields, &str, Option<Rev>) -> Result<Op, Refusal>;
@@ -67,6 +68,8 @@ pub struct Operation {
     pub flags: &'static [&'static str],
     /// `--input` のJSONでだけ渡せる項目
     pub only_json: &'static [&'static str],
+    /// 読んだときの更新番号が、必ず要るか（WMH-11）
+    pub needs_expect: bool,
 }
 
 /// 項目のない操作
@@ -80,6 +83,7 @@ const fn op(name: &'static str, about: &'static str, run: Run, refs: Refs) -> Op
         numbers: &[],
         flags: &[],
         only_json: &[],
+        needs_expect: false,
     }
 }
 
@@ -96,6 +100,11 @@ impl Operation {
 
     const fn flags(mut self, all: &'static [&'static str]) -> Self {
         self.flags = all;
+        self
+    }
+
+    const fn needs_expect(mut self) -> Self {
+        self.needs_expect = true;
         self
     }
 
@@ -248,7 +257,8 @@ pub const OPERATIONS: &[Operation] = &[
         Run::Change(make::goal_achieve),
         Refs::One,
     )
-    .texts(&["note"]),
+    .texts(&["note"])
+    .needs_expect(),
     op(
         "goal abandon",
         "目標を中止する",
@@ -350,14 +360,16 @@ pub const OPERATIONS: &[Operation] = &[
         Refs::One,
     )
     .texts(&["report", "note"])
-    .flags(&["meets_current"]),
+    .flags(&["meets_current"])
+    .needs_expect(),
     op(
         "task return",
         "受入待ちの報告を差し戻す",
         Run::Change(make::task_return),
         Refs::One,
     )
-    .texts(&["reason"]),
+    .texts(&["reason"])
+    .needs_expect(),
     op(
         "task correct",
         "受入を取り消し、作業中に戻す",
@@ -437,7 +449,8 @@ pub const OPERATIONS: &[Operation] = &[
     .texts(&["text", "scope"])
     .numbers(&["choice"])
     .flags(&["for_old_target"])
-    .only_json(&["evidence", "items"]),
+    .only_json(&["evidence", "items"])
+    .needs_expect(),
     op(
         "question defer",
         "問いを保留にする",
@@ -650,6 +663,7 @@ mod tests {
             let Some(operation) = OPERATIONS.iter().find(|own| own.name == name) else {
                 continue;
             };
+            assert_eq!(operation.needs_expect, own["expect"] == true, "{name}");
             let shape = &schema["$defs"][input];
             let each = shape["anyOf"].as_array();
             let shapes = each.map_or(vec![shape], |all| all.iter().collect());

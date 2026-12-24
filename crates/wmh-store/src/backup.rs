@@ -1,6 +1,7 @@
 //! 控え（docs/detail.md 12章）。SQLiteの控えの機能で、読むだけの別の接続から写し、壊れていないことと件数を
 //! 確かめてから、決まった名前にする。どれも、鍵を持って行う。
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::ErrorKind;
@@ -82,11 +83,15 @@ impl Trouble {
         }
     }
 
-    /// 起きたことを残す。どちらも、ここだけを通る
-    pub(crate) fn told(self, tx: &Transaction, at: Time) -> Result<(), StoreError> {
+    /// 起きたことを残し、操作の結果と一緒に返すために集める。どちらも、ここだけを通る
+    pub(crate) fn told(self, tx: &Transaction, at: Time, met: &Met) -> Result<(), StoreError> {
         let sql = "INSERT INTO troubles(code, at) VALUES (?1, ?2)
                    ON CONFLICT(code) DO UPDATE SET at = ?2";
         tx.execute(sql, (self.name(), number(at.0)?))?;
+        let mut all = met.0.borrow_mut();
+        if !all.contains(&self) {
+            all.push(self);
+        }
         Ok(())
     }
 
@@ -94,15 +99,12 @@ impl Trouble {
         tx.execute("DELETE FROM troubles WHERE code = ?1", [self.name()])?;
         Ok(())
     }
-}
 
-impl DbView<'_> {
-    /// 控えの場所で最後に起きたことと、その時刻。DBだけを読み、控えのファイルは見ない
-    pub fn troubles(&self) -> Result<Vec<(Trouble, Time)>, StoreError> {
+    fn all(tx: &Transaction) -> Result<Vec<(Self, Time)>, StoreError> {
         let sql = "SELECT code, at FROM troubles ORDER BY code";
-        self.all(sql, [], |row| {
+        DbView(tx).all(sql, [], |row| {
             let (code, at): (String, i64) = (row.get("code")?, row.get("at")?);
-            let own = Trouble::ALL.into_iter().find(|own| own.name() == code);
+            let own = Self::ALL.into_iter().find(|own| own.name() == code);
             let at = at.try_into().map_err(|_| broken())?;
             Ok((own.ok_or_else(broken)?, Time(at)))
         })
@@ -307,12 +309,24 @@ pub(crate) struct Found {
     ours: bool,
 }
 
+/// 一つの操作の間に、控えの場所で起きたこと。`troubles` の表には最後のものしか残らず、ほかの操作のものと
+/// 区別できないので、操作の中で集める
+#[derive(Default)]
+pub(crate) struct Met(RefCell<Vec<Trouble>>);
+
+impl Met {
+    pub fn all(self) -> Vec<Trouble> {
+        self.0.into_inner()
+    }
+}
+
 /// これから作る控え
 pub(crate) struct Making<'a> {
     pub tx: &'a Transaction<'a>,
     pub at: Time,
     pub by: Option<ActorId>,
     pub deadline: Instant,
+    pub met: &'a Met,
 }
 
 impl Store {
@@ -327,6 +341,7 @@ impl Store {
         tx: &Transaction,
         at: Time,
         deadline: Instant,
+        met: &Met,
     ) -> Result<(), StoreError> {
         let made = Local::of(tx, at).and_then(|now| {
             // 名前だけでは決めない。人のファイルや、壊れた控えのことがある。世代が違えば、ほかのDBか、戻す
@@ -349,29 +364,31 @@ impl Store {
                 at,
                 by,
                 deadline,
+                met,
             };
             self.remove_unfinished_backups()?;
             self.make_here(&making, &now)?;
             // 消せなくても、控えはできている。次に作るときに、また消す
-            let _ = self.prune(tx, &now, at);
+            let _ = self.prune(tx, &now, at, met);
             Ok(())
         });
         match made {
             Ok(()) => Ok(()),
-            Err(_) => Trouble::BackupFailed.told(tx, at),
+            Err(_) => Trouble::BackupFailed.told(tx, at, met),
         }
     }
 
     /// 控えを作る。`to` があれば、決まった場所でなく、そのフォルダに、控えの後の記録と一緒に書く。
     ///
-    /// 同じ操作の再送には、最初の返事を返す。返事を残すのは、すべてがそろった後だけ
+    /// 作った控えと、その間に控えの場所で起きたことを返す。同じ操作の再送には、最初の返事を返し、起きたことは
+    /// 空になる。返事を残すのは、すべてがそろった後だけ
     pub fn back_up(
         &self,
         request: &Request,
         input: &Input,
         to: Option<&str>,
-    ) -> Result<Backup, ChangeError> {
-        let deadline = self.deadline();
+    ) -> Result<(Backup, Vec<Trouble>), ChangeError> {
+        let (deadline, met) = (self.deadline(), Met::default());
         if !fs::exists(&self.folder).map_err(StoreError::from)? {
             return Err(StoreError::Missing.into());
         }
@@ -385,7 +402,7 @@ impl Store {
         if let Some(record) = Record::find(&tx, op)? {
             let own = serde_json::from_str(record.reply(&key?)?).ok();
             let own = own.and_then(|own: Value| from_note(&own["backup"]));
-            return Ok(placed(own.ok_or_else(broken)?, to));
+            return Ok((placed(own.ok_or_else(broken)?, to), Vec::new()));
         }
         let special = match to {
             Some(_) => Special::BackupElsewhere,
@@ -398,6 +415,7 @@ impl Store {
             at: request.at,
             by: Some(by.id),
             deadline,
+            met: &met,
         };
         let now = Local::of(&tx, request.at)?;
         self.remove_unfinished_copies();
@@ -406,7 +424,7 @@ impl Store {
             Some(to) => self.make_elsewhere(&making, &now, Path::new(to))?,
             None => {
                 let own = self.make_here(&making, &now)?;
-                let _ = self.prune(&tx, &now, request.at);
+                let _ = self.prune(&tx, &now, request.at, &met);
                 own
             }
         };
@@ -417,7 +435,7 @@ impl Store {
         )
         .map_err(StoreError::from)?;
         tx.commit().map_err(StoreError::from)?;
-        Ok(placed(own, to))
+        Ok((placed(own, to), met.all()))
     }
 
     /// 決まった場所に作り、確かめる。古いものは、呼んだ側が、後で消す
@@ -439,8 +457,14 @@ impl Store {
         // なくても、控えは使える。控えが覚えている行は、写したときのまま
         let line = to_note(&own).to_string();
         let written = notes::beside(making.tx, &self.folder, || {
-            notes::note(making.tx, &self.folder, making.at, &Effect::default())?;
-            notes::write(making.tx, &self.folder, making.at, 0, &[line])
+            notes::note(
+                making.tx,
+                &self.folder,
+                making.at,
+                &Effect::default(),
+                making.met,
+            )?;
+            notes::write(making.tx, &self.folder, making.at, 0, &[line], making.met)
         })?;
         if written {
             notes::remember(making.tx, &conn)?;
@@ -481,8 +505,21 @@ impl Store {
                           "by": making.by.map(|own| own.0.to_string()),
                           "place": whole.to_string_lossy()});
         let written = notes::beside(making.tx, &self.folder, || {
-            notes::note(making.tx, &self.folder, making.at, &Effect::default())?;
-            notes::write(making.tx, &self.folder, making.at, 0, &[line.to_string()])
+            notes::note(
+                making.tx,
+                &self.folder,
+                making.at,
+                &Effect::default(),
+                making.met,
+            )?;
+            notes::write(
+                making.tx,
+                &self.folder,
+                making.at,
+                0,
+                &[line.to_string()],
+                making.met,
+            )
         })?;
         if !written {
             return Err(unavailable(
@@ -516,7 +553,7 @@ impl Store {
         // 書けなくても、写しはそろっている。次に片付けるときに、もう一度見るだけ
         let line = json!({"kind": "copied", "id": id.to_string()}).to_string();
         notes::beside(making.tx, &self.folder, || {
-            notes::write(making.tx, &self.folder, making.at, 0, &[line])
+            notes::write(making.tx, &self.folder, making.at, 0, &[line], making.met)
         })?;
         Ok(own)
     }
@@ -603,6 +640,7 @@ impl Store {
         now: &Local,
         at: Time,
         lines: &[Value],
+        met: &Met,
     ) -> Result<(), StoreError> {
         // フォルダごとの、最後の行
         let mut last = BTreeMap::new();
@@ -621,7 +659,7 @@ impl Store {
                 continue;
             }
             let tell = |line: String| {
-                let write = || notes::write(tx, &self.folder, at, 0, &[line]);
+                let write = || notes::write(tx, &self.folder, at, 0, &[line], met);
                 notes::beside(tx, &self.folder, write)
             };
             if !tell(json!({"kind": "broken_gone", "folder": name}).to_string())? {
@@ -694,9 +732,15 @@ impl Store {
     }
 
     /// 古い控えを消す。自分が作ったと確かめられないものには、触れない
-    pub(crate) fn prune(&self, tx: &Transaction, now: &Local, at: Time) -> Result<(), StoreError> {
+    pub(crate) fn prune(
+        &self,
+        tx: &Transaction,
+        now: &Local,
+        at: Time,
+        met: &Met,
+    ) -> Result<(), StoreError> {
         let lines = notes::read(&self.folder).unwrap_or_default();
-        self.prune_broken(tx, now, at, &lines.bodies())?;
+        self.prune_broken(tx, now, at, &lines.bodies(), met)?;
         let mut all = self.found(&lines.bodies())?;
         all.retain(|own| own.ours);
         let mut kept = Vec::new();
@@ -722,7 +766,7 @@ impl Store {
         let found = self.found(&lines.bodies())?;
         // 今のDBが読めなければ、記録の行だけから決める
         let now = self.read_until(self.deadline(), |tx| {
-            Ok((lines.is_current(tx)?, DbView(tx).troubles()?))
+            Ok((lines.is_current(tx)?, Trouble::all(tx)?))
         });
         let (current, troubles) = match now {
             Ok(now) => now,

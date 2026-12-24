@@ -2727,7 +2727,7 @@ fn codes(own: &Value) -> Vec<&str> {
     all.map(|own| own["code"].as_str().unwrap()).collect()
 }
 
-/// 控えの場所で起きたことは、それが起きた操作の返事だけで知らせる。送り直しても、同じに知らせる
+/// 控えの場所で起きたことは、それが起きた呼び出しの返事だけで知らせる。送り直しでは、何も起きていない
 #[test]
 fn trouble_with_backups_is_told_once() {
     let (place, person, _) = team();
@@ -2751,7 +2751,10 @@ fn trouble_with_backups_is_told_once() {
     assert_eq!(codes(&human.ok("task add", &dry, None)), [""; 0]);
     let told = add(&first);
     assert_eq!(codes(&told), ["backup_failed"]);
-    assert_eq!(add(&first), told);
+    assert_eq!(
+        (&add(&first)["data"], codes(&add(&first))),
+        (&told["data"], vec![])
+    );
     fs::remove_dir(&stuck).unwrap();
     assert_eq!(codes(&add(&second)), [""; 0]);
 
@@ -2759,7 +2762,10 @@ fn trouble_with_backups_is_told_once() {
     fs::remove_file(folder.join("notes.jsonl")).unwrap();
     let told = add(&third);
     assert_eq!(codes(&told), ["backup_note_restarted"]);
-    assert_eq!(add(&third), told);
+    assert_eq!(
+        (&add(&third)["data"], codes(&add(&third))),
+        (&told["data"], vec![])
+    );
     assert_eq!(codes(&add(OP)), [""; 0]);
     fs::remove_file(folder.join("notes.jsonl")).unwrap();
     let args = [
@@ -2770,7 +2776,8 @@ fn trouble_with_backups_is_told_once() {
     ];
     let told = human.ok("backup create", &args, None);
     assert_eq!(codes(&told), ["backup_note_restarted"]);
-    assert_eq!(human.ok("backup create", &args, None), told);
+    let again = human.ok("backup create", &args, None);
+    assert_eq!((&again["data"], codes(&again)), (&told["data"], vec![]));
 
     // 今のDBが読めないまま、控えから戻した
     let id = told["data"]["backup"]["id"].as_str().unwrap();
@@ -2782,6 +2789,12 @@ fn trouble_with_backups_is_told_once() {
     let done = human.ok("backup restore", &args, None);
     assert_eq!(codes(&done), ["restore_may_miss"]);
     assert_eq!(human.ok("backup restore", &args, None), done);
+
+    // 戻すときに、控えの後の記録が消えていた
+    fs::remove_file(folder.join("notes.jsonl")).unwrap();
+    let args = ["--as", person.as_str(), "--backup", id, "--accept-loss"];
+    let told = human.ok("backup restore", &args, None);
+    assert_eq!(codes(&told), ["backup_note_restarted"]);
 }
 
 // ---- 使い方と、引数の順 ----
@@ -4177,4 +4190,76 @@ fn a_task_waits_for_an_answer() {
     human.ok("question conclude", &args, None);
     assert_eq!(waits(&CLAUDE)["detail"]["waits"][0]["cleared"], true);
     claude.ok("run start", &start, None);
+}
+
+/// 足りないものは、項目の名前で示す
+#[test]
+fn what_is_left_out_is_named() {
+    let (place, person, _) = team();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    for op in [
+        "goal achieve",
+        "question conclude",
+        "task ready",
+        "run report",
+        "visibility",
+    ] {
+        let error = human.refused(op, &me, None, "invalid_input");
+        assert_eq!(error["missing"][0]["field"], "target", "{op}: {error}");
+    }
+    for op in ["show", "resolve", "history", "task check", "backup verify"] {
+        let error = human.refused(op, &[], None, "invalid_input");
+        assert_eq!(error["missing"][0]["field"], "target", "{op}: {error}");
+    }
+
+    // 古い版を付けた参照でも、必ず要る更新番号がなければ、それを示す。省ける操作では、古い版なので断る
+    let input = json!({"title": "目標", "assignee": person, "criteria": [{"text": "条件"}]});
+    let goal = human.make("goal add", &me, input);
+    human.ok("goal start", &[&goal, "--as", &person], None);
+    human.ok(
+        "goal edit",
+        &[&goal, "--as", &person, "--outcome", "次"],
+        None,
+    );
+    let mut input = ready_task(json!({"all": "allow"}));
+    input["start"] = true.into();
+    let task = human.make("task add", &me, input);
+    human.ok(
+        "task edit",
+        &[&task, "--as", &person, "--purpose", "次"],
+        None,
+    );
+    let args = [&[task.as_str()][..], &me, &REPORT].concat();
+    let report = human.ok("run report", &args, None);
+    let report = report["data"]["items"][1]["ref"].as_str().unwrap();
+    let ask = json!({"kind": "decide", "to": person, "title": "題", "text": "本文"});
+    let question = human.make("question ask", &me, ask);
+    human.ok(
+        "question edit",
+        &[&question, "--as", &person, "--text", "次"],
+        None,
+    );
+    let [goal, task, question] = [goal, task, question].map(|own| format!("{own}@1"));
+    for (op, on, more) in [
+        ("goal achieve", &goal, &[][..]),
+        ("task accept", &task, &["--report", report]),
+        ("task return", &task, &["--reason", "理由"]),
+        ("question conclude", &question, &["--text", "答え"]),
+    ] {
+        let args = [&[on.as_str()][..], &me, more].concat();
+        let error = human.refused(op, &args, None, "invalid_input");
+        assert_eq!(error["missing"][0]["field"], "expect", "{op}: {error}");
+        let args = [&args[..], &["--expect", "2"]].concat();
+        human.refused(op, &args, None, "conflict");
+    }
+    let items = json!({"items": [{"question": question, "text": "答え"}]}).to_string();
+    let error = human.refused("question conclude", &me, Some(&items), "invalid_input");
+    assert_eq!(error["missing"][0]["field"], "expect");
+    human.refused(
+        "goal edit",
+        &[&goal, "--as", &person, "--title", "題"],
+        None,
+        "conflict",
+    );
 }

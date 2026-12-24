@@ -4,12 +4,14 @@ use std::ffi::OsString;
 use std::io::Read;
 
 use serde_json::{Value, json};
-use wmh_rules::ids::{ActorId, OpId, Rev, Time, Ulid};
+use wmh_rules::ids::{ActorId, OpId, Rev, Ulid};
 use wmh_rules::refs::{Kind, Ref};
 use wmh_rules::reject::{Reason, Stop};
 use wmh_rules::rows::Channel;
 use wmh_rules::{Given, Op, Provider, Reader, Request, View, decide};
-use wmh_store::{DataRoot, DbView, Done, Input, Settings, Store, StoreError, data_root, settings};
+use wmh_store::{
+    DataRoot, DbView, Done, Input, Settings, Store, StoreError, Trouble, data_root, settings,
+};
 
 use crate::args::Args;
 use crate::input::Fields;
@@ -199,7 +201,9 @@ impl Call {
             // 権利があるかを先に確かめるので、版が違うことだけが先に知れることはない（WMH-11、17）
             let mut current = targets.clone();
             for (own, expect) in &mut current {
-                if is_outdated(view, own)? {
+                // 必ず要る番号がなければ、版の違いより先に、規則がそれを示す
+                let lacks = operation.needs_expect && expect.is_none();
+                if !lacks && is_outdated(view, own)? {
                     *expect = Some(Rev(0));
                 }
             }
@@ -213,30 +217,7 @@ impl Call {
             true => store.preview(&request, &input, work)?,
             false => store.change(&request, &input, work)?,
         };
-        let mut reply = changed(done);
-        if !self.args.has("dry-run") {
-            reply.warnings.extend(self.troubles(&store, None));
-        }
-        Ok(reply)
-    }
-
-    /// この操作の間に、控えの場所で起きたこと。`at` は、起きたかもしれない時刻で、なければ、記録した操作の
-    /// 時刻にする。
-    ///
-    /// DBは最後に起きたものだけを覚えているので、時刻の合うものだけを、この操作のものとする。操作はもう
-    /// 確定しているので、読めなくても失敗にはしない。続いていることは `backup list` で分かる
-    pub fn troubles(&self, store: &Store, at: Option<Time>) -> Vec<Value> {
-        let found = store.read(|view| {
-            let own = match (at, self.op) {
-                (None, Some(op)) => view.acted_at(op)?,
-                (at, _) => at,
-            };
-            let all = view.troubles()?.into_iter();
-            Ok::<_, StoreError>(all.filter(|(_, at)| Some(*at) == own).collect::<Vec<_>>())
-        });
-        let all = found.unwrap_or_default().into_iter();
-        all.map(|(own, _)| json!({"code": own.name(), "message": trouble(own)}))
-            .collect()
+        Ok(changed(done))
     }
 }
 
@@ -276,7 +257,13 @@ pub fn warnings(reply: &wmh_store::Reply) -> Vec<Value> {
         }
         value
     });
-    warnings.collect()
+    warnings.chain(troubles(&reply.troubles)).collect()
+}
+
+/// 控えの場所で起きたことの知らせ
+pub fn troubles(all: &[Trouble]) -> impl Iterator<Item = Value> {
+    all.iter()
+        .map(|own| json!({"code": own.name(), "message": trouble(*own)}))
 }
 
 /// 読む相手だけを決める。操作する人のいない `init` で使う（WMH-40）

@@ -630,6 +630,7 @@ fn every_kind_of_reply_is_read_back() {
         items: items.collect(),
         grant: Some(id),
         warnings: warnings.collect(),
+        troubles: Vec::new(),
         settings: None,
     };
     assert_eq!(read_reply(&reply_text(&reply)).as_ref(), Some(&reply));

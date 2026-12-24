@@ -2,10 +2,10 @@
 
 use std::ffi::{OsStr, OsString};
 
-use clap::error::{ContextKind, ContextValue};
+use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 
-use crate::ops::{OPERATIONS, Operation, Refs, Run};
+use crate::ops::{OPERATIONS, Operation, Refs, Run, no_target};
 use crate::refusal::Refusal;
 use crate::reply::SPACE;
 use crate::unsupported;
@@ -216,6 +216,10 @@ fn long(name: &str) -> String {
 
 /// clap が返す指定の名前は、渡された値のことがある。知っている名前だけを文に出す（WMH-17）
 fn bad_usage(error: clap::Error) -> Refusal {
+    // 省けない引数は、対象だけ
+    if error.kind() == ErrorKind::MissingRequiredArgument {
+        return no_target("対象を、操作の名前の後に書く。書き方は --help で分かる");
+    }
     let fields = OPERATIONS
         .iter()
         .flat_map(|own| own.texts.iter().chain(own.numbers).chain(own.flags));

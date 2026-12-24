@@ -19,7 +19,7 @@ use wmh_rules::ids::{Time, Ulid};
 use wmh_rules::refs::Obj;
 
 use crate::StoreError;
-use crate::backup::Trouble;
+use crate::backup::{Met, Trouble};
 use crate::codec::{ai_value, broken, number};
 use crate::store::sync_folder;
 
@@ -84,6 +84,7 @@ pub(crate) fn note(
     folder: &Path,
     at: Time,
     effect: &Effect,
+    met: &Met,
 ) -> Result<bool, StoreError> {
     let time = number(at.0)?;
     let mut told: Vec<String> = tx
@@ -92,7 +93,7 @@ pub(crate) fn note(
         .collect::<Result<_, _>>()?;
     let known = told.len();
     told.extend(effect.shut.iter().map(|(obj, own)| shut(*obj, own, time)));
-    if write(tx, folder, at, effect.top, &told)? {
+    if write(tx, folder, at, effect.top, &told, met)? {
         tx.execute("DELETE FROM unsaid", [])?;
         return Ok(false);
     }
@@ -118,6 +119,7 @@ pub(crate) fn write(
     at: Time,
     top: u32,
     told: &[String],
+    met: &Met,
 ) -> Result<bool, StoreError> {
     let memory = Memory::read(tx)?;
     let end = find(&folder.join(FOLDER).join(FILE), memory.as_ref());
@@ -164,7 +166,7 @@ pub(crate) fn write(
         Err(_) => return Ok(false),
     }
     if known && lost {
-        Trouble::NotesRestarted.told(tx, at)?;
+        Trouble::NotesRestarted.told(tx, at, met)?;
     }
     Ok(true)
 }

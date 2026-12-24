@@ -7,7 +7,7 @@ use wmh_rules::refs::{Kind, Obj};
 use wmh_rules::reject::Stop;
 use wmh_store::{Backup, Input, Source, Store, StoreError};
 
-use crate::call::Call;
+use crate::call::{Call, troubles};
 use crate::refusal::Refusal;
 use crate::reply::{Reply, reference};
 use crate::stamp::rfc3339;
@@ -27,9 +27,9 @@ pub fn create(call: &Call) -> Result<Reply, Refusal> {
     }
     let (request, store) = (call.request()?, call.store()?);
     let input = Input::new("backup create", &content);
-    let own = store.back_up(&request, &input, to.as_deref())?;
+    let (own, met) = store.back_up(&request, &input, to.as_deref())?;
     Ok(Reply {
-        warnings: call.troubles(&store, Some(own.at)),
+        warnings: troubles(&met).collect(),
         ..Reply::new(json!({"backup": shown(&own)}))
     })
 }
@@ -58,7 +58,7 @@ pub fn restore(call: &Call) -> Result<Reply, Refusal> {
     let own = store.restore(&request, &input, from, accept_loss)?;
     let own = own.ok_or_else(missing)?;
     let numbers = if own.skipped { "skipped" } else { "carried" };
-    let mut warnings = call.troubles(&store, None);
+    let mut warnings: Vec<Value> = troubles(&own.troubles).collect();
     if own.may_miss {
         let message = "今のDBが読めないまま、控えから戻した。控えの場所の記録に書けなかったことがあれば、\
                        当て直せていない";
