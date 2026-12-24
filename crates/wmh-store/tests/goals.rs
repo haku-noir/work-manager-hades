@@ -778,7 +778,7 @@ fn wmh_13_goal_definitions_never_go_back() {
             .read(|view| view.goal_definition(top, Some(ver(at))));
         def.unwrap()
     };
-    let next = |own: &Family, at: u32, def: &GoalDef| {
+    let next = |own: &Family, at: u64, def: &GoalDef| {
         let mut changes = moving(&own.desk, top, |now| {
             (now.version.now, now.version.used) = (Some(ver(at)), at);
         });
@@ -1258,7 +1258,7 @@ fn wmh_13_versions_are_added_in_order() {
         other => panic!("{other:?}"),
     };
     let act = desk.goal.made;
-    let version = |desk: &mut Desk, doc: DocId, at: u32| {
+    let version = |desk: &mut Desk, doc: DocId, at: u64| {
         let (body, text) = desk.text(doc, Field::Body);
         let row = Fixed::DocVersion {
             doc,
@@ -1269,13 +1269,13 @@ fn wmh_13_versions_are_added_in_order() {
         };
         vec![text, Change::Add(row)]
     };
-    let step = |doc, from: u32, to: u32| new_version(doc, Some(ver(from)), Some(ver(to)));
+    let step = |doc, from: u64, to: u64| new_version(doc, Some(ver(from)), Some(ver(to)));
     let rows = [2, 3].map(|at| version(&mut desk, first, at));
     let put = revising(&desk, first, |now| {
         (now.version.now, now.version.used) = (Some(ver(3)), 3);
     });
     let put = put[..1].to_vec();
-    let told = |steps: [(u32, u32); 2]| steps.map(|(a, b)| step(first, a, b).unwrap()).to_vec();
+    let told = |steps: [(u64, u64); 2]| steps.map(|(a, b)| step(first, a, b).unwrap()).to_vec();
     let [two, three] = rows;
     // 最後の版は、今の版に合わせる
     let mut last = put.clone();

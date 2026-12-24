@@ -684,7 +684,7 @@ pub fn check(
             }
             turned.push((obj, is.now.held.audience.clone()));
             own.now.held.audience = is.now.held.audience.clone();
-            own.now.held.rev.0 += u32::from(!told_here.is_empty());
+            own.now.held.rev.0 += u64::from(!told_here.is_empty());
             assert_eq!(changed, !told_here.is_empty());
             let version = own.now.version.now;
             history.extend(told_here.into_iter().map(|told| (obj, version, told)));
@@ -1248,7 +1248,7 @@ fn wmh_13_only_a_new_definition_makes_a_version() {
     .enumerate()
     {
         world.run(&by(worker), &Op::QuestionEdit(edit));
-        assert_eq!(number(&world), at as u32 + 2);
+        assert_eq!(number(&world), at as u64 + 2);
     }
     // 前の版は、そのまま残る
     assert_eq!(world.question_versions[&(id, Ver::new(1).unwrap())], first);

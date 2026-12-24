@@ -152,7 +152,7 @@ fn known(text: &str) -> Option<Ref> {
     let (kind, id) = body.split_once('/')?;
     let (id, version) = match id.split_once('@') {
         Some((_, version)) if version.starts_with('0') => return None,
-        Some((id, version)) => (id, Some(Ver::new(number(version)?)?)),
+        Some((id, version)) => (id, Some(Ver::new(digits(version)?)?)),
         None => (id, None),
     };
     let id = Ulid::parse(id)?;
@@ -163,9 +163,13 @@ fn known(text: &str) -> Option<Ref> {
     Some(Ref::Foreign(Foreign::from_name(kind)?, id, version, spot))
 }
 
-fn number(text: &str) -> Option<u32> {
+fn digits(text: &str) -> Option<u64> {
     let digits = text.bytes().all(|b| b.is_ascii_digit());
     digits.then(|| text.parse().ok())?
+}
+
+fn number(text: &str) -> Option<u32> {
+    digits(text)?.try_into().ok()
 }
 
 /// `509.5` のような秒を、ミリ秒にする。

@@ -456,7 +456,7 @@ fn number(row: &Row, column: &str) -> Result<Ver, StoreError> {
 }
 
 fn version(row: &Row) -> Result<Version, StoreError> {
-    let now: Option<u32> = row.get("version")?;
+    let now: Option<u64> = row.get("version")?;
     Ok(Version {
         now: now.and_then(Ver::new),
         used: row.get("used")?,
@@ -495,7 +495,7 @@ pub(crate) fn permit(row: &Row) -> Result<Permit, StoreError> {
 }
 
 fn proxy(row: &Row) -> Result<Proxy, StoreError> {
-    let version: Option<u32> = row.get("version")?;
+    let version: Option<u64> = row.get("version")?;
     Ok(Proxy {
         id: ProxyId(ulid(row, "id")?),
         decision: named(row, "decision", Decision::from_name)?,
@@ -542,7 +542,7 @@ fn target(row: &Row) -> Result<Ref<TextId>, StoreError> {
             Some(Spot::Range(unit, end("range_from")?, end("range_to")?))
         }
     };
-    let number: Option<u32> = row.get("version")?;
+    let number: Option<u64> = row.get("version")?;
     let version = number.and_then(Ver::new);
     let own: String = row.get("target")?;
     match Ref::parse(&own) {
@@ -564,7 +564,7 @@ fn used(row: &Row) -> Result<(Obj, Option<Ver>), StoreError> {
         kind: named(row, "kind", Kind::from_name)?,
         id: ulid(row, "id")?,
     };
-    let version: Option<u32> = row.get("version")?;
+    let version: Option<u64> = row.get("version")?;
     Ok((obj, version.and_then(Ver::new)))
 }
 

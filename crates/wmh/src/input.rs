@@ -237,7 +237,7 @@ impl Fields {
 
     /// 更新番号
     pub fn rev(&mut self, name: &'static str) -> Result<Option<Rev>, Refusal> {
-        self.read(name, |own| own.as_u64()?.try_into().ok().map(Rev))
+        self.read(name, |own| Rev::new(own.as_u64()?))
     }
 
     /// 中に項目を持つもの。読み終えたら、[`Fields::finish`] で、知らない項目を断る

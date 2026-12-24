@@ -95,7 +95,7 @@ struct Known<'a> {
     /// `after` が、途切れずにそろっているか
     whole: bool,
     /// 使ったかもしれない番号の上限。決められなければ、そのわけ
-    limit: Result<u32, StoreError>,
+    limit: Result<u64, StoreError>,
 }
 
 /// 直した結果
@@ -105,7 +105,7 @@ struct Fixed {
     visibility: u64,
     redacted: u64,
     /// 使った番号の、最も大きいもの
-    top: u32,
+    top: u64,
     /// 当て直すのに要る記録が、そろっていたか
     complete: bool,
     /// 元にした記録から伝えて、新しく送れなくした分。ほかの控えから戻すときのために、記録に書く
@@ -533,9 +533,9 @@ impl Known<'_> {
         // 上限までの番号は、どれも使ったかもしれない
         let least = if known { 0 } else { self.limit.clone()? };
         let kept = known && now_rev == rev && turned.is_none();
-        let next = rev.max(now_rev).max(least).checked_add(1);
+        let next = Rev(rev.max(now_rev).max(least)).next();
         let next = next.ok_or_else(|| unavailable("更新番号が尽きた"))?;
-        let rev = if kept { rev } else { next };
+        let rev = if kept { rev } else { next.0 };
         let used = used.max(now_used).max(least);
         fixed.skipped |= !known;
         fixed.top = fixed.top.max(rev);
@@ -554,7 +554,7 @@ impl Known<'_> {
             return Ok(());
         }
         let sql = format!("UPDATE {table} SET rev = ?2, updated_op = ?3 WHERE id = ?1");
-        tx.execute(&sql, (&id, Rev(rev).0, &op))?;
+        tx.execute(&sql, (&id, rev, &op))?;
         if let Some((old, new)) = turned {
             let sql = format!("UPDATE {table} SET ai = ?2, external = ?3 WHERE id = ?1");
             tx.execute(&sql, (&id, ai_text(&new.ai), new.external.name()))?;
@@ -676,7 +676,7 @@ fn version_with(conn: &Connection, own: &Text) -> Result<Option<Ver>, StoreError
          UNION ALL SELECT version FROM question_options WHERE ?1 IN (label, text)
          UNION ALL SELECT version FROM document_versions WHERE ?1 IN (body, note)
          UNION ALL SELECT version FROM artifact_versions WHERE ?1 IN (place, digest))";
-    let found: Option<u32> = conn.query_row(sql, [own.id.0.to_string()], |row| row.get(0))?;
+    let found: Option<u64> = conn.query_row(sql, [own.id.0.to_string()], |row| row.get(0))?;
     let now = version_of(DbView(conn).object(own.of)?.as_ref()).now;
     Ok(found.and_then(Ver::new).or(now))
 }
@@ -703,7 +703,7 @@ fn users(view: &DbView, from: Obj) -> Result<BTreeSet<Obj>, StoreError> {
 ///
 /// 控えを作った時刻から数えるだけだと、古い控えで大きく飛んだ後に、新しい控えから戻したとき、番号が戻る。
 /// 決まった時刻から数えれば、どの控えから戻しても、後の方が先へ進む
-fn skipped(limit: u32, now: Time, made: Time) -> Result<u32, StoreError> {
+fn skipped(limit: u64, now: Time, made: Time) -> Result<u64, StoreError> {
     let since = |from: u64, what: &str| {
         let past = now.0.checked_sub(from);
         past.ok_or_else(|| {
@@ -713,9 +713,7 @@ fn skipped(limit: u32, now: Time, made: Time) -> Result<u32, StoreError> {
         })
     };
     since(made.0, "控えを作ったとき")?;
-    let common = since(START, "2026年")?.div_ceil(EACH);
-    let common = u32::try_from(common).map_err(|_| unavailable("飛ばす番号が、大きすぎる"))?;
-    Ok(common.max(limit))
+    Ok(since(START, "2026年")?.div_ceil(EACH).max(limit))
 }
 
 /// 記録の行のうち、その対象が新しく送れなくなった分

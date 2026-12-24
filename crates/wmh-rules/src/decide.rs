@@ -557,10 +557,7 @@ impl<V: View> Desk<'_, V> {
         if !self.touched.contains(&obj) {
             self.touched.push(obj);
             let rev = object.rev_mut();
-            rev.0 = rev
-                .0
-                .checked_add(1)
-                .ok_or(Stop::Broken("更新番号が尽きた"))?;
+            *rev = rev.next().ok_or(Stop::Broken("更新番号が尽きた"))?;
         }
         self.now.push(Change::Put(object.row()))
     }

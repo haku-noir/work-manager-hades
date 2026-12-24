@@ -518,7 +518,7 @@ pub fn check(
     );
     now.held.audience = new.now.held.audience.clone();
     let old_rev = before.as_ref().map_or(0, |own| own.now.held.rev.0);
-    now.held.rev = Rev(old_rev + u32::from(changed));
+    now.held.rev = Rev(old_rev + u64::from(changed));
     assert_eq!(new.now, now, "{op:?}");
     assert_eq!(
         changed,
@@ -765,7 +765,7 @@ pub fn rows(world: &World, id: GoalId) -> Vec<(CriterionId, u32)> {
     world.goal_now(&goal(world, id)).criteria
 }
 
-fn version(world: &World, id: GoalId) -> Option<u32> {
+fn version(world: &World, id: GoalId) -> Option<u64> {
     goal(world, id).now.version.now.map(Ver::number)
 }
 

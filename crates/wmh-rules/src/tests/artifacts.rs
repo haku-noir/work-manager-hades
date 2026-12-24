@@ -327,7 +327,7 @@ pub fn revised(
     }
     now.now.held.audience = is.now.held.audience.clone();
     let changed = !events.is_empty();
-    now.now.held.rev.0 += u32::from(changed);
+    now.now.held.rev.0 += u64::from(changed);
     Filed {
         version: now.now.version.now.unwrap(),
         own: now,
@@ -642,7 +642,7 @@ fn turned(artifact: ArtifactId, place: &str, to: Availability) -> Op {
     version(artifact, content)
 }
 
-fn integrate(artifact: ArtifactId, no: u32) -> Op {
+fn integrate(artifact: ArtifactId, no: u64) -> Op {
     Op::ArtifactIntegrated(ArtifactIntegrated {
         artifact,
         version: Ver::new(no).unwrap(),
@@ -652,7 +652,7 @@ fn integrate(artifact: ArtifactId, no: u32) -> Op {
     })
 }
 
-fn number(world: &World, id: ArtifactId) -> u32 {
+fn number(world: &World, id: ArtifactId) -> u64 {
     artifact(world, id).now.version.now.unwrap().number()
 }
 

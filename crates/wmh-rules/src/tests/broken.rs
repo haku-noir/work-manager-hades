@@ -512,7 +512,7 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
                         Object::Doc(own) => &mut own.now.version,
                         _ => continue,
                     };
-                    version.used = u32::MAX;
+                    version.used = MAX_NUMBER;
                     if fault[0].is_multiple_of(2) {
                         version.now = None;
                     }
@@ -544,7 +544,7 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
                 }
             }
             kind => match broken.objects.get_mut(&one) {
-                Some(own) if kind == 9 => *own.rev_mut() = Rev(u32::MAX),
+                Some(own) if kind == 9 => *own.rev_mut() = Rev(MAX_NUMBER),
                 Some(Object::Project(own)) => {
                     own.now.parent =
                         Some(world.projects[usize::from(fault[2]) % world.projects.len()])
