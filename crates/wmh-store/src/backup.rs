@@ -63,7 +63,7 @@ pub struct Backups {
     pub troubles: Vec<(Trouble, Time)>,
 }
 
-/// 控えの場所で起きた、返事では知らせていないこと。約束に記号ができたら、[`Trouble::told`] から知らせる
+/// 控えの場所で起きた、知らせること。名前は、約束の知らせの記号
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trouble {
     /// 自動の控えを作れなかった。次の変更で、また試す。作れたら消える

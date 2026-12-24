@@ -48,9 +48,6 @@ const PAGES: i32 = 50;
 /// ごとの時間（ミリ秒）
 const START: u64 = 1_767_225_600_000;
 const EACH: u64 = 100;
-/// 控えを作ってから、1日ごとに飛ばす番号
-const DAILY: u64 = 100_000;
-const DAY: u64 = 86_400_000;
 /// 読めなかったDBを、もう一度見るまでの間
 const RETRY: Duration = Duration::from_millis(200);
 
@@ -78,6 +75,9 @@ pub struct Restored {
     pub previous: Option<String>,
     /// 当て直すのに要る記録が、そろっていたか。偽なら、緩んだものがあるかもしれない
     pub complete: bool,
+    /// 今のDBが読めないまま戻したか。真なら、控えの後の記録に書けなかったことを、当て直せていないかもしれない
+    /// （約束の知らせ `restore_may_miss`）
+    pub may_miss: bool,
 }
 
 /// 今のDBと、控えの後の記録から分かったこと
@@ -299,6 +299,7 @@ impl Store {
             redacted: fixed.redacted,
             previous,
             complete: fixed.complete,
+            may_miss: live.is_none(),
         };
         tx.execute(
             "INSERT INTO requests(op_id, who, input, reply) VALUES (?1, ?2, ?3, ?4)",
@@ -694,8 +695,7 @@ fn users(view: &DbView, from: Obj) -> Result<BTreeSet<Obj>, StoreError> {
     Ok(seen)
 }
 
-/// 使った番号が分からないときの上限。引き継いだ `limit` から、控えを作ってからの日数に1を足した数の10万倍を
-/// 飛ばしたものと、決まった時刻からの経過秒の10倍の、大きい方。
+/// 使った番号が分からないときの上限。引き継いだ `limit` と、決まった時刻からの経過秒の10倍の、大きい方。
 ///
 /// 控えを作った時刻から数えるだけだと、古い控えで大きく飛んだ後に、新しい控えから戻したとき、番号が戻る。
 /// 決まった時刻から数えれば、どの控えから戻しても、後の方が先へ進む
@@ -708,10 +708,10 @@ fn skipped(limit: u32, now: Time, made: Time) -> Result<u32, StoreError> {
             ))
         })
     };
-    let days = since(made.0, "控えを作ったとき")? / DAY;
+    since(made.0, "控えを作ったとき")?;
     let common = since(START, "2026年")?.div_ceil(EACH);
-    let promised = u64::from(limit) + (days + 1) * DAILY;
-    u32::try_from(common.max(promised)).map_err(|_| unavailable("飛ばす番号が、大きすぎる"))
+    let common = u32::try_from(common).map_err(|_| unavailable("飛ばす番号が、大きすぎる"))?;
+    Ok(common.max(limit))
 }
 
 /// 記録の行のうち、その対象が新しく送れなくなった分
@@ -847,6 +847,7 @@ fn reply(own: &Restored) -> Value {
         "backup": to_note(&own.backup), "position": own.position.to_string(),
         "skipped": own.skipped, "visibility": own.visibility, "redacted": own.redacted,
         "previous": own.previous, "complete": own.complete,
+        "may_miss": own.may_miss,
     })
 }
 
@@ -859,5 +860,6 @@ fn read_reply(own: &Value) -> Option<Restored> {
         redacted: own["redacted"].as_u64()?,
         previous: own["previous"].as_str().map(Into::into),
         complete: own["complete"].as_bool()?,
+        may_miss: own["may_miss"].as_bool()?,
     })
 }

@@ -133,6 +133,7 @@ fn wmh_36_a_restore_brings_back_content_with_new_numbers() {
     let from = Source::Id(backup.id);
     let done = restore_by(&store, &request, from, false).unwrap().unwrap();
     assert_eq!((&done.backup, done.skipped), (&backup, false));
+    assert!(!done.may_miss);
     assert_eq!((done.visibility, done.redacted), (0, 0));
     assert_eq!(title(&store, project), old);
     assert_eq!((rev(&store, project), rev(&store, kept)), (used + 1, same));
@@ -814,6 +815,7 @@ fn wmh_37_41_a_broken_database_needs_its_record_and_administrator() {
     let least = common(NOON + 3 * DAY);
     assert_eq!(rev(&own.store, own.project), least + 1);
     assert_eq!(limits(&own.root), [i64::from(least) + 1000]);
+    assert!(done.may_miss);
 }
 
 /// WMH-36。記録が失われて始め直した後は、前の控えが覚えている行がない。使った番号が分からないので、飛ばす
@@ -1351,11 +1353,40 @@ fn wmh_36_two_disasters_from_one_copy_do_not_meet() {
     assert!(rev(&store, task) > used);
 }
 
-/// WMH-36。引き継いだ上限が共通の基準に近ければ、控えを作ってからの日数に1を足した数の、10万倍を飛ばす。時計が
-/// 控えか2026年より前のときと、番号に収まらないときは、断る
+/// WMH-36。古い控えからの復旧が途中で止まり、やり直しても、上限は時刻の分を追い越さない。すぐ後に、写しだけから
+/// 戻しても、番号が重ならない
 #[test]
-fn wmh_36_a_restore_skips_at_least_what_is_promised() {
-    let dir = TempDir::new("promised");
+fn wmh_36_a_retried_restore_does_not_outrun_the_clock() {
+    let dir = TempDir::new("retried");
+    let root = made(&dir, "root");
+    let store = patient(&root);
+    let task = new_task(&store, NOON, &[]);
+    let to = dir.join("to");
+    fs::create_dir(&to).unwrap();
+    let request = by_person(&store, NOON);
+    let copy = back_up(&store, &request, to.to_str()).unwrap().place;
+    let old = now(&store, NOON);
+    fs::write(db(&root), "壊れた").unwrap();
+    fs::remove_file(backups(&root).join("notes.jsonl")).unwrap();
+    let late = NOON + 20 * DAY;
+    let own = next(&request, late);
+    stop_restoring(&root, "restore:noted", old.id, &own, true);
+    let done = restore_by(&store, &own, Source::Id(old.id), true);
+    assert!(done.unwrap().unwrap().skipped);
+    let used = rev(&store, task);
+    let other = patient(&dir.join("other"));
+    let own = next(&request, late + 600_000);
+    let done = restore_by(&other, &own, Source::Place(&copy), true);
+    assert!(done.unwrap().unwrap().skipped);
+    let least = rev(&other, task);
+    assert!(least > used, "{least} {used}");
+}
+
+/// WMH-36。新しい上限は、引き継いだ上限と、共通の基準の、大きい方。時計が控えか2026年より前のときと、番号に
+/// 収まらないときは、断る
+#[test]
+fn wmh_36_the_clock_or_the_known_limit_decides_the_skip() {
+    let dir = TempDir::new("clock-or-limit");
     let store = patient(&made(&dir, "root"));
     let task = new_task(&store, NOON, &[]);
     let request = by_person(&store, NOON);
@@ -1372,13 +1403,15 @@ fn wmh_36_a_restore_skips_at_least_what_is_promised() {
     assert!(done.unwrap().unwrap().skipped);
     let second = copy(&again, "second", NOON + DAY);
     let limit = common(NOON + DAY) + 1000;
-    for (name, late, days) in [("soon", 60_000, 1), ("later", 2 * DAY - 1, 2)] {
+    for (name, late) in [("soon", 60_000), ("later", 101_000)] {
         let store = patient(&dir.join(name));
         let own = next(&request, NOON + DAY + late);
         let done = restore_by(&store, &own, Source::Place(&second), true);
         assert!(done.unwrap().unwrap().skipped);
-        let promised = limit + days * 100_000;
-        let least = promised.max(common(NOON + DAY + late));
+        let least = match name {
+            "soon" => limit,
+            _ => common(NOON + DAY + late),
+        };
         assert_eq!(rev(&store, task), least + 1, "{name}");
     }
 
@@ -1880,7 +1913,7 @@ struct Walk {
     old: Option<(Vec<u8>, Truth, u64)>,
     /// ほかの場所へ写した控え
     away: Vec<Backup>,
-    /// 番号を飛ばす次の復旧まで、空ける時刻（12章の残る穴）
+    /// 次の復旧まで、空ける時刻
     quiet: u64,
     /// 済んだ戻す操作と、その返事
     done: Vec<(Request, Ulid, Restored)>,
@@ -2274,7 +2307,6 @@ impl Walk {
             Some(id) => all.retain(|own| own.id == id),
             None => all.truncate(5),
         }
-        let made: BTreeMap<Ulid, u64> = all.iter().map(|own| (own.id, own.at.0)).collect();
         let all: Vec<Ulid> = all.into_iter().map(|own| own.id).collect();
         if all.is_empty() {
             return;
@@ -2357,7 +2389,7 @@ impl Walk {
         let done = done.unwrap_or_else(|| panic!("{} 控えがない", self.seed));
         assert!(self.lossy || done.complete);
         self.learn(&before, &opened);
-        self.rest(made[&id]);
+        self.rest();
         self.truth = self.backups[&id].clone();
         if !self.lossy && !aged {
             self.follow(id, (harm > 0).then_some(&opened));
@@ -2402,15 +2434,14 @@ impl Walk {
         self.last = None;
         self.unsaid = false;
         self.done.clear();
-        self.rest(copy.at.0);
+        self.rest();
         self.count("elsewhere");
     }
 
-    /// 約束の分の飛ばし方は、日数に1を足した数の10万倍。止まってやり直すと、二度飛ばす。共通の基準が追いつくまで
-    /// 空ける。10万は、毎秒10で、3時間足らず
-    fn rest(&mut self, made: u64) {
-        let days = (self.time - made) / DAY;
-        self.quiet = self.time + 2 * (days + 1) * 3 * 3_600_000;
+    /// 手元で上限まで飛ぶ分も、平均で1秒に10より多く進まないよう、間を空ける。1回で1000まで飛び、止まって
+    /// やり直すと、もう一度飛ぶ
+    fn rest(&mut self) {
+        self.quiet = self.time + 300_000;
     }
 
     /// 記録の全体か、最後の上限の行か、どれかの行を失う
