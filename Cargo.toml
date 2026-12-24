@@ -14,7 +14,7 @@ publish = false
 clap = { version = "4", default-features = false, features = ["std", "error-context", "string"] }
 getrandom = { version = "0.4", default-features = false }
 proptest = { version = "1", default-features = false, features = ["std"] }
-rusqlite = { version = "0.44", default-features = false, features = ["bundled", "backup", "fallible_uint"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "backup", "cache", "fallible_uint"] }
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-perl"] }
 serde = { version = "1", default-features = false, features = ["std"] }
 serde_json = "1"

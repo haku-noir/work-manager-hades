@@ -1,6 +1,9 @@
 //! 一覧のための読み出し。一覧に載せるかと、並びを決めるのに要るものだけを、一度に読む。題や要点は、
 //! 載せると決めたものだけを、[`View::object`](wmh_rules::View) などで開く。
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
 use rusqlite::{Params, Row};
 use serde_json::json;
 use wmh_rules::Audience;
@@ -68,7 +71,20 @@ impl DbView<'_> {
             "SELECT own.id, own.state, {held}.ai, {held}.external, acts.at, {more}
              FROM {table} LEFT JOIN acts ON acts.op_id = own.updated_op {only} ORDER BY own.id"
         );
-        self.all(&sql, given, |row| read(row, kind))
+        // 公開範囲の値は、数種類しかないことが多い。読み解いたものを覚え、同じ文字なら使い回す
+        let mut known: HashMap<(String, String), Audience> = HashMap::new();
+        self.all(&sql, given, |row| {
+            let columns: (Option<String>, Option<String>) = (row.get("ai")?, row.get("external")?);
+            let audience = match columns {
+                (Some(ai), Some(external)) => match known.entry((ai, external)) {
+                    Entry::Occupied(own) => own.get().clone(),
+                    Entry::Vacant(own) => own.insert(audience(row)?.ok_or_else(broken)?).clone(),
+                },
+                _ if kind == Kind::Actor => audience(row)?.unwrap_or_else(Audience::unspecified),
+                _ => return Err(broken()),
+            };
+            read(row, kind, audience)
+        })
     }
 
     /// Projectに結んだ、`kind` の対象
@@ -79,14 +95,9 @@ impl DbView<'_> {
     }
 }
 
-fn read(row: &Row, kind: Kind) -> Result<Listed, StoreError> {
+fn read(row: &Row, kind: Kind, audience: Audience) -> Result<Listed, StoreError> {
     let state: String = row.get("state")?;
     let at: Option<i64> = row.get("at")?;
-    let audience = match audience(row)? {
-        Some(own) => own,
-        None if kind == Kind::Actor => Audience::unspecified(),
-        None => return Err(broken()),
-    };
     Ok(Listed {
         obj: Obj {
             kind,

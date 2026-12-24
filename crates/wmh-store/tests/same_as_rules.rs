@@ -2723,6 +2723,11 @@ fn remedies_stop_when_restored_in_the_database() {
     play("restored", scenes::remedies_stop_when_restored);
 }
 
+#[test]
+fn remedies_stop_when_replaced_in_the_database() {
+    play("replaced", scenes::remedies_stop_when_replaced);
+}
+
 /// 名前は文章のようで、`texts` を指さない列。決まった名前か、文章そのものか、控えの後の記録
 const NOT_TEXTS: [&str; 6] = [
     "entrustments.reason",

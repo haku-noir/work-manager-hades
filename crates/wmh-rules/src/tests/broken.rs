@@ -31,6 +31,9 @@ struct Broken {
     doc_versions: BTreeMap<(DocId, Ver), (TextId, Option<TextId>)>,
     turned: BTreeMap<Obj, Vec<Turned>>,
     told: BTreeMap<(Obj, OpId), Vec<Event>>,
+    /// 代理の操作ごとの、その後の履歴。
+    after: BTreeMap<(Obj, OpId), Vec<Event>>,
+    answered: Vec<Answer>,
     proxies: BTreeMap<ProxyId, (Proxy, Option<Reviewed>)>,
     /// 結んだ参照の行、結ぶ側、役割。
     related: Vec<(RefId, Obj, Role)>,
@@ -283,6 +286,15 @@ impl View for Broken {
         self.read(self.told.get(&(of, op)).cloned().unwrap_or_default())
     }
 
+    fn since(&self, of: Obj, op: OpId) -> Result<Vec<Event>, Self::Error> {
+        self.read(self.after.get(&(of, op)).cloned().unwrap_or_default())
+    }
+
+    fn answers(&self, question: QuestionId) -> Result<Vec<Answer>, Self::Error> {
+        let all = self.answered.iter().filter(|own| own.question == question);
+        self.read(all.cloned().collect())
+    }
+
     fn proxy(&self, id: ProxyId) -> Result<Option<(Proxy, Option<Reviewed>)>, Self::Error> {
         self.read(self.proxies.get(&id).cloned())
     }
@@ -386,6 +398,12 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
             .map(|own| (own.id, (own.of, own.field)))
             .collect(),
         told: world.told.clone(),
+        after: {
+            let all = world.proxies.values().map(|own| (own.0.obj, own.0.act.op));
+            all.map(|own| (own, world.since(own.0, own.1).unwrap()))
+                .collect()
+        },
+        answered: world.answers.clone(),
         proxies: world.proxies.clone(),
         related: related.collect(),
         groups: world
@@ -853,6 +871,7 @@ fn every_way_to_stop_happens() {
         "Taskの定義がない",
         "Goalの定義がない",
         "問いの定義がない",
+        "定義がない",
         "問いの版がない",
         "成果物の版がない",
         "文書の版がない",

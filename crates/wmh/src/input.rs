@@ -1,11 +1,13 @@
 //! 入力のJSON。知らない項目、二度ある項目、形の違う値を断る。
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::rc::Rc;
 
 use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
-use wmh_rules::ids::{CriterionId, GoalId, Rev, Ulid};
+use wmh_rules::ids::{CriterionId, GoalId, Rev, Ulid, Ver};
 use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::{Ai, Audience, CriterionInput, External, Origin, Permission, Provider};
 
@@ -103,16 +105,27 @@ fn external(value: &Value) -> Option<External> {
     External::from_name(value.as_str()?)
 }
 
-/// 種類の合うWMHの対象。版と箇所は、あっても見ない
-fn object(value: &Value, kind: Kind) -> Option<Obj> {
-    match Ref::parse(value.as_str()?)? {
-        Ref::Wmh(obj, ..) if obj.kind == kind => Some(obj),
-        _ => None,
+/// 項目に付いていた版。今の版かを、規則の前に確かめる
+type Named = Rc<RefCell<Vec<(Obj, Ver)>>>;
+
+/// 種類の合うWMHの対象。対象の全体を指す項目なので、箇所と、版のない種類の版は認めない。版は `named` に残す
+fn object(named: &Named, value: &Value, kinds: &[Kind]) -> Option<Obj> {
+    let Ref::Wmh(obj, version, None) = Ref::parse(value.as_str()?)? else {
+        return None;
+    };
+    let versioned = !matches!(
+        obj.kind,
+        Kind::Actor | Kind::Project | Kind::Run | Kind::Report
+    );
+    if !kinds.contains(&obj.kind) || (version.is_some() && !versioned) {
+        return None;
     }
+    named.borrow_mut().extend(version.map(|at| (obj, at)));
+    Some(obj)
 }
 
 /// 達成条件。知らない項目があれば `None`
-pub fn criterion(value: &Value) -> Option<CriterionInput> {
+fn criterion(named: &Named, value: &Value) -> Option<CriterionInput> {
     let own = value.as_object()?;
     let known = |key: &String| matches!(key.as_str(), "id" | "text" | "requires");
     if !own.keys().all(known) {
@@ -121,7 +134,7 @@ pub fn criterion(value: &Value) -> Option<CriterionInput> {
     let id = own.get("id").map(|own| Ulid::parse(own.as_str()?));
     let children = own.get("requires").map(|own| {
         let all = own.as_array()?.iter();
-        all.map(|own| Some(GoalId(object(own, Kind::Goal)?.id)))
+        all.map(|own| Some(GoalId(object(named, own, &[Kind::Goal])?.id)))
             .collect::<Option<Vec<_>>>()
     });
     // `?` は、項目があるのに読めなかったとき
@@ -138,8 +151,9 @@ pub fn criterion(value: &Value) -> Option<CriterionInput> {
     })
 }
 
-fn inner(value: &Value) -> Option<Fields> {
-    value.as_object().cloned().map(Fields)
+fn inner(named: &Named, value: &Value) -> Option<Fields> {
+    let own = value.as_object().cloned()?;
+    Some(Fields(own, Rc::clone(named)))
 }
 
 fn origin(value: &Value) -> Option<Origin> {
@@ -157,12 +171,12 @@ fn origin(value: &Value) -> Option<Origin> {
 
 /// 操作の項目。読んだものから取り除き、残ったものを知らない項目として断る
 #[derive(Clone, Default)]
-pub struct Fields(Map<String, Value>);
+pub struct Fields(Map<String, Value>, Named);
 
 impl Fields {
     pub fn parse(text: &str) -> Result<Self, Refusal> {
         match json(text) {
-            Some(Value::Object(own)) => Ok(Self(own)),
+            Some(Value::Object(own)) => Ok(Self(own, Named::default())),
             Some(_) => Err(Refusal::invalid("入力が、JSONのオブジェクトではない")),
             None => Err(Refusal::invalid(
                 "入力がJSONとして読めないか、同じ項目が二度ある",
@@ -182,6 +196,11 @@ impl Fields {
 
     pub fn value(&self) -> Value {
         self.0.clone().into()
+    }
+
+    /// 読んだ項目に付いていた版。写しどうしで共有する
+    pub fn named_versions(&self) -> Vec<(Obj, Ver)> {
+        self.1.borrow().clone()
     }
 
     pub fn finish(self) -> Result<(), Refusal> {
@@ -242,12 +261,14 @@ impl Fields {
 
     /// 中に項目を持つもの。読み終えたら、[`Fields::finish`] で、知らない項目を断る
     pub fn inner(&mut self, name: &'static str) -> Result<Option<Fields>, Refusal> {
-        self.read(name, inner)
+        let named = Rc::clone(&self.1);
+        self.read(name, |own| inner(&named, own))
     }
 
     /// [`Fields::inner`] の並び
     pub fn inners(&mut self, name: &'static str) -> Result<Option<Vec<Fields>>, Refusal> {
-        self.all(name, inner)
+        let named = Rc::clone(&self.1);
+        self.all(name, |own| inner(&named, own))
     }
 
     /// 決まった名前のどれか
@@ -260,11 +281,27 @@ impl Fields {
     }
 
     pub fn object(&mut self, name: &'static str, kind: Kind) -> Result<Option<Obj>, Refusal> {
-        self.read(name, |own| object(own, kind))
+        let named = Rc::clone(&self.1);
+        self.read(name, |own| object(&named, own, &[kind]))
     }
 
     pub fn objects(&mut self, name: &'static str, kind: Kind) -> Result<Option<Vec<Obj>>, Refusal> {
-        self.all(name, |own| object(own, kind))
+        self.objects_of(name, &[kind])
+    }
+
+    /// いくつかの種類のどれかの、対象の並び
+    pub fn objects_of(
+        &mut self,
+        name: &'static str,
+        kinds: &[Kind],
+    ) -> Result<Option<Vec<Obj>>, Refusal> {
+        let named = Rc::clone(&self.1);
+        self.all(name, |own| object(&named, own, kinds))
+    }
+
+    pub fn criteria(&mut self) -> Result<Option<Vec<CriterionInput>>, Refusal> {
+        let named = Rc::clone(&self.1);
+        self.all("criteria", |own| criterion(&named, own))
     }
 
     /// 外すことを `null` で示せる対象。省けば `None`、`null` なら `Some(None)`
@@ -273,9 +310,10 @@ impl Fields {
         name: &'static str,
         kind: Kind,
     ) -> Result<Option<Option<Obj>>, Refusal> {
+        let named = Rc::clone(&self.1);
         self.read(name, |own| match own {
             Value::Null => Some(None),
-            own => object(own, kind).map(Some),
+            own => object(&named, own, &[kind]).map(Some),
         })
     }
 

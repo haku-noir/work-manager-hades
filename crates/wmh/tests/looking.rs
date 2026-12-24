@@ -540,6 +540,115 @@ fn links_tell_which_version_uses_it() {
     }
 }
 
+/// WMH-13。発端は、それを残した操作が変えたもののすべてについて、そのときの版を示す。前の版への判断を、今の
+/// 版へのものと示さない
+#[test]
+fn wmh_13_a_source_names_the_version_it_was_used_for() {
+    let (place, person, agent) = team();
+    let own = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let commit = "git:abcdef0@abcdef1:docs/a.md";
+    let row = |own: &str, role: &str| (own.to_owned(), role.to_owned(), commit.to_owned());
+    let find = |to: &str| uses(&own, &[to, "--as", &person]);
+
+    let ask = json!({"kind": "decide", "to": person, "title": "問い", "text": "文"});
+    let question = own.make("question ask", &me, ask);
+    let conclude = |source: &str| {
+        let shown = own.ok("show", &[&question, "--as", &person], None);
+        let rev = shown["data"]["items"][0]["rev"].to_string();
+        let args = [
+            &question, "--as", &person, "--expect", &rev, "--source", source,
+        ];
+        let input = json!({"text": "決めた", "evidence": [commit]}).to_string();
+        own.ok("question conclude", &args, Some(&input));
+    };
+    let reopen = || {
+        own.ok(
+            "question reopen",
+            &[&question, "--as", &person, "--reason", "見直す"],
+            None,
+        );
+    };
+    conclude(commit);
+    reopen();
+    let (first, second) = (format!("{question}@1"), format!("{question}@2"));
+    // 第1版で決めたときの発端は、第2版になっても、第1版で使ったもの
+    assert_eq!(
+        find(commit),
+        [row(&first, "evidence"), row(&first, "source")]
+    );
+    // 同じ発端を次の版でも使えば、ほかの使い方と同じに、新しい版だけを示す
+    conclude(commit);
+    assert_eq!(
+        find(commit),
+        [row(&second, "evidence"), row(&second, "source")]
+    );
+
+    // 起票から引き受けまでを一度に行うと、下書きにはなかった版が付く。結ぶ、担当を決めるなど、版を変えない
+    // 操作には、そのときの版が付く
+    let thread = "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y";
+    let turn = |no: u32| format!("{thread}#turn={no}");
+    let at = |no: u32| -> Vec<(String, String)> {
+        let found = find(&turn(no)).into_iter();
+        found.map(|own| (own.0, own.1)).collect()
+    };
+    let made = json!({"title": "下書き"}).to_string();
+    let args = ["--as", &person, "--source", &turn(1)];
+    let draft = own.ok("task add", &args, Some(&made))["data"]["items"][0]["ref"].take();
+    let draft = draft.as_str().unwrap();
+    let source = "source".to_owned();
+    // まだ版のないときに使ったものは、版を付けずに示す。後で版ができても、変わらない
+    assert_eq!(at(1), [(draft.to_owned(), source.clone())]);
+    let define = json!({"purpose": "目的", "conditions": ["条件"], "assignee": agent}).to_string();
+    let args = [draft, "--as", &person, "--source", &turn(2)];
+    own.ok("task edit", &args, Some(&define));
+    let args = [draft, "--as", &person, "--source", &turn(3)];
+    own.ok("task ready", &args, None);
+    let version = format!("{draft}@1");
+    assert_eq!(
+        (at(1), at(2)),
+        (
+            vec![(draft.into(), source.clone())],
+            vec![(draft.into(), source.clone())]
+        )
+    );
+    assert_eq!(at(3), [(version.clone(), source.clone())]);
+
+    // 一つの操作が変えたもののすべてを返す。実行と報告には版がない
+    let claude = place.with(&CLAUDE);
+    claude.ok("task take", &[draft, "--as", &agent], None);
+    let args = [draft, "--as", &agent, "--source", &turn(4)];
+    let input = json!({
+        "result": "succeeded", "summary": "要点", "body": "本文",
+        "artifacts": [{"title": "成果物", "kind": "code", "place": "file:a"}],
+    });
+    let done = claude.ok("run report", &args, Some(&input.to_string()));
+    let mut expected = refs(&done["data"]["items"]);
+    expected.sort();
+    let mut found: Vec<String> = at(4).into_iter().map(|own| own.0).collect();
+    found.sort();
+    assert_eq!((found.len(), found), (4, expected));
+    // Threadの全体を引くと、同じTaskが、使った所ごとに並ぶ
+    let all = find(thread);
+    assert_eq!(all.iter().filter(|own| own.0.starts_with(draft)).count(), 4);
+}
+
+/// 箇所のある参照は、箇所を比べられるものでだけ引ける
+#[test]
+fn a_place_in_a_whole_commit_is_refused() {
+    let (place, person, _) = team();
+    let own = place.with(&HUMAN);
+    let commit = "git:abcdef0@abcdef1";
+    let error = own.refused(
+        "links",
+        &[&format!("{commit}#line=6"), "--as", &person],
+        None,
+        "invalid_input",
+    );
+    assert!(!error.to_string().contains("abcdef0"), "{error}");
+    own.ok("links", &[commit, "--as", &person], None);
+}
+
 /// WMH-17、39。参照の中の文字だけを送れないときは、使っていることも示さない。どの箇所で引いても、件数は
 /// 変わらない
 #[test]

@@ -9,7 +9,7 @@ use wmh_rules::rows::{
 use wmh_rules::*;
 
 use super::Target;
-use crate::input::{Fields, SUMMARY, TITLE, criterion};
+use crate::input::{Fields, SUMMARY, TITLE};
 use crate::refusal::Refusal;
 
 type Made = Result<Op, Refusal>;
@@ -101,7 +101,7 @@ fn goal_definition(fields: &mut Fields) -> Result<GoalFields, Refusal> {
         outcome: fields.text("outcome")?,
         scope: fields.text("scope")?,
         out_of_scope: fields.text("out_of_scope")?,
-        criteria: fields.all("criteria", criterion)?,
+        criteria: fields.criteria()?,
     })
 }
 
@@ -375,7 +375,8 @@ fn content(fields: &mut Fields) -> Result<ArtifactContent, Refusal> {
 fn listed(mut own: Fields) -> Result<ReportedArtifact, Refusal> {
     let listed = if own.has("ref") {
         match own.reference("ref")? {
-            Some(Ref::Wmh(obj, Some(version), _)) if obj.kind == Kind::Artifact => {
+            // 版の全体を挙げるので、箇所は受け取らない
+            Some(Ref::Wmh(obj, Some(version), None)) if obj.kind == Kind::Artifact => {
                 ReportedArtifact::Listed(ArtifactId(obj.id), version)
             }
             _ => {
@@ -592,14 +593,12 @@ fn options(fields: &mut Fields) -> Result<Option<Vec<OptionInput>>, Refusal> {
 
 /// 問いを結ぶGoalとTask
 fn links(fields: &mut Fields) -> Result<Option<Vec<Node>>, Refusal> {
-    fields.all("links", |own| match Ref::parse(own.as_str()?)? {
-        Ref::Wmh(obj, ..) => match obj.kind {
-            Kind::Goal => Some(Node::Goal(GoalId(obj.id))),
-            Kind::Task => Some(Node::Task(TaskId(obj.id))),
-            _ => None,
-        },
-        _ => None,
-    })
+    let all = fields.objects_of("links", &[Kind::Goal, Kind::Task])?;
+    let node = |own: Obj| match own.kind {
+        Kind::Goal => Node::Goal(GoalId(own.id)),
+        _ => Node::Task(TaskId(own.id)),
+    };
+    Ok(all.map(|all| all.into_iter().map(node).collect()))
 }
 
 fn conclusion(fields: &mut Fields) -> Result<ConclusionInput, Refusal> {

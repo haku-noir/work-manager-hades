@@ -8,7 +8,7 @@ use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj, Ref, Spot};
 use wmh_rules::reject::Reason;
 use wmh_rules::{Audience, Reader, View, audience_of, caller, readable};
-use wmh_store::DbView;
+use wmh_store::{DbView, Used};
 
 use super::list::Paging;
 use super::page::{Item, Page, broken, head, versions};
@@ -69,8 +69,7 @@ const ROLES: [&str; 10] = [
 /// 見つけた使い方
 struct Found {
     by: Obj,
-    /// 使っている版。今の定義か、版ごとに決まらないものなら `None`
-    version: Option<Ver>,
+    used: Used,
     role: &'static str,
     to: Ref,
     how: Match,
@@ -98,6 +97,16 @@ pub fn links(call: &Call) -> Result<Reply, Refusal> {
     let only_same = call.args.value("same_version") == Some("yes");
     if only_same && version_of(&asked).is_none() {
         return Err(Refusal::invalid("--same-version は、版の付いた参照で使う"));
+    }
+    if let Ref::Git {
+        path: None,
+        spot: Some(_),
+        ..
+    } = asked
+    {
+        return Err(Refusal::invalid(
+            "コミットの全体には、箇所がない。箇所は、パスの後に付ける",
+        ));
     }
     let paging = Paging::read(call)?;
     let (given, file, store) = (call.given()?, ValueFile::read(), call.store()?);
@@ -147,11 +156,18 @@ fn search(view: &DbView, reader: &Reader, asked: &Ref) -> Result<(Vec<Found>, us
         now = own.now;
         if obj.kind == Kind::Doc {
             let all = view.replaced_with(DocId(obj.id))?.into_iter();
-            uses.extend(all.map(|by| (by.into(), None, "replaced_by", Ref::Wmh(*obj, None, None))));
+            uses.extend(all.map(|by| {
+                (
+                    by.into(),
+                    Used::Now,
+                    "replaced_by",
+                    Ref::Wmh(*obj, None, None),
+                )
+            }));
         }
     }
     let all = view.uses(asked)?.into_iter();
-    uses.extend(all.map(|own| (own.by, own.version, own.role.name(), own.to)));
+    uses.extend(all.map(|own| (own.by, own.used, own.role.name(), own.to)));
 
     let mut kinds: BTreeMap<Kind, BTreeSet<Ulid>> = BTreeMap::new();
     for own in &uses {
@@ -166,7 +182,7 @@ fn search(view: &DbView, reader: &Reader, asked: &Ref) -> Result<(Vec<Found>, us
 
     let mut closed = BTreeSet::new();
     let mut found: BTreeMap<(Obj, &str, String), Found> = BTreeMap::new();
-    for (by, version, role, to) in uses {
+    for (by, used, role, to) in uses {
         let own = known.get(&by).ok_or_else(broken)?;
         let mut page = Page::new(view, reader);
         let to = match own.audience.readable(reader) {
@@ -189,7 +205,7 @@ fn search(view: &DbView, reader: &Reader, asked: &Ref) -> Result<(Vec<Found>, us
         let key = (by, role, to.to_string());
         let own = Found {
             by,
-            version,
+            used,
             role,
             to,
             how,
@@ -199,14 +215,14 @@ fn search(view: &DbView, reader: &Reader, asked: &Ref) -> Result<(Vec<Found>, us
             value: page.whole,
         };
         // 同じ参照を、版ごとに挙げ直していることがある。最後のものだけを示す
-        let last = |own: &Found| own.version.map_or(u64::MAX, Ver::number);
         match found.get(&key) {
-            Some(old) if last(old) >= last(&own) => {}
+            Some(old) if old.used >= own.used => {}
             _ => _ = found.insert(key, own),
         }
     }
     let mut found: Vec<Found> = found.into_values().collect();
-    found.sort_by_key(|own| {
+    // 参照の文字は、比べるたびに作らない
+    found.sort_by_cached_key(|own| {
         let role = ROLES.iter().position(|role| *role == own.role);
         let new = Reverse((own.updated, own.by.id));
         (own.age, own.how, role, new, own.to.to_string())
@@ -217,8 +233,12 @@ fn search(view: &DbView, reader: &Reader, asked: &Ref) -> Result<(Vec<Found>, us
 fn item(view: &DbView, reader: &Reader, asked: &Ref, own: &Found) -> Result<Item, Refusal> {
     let mut page = Page::new(view, reader);
     let (object, title) = page.titled("title", own.by)?.ok_or_else(broken)?;
-    let now = versions(&object).now;
-    let at = reference(own.by, own.version.or(now));
+    let version = match own.used {
+        Used::Unversioned => None,
+        Used::Version(version) => Some(version),
+        Used::Now => versions(&object).now,
+    };
+    let at = reference(own.by, version);
     page.add(&audience_of(view, &object)?);
     page.add(&own.value);
     let (asked, to) = (version_of(asked), version_of(&own.to));

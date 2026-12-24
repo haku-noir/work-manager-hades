@@ -13,10 +13,19 @@ use crate::{DbView, StoreError};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Use {
     pub by: Obj,
-    /// どの版で使っているか。版ごとに決まらないものと、まだ版になっていないものでは `None`
-    pub version: Option<Ver>,
+    pub used: Used,
     pub role: Role,
     pub to: Ref<TextId>,
+}
+
+/// どの版で使っているか。後のものほど新しい
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Used {
+    /// 版のないときに使った。後で版ができても、その版で使ったことにはならない
+    Unversioned,
+    Version(Ver),
+    /// 版ごとに決まらず、今も結んでいるか、まだ版になっていない今の定義で使っている
+    Now,
 }
 
 /// 使っている版。まだ版になっていない定義で使っていれば0
@@ -54,6 +63,18 @@ const OLD_EVIDENCE: &str = "EXISTS (
     AND later.seq > own.seq
   WHERE used.ref = refs.id)";
 
+fn found(row: &Row, kind: &str, id: &str, used: Used) -> Result<Use, StoreError> {
+    Ok(Use {
+        by: Obj {
+            kind: named(row, kind, Kind::from_name)?,
+            id: ulid(row, id)?,
+        },
+        used,
+        role: named(row, "role", Role::from_name)?,
+        to: target(row)?,
+    })
+}
+
 impl DbView<'_> {
     /// `to` の対象を指す参照。箇所と版の違いは問わない。外したものは含まない。形の分からない参照と、
     /// Gitのパスは、文章を読まないと比べられないので、当たるかもしれないものをすべて返す
@@ -70,19 +91,32 @@ impl DbView<'_> {
         };
         let sql = format!(
             "SELECT refs.*, {USED} AS used FROM refs
-             WHERE target IS ?1 AND ended_op IS NULL AND NOT {OLD_EVIDENCE} ORDER BY id"
+             WHERE target IS ?1 AND role <> 'source' AND ended_op IS NULL AND NOT {OLD_EVIDENCE}
+             ORDER BY id"
         );
-        self.all(&sql, [head], |row| {
-            Ok(Use {
-                by: Obj {
-                    kind: named(row, "from_kind", Kind::from_name)?,
-                    id: ulid(row, "from_id")?,
-                },
-                version: row.get::<_, Option<u64>>("used")?.and_then(Ver::new),
-                role: named(row, "role", Role::from_name)?,
-                to: target(row)?,
-            })
-        })
+        let mut all = self.all(&sql, [&head], |row| {
+            let used: Option<u64> = row.get("used")?;
+            let used = used.and_then(Ver::new).map_or(Used::Now, Used::Version);
+            found(row, "from_kind", "from_id", used)
+        })?;
+        // 発端は、操作の相手だけでなく、その操作が変えたもののすべてが使っている。使った版は、履歴に残る
+        let sql =
+            "SELECT obj_kind, obj_id, role, max(events.version) AS used, target, refs.version,
+                     unit, range_from, range_to, path_text, spot_text, whole_text
+                   FROM refs JOIN events ON events.op_id = refs.op_id
+                   WHERE target IS ?1 AND role = 'source' AND ended_op IS NULL
+                   GROUP BY refs.id, obj_kind, obj_id ORDER BY refs.id, obj_kind, obj_id";
+        all.extend(self.all(sql, [&head], |row| {
+            let used: Option<u64> = row.get("used")?;
+            let used = used.and_then(Ver::new);
+            found(
+                row,
+                "obj_kind",
+                "obj_id",
+                used.map_or(Used::Unversioned, Used::Version),
+            )
+        })?);
+        Ok(all)
     }
 
     /// `doc` に置き換えられた文書

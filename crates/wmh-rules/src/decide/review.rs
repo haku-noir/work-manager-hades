@@ -2,12 +2,12 @@
 
 use alloc::collections::{BTreeMap, BTreeSet};
 
-use super::{parts::is_over, runs::NOT_JUDGED, *};
+use super::{parts::is_over, runs::NOT_JUDGED, tasks::definition, *};
 use crate::{
     names::names,
     rights::reach,
     shown::text_value,
-    view::{Turned, question, task},
+    view::{Turned, goal_definition, question, task},
 };
 
 names! {
@@ -81,8 +81,8 @@ pub fn unreviewed<V: View>(
     Ok(all)
 }
 
-/// 状態を変えずに「認めない」と印を付けた判断を、直す操作。もう今の状態でないだけの判断と、直す操作のない
-/// 変更（依頼者を決めた、内容の元を足した）には、ない。
+/// 状態を変えずに「認めない」と印を付けた判断を、直す操作。もう今の状態でないだけの判断、後の判断で
+/// 置き換わった判断、直す操作のない変更（依頼者を決めた、内容の元を足した）には、ない。
 ///
 /// 終わった対象では、先に元へ戻す操作を示す。`reader` に送れない結び付きは、今あるかを見ずに示す。送れない
 /// 相手のことが、答えに表れるのを防ぐ（WMH-17）。
@@ -94,20 +94,64 @@ pub fn remedy<V: View>(
     let object = find(view, own.obj)?.ok_or(Stop::Broken("代理の記録の対象がない"))?;
     let reopen = reopening(&object);
     let unless_over = |then| Some(reopen.unwrap_or(then));
+    let later = view.since(own.obj, own.act.op)?;
+    // 後で、その状態に移ったか
+    let turned = |wanted: &dyn Fn(State) -> bool| {
+        let states = later.iter().filter_map(|own| match own.to {
+            Some(Value::State(state)) => Some(state),
+            _ => None,
+        });
+        states.into_iter().any(wanted)
+    };
     Ok(match (own.decision, &object) {
-        (Decision::Audience, _) => Some("visibility"),
-        (Decision::Return | Decision::Correct, Object::Task(own)) => {
-            (own.now.state == TaskState::InProgress).then_some("run report")
+        (Decision::Audience, _) => {
+            let events = view.told(own.obj, own.act.op)?;
+            let mut shut = events
+                .iter()
+                .filter(|own| own.kind == EventKind::Visibility);
+            // 結んだ相手だけが変わったなら、履歴はその相手に残る
+            let stays = shut.clone().next().is_none() || shut.any(|own| !is_loosened(own, &later));
+            stays.then_some("visibility")
         }
-        (Decision::Assess, _) => unless_over("goal assess"),
-        (Decision::Answer, _) => unless_over("question answer"),
+        (Decision::Return | Decision::Correct, Object::Task(own)) => {
+            // 報告し直した後のことは、後の判断による
+            let over =
+                turned(&|to| matches!(to, State::Task(TaskState::InReview | TaskState::Done)));
+            (own.now.state == TaskState::InProgress && !over).then_some("run report")
+        }
+        (Decision::Assess, Object::Goal(goal)) => {
+            let mut now = criteria_standing(view, goal.id)?.into_iter();
+            // 評価し直したか、条件が変わったか、なくなっていれば、もう使っていない
+            let used = now.any(|now| now.assessment.map(|now| now.id.0) == own.record);
+            used.then(|| reopen.unwrap_or("goal assess"))
+        }
+        (Decision::Answer, Object::Question(question)) => {
+            let all = view.answers(question.id)?;
+            let at = all.iter().position(|one| Some(one.id.0) == own.record);
+            let at = at.ok_or(Stop::Broken("代理の答えがない"))?;
+            let old = &all[at];
+            // 同じ人が答え直したか、問いが次の版になっていれば、もう使っていない
+            let again = |one: &Answer| {
+                let same = (one.version, one.act.decided_by) == (old.version, old.act.decided_by);
+                same && (one.kind == old.kind || old.kind == AnswerKind::Counter)
+            };
+            let used = question.now.version.now == Some(old.version);
+            let used = used && !all[at + 1..].iter().any(again);
+            used.then(|| reopen.unwrap_or("question answer"))
+        }
         (Decision::Defer, Object::Question(own)) => {
-            (own.now.state == QuestionState::Deferred).then_some("question reopen")
+            let used = own.now.state == QuestionState::Deferred && !turned(&|_| true);
+            used.then_some("question reopen")
         }
         (Decision::Withdraw, Object::Question(own)) => {
-            (own.now.state == QuestionState::Withdrawn).then_some("question reopen")
+            let used = own.now.state == QuestionState::Withdrawn && !turned(&|_| true);
+            used.then_some("question reopen")
         }
         (Decision::Revoke, _) => (!is_given_again(view, own)?).then_some("grant give"),
+        // 戻した後に、また終わったか保留になったなら、戻したことは残っていない
+        (Decision::Reopen, _) if turned(&is_settled) => None,
+        // 終わった後に、戻したのなら、後の判断で続いている
+        (Decision::Register, _) if later.iter().any(is_reopened) => None,
         (Decision::Register | Decision::Reopen, object) => match object {
             Object::Goal(own) if own.now.state == GoalState::Abandoned => None,
             Object::Task(own) if own.now.state == TaskState::Cancelled => None,
@@ -123,11 +167,31 @@ pub fn remedy<V: View>(
                 Some((_, false)) => None,
                 Some((then @ ("link add" | "link remove"), _)) => Some(then),
                 Some((then, true)) => unless_over(then),
-                None => reworked(own.obj.kind, &events, reopen),
+                None => reworked(view, reader, &object, &events, &later, reopen)?,
             }
         }
         _ => None,
     })
+}
+
+/// 終わったか、保留の状態。
+fn is_settled(state: State) -> bool {
+    matches!(
+        state,
+        State::Goal(GoalState::Achieved | GoalState::Abandoned)
+            | State::Task(TaskState::Done | TaskState::Cancelled)
+            | State::Question(
+                QuestionState::Resolved | QuestionState::Withdrawn | QuestionState::Deferred
+            )
+    )
+}
+
+/// 終わったか保留の対象を、戻した履歴か。
+fn is_reopened(own: &Event) -> bool {
+    match (&own.from, &own.to) {
+        (Some(Value::State(from)), Some(Value::State(to))) => is_settled(*from) && !is_settled(*to),
+        _ => false,
+    }
 }
 
 /// 終わった対象を、元へ戻す操作。終わっていなければ、ない。
@@ -303,8 +367,220 @@ fn is_given_again<V: View>(view: &V, own: &Proxy) -> Result<bool, Stop<V::Error>
     })
 }
 
-/// 対象を直した操作を、直し返す操作。
-fn reworked(kind: Kind, events: &[Event], reopen: Option<&'static str>) -> Option<&'static str> {
+// ---- 後の判断で置き換わったか ----
+
+/// 公開範囲を変えた分を、後の操作が、すべて変え直したか。変えたのがほかのプロバイダなら、数えない。
+fn is_loosened(own: &Event, later: &[Event]) -> bool {
+    let pair = |own: &Event| match (&own.from, &own.to) {
+        (Some(Value::Audience(from)), Some(Value::Audience(to))) => {
+            Some((from.clone(), to.clone()))
+        }
+        _ => None,
+    };
+    let Some((from, to)) = pair(own) else {
+        return false;
+    };
+    let mut left = from.changed(&to);
+    for own in later.iter().filter_map(pair) {
+        let again = own.0.changed(&own.1);
+        left.retain(|part| !again.contains(part));
+    }
+    left.is_empty()
+}
+
+/// 定義の項目の、一つずつの中身。比べるのは、文章や参照のIDで、書き直せば変わる。
+struct Part {
+    field: Field,
+    rows: Vec<(Ulid, Ulid)>,
+    /// 中身が参照か。送れない相手を含むことがある。
+    refs: bool,
+}
+
+/// 定義の、すべての項目。`version` がなければ、今のもの。文書では本文だけ。
+fn parts<V: View>(
+    view: &V,
+    object: &Object,
+    version: Option<Ver>,
+) -> Result<Vec<Part>, Stop<V::Error>> {
+    const NONE: Ulid = Ulid::from_bits(0);
+    let part = |field, rows| Part {
+        field,
+        rows,
+        refs: false,
+    };
+    let text =
+        |field, id: Option<TextId>| part(field, id.map(|id| (id.0, NONE)).into_iter().collect());
+    let refs = |ids: &[RefId]| Part {
+        field: Field::Reference,
+        rows: ids.iter().map(|id| (id.0, NONE)).collect(),
+        refs: true,
+    };
+    let lost = || Stop::Broken("定義がない");
+    Ok(match object {
+        Object::Task(own) => {
+            let def = match version {
+                Some(version) => view.task_def(own.id, version)?.ok_or_else(lost)?,
+                None => definition(view, own)?,
+            };
+            let rows = def.conditions.iter().map(|own| (own.0.0, own.1.0));
+            Vec::from([
+                text(Field::Purpose, def.purpose),
+                text(Field::Scope, def.scope),
+                text(Field::OutOfScope, def.out_of_scope),
+                text(Field::IntegrateInto, def.integrate_into),
+                part(Field::Condition, rows.collect()),
+                refs(&def.inputs),
+            ])
+        }
+        Object::Goal(own) => {
+            let def = match version {
+                Some(version) => view.goal_def(own.id, version)?.ok_or_else(lost)?,
+                None => goal_definition(view, own)?,
+            };
+            let rows = def.criteria.iter();
+            let rows = rows.map(|own| (own.0.0, Ulid::from_bits(own.1.into())));
+            Vec::from([
+                text(Field::Outcome, def.outcome),
+                text(Field::Scope, def.scope),
+                text(Field::OutOfScope, def.out_of_scope),
+                part(Field::Criterion, rows.collect()),
+            ])
+        }
+        Object::Question(own) => {
+            let at = version.or(own.now.version.now).ok_or_else(lost)?;
+            let def = view.question_def(own.id, at)?.ok_or_else(lost)?;
+            let rows = def.options.iter();
+            let rows = rows.map(|own| (own.label.0, own.text.map_or(NONE, |text| text.0)));
+            let chosen = def.recommended.map(|no| (Ulid::from_bits(no.into()), NONE));
+            Vec::from([
+                text(Field::QuestionText, Some(def.text)),
+                part(Field::OptionLabel, rows.collect()),
+                part(Field::RecommendedReason, chosen.into_iter().collect()),
+                text(Field::RecommendedReason, def.recommended_reason),
+                refs(&def.targets),
+            ])
+        }
+        Object::Doc(own) => {
+            let at = version.or(own.now.version.now).ok_or_else(lost)?;
+            Vec::from([text(Field::Body, view.doc_body(own.id, at)?)])
+        }
+        _ => Vec::new(),
+    })
+}
+
+/// 直した対象の履歴の一つが、後の操作で置き換わったか。
+fn is_replaced<V: View>(
+    view: &V,
+    reader: &Reader,
+    object: &Object,
+    own: &Event,
+    later: &[Event],
+) -> Result<bool, Stop<V::Error>> {
+    let version = |own: &Option<Value>| match own {
+        Some(Value::Version(version)) => Some(*version),
+        _ => None,
+    };
+    let again = |kinds: &[EventKind]| later.iter().any(|now| kinds.contains(&now.kind));
+    Ok(match own.kind {
+        // 版になる前の定義と、題、要点は、項目ごとに残る
+        EventKind::Edited => {
+            let same = |now: &Event| (now.kind, now.field) == (own.kind, own.field);
+            if later.iter().any(same) {
+                return Ok(true);
+            }
+            // 版になってからは、版どうしを比べる
+            let mut fixed = later.iter().filter(|now| now.kind == EventKind::Version);
+            let Some(fixed) = fixed.find_map(|now| version(&now.to)) else {
+                return Ok(false);
+            };
+            let was = parts(view, object, Some(fixed))?;
+            let now = parts(view, object, None)?;
+            let mut pairs = was
+                .iter()
+                .zip(&now)
+                .filter(|(was, _)| Some(was.field) == own.field);
+            let Some((was, now)) = pairs.next() else {
+                return Ok(false);
+            };
+            was.rows != now.rows && all_seen(view, reader, &[was, now])?
+        }
+        EventKind::Version => {
+            let Some(to) = version(&own.to) else {
+                return Ok(false);
+            };
+            let was = match version(&own.from) {
+                Some(from) => parts(view, object, Some(from))?,
+                None => return Ok(false),
+            };
+            let (set, now) = (parts(view, object, Some(to))?, parts(view, object, None)?);
+            for ((was, set), now) in was.iter().zip(&set).zip(&now) {
+                if was.rows == set.rows {
+                    continue;
+                }
+                let mut added = set
+                    .rows
+                    .iter()
+                    .filter(|own| !was.rows.contains(own))
+                    .peekable();
+                // 足したものが一つでも残っているか。外しただけなら、後で変わっていないか
+                let stays = match added.peek() {
+                    Some(_) => added.any(|own| now.rows.contains(own)),
+                    None => set.rows == now.rows,
+                };
+                if stays || !all_seen(view, reader, &[was, set, now])? {
+                    return Ok(false);
+                }
+            }
+            true
+        }
+        EventKind::Assignment | EventKind::Rights => again(&[own.kind]),
+        EventKind::State | EventKind::Replaced => again(&[EventKind::State, EventKind::Replaced]),
+        // 親、目標、Project、問いを結ぶ対象。足したものを外したか、外したものを足したか
+        EventKind::Link => {
+            let (added, what) = match (&own.from, &own.to) {
+                (_, Some(Value::Obj(to))) => (true, *to),
+                (Some(Value::Obj(from)), None) => (false, *from),
+                _ => return Ok(false),
+            };
+            let back = later.iter().filter(|own| own.kind == EventKind::Link);
+            let mut back = back.map(|own| if added { &own.from } else { &own.to });
+            back.any(|own| *own == Some(Value::Obj(what))) && sees(view, reader, what)?
+        }
+        EventKind::Visibility => is_loosened(own, later),
+        _ => false,
+    })
+}
+
+/// 項目が参照なら、そのすべてを送れるか。送れないものがあれば、置き換わったかを答えに表さない（WMH-17）。
+fn all_seen<V: View>(view: &V, reader: &Reader, all: &[&Part]) -> Result<bool, Stop<V::Error>> {
+    for (id, _) in all.iter().filter(|own| own.refs).flat_map(|own| &own.rows) {
+        let to = view.reference(RefId(*id))?;
+        let to = to.ok_or(Stop::Broken("参照がない"))?;
+        if words(view, reader, &to)?.is_none() {
+            return Ok(false);
+        }
+        if let Ref::Wmh(obj, ..) = to
+            && !sees(view, reader, obj)?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// 対象を直した操作を、直し返す操作。後の操作で置き換わった項目は、もう直さなくてよい。
+fn reworked<V: View>(
+    view: &V,
+    reader: &Reader,
+    object: &Object,
+    events: &[Event],
+    later: &[Event],
+    reopen: Option<&'static str>,
+) -> Result<Option<&'static str>, Stop<V::Error>> {
+    let kind = object.obj().kind;
+    if events.is_empty() {
+        return Ok(editing(kind));
+    }
     // 依頼者は一度だけ決まり、内容の元は外せない。それに伴って厳しくなった値だけは、緩められる
     let stays = |own: &Event| match own.kind {
         EventKind::Visibility => true,
@@ -312,20 +588,29 @@ fn reworked(kind: Kind, events: &[Event], reopen: Option<&'static str>) -> Optio
         EventKind::Link => own.field == Some(Field::DerivedFrom),
         _ => false,
     };
-    if !events.is_empty() && events.iter().all(stays) {
-        let narrowed = events.iter().any(|own| own.kind == EventKind::Visibility);
-        return narrowed.then_some("visibility");
+    let (mut narrowed, mut left) = (false, Vec::new());
+    for own in events {
+        if is_replaced(view, reader, object, own, later)? {
+            continue;
+        }
+        match stays(own) {
+            true => narrowed |= own.kind == EventKind::Visibility,
+            false => left.push(own),
+        }
+    }
+    if left.is_empty() {
+        return Ok(narrowed.then_some("visibility"));
     }
     // 終わった後も直せるのは、題、要点、結び付きだけ
-    let settled = |own: &Event| match own.kind {
+    let settled = |own: &&Event| match own.kind {
         EventKind::Version | EventKind::Assignment => true,
         EventKind::Edited => !matches!(own.field, Some(Field::Title | Field::Summary)),
         _ => false,
     };
-    match reopen.filter(|_| events.iter().any(settled)) {
+    Ok(match reopen.filter(|_| left.iter().any(settled)) {
         Some(reopen) => Some(reopen),
         None => editing(kind),
-    }
+    })
 }
 
 impl ProxyReview {
