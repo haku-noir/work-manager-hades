@@ -2,7 +2,13 @@
 
 use alloc::{string::String, vec::Vec};
 
-use crate::{audience::Audience, ids::*, names::names, refs::Obj, rows::*};
+use crate::{
+    audience::Audience,
+    ids::*,
+    names::names,
+    refs::{Kind, Obj},
+    rows::*,
+};
 
 names! {
     /// `texts` の行が、対象のどの項目か。
@@ -101,6 +107,20 @@ pub enum State {
 }
 
 impl State {
+    /// 種類ごとの、状態の名前から作る。
+    pub fn from_name(kind: Kind, name: &str) -> Option<Self> {
+        Some(match kind {
+            Kind::Project | Kind::Actor => Self::Life(Life::from_name(name)?),
+            Kind::Goal => Self::Goal(GoalState::from_name(name)?),
+            Kind::Question => Self::Question(QuestionState::from_name(name)?),
+            Kind::Task => Self::Task(TaskState::from_name(name)?),
+            Kind::Run => Self::Run(RunState::from_name(name)?),
+            Kind::Report => Self::Report(ReportState::from_name(name)?),
+            Kind::Artifact => Self::Artifact(Availability::from_name(name)?),
+            Kind::Doc => Self::Doc(DocState::from_name(name)?),
+        })
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Life(state) => state.name(),

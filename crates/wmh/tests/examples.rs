@@ -160,6 +160,10 @@ fn reading_for_ai_matches_the_examples() {
         lines.map(|own| format!("{own}\n")).collect::<String>()
     };
     for name in [
+        // WMH-39
+        "list.already-limited",
+        "list.restricted",
+        "list.show-restricted",
         "show.conversation-value",
         "show.conversation-value-failed",
         "show.no-value-file",
@@ -388,6 +392,20 @@ fn reviews_match_the_examples() {
     for name in ["review.confirm", "review.cancel"] {
         let place = Place::new();
         World::full(&place);
+        same(&place, &example(name));
+    }
+}
+
+#[test]
+fn lists_match_the_examples() {
+    let place = Place::new();
+    World::full(&place);
+    for name in [
+        "list.paged",
+        "list.goal-tasks",
+        "list.reports-for-index",
+        "list.unsupported",
+    ] {
         same(&place, &example(name));
     }
 }

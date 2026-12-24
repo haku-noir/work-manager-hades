@@ -1,29 +1,32 @@
-//! 対象を開く操作と、Actorの一覧。
+//! 対象を開く操作と、一覧。
 
 use serde_json::{Value, json};
 use wmh_rules::change::WarningCode;
-use wmh_rules::ids::{TaskId, Ulid};
-use wmh_rules::refs::{Kind, Obj, Ref};
+use wmh_rules::ids::TaskId;
+use wmh_rules::refs::{Kind, Ref};
 use wmh_rules::rows::Object;
 use wmh_rules::{
-    Ai, Conversation, Given, Permission, ProxyReview, Reader, ReviewAction, TaskNote, View,
-    audience_of, caller, check_task, readable, remedy,
+    Ai, Conversation, Given, Permission, ProxyReview, Reader, ReviewAction, TaskNote, View, caller,
+    check_task, readable, remedy,
 };
-use wmh_store::{DbView, Store, StoreError};
+use wmh_store::Store;
 
 use crate::call::Call;
 use crate::refusal::{Refusal, label, warning};
 use crate::reply::{Reply, reference};
-use crate::value_file::{ValueFile, ai_json};
+use crate::value_file::ValueFile;
 
 mod events;
 mod grants;
 mod inbox;
+mod list;
 mod page;
 
 pub use events::{changes, history};
 pub use grants::grants;
 pub use inbox::inbox;
+use list::limit;
+pub use list::{actors, list, projects};
 pub use page::versions;
 use page::{Item, broken, is_limited, open};
 
@@ -80,75 +83,6 @@ fn opened(call: &Call, detail: bool) -> Result<Reply, Refusal> {
         withheld,
         ..Reply::new(json!({"items": items}))
     })
-}
-
-/// Actorの一覧。`restricted` は、分けたものがあるときだけ付ける
-pub fn actors(call: &Call) -> Result<Reply, Refusal> {
-    let all = |view: &DbView| Ok(view.actors()?.into_iter().map(Obj::from).collect());
-    let mut reply = listing(call, all)?;
-    if reply.data["restricted"] == json!([]) {
-        reply.data = json!({"items": reply.data["items"]});
-    }
-    Ok(reply)
-}
-
-pub fn projects(call: &Call) -> Result<Reply, Refusal> {
-    let all = |view: &DbView| Ok(view.all_projects()?.into_iter().map(Obj::from).collect());
-    listing(call, all)
-}
-
-/// 一度に返す件数
-fn limit(call: &Call) -> Result<usize, Refusal> {
-    let limit = call.args.read("limit", |own| {
-        own.parse().ok().filter(|own| (1..=MOST_PAGE).contains(own))
-    })?;
-    Ok(limit.unwrap_or(PAGE))
-}
-
-/// IDの順に並んだ対象の一覧。送れないものは件数だけを示し、会話の値を厳しくするものは、題を出さずに
-/// 分ける（WMH-39）
-fn listing(
-    call: &Call,
-    all: impl FnOnce(&DbView) -> Result<Vec<Obj>, StoreError>,
-) -> Result<Reply, Refusal> {
-    let limit = limit(call)?;
-    let after = call.args.read("after", Ulid::parse)?;
-    let shows_all = call.args.value("show_restricted") == Some("yes");
-    let (given, file, store) = (call.given()?, ValueFile::read(), call.store()?);
-    let mut reply = Reply::new(Value::Null);
-    let (mut items, mut apart, mut last) = (Vec::new(), Vec::new(), None);
-    let reader = store.read(|view| {
-        let reader = caller(view, &given)?.reader;
-        for obj in all(view)? {
-            if after.is_some_and(|after| obj.id <= after) {
-                continue;
-            }
-            let object = view.object(obj)?.ok_or_else(broken)?;
-            let value = audience_of(view, &object)?;
-            let full = items.len() + apart.len() == limit;
-            match value.readable(&reader) {
-                true if full => reply.limited += 1,
-                false if full => {}
-                false => reply.withheld += 1,
-                true => {
-                    last = Some(obj.id.to_string());
-                    let own = reference(obj, None);
-                    if !shows_all && value.set_apart(&reader, &file.conversation) {
-                        apart.push(json!({"ref": own, "ai": ai_json(&value.ai)}));
-                    } else {
-                        let asked = Ref::Wmh(obj, None, None);
-                        items.push(open(view, &reader, &own, &asked, false)?);
-                    }
-                }
-            }
-        }
-        Ok::<_, Refusal>(reader)
-    })?;
-    let (items, warnings) = deliver(items, &reader, &file);
-    reply.data = json!({"items": items, "restricted": apart});
-    reply.warnings = warnings;
-    reply.next = last.filter(|_| reply.limited > 0);
-    Ok(reply)
 }
 
 /// 依頼に足りないものと、気を付けること。規則が、送れないTaskを断り、送れない相手のことを省く（WMH-17）

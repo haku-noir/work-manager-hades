@@ -111,7 +111,7 @@ impl Audience {
     }
 
     /// 何も指定しないときの値。AIにはすべて送れ、外には出せない。
-    pub(crate) fn unspecified() -> Self {
+    pub fn unspecified() -> Self {
         Self {
             ai: Ai::open(),
             external: External::None,

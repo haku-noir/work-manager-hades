@@ -158,6 +158,16 @@ pub const OPERATIONS: &[Operation] = &[
         Refs::One,
     ),
     op(
+        "list",
+        "種類ごとの一覧。goal、question、task、run、report、artifact、doc、project、actor",
+        Run::Read(show::list),
+        Refs::One,
+    )
+    .texts(&[
+        "state", "project", "goal", "depth", "assignee", "limit", "after",
+    ])
+    .flags(&["show_restricted"]),
+    op(
         "actor add",
         "人、エージェント、自動処理を登録する",
         Run::Change(make::actor_add),

@@ -10,6 +10,7 @@ mod changes;
 mod codec;
 mod config;
 mod error;
+mod listed;
 mod lock;
 mod notes;
 mod request;
@@ -34,6 +35,7 @@ pub use config::{
     ConfigError, CosmosFile, DataRoot, Places, Settings, claim_data_root, data_root, settings,
 };
 pub use error::StoreError;
+pub use listed::Listed;
 pub use request::{ChangeError, Done, Input, Reply};
 pub use restore::{Restored, Source};
 pub use show::{Achieved, DocText, Integrated};

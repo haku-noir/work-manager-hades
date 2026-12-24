@@ -184,9 +184,9 @@ fn double_dash_and_repeated_options_are_refused() {
 #[test]
 fn unknown_operation_with_another_space_is_unsupported() {
     for args in [
-        &["--space", "other", "list", "--json"][..],
-        &["list", "--space", "other", "--json"],
-        &["list", "--space=other", "--json"],
+        &["--space", "other", "export", "--json"][..],
+        &["export", "--space", "other", "--json"],
+        &["export", "--space=other", "--json"],
     ] {
         assert_refused(args, "unsupported", Value::Null);
     }

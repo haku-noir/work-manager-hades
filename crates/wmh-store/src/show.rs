@@ -281,7 +281,9 @@ impl DbView<'_> {
     pub fn integrations(&self, artifact: ArtifactId) -> Result<Vec<Integrated>, StoreError> {
         self.all(
             "SELECT version, into_text, integrated, at, EXISTS (
-                 SELECT 1 FROM run_artifacts listed JOIN acceptances USING (report)
+                 SELECT 1 FROM run_artifacts listed JOIN reports ON reports.id = listed.report
+                 JOIN acceptances ON acceptances.task = reports.task
+                   AND acceptances.report = reports.id
                  WHERE listed.artifact = own.artifact AND listed.version = own.version
                    AND ended_op IS NULL) AS accepted
              FROM integrations own LEFT JOIN acts USING (op_id)
@@ -315,17 +317,5 @@ impl DbView<'_> {
         let mut all = [grants, permits].concat();
         all.sort_by_key(Handed::id);
         Ok(all)
-    }
-
-    /// すべてのProject。IDの順に並べる
-    pub fn all_projects(&self) -> Result<Vec<ProjectId>, StoreError> {
-        let read = |row: &Row| Ok(ProjectId(ulid(row, "id")?));
-        self.all("SELECT id FROM projects ORDER BY id", [], read)
-    }
-
-    /// すべてのActor。IDの順に並べる
-    pub fn actors(&self) -> Result<Vec<ActorId>, StoreError> {
-        let read = |row: &Row| Ok(ActorId(ulid(row, "id")?));
-        self.all("SELECT id FROM actors ORDER BY id", [], read)
     }
 }
