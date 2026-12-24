@@ -4986,11 +4986,9 @@ fn an_emptied_body_is_told_as_lost() {
             .collect::<Vec<_>>()
     };
     // 書いた人が、消した印と同じ文字を書いただけなら、失われていない
-    claude.make(
-        "doc add",
-        &me,
-        json!({"title": "印の説明", "body": "［消去］"}),
-    );
+    let input = json!({"title": "印の説明", "body": "［消去］"});
+    let mark = claude.make("doc add", &me, input);
+    assert_eq!(show(&place, &CLAUDE, &[&mark])[0]["status"], "ok");
     assert_eq!(read("show"), ["ok"; 4]);
     erase(&place, "消す本文");
     erase(&place, "報告の本文");
