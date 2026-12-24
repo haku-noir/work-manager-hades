@@ -22,5 +22,6 @@
 {"理由": "約束5章：操作した人がいない変化ではnull。ACZは、WMHにつながずに使うとActorを持たない", "違い": {"形 data_changes.properties.items.items.properties.actor null": "wmh=なし acz=あり kbp=なし"}},
 {"理由": "ACZ-IO 2章：Threadには発端がないのでsourceはいつもnull。項目のactorはThreadの担当で、なければnull", "違い": {"形 data_changes.properties.items.items.properties.source \"any_ref\"": "wmh=あり(any_ref#f205988bc0f4) acz=なし kbp=あり(any_ref#fa1e58748c43)", "形 item_ok.properties.actor": "wmh=なし acz={\"anyOf\":[\"actor_ref\",{\"type\":\"null\"}]}(actor_ref#9ac4a637dd24)"}},
 {"理由": "例の説明に、この会話はWMHとACZの例には出てこないと書いた", "違い": {"参照 kbp→acz acz:thread/01QAP30VM05MV6ECG6W7CTEXBS": "持ち主の例にも world.py にもない"}},
+{"理由": "例の説明に、この担当はWMHにいないと書いた", "違い": {"参照 kbp→wmh wmh:actor/01QAP3DNS0CE1B7K482G9BEYZW": "持ち主の例にも world.py にもない"}},
 {"理由": "ACZ-IO 2章のredact：設定など、会話に属さないものは、refがnullになる", "違い": {"形 data_redact.properties.found.items.properties.ref null": "wmh=なし acz=あり kbp=なし"}}
 ]

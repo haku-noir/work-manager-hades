@@ -83,6 +83,13 @@ pub const OPERATIONS: &[Operation] = &[
         flags: &[],
     },
     Operation {
+        name: "backup restore",
+        run: Run::Act(backup::restore),
+        refs: Refs::None,
+        texts: &["backup", "place"],
+        flags: &["accept_loss"],
+    },
+    Operation {
         name: "backup list",
         run: Run::Read(backup::list),
         refs: Refs::None,

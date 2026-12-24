@@ -831,8 +831,8 @@ CREATE TABLE entrustments(
 CREATE TRIGGER texts_fixed BEFORE UPDATE OF id, of_kind, of_id, field, ai, external, op_id ON texts
 BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
 CREATE TRIGGER texts_erased BEFORE UPDATE OF body, erasures ON texts
-WHEN NEW.body = OLD.body OR NEW.erasures <> OLD.erasures + 1
-BEGIN SELECT RAISE(ABORT, '本文と消去の回数は、一緒に変える'); END;
+WHEN NEW.erasures <= OLD.erasures
+BEGIN SELECT RAISE(ABORT, '本文を変えたら、消去の回数を増やす'); END;
 CREATE TRIGGER requests_fixed BEFORE UPDATE OF op_id, who, reply ON requests
 BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
 CREATE TRIGGER requests_input BEFORE UPDATE OF input ON requests WHEN NEW.input IS NOT NULL

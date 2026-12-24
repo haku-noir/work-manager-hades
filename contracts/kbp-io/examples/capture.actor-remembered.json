@@ -1,0 +1,81 @@
+{
+ "name": "capture.actor-remembered",
+ "op": "capture",
+ "about": "WMHに尋ねられない間の、前に確かめた担当。覚えている状態で決めて、受け付ける",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "capture",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00GDPHD0AT6E8HSBYJ",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "body": "回転した3枚で、日付の場所が違った。回転する前の記録を読むと合う。",
+  "refs": [
+   "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17"
+  ],
+  "basis": [
+   "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17"
+  ]
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00GDPHD0AT6E8HSBYJ",
+  "data": {
+   "items": [
+    {
+     "ref": "kbp:entry/01QAP8QZ00G97Y3SQPPGECHDF4",
+     "state": "unhandled",
+     "version": null,
+     "rev": 1,
+     "made": true,
+     "ai": {
+      "all": "allow",
+      "except": {}
+     }
+    }
+   ]
+  },
+  "warnings": [
+   {
+    "code": "stale_source",
+    "message": "WMHに届かない。操作する人は、2030-04-01T10:20:00.000Z に確かめた状態で決めた"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

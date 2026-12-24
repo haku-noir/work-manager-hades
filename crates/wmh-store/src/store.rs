@@ -5,17 +5,20 @@ use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use rusqlite::backup::{Backup as Copy, StepResult};
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
+use serde_json::{Value, json};
 use wmh_rules::change::Outcome;
 use wmh_rules::ids::{OpId, Ulid};
 use wmh_rules::reject::Stop;
 use wmh_rules::{Reader, Request};
 
 use crate::apply::apply;
+use crate::backup::Local;
 use crate::config::{CosmosFile, DataRoot, MAX_WAIT};
 use crate::lock::Lock;
-use crate::notes::note;
+use crate::notes::{FOLDER, note};
 use crate::request::{Key, Record};
 use crate::schema::schema;
 use crate::{ChangeError, DbView, Done, Input, Reply, SCHEMA_VERSION, Settings, StoreError};
@@ -25,9 +28,19 @@ use crate::{ChangeError, DbView, Done, Input, Reply, SCHEMA_VERSION, Settings, S
 pub(crate) const APPLICATION_ID: i32 = 0x574d_4864;
 
 /// DBのファイルの名前
-const DB: &str = "wmh.sqlite3";
+pub(crate) const DB: &str = "wmh.sqlite3";
+/// 入れ替えの途中の印の名前。`backups/` に置く
+const REPLACING: &str = "replacing.json";
+/// DBの本体と、SQLiteが隣に作るファイルの、名前の終わり
+pub(crate) const ENDS: [&str; 4] = ["", "-journal", "-wal", "-shm"];
 /// 作っている途中のDBの名前の、世代の前の部分
 const UNFINISHED: &str = "wmh.sqlite3.init-";
+
+/// DBの入れ替え。移す先のフォルダの名前と、新しいDBの世代
+pub(crate) struct Replacing {
+    pub folder: Option<String>,
+    pub generation: String,
+}
 
 /// 一つの領域の保存先。作っただけでは、何も開かない
 #[derive(Debug, Clone)]
@@ -71,6 +84,10 @@ impl Store {
             Err(error) => return Err(error.into()),
             Ok(None) => return Err(StoreError::AlreadyExists.into()),
             Ok(Some(record)) => return record.replay(key),
+        }
+        if self.replacing()?.is_some() {
+            let why = "控えから戻している途中で止まっている。もう一度戻す";
+            return Err(unavailable(why).into());
         }
         self.remove_unfinished()?;
         let made = self.create(&generation.to_string(), deadline, key, settings, decide);
@@ -196,6 +213,14 @@ impl Store {
         check_form(&conn)?;
         configure(&conn)?;
         keep_wal(false)?;
+        // 入れ替えが済んでいれば、印は要らない。消す前に止まっていたら、ここで消す。中身の分からない印も、DBが
+        // 開けたので消す
+        if let Some(own) = self.replacing()? {
+            let now: String = conn.query_row("SELECT generation FROM meta", [], |r| r.get(0))?;
+            if own.generation.is_empty() || own.generation == now {
+                self.end_replacing()?;
+            }
+        }
         Ok(conn)
     }
 
@@ -295,8 +320,129 @@ impl Store {
         }
     }
 
+    /// DBの本体か、書き込み途中のファイルがあるか
+    pub(crate) fn has_files(&self) -> Result<bool, StoreError> {
+        for end in ENDS {
+            if exists(&self.folder.join(format!("{DB}{end}")))? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn mark(&self) -> PathBuf {
+        self.folder.join(FOLDER).join(REPLACING)
+    }
+
+    /// DBを入れ替えている途中の印。DBがないのが、まだ作っていないためか、入れ替えの途中だからかを、これで
+    /// 見分ける。入れ替えが済むまで残る。中身が読めなければ、印だけがあるとして、どちらも空にする
+    pub(crate) fn replacing(&self) -> Result<Option<Replacing>, StoreError> {
+        let text = match fs::read(self.mark()) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            text => text?,
+        };
+        let own: Value = serde_json::from_slice(&text).unwrap_or_default();
+        Ok(Some(Replacing {
+            folder: own["folder"].as_str().map(Into::into),
+            generation: own["generation"].as_str().unwrap_or_default().into(),
+        }))
+    }
+
+    /// 印を置き、届いたことを確かめる
+    fn begin_replacing(&self, own: &Replacing) -> Result<(), StoreError> {
+        let (mark, new) = (self.mark(), self.mark().with_extension("new"));
+        let text = json!({"folder": own.folder, "generation": own.generation}).to_string();
+        fs::write(&new, text)?;
+        File::options().write(true).open(&new)?.sync_all()?;
+        fs::rename(&new, &mark)?;
+        Ok(sync_folder(&self.folder.join(FOLDER))?)
+    }
+
+    pub(crate) fn end_replacing(&self) -> Result<(), StoreError> {
+        match fs::remove_file(self.mark()) {
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// 読めないDBを移す先。前の入れ替えが途中で止まっていれば、その続きにする。ただし、移した本体があり、
+    /// 今も本体があれば、別のDBなので、新しい場所にする。ファイルがなければ `None`
+    pub(crate) fn aside(&self, now: &Local) -> Result<Option<String>, StoreError> {
+        let known = self.replacing()?.and_then(|own| own.folder);
+        let known = known.filter(|name| {
+            let moved = self.folder.join(FOLDER).join(name).join(DB);
+            !(moved.exists() && self.db.exists())
+        });
+        match known {
+            None if self.has_files()? => self.broken_folder(now).map(Some),
+            known => Ok(known),
+        }
+    }
+
+    /// 今のDBのファイルを、`own` に書いたフォルダに移し、`from` の内容で、DBを新しく作る。
+    ///
+    /// どこで止まっても、本体だけか、前の書き込み途中のファイルと新しい本体の組が、DBとして開けることは
+    /// ない。本体を動かす前に、ほかのファイルの写しを `aside` にそろえ、新しい本体を置く前に、元を消す
+    pub(crate) fn rebuild(
+        &self,
+        from: &Connection,
+        own: &Replacing,
+        deadline: Instant,
+    ) -> Result<(), StoreError> {
+        let generation = &*own.generation;
+        let unfinished = self.folder.join(format!("{UNFINISHED}{generation}"));
+        File::create_new(&unfinished)?;
+        let mut conn = connect(&unfinished, OpenFlags::SQLITE_OPEN_READ_WRITE, deadline)?;
+        configure(&conn)?;
+        if Copy::new(from, &mut conn)?.step(-1)? != StepResult::Done {
+            return Err(StoreError::Busy);
+        }
+        set_journal_mode(&conn, "wal")?;
+        conn.close().map_err(|(_, error)| StoreError::from(error))?;
+        #[cfg(test)]
+        crate::stop::at("rebuild:built");
+        self.begin_replacing(own)?;
+        #[cfg(test)]
+        crate::stop::at("rebuild:marked");
+        let aside = own.folder.as_ref();
+        if let Some(aside) = aside.map(|own| self.folder.join(FOLDER).join(own)) {
+            fs::create_dir_all(&aside)?;
+            let own = |end: &str| self.folder.join(format!("{DB}{end}"));
+            let others = ENDS.iter().filter(|end| !end.is_empty());
+            for end in others.clone() {
+                if exists(&own(end))? {
+                    let to = aside.join(format!("{DB}{end}"));
+                    fs::copy(own(end), &to)?;
+                    File::options().write(true).open(to)?.sync_all()?;
+                }
+            }
+            sync_folder(&aside)?;
+            #[cfg(test)]
+            crate::stop::at("rebuild:saved");
+            if exists(&self.db)? {
+                fs::rename(&self.db, aside.join(DB))?;
+                sync_folder(&aside)?;
+                sync_folder(&self.folder)?;
+            }
+            #[cfg(test)]
+            crate::stop::at("rebuild:moved");
+            for end in others {
+                if exists(&own(end))? {
+                    fs::remove_file(own(end))?;
+                }
+            }
+            sync_folder(&self.folder)?;
+        }
+        #[cfg(test)]
+        crate::stop::at("rebuild:cleared");
+        self.place(&unfinished, generation)?;
+        // 残っても、次に開くときに消す
+        let _ = self.end_replacing();
+        Ok(())
+    }
+
     /// 途中で落ちた `init` が残したファイルを消す。鍵を持って呼ぶ
-    fn remove_unfinished(&self) -> Result<(), StoreError> {
+    pub(crate) fn remove_unfinished(&self) -> Result<(), StoreError> {
         for entry in fs::read_dir(&self.folder)? {
             let entry = entry?;
             let name = entry.file_name();
@@ -304,8 +450,7 @@ impl Store {
                 .to_str()
                 .and_then(|name| name.strip_prefix(UNFINISHED)?.split_at_checked(26))
                 .is_some_and(|(generation, end)| {
-                    Ulid::parse(generation).is_some()
-                        && ["", "-journal", "-wal", "-shm"].contains(&end)
+                    Ulid::parse(generation).is_some() && ENDS.contains(&end)
                 });
             if ours {
                 fs::remove_file(entry.path())?;

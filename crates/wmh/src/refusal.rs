@@ -129,6 +129,19 @@ impl From<StoreError> for Refusal {
                 next: vec!["list", "changes"],
                 ..Self::new("resync", message + "。全体を読み直してください")
             },
+            StoreError::CannotReapply => Self {
+                rule: Some(37),
+                next: vec!["backup restore --accept-loss"],
+                ..Self::new("blocked", message)
+            },
+            StoreError::NotAdminThen(admins) => Self {
+                rule: Some(41),
+                refs: admins
+                    .into_iter()
+                    .map(|own| reference(own.into(), None))
+                    .collect(),
+                ..Self::new("not_permitted", message)
+            },
             StoreError::Unavailable(_) => Self::new("unavailable", message),
             StoreError::Internal(_) => Self::new("internal", message),
         }

@@ -56,7 +56,10 @@ pub(crate) fn ai_value(ai: &Ai) -> Json {
 }
 
 fn read_ai(text: &str) -> Option<Ai> {
-    let value: Json = serde_json::from_str(text).ok()?;
+    read_ai_value(&serde_json::from_str(text).ok()?)
+}
+
+pub(crate) fn read_ai_value(value: &Json) -> Option<Ai> {
     let own = |value: &Json| Permission::from_name(value.as_str()?);
     let mut except = BTreeMap::new();
     for (name, value) in value["except"].as_object()? {

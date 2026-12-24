@@ -8,7 +8,7 @@
 |---|---|
 | `kbp-io/kbp.schema.json` | 形の定義（JSON Schema）。返事の外側、操作ごとの `data` と入力 |
 | `kbp-io/ops.json` | 操作の一覧。読む・変えるの別、引数、使う形、`--expect` の要否、断る記号と終了コードの対応 |
-| `kbp-io/examples/*.json` | 例129件。一つのファイルに一回の呼び出し。名前は `操作.場面.json` |
+| `kbp-io/examples/*.json` | 例135件。一つのファイルに一回の呼び出し。名前は `操作.場面.json` |
 | `kbp-io/visibility-cases.json` | 公開範囲の計算の試験データ。3製品が、同じ答えになることを確かめる |
 | `kbp-io/check.py`、`test_check.py` | 例が形と約束に合うかを確かめる。検査が誤りを見つけるかも、壊した例で確かめる |
 | `kbp-io/cross_check.py` | WMHとACZの例と突き合わせる。同じ案件の参照か、共通の部分の形が同じか |
@@ -118,8 +118,8 @@
 | `conversation_stricter` | `match` が、会話の今の値より厳しい知識を返した。会話は、これから、そのプロバイダに送れなくなる |
 | `stricter_applied` | 会話の値か、元にした資料に合わせて、公開範囲を厳しくした |
 | `value_file_failed` | 会話の値のファイルを読めないか、書き足せなかった。制限のあるものは返していない |
-| `stale_source` | WMHかACZに届かず、最後に確かめた値で答えた |
-| `product_mismatch` | WMHかACZの約束の版が合わず、読んでいない。更新する製品を示す |
+| `stale_source` | WMHかACZに届かず、最後に確かめた値で答えた。操作する人を、最後に確かめた状態で決めたときも付ける（例は `capture.actor-remembered`） |
+| `product_mismatch` | WMHかACZの約束の版が合わず、読んでいない。更新する製品を示す。操作する人は、最後に確かめた状態で決める |
 | `collection_unreadable` | 取り込み元が読めず、前の索引で答えた |
 | `no_words` | 照合で、対象の語を拾えなかった |
 | `not_in_archive` | 旧い参照の番号が、写しにない |
@@ -151,6 +151,7 @@
 - `basis` は、書く元にした資料。値はKBPが調べるので、渡さなくてよい。コミットの全体（パスのないGitの参照）も挙げられる。値は、取り込み元で最も厳しいものにする。抜粋は写さず、引用の根拠にはならない。
 - `visibility` は、厳しくするときに使う。版を省くと、知識のすべての版に効く。元にしたものにも伝わり、変わったものをすべて返す。読む相手に見せられないものは、`more.withheld` に件数だけを示す。知識を緩めるのは変更案で行う。
 - `redact` の `outside` には、消えない場所を並べる。`source` は、その文章が書かれた会話。KBPで消しても会話には残るので、そちらでも消す。`broken` は、壊れていて、戻すときに移したDB。`original` は、KBPが写した元。取り込み元のファイル、WMHの本文、旧い版のDBとその控えが当たる。KBPからは消せないので、それぞれの場所で消す。`at` は、日時が分からなければ `null` になる。
+- `init` に渡した管理者がWMHにいなければ `not_found`、活動を終えていれば `not_permitted`、渡した自動処理の担当でWMHを読めなければ `invalid_input` で断る（例は `init.admin-unknown`、`init.automation-is-agent`）。
 - `init`、`backup`、`export` の形は、WMHと同じ。`backup` の `by` は作り手で、自動なら `null`。`export` は人だけが使える。
 - 控えを作る間と、控えから戻す間は、ほかの変更を待たせ、上限を過ぎたら `busy` で断る（例は `capture.busy`）。
 

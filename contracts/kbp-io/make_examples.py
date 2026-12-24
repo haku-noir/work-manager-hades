@@ -511,6 +511,14 @@ ex("capture.secret", "capture", "秘密らしい文字列がある。場所だ�
 ex("capture.op-mismatch", "capture", "同じ操作IDで、内容が違う", [], error=err("op_mismatch", "この操作IDは、別の内容で使われている", rule="KBP-5"), who="K", session=START, given=memo)
 ex("capture.value-file-unreadable", "capture", "会話の値のファイルが読めない。書くものの値を決められないので、エージェントの書き込みを断る", [], error=err("unavailable", "会話の値のファイルを読めない", rule="KBP-29"), who="K",
    session=START, given=memo)
+# 担当は、変更のたびにWMHに尋ねる（約束の3章）。newcomer は、WMHの例 actor-add.ok で登録した「実装担当2」
+nobody, newcomer = "wmh:actor/" + ulid("nobody", 7), "wmh:actor/" + ulid("new-k2", NOW)
+ex("capture.actor-unknown", "capture", "操作する人が、WMHにいない", [], error=err("not_found", "その担当はいない"), who=nobody, given=memo)
+ex("capture.actor-retired", "capture", "操作する人が、WMHで活動を終えている（actor-edit.retire の後）", [], error=err("not_permitted", "活動を終えた担当は、変更できない"), who="K", given=memo)
+ex("capture.actor-unverified", "capture", "WMHに尋ねられない間の、KBPがまだ確かめていない担当。WMHが戻れば、同じ操作IDで通る", [], error=err("unavailable",
+   "担当の種別を、WMHで確かめられない。WMHに届かない。同じ操作IDで、後から送り直せる", next=["capture --op " + ulid("op-capture.actor-unverified", NOW)]), who=newcomer, given=memo)
+ex("capture.actor-remembered", "capture", "WMHに尋ねられない間の、前に確かめた担当。覚えている状態で決めて、受け付ける", [], {"items": [changed(new("e"), "unhandled", None, 1, True, ALLOW)]},
+   who="K", session=START, given=memo, warnings=[("stale_source", "WMHに届かない。操作する人は、%s に確かめた状態で決めた" % at(80))])
 ex("capture.busy", "capture", "混み合っている。ほかの変更、控え、控えから戻す操作のどれかが行われている", [], error=err("busy", "ほかの操作が書き込んでいる。同じ操作IDでやり直してください"), who="K", session=START, given=memo)
 
 # ---- 変える：変更案 ----
@@ -598,6 +606,9 @@ ex("init.ok", "init", "領域を作る。WMHを先に用意したときは、そ
 ex("init.alone", "init", "KBPだけを使う。名前だけの担当を作り、cosmos.toml がないので作る", root, {"data_root": "D:/cosmos", "settings": "created", "admin": "name:利用者"}, reader="human", given={"admin_name": "利用者"})
 ex("init.other-place", "init", "cosmos.toml に、別の場所が書いてある", root, error=err("blocked", "データの根元は、設定ファイルで E:/cosmos に決まっている。3製品で同じ場所を使うため、別の場所には作れない", next=["init"]), reader="human",
    given={"admin_name": "利用者"})
+ex("init.admin-unknown", "init", "渡された管理者が、WMHにいない", root, error=err("not_found", "その担当はいない"), reader="human", given={"admin": nobody, "automation": wmh("X")})
+ex("init.automation-is-agent", "init", "WMHを読む担当に、エージェントを渡した", root, error=err("invalid_input", "渡された自動処理の担当では、WMHを読めない。活動中の、自動処理の担当を渡す"), reader="human",
+   given={"admin": wmh("U"), "automation": wmh("K")})
 kept = {"id": BACKUP["id"], "at": BACKUP["at"], "by": None, "place": BACKUP["place"], "schema": 1, "position": GENERATION + ":31", "objects": BACKUP["objects"]}
 made = {"id": ulid("kbp-backup-2", NOW), "at": at(NOW), "by": wmh("X"), "place": "backups/kbp-20300401-1040.sqlite3", "schema": 1, "position": GENERATION + ":112", "objects": len(K) + len(P) + len(E) + len(S)}
 ex("export.ok", "export", "すべての表を、1行に1件のJSONで書き出す。書いた場所と日時は残り、後で本文を消すときに示す", [], {"place": "外付けの保存場所/kbp-20300401.jsonl", "at": at(NOW), "schema": 1, "objects": made["objects"],

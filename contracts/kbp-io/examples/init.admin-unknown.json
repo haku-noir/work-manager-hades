@@ -1,0 +1,40 @@
+{
+ "name": "init.admin-unknown",
+ "op": "init",
+ "about": "渡された管理者が、WMHにいない",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "init",
+  "--data",
+  "D:/cosmos",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00MKK0V4H1W84234KZ",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "admin": "wmh:actor/01QAP3DNS0CE1B7K482G9BEYZW",
+  "automation": "wmh:actor/01QAP386009DMAPE27ZVD7TV32"
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00MKK0V4H1W84234KZ",
+  "error": {
+   "rule": null,
+   "refs": [],
+   "missing": [],
+   "next": [],
+   "code": "not_found",
+   "message": "その担当はいない"
+  }
+ }
+}

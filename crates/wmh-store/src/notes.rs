@@ -38,6 +38,15 @@ pub(crate) struct Effect {
     pub shut: Vec<(Obj, Audience)>,
 }
 
+/// まだ記録に書けていない行の中身
+pub(crate) fn unsaid(conn: &Connection) -> Result<Vec<Value>, StoreError> {
+    let sql = "SELECT body FROM unsaid ORDER BY no";
+    let mut all = conn.prepare(sql)?;
+    let all = all.query_map([], |row| row.get::<_, String>(0))?;
+    all.map(|own| serde_json::from_str(&own?).map_err(|_| broken()))
+        .collect()
+}
+
 /// 一つの行
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Line<'a> {
@@ -81,13 +90,8 @@ pub(crate) fn note(
         .prepare("SELECT body FROM unsaid ORDER BY no")?
         .query_map([], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
-    let new = effect.shut.iter().map(|(obj, own)| {
-        let external = own.external.name();
-        json!({"kind": "shut", "obj": obj.to_string(), "ai": ai_value(&own.ai),
-               "external": external, "at": time})
-    });
     let known = told.len();
-    told.extend(new.map(|own| own.to_string()));
+    told.extend(effect.shut.iter().map(|(obj, own)| shut(*obj, own, time)));
     if write(tx, folder, at, effect.top, &told)? {
         tx.execute("DELETE FROM unsaid", [])?;
         return Ok(false);
@@ -96,6 +100,13 @@ pub(crate) fn note(
         tx.execute("INSERT INTO unsaid(body) VALUES (?1)", [body])?;
     }
     Ok(!told.is_empty())
+}
+
+/// 新しく送れなくなった分の行
+pub(crate) fn shut(obj: Obj, own: &Audience, at: i64) -> String {
+    json!({"kind": "shut", "obj": obj.to_string(), "ai": ai_value(&own.ai),
+           "external": own.external.name(), "at": at})
+    .to_string()
 }
 
 /// `told` を書き足し、書けたら真を返す。`top` が上限を超えるか、続きにする行がないか、場所が変わって
@@ -166,12 +177,111 @@ pub(crate) fn read(folder: &Path) -> io::Result<Record> {
     fs::read(folder.join(FOLDER).join(FILE)).map(Record)
 }
 
+/// 記録の全部。ファイルがなければ空にする。あるのに読めないときは断る。一時的に読めないだけのものを「ない」と
+/// 見ると、DBより先に進んだ行を見落とす
+pub(crate) fn whole(folder: &Path) -> Result<Record, StoreError> {
+    match read(folder) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Record::default()),
+        Err(_) => Err(StoreError::Unavailable("控えの後の記録を読めない".into())),
+        own => Ok(own?),
+    }
+}
+
+/// 控えを作る処理の中で、記録に書く。記録がDBより先に進んでいれば、まだ当てていない行があるので、DBが覚えて
+/// いる行を、書いた後も進めない。控えに覚えさせる行も、同じになる
+pub(crate) fn beside<T>(
+    tx: &Transaction,
+    folder: &Path,
+    write: impl FnOnce() -> Result<T, StoreError>,
+) -> Result<T, StoreError> {
+    // 読めなければ、先に進んでいるかが分からない。控えは作れるので断らず、進んでいるものとして扱う
+    let settled = match whole(folder) {
+        Err(_) => false,
+        Ok(record) => {
+            let (ahead, whole) = record.ahead(tx)?;
+            whole && ahead.is_empty()
+        }
+    };
+    let origin = Memory::read(tx)?.filter(|_| !settled);
+    let done = write();
+    if let Some(own) = origin {
+        own.keep(tx)?;
+    }
+    done
+}
+
+/// 今のDBが読めずに戻すとき、控えが覚えていた行の続きにする。`limit` は、使ったかもしれない番号の上限
+pub(crate) fn adopt(tx: &Transaction, limit: u32) -> Result<(), StoreError> {
+    tx.execute("UPDATE notes SET top = max(top, ?1)", [limit])?;
+    Ok(())
+}
+
 impl Record {
+    /// 最後の上限が、この場所で書いたものか。写したものを置いただけなら偽
+    pub fn is_kept_at(&self, folder: &Path) -> Result<bool, StoreError> {
+        let here = place(folder)?;
+        let all = self.bodies();
+        let last = all.iter().rev().find(|own| own["kind"] == "limit");
+        Ok(last.is_some_and(|own| own["place"] == *here))
+    }
+
+    /// 最後の行が、壊れていないか。書いている途中で切れた行は、確定していないので、壊れているとは見ない
+    pub fn ends_whole(&self) -> bool {
+        ends_whole(&self.0)
+    }
+
+    pub fn holds(&self, seen: &str) -> bool {
+        lines(&self.0, 0).iter().any(|own| own.sum == seen)
+    }
+
+    /// 照合値が `seen` の行より後に、ほかの場所へ写したことを示す行があるか
+    pub fn is_carried_after(&self, seen: &str) -> bool {
+        self.rest(seen).iter().any(|own| own["kind"] == "carried")
+    }
+
     /// 読める行の中身
     pub fn bodies(&self) -> Vec<Value> {
         let all = lines(&self.0, 0).into_iter();
         all.filter_map(|own| serde_json::from_str(own.body).ok())
             .collect()
+    }
+
+    /// 照合値が `seen` の行より後の中身。途切れていれば `None`
+    pub fn after(&self, seen: &str) -> Option<Vec<Value>> {
+        self.whole_since(seen).then(|| self.rest(seen))
+    }
+
+    /// 照合値が `seen` の行より後の、読める行の中身。その行がなければ空
+    fn rest(&self, seen: &str) -> Vec<Value> {
+        let all = lines(&self.0, 0).into_iter();
+        let after = all.skip_while(|own| own.sum != seen).skip(1);
+        after
+            .filter_map(|own| serde_json::from_str(own.body).ok())
+            .collect()
+    }
+
+    /// 今のDBが覚えている最後の行より後の行と、それで全部だと言えるか。どの種類の行でも、DBが古い印になる。
+    ///
+    /// 記録に何かがあり、覚えている行がその中になければ、記録の方が進んでいるとみなし、読める行をすべて返す
+    pub fn ahead(&self, tx: &Transaction) -> Result<(Vec<Value>, bool), StoreError> {
+        let memory = Memory::read(tx)?.ok_or_else(broken)?;
+        if self.holds(&memory.sum) {
+            let whole = self.whole_since(&memory.sum) && self.ends_whole();
+            return Ok((self.rest(&memory.sum), whole));
+        }
+        Ok((self.bodies(), self.0.is_empty()))
+    }
+
+    /// 記録と、今のDBが覚えている、番号の上限の大きい方
+    pub fn limit(&self, now: &Connection) -> Result<u32, StoreError> {
+        let own = "SELECT coalesce(max(top), 0) FROM notes";
+        let own: i64 = now.query_row(own, [], |row| row.get(0))?;
+        let all = self.bodies();
+        let all = all.iter().filter(|own| own["kind"] == "limit");
+        let most = all
+            .filter_map(|own| own["top"].as_i64())
+            .fold(own, i64::max);
+        most.try_into().map_err(|_| broken())
     }
 
     /// 今のDBが覚えている最後の行があり、DBにまだ書けていない分もないか
@@ -280,11 +390,18 @@ fn find(path: &Path, memory: Option<&Memory>) -> io::Result<End> {
         all.first()
             .is_none_or(|first| (own.at, &*own.sum) == (first.at, first.sum))
     });
+    // 壊れた行の後を、その前の行の続きにすると、欠けたことが分からなくなる
+    let known = known && ends_whole(&bytes);
     Ok(End {
         sum: all.last().filter(|_| known).map(|own| own.sum.to_owned()),
         len: start + bytes.len() as u64,
         closed: bytes.last().is_none_or(|own| *own == b'\n'),
     })
+}
+
+fn ends_whole(bytes: &[u8]) -> bool {
+    let last = bytes.split_inclusive(|own| *own == b'\n').next_back();
+    last.is_none_or(|own| !own.ends_with(b"\n") || !lines(own, 0).is_empty())
 }
 
 /// 読める行のすべて。途中で切れた行と、照合値の合わない行は除く。`from` は、`bytes` の初めの位置

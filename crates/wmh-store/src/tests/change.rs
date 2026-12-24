@@ -1066,9 +1066,9 @@ fn wmh_13_kept_rows_cannot_be_rewritten() {
         "UPDATE proxy_reviews SET own_result = 1",
         "UPDATE actors SET kind = 'person'",
         "UPDATE projects SET made_op = updated_op",
-        "UPDATE texts SET erasures = erasures + 1",
+        "UPDATE texts SET erasures = erasures",
         "UPDATE texts SET erasures = -99",
-        "UPDATE texts SET body = 'x', erasures = erasures + 2",
+        "UPDATE texts SET body = 'x', erasures = erasures - 1",
         "UPDATE texts SET ai = NULL, external = NULL",
         // 文章は、公開範囲の列にも書けない
         "UPDATE projects SET ai = '{\"all\":\"架空\"}'",
