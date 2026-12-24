@@ -2682,7 +2682,7 @@ fn read_rights(
         0..8 if !own.is_empty() => own[roll(own.len())],
         _ => world.nodes[roll(world.nodes.len())],
     };
-    let expect = (roll(8) == 1).then(|| Rev(roll(3) as u32 + 1));
+    let expect = (roll(8) == 1).then(|| Rev(roll(3) as u64 + 1));
     let given: Vec<_> = world
         .live()
         .filter(|own| Some(own.from()) == judge)
@@ -2758,7 +2758,7 @@ fn read_visibility(roll: Roll, world: &World) -> Op {
         .chain(world.records.iter().copied())
         .collect();
     let mut target = || {
-        let expect = (roll(8) == 1).then(|| Rev(roll(3) as u32 + 1));
+        let expect = (roll(8) == 1).then(|| Rev(roll(3) as u64 + 1));
         let obj = match roll(32) {
             31 => TaskId(Ulid::from_bits(5)).into(),
             30 => world.actors[0].into(),
@@ -2890,7 +2890,7 @@ pub fn read(dice: &[u8], world: &World) -> (Request, Op) {
             _ => Conversation::Unreadable,
         },
     };
-    let expect = (roll(3) > 1).then(|| Rev(roll(3) as u32 + 1));
+    let expect = (roll(3) > 1).then(|| Rev(roll(3) as u64 + 1));
     let text = |at: usize| ["a", "b", "c", ""].get(at).map(|text| String::from(*text));
     let state = [None, None, Some(Life::Active), Some(Life::Retired)][roll(4)];
     let closed = Ai::new(Permission::Deny, BTreeMap::new());
@@ -3046,7 +3046,7 @@ fn read_task(roll: Roll, world: &World, request: &mut Request) -> Op {
         }
         origins
     };
-    let expect = (roll(8) == 1).then(|| Rev(roll(3) as u32 + 1));
+    let expect = (roll(8) == 1).then(|| Rev(roll(3) as u64 + 1));
     let owned = |own: &Task| Some(own.now.held.owner) == judge;
     let live = |own: &Task| !matches!(own.now.state, TaskState::Done | TaskState::Cancelled);
     let mine = |own: &Task| {
@@ -3624,7 +3624,7 @@ fn read_artifact(roll: Roll, world: &World, request: &mut Request) -> Op {
             request.decided_by = None;
         }
     }
-    let expect = (roll(10) == 0).then(|| Rev(roll(3) as u32 + 1));
+    let expect = (roll(10) == 0).then(|| Rev(roll(3) as u64 + 1));
     let kind = roll(8);
     match kind {
         0 | 1 => Op::ArtifactAdd(ArtifactAdd {
@@ -3894,7 +3894,7 @@ fn read_link(roll: Roll, world: &World, request: &mut Request, kind: usize) -> O
         _ => who[roll(who.len())],
     };
     act_as(roll, world, request, who);
-    let expect = (roll(10) == 0).then(|| Rev(roll(3) as u32 + 1));
+    let expect = (roll(10) == 0).then(|| Rev(roll(3) as u64 + 1));
     let step = LinkStep {
         from,
         expect,
@@ -4119,7 +4119,7 @@ fn read_goal(roll: Roll, world: &World, request: &mut Request) -> Op {
             }
         }
     }
-    let expect = (roll(10) == 0).then(|| Rev(roll(3) as u32 + 1));
+    let expect = (roll(10) == 0).then(|| Rev(roll(3) as u64 + 1));
     let rows = own
         .map(|own| world.goal_now(own).criteria)
         .unwrap_or_default();
@@ -4441,7 +4441,7 @@ fn read_question(roll: Roll, world: &World, request: &mut Request) -> Op {
         };
     }
     let question = own.map_or(QuestionId(nobody), |own| own.id);
-    let expect = (roll(10) == 0).then(|| Rev(roll(3) as u32 + 1));
+    let expect = (roll(10) == 0).then(|| Rev(roll(3) as u64 + 1));
     let person = |roll: Roll| world.actors[roll(world.actors.len())];
     let words = |roll: Roll| ["一", "一", "二", "三", "四", "五", "六", " "][roll(8)].into();
     let optional = |roll: Roll| match roll(8) {

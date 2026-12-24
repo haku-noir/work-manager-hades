@@ -766,7 +766,7 @@ pub fn integrations_name_their_version(stage: &mut dyn Stage) {
         content: content("二", None),
     };
     pass(stage, &by(agent), &Op::ArtifactVersion(version));
-    let mut integrate = |number: u32, warned: Option<Obj>| {
+    let mut integrate = |number: u64, warned: Option<Obj>| {
         let version = Ver::new(number).unwrap();
         let into = format!("架空の取り込み先{number}");
         let step = Op::ArtifactIntegrated(ArtifactIntegrated {
@@ -819,7 +819,7 @@ pub fn integrations_name_their_version(stage: &mut dyn Stage) {
         pass(stage, &by(user), &Op::TaskAccept(accept));
     };
     accept(stage);
-    let mut integrate = |number: u32, warned: Option<Obj>| {
+    let mut integrate = |number: u64, warned: Option<Obj>| {
         let step = Op::ArtifactIntegrated(ArtifactIntegrated {
             artifact,
             version: Ver::new(number).unwrap(),

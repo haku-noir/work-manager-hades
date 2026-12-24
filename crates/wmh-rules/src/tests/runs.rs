@@ -251,7 +251,7 @@ pub fn check(
     if let Some(to) = ends {
         run.now.state = to;
         run.now.ended_at = (to != RunState::Unknown).then_some(act.at);
-        run.now.rev.0 += u32::from(known.is_some());
+        run.now.rev.0 += u64::from(known.is_some());
         events.push((run.id.into(), EventKind::Run, run_state(was), run_state(to)));
     }
     let is_correction = matches!(op, Op::RunReport(own) if own.corrects.is_some());
@@ -575,7 +575,7 @@ pub fn check(
             // 報告で変わった対象の更新番号は、一度だけ増える
             let was = old.objects.get(other).map(Object::rev);
             let known = was != Some(own.rev());
-            own.rev_mut().0 += u32::from(!known);
+            own.rev_mut().0 += u64::from(!known);
             spread.push(*other);
         }
     }
@@ -1198,7 +1198,7 @@ fn wmh_17_a_report_lists_what_can_be_read() {
     let own = world.objects.get_mut(&closed.into()).unwrap();
     own.audience_mut().unwrap().ai = deny("codex");
     let version = |number| Ver::new(number).unwrap();
-    let list = |artifacts: &[(ArtifactId, u32)]| {
+    let list = |artifacts: &[(ArtifactId, u64)]| {
         let artifacts = artifacts.iter().map(|own| (own.0, version(own.1)).into());
         Op::RunReport(RunReport {
             artifacts: artifacts.collect(),

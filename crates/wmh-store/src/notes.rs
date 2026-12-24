@@ -33,7 +33,7 @@ const STEP: u64 = 1000;
 #[derive(Default)]
 pub(crate) struct Effect {
     /// 使った版と更新番号の、最も大きいもの
-    pub top: u32,
+    pub top: u64,
     /// 前からある対象と、新しく送れなくなった分だけの値
     pub shut: Vec<(Obj, Audience)>,
 }
@@ -116,7 +116,7 @@ pub(crate) fn write(
     tx: &Transaction,
     folder: &Path,
     at: Time,
-    top: u32,
+    top: u64,
     told: &[String],
 ) -> Result<bool, StoreError> {
     let memory = Memory::read(tx)?;
@@ -125,12 +125,9 @@ pub(crate) fn write(
     let lost = end.as_ref().is_ok_and(|end| end.sum.is_none());
     let (known, old) = (memory.is_some(), memory.as_ref().map_or(0, |own| own.top));
     let moved = memory.is_some_and(|own| own.place != here);
-    let beyond = u64::from(top) > old;
+    let beyond = top > old;
     let stale = beyond || lost || moved;
-    let mut limit = old;
-    while limit < u64::from(top) {
-        limit += STEP;
-    }
+    let limit = old + top.saturating_sub(old).div_ceil(STEP) * STEP;
     let mut bodies = Vec::new();
     if stale {
         let time = number(at.0)?;
@@ -211,7 +208,7 @@ pub(crate) fn beside<T>(
 }
 
 /// 今のDBが読めずに戻すとき、控えが覚えていた行の続きにする。`limit` は、使ったかもしれない番号の上限
-pub(crate) fn adopt(tx: &Transaction, limit: u32) -> Result<(), StoreError> {
+pub(crate) fn adopt(tx: &Transaction, limit: u64) -> Result<(), StoreError> {
     tx.execute("UPDATE notes SET top = max(top, ?1)", [limit])?;
     Ok(())
 }
@@ -273,7 +270,7 @@ impl Record {
     }
 
     /// 記録と、今のDBが覚えている、番号の上限の大きい方
-    pub fn limit(&self, now: &Connection) -> Result<u32, StoreError> {
+    pub fn limit(&self, now: &Connection) -> Result<u64, StoreError> {
         let own = "SELECT coalesce(max(top), 0) FROM notes";
         let own: i64 = now.query_row(own, [], |row| row.get(0))?;
         let all = self.bodies();

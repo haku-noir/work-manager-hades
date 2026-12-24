@@ -1,6 +1,6 @@
 //! ID、時刻、番号。どれも外から渡される。
 
-use core::{fmt, num::NonZeroU32};
+use core::{fmt, num::NonZeroU64};
 
 const DIGITS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
@@ -79,21 +79,37 @@ ids! {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Time(pub u64);
 
+/// 版と更新番号の上限。JSONの整数として、どの道具でも正しく読める、いちばん大きい数。
+pub const MAX_NUMBER: u64 = (1 << 53) - 1;
+
 /// 更新番号。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Rev(pub u32);
+pub struct Rev(pub u64);
+
+impl Rev {
+    /// 上限を超えれば `None`。
+    pub fn new(number: u64) -> Option<Self> {
+        (number <= MAX_NUMBER).then_some(Self(number))
+    }
+
+    /// 次の番号。尽きていれば `None`。
+    pub fn next(self) -> Option<Self> {
+        Self::new(self.0.checked_add(1)?)
+    }
+}
 
 /// 版。1から始まる。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Ver(NonZeroU32);
+pub struct Ver(NonZeroU64);
 
 impl Ver {
-    /// 0は `None`。
-    pub fn new(number: u32) -> Option<Self> {
-        NonZeroU32::new(number).map(Self)
+    /// 0と、上限を超えるものは `None`。
+    pub fn new(number: u64) -> Option<Self> {
+        let number = Some(number).filter(|own| *own <= MAX_NUMBER)?;
+        NonZeroU64::new(number).map(Self)
     }
 
-    pub fn number(self) -> u32 {
+    pub fn number(self) -> u64 {
         self.0.get()
     }
 }

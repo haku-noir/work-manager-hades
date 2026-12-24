@@ -147,7 +147,8 @@ impl Call {
 
     /// 読んだときの更新番号
     fn expect(&self) -> Result<Option<Rev>, Refusal> {
-        self.args.read("expect", |own| own.parse().ok().map(Rev))
+        self.args
+            .read("expect", |own| own.parse().ok().and_then(Rev::new))
     }
 
     /// 変更の操作。`--dry-run` でも、同じ規則で判断する

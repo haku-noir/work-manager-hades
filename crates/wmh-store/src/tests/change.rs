@@ -606,8 +606,8 @@ fn every_kind_of_reply_is_read_back() {
         states.into_iter().enumerate().map(move |(at, state)| Item {
             obj: Obj { kind, id },
             state,
-            version: Ver::new(at as u32),
-            rev: Rev(u32::MAX - at as u32),
+            version: Ver::new(at as u64),
+            rev: Rev(MAX_NUMBER - at as u64),
             made: at == 0,
         })
     });
@@ -622,7 +622,7 @@ fn every_kind_of_reply_is_read_back() {
                         kind: Kind::Doc,
                         id,
                     },
-                    Ver::new(at as u32 - 1),
+                    Ver::new(at as u64 - 1),
                 )
             }),
         });
