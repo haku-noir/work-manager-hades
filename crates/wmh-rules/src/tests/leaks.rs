@@ -221,7 +221,7 @@ fn wmh_26_untraceable_origins_are_refused() {
     for text in [
         format!("{actor}"),
         format!("{run}"),
-        format!("{secret}@4294967296"),
+        format!("{secret}@9007199254740992"),
         format!("{secret}@0"),
         format!("{secret}#"),
         "wmh:project/short".into(),
@@ -446,7 +446,7 @@ fn turn_withheld(world: &World, reader: &Reader, states: &[usize]) -> World {
         match object {
             Object::Task(own) => own.now.state = TaskState::ALL[*at],
             Object::Question(own) => own.now.state = QuestionState::ALL[*at % 4],
-            Object::Doc(own) => own.now.version.now = Ver::new(*at as u32 + 1),
+            Object::Doc(own) => own.now.version.now = Ver::new(*at as u64 + 1),
             _ => {}
         }
     }

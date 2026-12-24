@@ -104,7 +104,8 @@ fn unknown_forms_keep_the_whole_text() {
         &format!("wmh:task/{ID}@0"),
         &format!("wmh:task/{ID}@01"),
         &format!("wmh:task/{ID}@+1"),
-        &format!("wmh:task/{ID}@4294967296"),
+        &format!("wmh:task/{ID}@9007199254740992"),
+        &format!("wmh:task/{ID}@18446744073709551617"),
         &format!("wmh:task/{ID}#"),
         &format!("wmh:task/{ID}@"),
     ] {
@@ -176,4 +177,24 @@ proptest! {
         let once = parse(&text);
         prop_assert_eq!(parse(&format!("{once}")), once);
     }
+}
+
+/// 版と更新番号は、2の53乗から1を引いた数まで。超えれば、小さい数に折り返さず、読まない
+#[test]
+fn numbers_stop_at_what_every_tool_can_read() {
+    let most = 9_007_199_254_740_991;
+    assert_eq!(MAX_NUMBER, most);
+    for number in [4_294_967_296, most] {
+        let text = format!("wmh:task/{ID}@{number}");
+        let Some(Ref::<String>::Wmh(_, version, None)) = Ref::parse(&text) else {
+            panic!("{text}")
+        };
+        assert_eq!(version.map(Ver::number), Some(number));
+        assert_eq!(format!("{}", parse(&text)), text);
+        assert_eq!(Rev::new(number), Some(Rev(number)));
+    }
+    assert_eq!((Ver::new(0), Ver::new(most + 1)), (None, None));
+    assert_eq!(Rev(most - 1).next(), Some(Rev(most)));
+    assert_eq!((Rev(most).next(), Rev(u64::MAX).next()), (None, None));
+    assert_eq!(Rev::new(most + 1), None);
 }

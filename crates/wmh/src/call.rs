@@ -10,13 +10,15 @@ use wmh_rules::refs::{Kind, Ref};
 use wmh_rules::reject::{Reason, Stop};
 use wmh_rules::rows::Channel;
 use wmh_rules::{Conversation, Given, Op, Provider, Reader, Request, View, decide};
-use wmh_store::{DataRoot, DbView, Done, Input, Settings, Store, StoreError, data_root, settings};
+use wmh_store::{
+    DataRoot, DbView, Done, Input, Settings, Store, StoreError, Trouble, data_root, settings,
+};
 
 use crate::args::Args;
 use crate::input::Fields;
-use crate::ops::{self, Run, Target};
+use crate::ops::{self, Refs, Run, Target};
 use crate::place::{bad_variable, places, variable};
-use crate::refusal::{Refusal, warning};
+use crate::refusal::{Refusal, trouble, warning};
 use crate::reply::{Reply, SPACE, reference};
 use crate::secret;
 use crate::show::versions;
@@ -127,6 +129,11 @@ impl Call {
                 fields.put(name, own.into())?;
             }
         }
+        for name in self.args.operation.numbers {
+            if let Some(own) = self.args.read(name, |own| own.parse::<u32>().ok())? {
+                fields.put(name, own.into())?;
+            }
+        }
         for name in self.args.operation.flags {
             if let Some(own) = self.args.value(name) {
                 fields.put(name, (own == "yes").into())?;
@@ -162,7 +169,8 @@ impl Call {
 
     /// 読んだときの更新番号
     fn expect(&self) -> Result<Option<Rev>, Refusal> {
-        self.args.read("expect", |own| own.parse().ok().map(Rev))
+        self.args
+            .read("expect", |own| own.parse().ok().and_then(Rev::new))
     }
 
     /// 変更の操作。`--dry-run` でも、同じ規則で判断する
@@ -185,7 +193,19 @@ impl Call {
             fields.finish()?;
             Ok::<_, Refusal>(op)
         };
-        let targets: Vec<Target> = refs.iter().map(|own| (*own, expect)).collect();
+        let listed = match operation.refs {
+            Refs::OneOrItems => ops::items(&fields)?,
+            _ => None,
+        };
+        let targets: Vec<Target> = match &listed {
+            None => refs.iter().map(|own| (*own, expect)).collect(),
+            Some(_) if !refs.is_empty() || expect.is_some() => {
+                return Err(Refusal::invalid(
+                    "対象と更新番号は、引数か items の、どちらか一方で示す",
+                ));
+            }
+            Some(all) => all.iter().map(|(own, rev)| (own.as_str(), *rev)).collect(),
+        };
         let op = made(&targets)?;
         let (request, store) = (self.request()?, self.store()?);
         let (input, mut ids) = (
@@ -206,7 +226,9 @@ impl Call {
             // 権利があるかを先に確かめるので、版が違うことだけが先に知れることはない（WMH-11、17）
             let mut current = targets.clone();
             for (own, expect) in &mut current {
-                if is_outdated(view, own)? {
+                // 必ず要る番号がなければ、版の違いより先に、規則がそれを示す
+                let lacks = operation.needs_expect && expect.is_none();
+                if !lacks && is_outdated(view, own)? {
                     *expect = Some(Rev(0));
                 }
             }
@@ -263,7 +285,13 @@ pub fn warnings(reply: &wmh_store::Reply) -> Vec<Value> {
         }
         value
     });
-    warnings.collect()
+    warnings.chain(troubles(&reply.troubles)).collect()
+}
+
+/// 控えの場所で起きたことの知らせ
+pub fn troubles(all: &[Trouble]) -> impl Iterator<Item = Value> {
+    all.iter()
+        .map(|own| json!({"code": own.name(), "message": trouble(*own)}))
 }
 
 /// 読む相手だけを決める。操作する人のいない `init` で使う（WMH-40）

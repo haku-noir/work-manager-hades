@@ -3,10 +3,7 @@
 use alloc::collections::BTreeSet;
 
 use super::{conclude::ConclusionInput, parts::*, visibility::Basis, *};
-use crate::{
-    shown::text_value,
-    view::{question, question_definition},
-};
+use crate::view::{question, question_definition};
 
 /// 選択肢。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -200,16 +197,6 @@ pub(super) fn turn_question(own: &mut Question, to: QuestionState) -> Event {
         to,
         ..Event::new(EventKind::State, own.id.into())
     }
-}
-
-/// 組の題を、`reader` に見せてよいか。題は、組の問いをすべて送れる相手にだけ見せる（WMH-17）。
-pub fn shows_group_title<V: View>(
-    view: &V,
-    reader: &Reader,
-    group: GroupId,
-) -> Result<bool, Stop<V::Error>> {
-    let (title, _) = view.group(group)?.ok_or(Stop::Broken("組がない"))?;
-    Ok(text_value(view, title)?.readable(reader))
 }
 
 /// 尋ねる前に確かめたこと。

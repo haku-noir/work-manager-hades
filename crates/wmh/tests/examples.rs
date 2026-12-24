@@ -322,13 +322,8 @@ fn a_cycle_matches_the_example() {
 fn runs_match_the_examples() {
     let place = Place::new();
     World::full(&place);
-    // WMH-15。問いは保存できないので、例の二つの相手のうち、先のTaskだけを待つ
-    let mut waiting = example("run-start.waiting");
-    waiting["stdout"]["error"]["refs"]
-        .as_array_mut()
-        .unwrap()
-        .pop();
-    same(&place, &waiting);
+    // WMH-15
+    same(&place, &example("run-start.waiting"));
     same(&place, &example("run-start.ok"));
     for name in [
         "run-report.failed",
@@ -413,18 +408,11 @@ fn others_are_shown_as_in_the_example() {
     same(&place, &example);
 }
 
-/// 問いはまだ置かないので、ほかの件を比べる
 #[test]
 fn resolving_matches_the_example() {
     let place = Place::new();
     World::full(&place);
-    let mut example = example("resolve.ok");
-    let asks = |own: &Value| own.as_str().unwrap().starts_with("wmh:question");
-    let argv = example["argv"].as_array_mut().unwrap();
-    argv.retain(|own| !asks(own));
-    let items = example["stdout"]["data"]["items"].as_array_mut().unwrap();
-    items.retain(|own| !asks(&own["ref"]));
-    same(&place, &example);
+    same(&place, &example("resolve.ok"));
 }
 
 #[test]
@@ -623,7 +611,7 @@ fn grants_match_the_examples() {
     same(&place, &example("grant-take-over.ok"));
 }
 
-/// 問いはまだ置かないので、除く
+/// 一緒に変わったものの順は、約束では、元になった対象が先と決まるだけなので、2件目からは並べ直して比べる
 #[test]
 fn visibility_matches_the_examples() {
     for name in [
@@ -635,9 +623,7 @@ fn visibility_matches_the_examples() {
     ] {
         let place = Place::new();
         World::full(&place);
-        let mut example = example(name);
-        let items = example["stdout"]["data"]["items"].as_array_mut().unwrap();
-        items.retain(|own| !own["ref"].as_str().unwrap().starts_with("wmh:question"));
+        let example = example(name);
         if name == "visibility.note-failed" {
             // 写した世界では場所が変わったので、先に一つ変えて、番号の上限を書かせておく
             same(&place, &self::example("task-ready.ok"));
@@ -646,7 +632,14 @@ fn visibility_matches_the_examples() {
             fs::remove_file(&notes).unwrap();
             fs::create_dir(&notes).unwrap();
         }
-        same(&place, &example);
+        let sorted = |mut reply: Value| {
+            if let Some(items) = reply["data"]["items"].as_array_mut() {
+                items[1..].sort_by_key(|own| own["ref"].to_string());
+            }
+            even(reply)
+        };
+        let got = play(&place, &example);
+        assert_eq!(sorted(got), sorted(example["stdout"].clone()), "{name}");
     }
 }
 
@@ -676,6 +669,62 @@ fn goals_match_the_examples() {
             same(&place, &example(name));
         }
     }
+}
+
+/// 例の問いを変えるもの。どれも同じ問いを初めの番号から変えるので、互いに関わらないものだけを続ける
+#[test]
+fn questions_match_the_examples() {
+    let refused = [
+        // WMH-1、21、25
+        "question-conclude.asker",
+        "question-conclude.person-only",
+        "question-conclude.target-changed",
+    ];
+    let asked = [
+        "question-ask.ok",
+        "question-ask.group",
+        "question-ask.decided",
+    ];
+    let one = |name| vec![name];
+    let mut all = vec![[&refused[..], &asked, &["question-reopen.ok"]].concat()];
+    all.extend(
+        [
+            "question-answer.counter",
+            "question-conclude.first",
+            "question-conclude.many",
+            "question-conclude.ok",
+            "question-defer.ok",
+            "question-edit.ok",
+            "question-withdraw.ok",
+        ]
+        .map(one),
+    );
+    for names in all {
+        let place = Place::new();
+        World::full(&place);
+        for name in names {
+            same(&place, &example(name));
+        }
+    }
+}
+
+/// 終わった問いの例は、反映した場所を結んだ後の姿なのに、更新番号は結ぶ前のもの。番号と日時は比べない
+#[test]
+fn questions_are_shown_as_in_the_examples() {
+    let place = Place::new();
+    let mut world = World::full(&place);
+    same(&place, &example("show.question"));
+    let mut resolved = example("show.question-resolved");
+    let detail = &mut resolved["stdout"]["data"]["items"][0]["detail"];
+    let to = detail["reflected_in"][0].as_str().unwrap().to_owned();
+    detail["reflected_in"] = json!([]);
+    same(&place, &resolved);
+    world.reflect("Q3", &to);
+    let got = play(&place, &resolved);
+    assert_eq!(
+        got["data"]["items"][0]["detail"]["reflected_in"],
+        json!([to])
+    );
 }
 
 /// 達成できない条件の挙げ方は、文も例と同じ

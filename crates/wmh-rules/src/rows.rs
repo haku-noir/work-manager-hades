@@ -141,7 +141,7 @@ pub struct Held {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Version {
     pub now: Option<Ver>,
-    pub used: u32,
+    pub used: u64,
 }
 
 // ---- 対象 ----

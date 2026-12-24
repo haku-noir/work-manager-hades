@@ -15,7 +15,7 @@ use wmh_rules::reject::{Reason, Stop};
 use wmh_rules::rows::{Act, ActorKind, Channel, Edge, End, Fixed, Life, Node, Object, Role, Row};
 use wmh_rules::{
     Audience, External, Ids, Op, ProjectAdd, Reader, Request, Source, TEXT_COLUMNS, View,
-    audience_of, criteria_standing, decide, init, remedy, shows_group_title, text_value,
+    audience_of, criteria_standing, decide, init, remedy, text_value,
 };
 use wmh_store::{
     ChangeError, CosmosFile, DataRoot, Done, Input, Position, Settings, Store, StoreError,
@@ -345,8 +345,8 @@ impl Both {
         }
         let top = lines.iter().filter_map(|own| own.1["top"].as_u64()).max();
         let revs = "SELECT max(rev) FROM (SELECT rev FROM tasks UNION SELECT rev FROM goals)";
-        let used: u32 = self.raw().query_row(revs, [], |row| row.get(0)).unwrap();
-        assert!(top.unwrap() >= used.into());
+        let used: u64 = self.raw().query_row(revs, [], |row| row.get(0)).unwrap();
+        assert!(top.unwrap() >= used);
         shut
     }
 
@@ -614,10 +614,6 @@ impl Both {
             }
             for id in world.groups.keys() {
                 assert_eq!(View::group(view, *id)?, world.group(*id).unwrap());
-                for reader in [Reader::Human, Reader::AnyAi] {
-                    let shows = shows_group_title(view, &reader, *id);
-                    assert_eq!(shows, Ok(shows_group_title(world, &reader, *id).unwrap()));
-                }
             }
             assert_eq!(view.admins()?, world.admins().unwrap());
             for (id, own) in &world.handed {

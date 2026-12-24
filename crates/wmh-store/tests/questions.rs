@@ -171,7 +171,7 @@ fn proxies(own: &mut [Change]) -> Vec<&mut Proxy> {
 }
 
 /// 判断の行が別にない、代理の記録
-fn plain(desk: &mut Desk, id: QuestionId, at: u32, decision: Decision) -> Change {
+fn plain(desk: &mut Desk, id: QuestionId, at: u64, decision: Decision) -> Change {
     let own = desk.both.id();
     match noted(desk, id, at, decision, own) {
         Some(Change::Add(Fixed::Proxy(row))) => Change::Add(Fixed::Proxy(Proxy {
@@ -186,7 +186,7 @@ fn plain(desk: &mut Desk, id: QuestionId, at: u32, decision: Decision) -> Change
 fn noted(
     desk: &mut Desk,
     id: QuestionId,
-    at: u32,
+    at: u64,
     decision: Decision,
     record: Ulid,
 ) -> Option<Change> {
@@ -203,7 +203,7 @@ fn noted(
     })
 }
 
-fn current(desk: &Desk, id: QuestionId) -> u32 {
+fn current(desk: &Desk, id: QuestionId) -> u64 {
     question(desk, id).now.version.now.unwrap().number()
 }
 

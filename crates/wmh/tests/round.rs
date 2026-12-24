@@ -1,4 +1,5 @@
-//! 小さな一巡。コマンドだけで、起票から、受入の訂正と再度の受入まで進める（docs/detail.md 13章）。
+//! 小さな一巡。コマンドだけで、起票から、受入の訂正と再度の受入まで進める（docs/detail.md 13章）。目標を
+//! 達成して崩れるまでと、問いの答えを待って始めるまでも、同じに進める。
 //!
 //! 人が一人、エージェントが二人（実行する人と、受入を任された人）。二人の会話は、codex に送れない。
 //! 段ごとに、人、送れるAI（claude）、送れないAI（codex）が、`show`、`changes`、`history` で何を見るかを
@@ -218,6 +219,78 @@ impl Round {
     }
 }
 
+/// 三通りの相手が見たもの。順は、人、claude、codex
+struct Seen {
+    /// 開いた対象
+    items: Vec<Value>,
+    /// 前に見た後の変化の、種類と対象
+    changes: Vec<(String, String)>,
+    withheld: u64,
+}
+
+impl Round {
+    /// `refs` を開き、履歴と変化も読む。codex には、二人の会話で書いた文章がどこにも出ないことを確かめる
+    fn see(&mut self, refs: &[&str]) -> [Seen; 3] {
+        let own = &*self;
+        let all = std::thread::scope(|scope| {
+            let readers = ["human", "ai:claude", "ai:codex"];
+            let readers = readers.map(|who| scope.spawn(move || own.see_as(who, refs)));
+            readers.map(|own| own.join().unwrap())
+        });
+        let [one, two, three] = all;
+        assert!(
+            one.1 == two.1 && two.1 == three.1,
+            "調べ終えた所は、誰が読んでも同じ"
+        );
+        self.position = one.1;
+        [one.0, two.0, three.0]
+    }
+
+    fn see_as(&self, who: &str, refs: &[&str]) -> (Seen, String) {
+        let caller = self.place.with(&[("WMH_FOR", who)]);
+        let me: &[&str] = if who == "human" {
+            &["--as", &self.person]
+        } else {
+            &[]
+        };
+        let mut shown = caller.ok("show", &[refs, me].concat(), None);
+        let after = ["--after", self.position.as_str(), "--limit", "200"];
+        let changes = caller.ok("changes", &[&after[..], me].concat(), None);
+        let mut told = vec![shown.to_string(), changes.to_string()];
+        for (own, item) in refs.iter().zip(shown["data"]["items"].as_array().unwrap()) {
+            let history = caller.call("history", &[&[*own][..], me].concat(), None);
+            assert_eq!(history["ok"], item["status"] == "ok", "{history}");
+            told.push(history.to_string());
+        }
+        assert!(
+            who != "ai:codex" || !told.iter().any(|own| own.contains(SECRET)),
+            "{told:?}"
+        );
+        let text = |own: &Value| own.as_str().unwrap().split('@').next().unwrap().to_owned();
+        let items = changes["data"]["items"].as_array().unwrap().iter();
+        let seen = Seen {
+            items: std::mem::take(shown["data"]["items"].as_array_mut().unwrap()),
+            changes: items
+                .map(|own| (text(&own["type"]), text(&own["ref"])))
+                .collect(),
+            withheld: changes["more"]["withheld"].as_u64().unwrap(),
+        };
+        (seen, text(&changes["data"]["position"]))
+    }
+
+    fn rev_of(&self, on: &str) -> String {
+        let own = self.agent("worker").ok("show", &[on], None);
+        own["data"]["items"][0]["rev"].to_string()
+    }
+
+    /// 人が、今の更新番号を付けて判断する
+    fn judge(&self, op: &str, on: &str, args: &[&str]) -> Value {
+        let rev = self.rev_of(on);
+        let args = [&[on, "--as", &self.person, "--expect", &rev], args].concat();
+        self.person().ok(op, &args, None)
+    }
+}
+
 fn prefix(on: On) -> &'static str {
     match on {
         Task => "wmh:task/",
@@ -397,4 +470,279 @@ fn a_small_piece_of_work_goes_all_the_way_round() {
         (&json!(own.worker), &json!(true), &json!(third))
     );
     assert_eq!(detail["runs"].as_array().unwrap().len(), 3);
+}
+
+/// 目標の条件の、結果と、「要再確認」の記号
+fn standing(goal: &Value) -> (&Value, Vec<&str>) {
+    let own = &goal["detail"]["criteria"][0];
+    let codes = own["needs_recheck"].as_array().unwrap().iter();
+    (
+        &own["result"],
+        codes.map(|own| own["code"].as_str().unwrap()).collect(),
+    )
+}
+
+/// 目標を立て、子の目標のTaskを受け入れ、評価して達成する。受入を訂正すると「要再確認」になり、評価し直して、
+/// もう一度達成する（WMH-6、7）
+#[test]
+fn a_goal_is_achieved_shaken_and_achieved_again() {
+    let mut own = Round::new();
+    let (person, worker) = (own.person.clone(), own.worker.clone());
+    let open = json!({"all": "allow"});
+    let me = ["--as", person.as_str()];
+    let add = |own: &Round, title: &str, criterion: Value| {
+        let input =
+            json!({"title": title, "assignee": worker, "criteria": [criterion], "ai": open});
+        let goal = own.person().make("goal add", &me, input);
+        own.person()
+            .ok("goal start", &[&goal, "--as", &person], None);
+        goal
+    };
+    let child = add(&own, "子の目標", json!({"text": "崩れない"}));
+    let parent = add(
+        &own,
+        "親の目標",
+        json!({"text": "子がそろう", "requires": [child]}),
+    );
+    let task = json!({
+        "title": "一覧を直す", "purpose": "見やすくする", "conditions": ["崩れない"], "ready": true,
+        "assignee": worker, "goals": [child], "ai": open,
+    });
+    own.task = own.person().make("task add", &me, task);
+    own.by_agent("worker", "task take", &[]);
+    let [_, _, codex] = own.see(&[&parent, &child, &own.task.clone()]);
+    assert_eq!(
+        (
+            &codex.items[0]["detail"]["criteria"][0]["requires"],
+            codex.withheld
+        ),
+        (&json!([child]), 0)
+    );
+    assert_eq!(codex.items[2]["detail"]["goals"], json!([child]));
+
+    let criterion = |own: &Round, goal: &str| {
+        let shown = own.agent("worker").ok("show", &[goal], None);
+        shown["data"]["items"][0]["detail"]["criteria"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let (of_child, of_parent) = (criterion(&own, &child), criterion(&own, &parent));
+    let assess = |own: &Round, goal: &str, id: &str, evidence: &[&str]| {
+        let input = json!({"evidence": evidence, "note": format!("{SECRET}注記")}).to_string();
+        own.agent("worker").call(
+            "goal assess",
+            &[goal, "--criterion", id, "--result", "met"],
+            Some(&input),
+        )
+    };
+    let deliver = |own: &Round, no: u32| {
+        own.by_agent("worker", "run start", &[]);
+        own.report(no)
+    };
+
+    // 受け入れる前の報告は、根拠にできない。子が達成されるまで、親の条件も満たせない
+    let first = deliver(&own, 1);
+    assert_eq!(
+        assess(&own, &child, &of_child, &[&first])["error"]["rule"],
+        "WMH-6"
+    );
+    own.judge("task accept", &own.task.clone(), &["--report", &first]);
+    assert_eq!(
+        assess(&own, &parent, &of_parent, &[])["error"]["refs"],
+        json!([child])
+    );
+    assert_eq!(assess(&own, &child, &of_child, &[&first])["ok"], true);
+    own.judge("goal achieve", &child, &[]);
+    assert_eq!(assess(&own, &parent, &of_parent, &[])["ok"], true);
+    own.judge("goal achieve", &parent, &[]);
+    let [human, claude, codex] = own.see(&[&parent, &child]);
+    for seen in [&human, &claude] {
+        assert_eq!(
+            (standing(&seen.items[0]), standing(&seen.items[1])),
+            ((&json!("met"), vec![]), (&json!("met"), vec![]))
+        );
+        assert_eq!(
+            seen.items[1]["detail"]["criteria"][0]["evidence"],
+            json!([first])
+        );
+        let judged = [
+            ("assessment", &child),
+            ("state", &child),
+            ("assessment", &parent),
+            ("state", &parent),
+        ];
+        let judged = judged.map(|(kind, on)| (kind.to_owned(), on.clone()));
+        assert!(
+            judged.iter().all(|own| seen.changes.contains(own)),
+            "{:?}",
+            seen.changes
+        );
+    }
+    // codex には、満たしたことだけが分かり、送れない報告は伏せる
+    assert_eq!(standing(&codex.items[1]).0, "met");
+    assert_eq!(codex.items[1]["hidden"], json!(["evidence", "note"]));
+
+    // 受入を訂正する。使っていた目標を知らせ、「要再確認」にするが、達成は取り消さない
+    let told = own.person().ok(
+        "task correct",
+        &[&own.task, "--as", &person, "--reason", "まだ崩れる"],
+        None,
+    );
+    assert!(
+        told["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|own| own["code"] == "used_by" && own["ref"] == format!("{child}@1")),
+        "{told}"
+    );
+    let [human, claude, codex] = own.see(&[&parent, &child]);
+    for seen in [&human, &claude] {
+        assert_eq!(
+            standing(&seen.items[1]),
+            (&json!("met"), vec!["report_not_accepted"])
+        );
+        assert_eq!(
+            (&seen.items[1]["state"], standing(&seen.items[0]).1),
+            (&json!("achieved"), vec![])
+        );
+    }
+    // 送れない報告に何かが起きたことは、示さない（WMH-17）
+    assert_eq!(standing(&codex.items[1]), (&json!("met"), vec![]));
+
+    // 子の達成を取り消すと、親も「要再確認」になる
+    own.judge("goal reopen", &child, &["--reason", "確かめ直す"]);
+    let [_, _, codex] = own.see(&[&parent, &child]);
+    assert_eq!(
+        (standing(&codex.items[0]).1, &codex.items[0]["state"]),
+        (vec!["child_reopened"], &json!("achieved"))
+    );
+    let rev = own.rev_of(&child);
+    let args = [child.as_str(), "--as", &person, "--expect", &rev];
+    let error = own.person().refused("goal achieve", &args, None, "blocked");
+    assert_eq!(error["missing"][0]["field"], of_child);
+
+    // やり直して、評価し直す。同じ達成には戻らないので、親も評価し直す
+    let second = deliver(&own, 2);
+    own.judge("task accept", &own.task.clone(), &["--report", &second]);
+    assert_eq!(assess(&own, &child, &of_child, &[&second])["ok"], true);
+    own.judge("goal achieve", &child, &[]);
+    let [human, ..] = own.see(&[&parent, &child]);
+    assert_eq!(
+        (standing(&human.items[0]).1, standing(&human.items[1]).1),
+        (vec!["child_reopened"], vec![])
+    );
+    own.judge("goal reopen", &parent, &["--reason", "確かめ直す"]);
+    assert_eq!(assess(&own, &parent, &of_parent, &[])["ok"], true);
+    own.judge("goal achieve", &parent, &[]);
+    for seen in own.see(&[&parent, &child]) {
+        for goal in &seen.items {
+            assert_eq!(
+                (&goal["state"], standing(goal)),
+                (&json!("achieved"), (&json!("met"), vec![]))
+            );
+        }
+    }
+}
+
+/// 問いを尋ね、質問を返し、答え、確定すると、待っていたTaskを始められる（WMH-14、15、21）
+#[test]
+fn a_task_starts_when_its_question_is_settled() {
+    let mut own = Round::new();
+    let (person, worker) = (own.person.clone(), own.worker.clone());
+    let task = json!({
+        "title": "一覧を直す", "purpose": "見やすくする", "conditions": ["崩れない"], "ready": true,
+        "assignee": worker, "ai": {"all": "allow"},
+    });
+    own.task = own.person().make("task add", &["--as", &person], task);
+    own.by_agent("worker", "task take", &[]);
+    let ask = json!({
+        "kind": "decide", "to": person, "title": format!("{SECRET}題"), "text": format!("{SECRET}本文"),
+        "options": [{"label": "上"}, {"label": "下"}], "links": [own.task],
+    });
+    let made = own
+        .agent("worker")
+        .ok("question ask", &[], Some(&ask.to_string()));
+    assert_eq!(made["warnings"][0]["code"], "stricter_applied");
+    let question = made["data"]["items"][0]["ref"]
+        .as_str()
+        .unwrap()
+        .split('@')
+        .next()
+        .unwrap()
+        .to_owned();
+    let wait = ["--kind", "question", "--on", &question, "--blocks"];
+    own.by_person("task wait", &wait, json!({}));
+
+    let task = own.task.clone();
+    let start = [task.as_str()];
+    let look = |own: &mut Round, state: &str, cleared: bool, kinds: &[&str]| {
+        let [human, claude, codex] = own.see(&[&question, &task]);
+        for seen in [&human, &claude] {
+            assert_eq!(
+                (
+                    &seen.items[0]["state"],
+                    &seen.items[1]["detail"]["waits"][0]["cleared"]
+                ),
+                (&json!(state), &json!(cleared))
+            );
+            let told = seen.changes.iter().filter(|(_, on)| *on == question);
+            assert_eq!(told.map(|own| own.0.as_str()).collect::<Vec<_>>(), kinds);
+        }
+        // codex には、送れない問いの答えが出たかも示さない（WMH-17）
+        assert_eq!(
+            codex.items[0],
+            json!({"ref": question, "status": "withheld"})
+        );
+        assert_eq!(
+            (
+                &codex.items[1]["detail"]["waits"],
+                &codex.items[1]["hidden"]
+            ),
+            (&json!([]), &json!(["waits"]))
+        );
+        assert_eq!(codex.withheld, kinds.len() as u64);
+        human.items
+    };
+    look(&mut own, "open", false, &["created"]);
+    let error = own
+        .agent("worker")
+        .refused("run start", &start, None, "blocked");
+    assert_eq!(
+        (&error["rule"], &error["refs"]),
+        (&json!("WMH-15"), &json!([question]))
+    );
+
+    // 質問を返しても、答えても、問いは未解決のまま。尋ねた側は、確定できない
+    let text = format!("{SECRET}枚数は");
+    let counter = [
+        question.as_str(),
+        "--as",
+        &person,
+        "--kind",
+        "counter",
+        "--text",
+        &text,
+    ];
+    own.person().ok("question answer", &counter, None);
+    let text = format!("{SECRET}34枚");
+    let answer = [question.as_str(), "--kind", "answer", "--text", &text];
+    own.agent("worker").ok("question answer", &answer, None);
+    let shown = look(&mut own, "open", false, &["answer", "answer"]);
+    let answers = shown[0]["detail"]["answers"].as_array().unwrap();
+    let answers: Vec<&Value> = answers.iter().map(|own| &own["by"]).collect();
+    assert_eq!(answers, [&json!(person), &json!(worker)]);
+    own.agent("worker")
+        .refused("run start", &start, None, "blocked");
+    let conclude = [question.as_str(), "--expect", "3", "--choice", "2"];
+    let error = own
+        .agent("worker")
+        .refused("question conclude", &conclude, None, "not_permitted");
+    assert_eq!(error["rule"], "WMH-21");
+
+    own.judge("question conclude", &question, &["--choice", "2"]);
+    let shown = look(&mut own, "resolved", true, &["state"]);
+    assert_eq!(shown[0]["detail"]["conclusion"]["choice"], 2);
+    own.agent("worker").ok("run start", &start, None);
 }

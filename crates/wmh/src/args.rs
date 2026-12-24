@@ -2,10 +2,10 @@
 
 use std::ffi::{OsStr, OsString};
 
-use clap::error::{ContextKind, ContextValue};
+use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 
-use crate::ops::{OPERATIONS, Operation, Refs, Run};
+use crate::ops::{OPERATIONS, Operation, Refs, Run, no_target};
 use crate::refusal::Refusal;
 use crate::reply::SPACE;
 use crate::unsupported;
@@ -171,6 +171,7 @@ fn leaf(name: &'static str, operation: &Operation) -> Command {
     let mut own = Command::new(name).disable_help_flag(true);
     let (options, switches) = common(operation);
     let options = options.iter().chain(operation.texts);
+    let options = options.chain(operation.numbers);
     own = own.args(options.map(|name| Arg::new(*name).long(long(name))));
     own = own.args(switches.iter().map(|name| switch(name)));
     // `--admin` だけなら真。`--admin no` で偽。[`joined`] が、いつも値を付けた形にする
@@ -180,6 +181,7 @@ fn leaf(name: &'static str, operation: &Operation) -> Command {
     }));
     match operation.refs {
         Refs::None | Refs::Inside => own,
+        Refs::OneOrItems => own.arg(Arg::new("refs")),
         Refs::One => own.arg(Arg::new("refs").required(true)),
         Refs::Many => own.arg(Arg::new("refs").required(true).action(ArgAction::Append)),
     }
@@ -213,9 +215,13 @@ fn long(name: &str) -> String {
 
 /// clap が返す指定の名前は、渡された値のことがある。知っている名前だけを文に出す（WMH-17）
 fn bad_usage(error: clap::Error) -> Refusal {
+    // 省けない引数は、対象だけ
+    if error.kind() == ErrorKind::MissingRequiredArgument {
+        return no_target("対象を、操作の名前の後に書く。書き方は --help で分かる");
+    }
     let fields = OPERATIONS
         .iter()
-        .flat_map(|own| own.texts.iter().chain(own.flags));
+        .flat_map(|own| own.texts.iter().chain(own.numbers).chain(own.flags));
     let all = GLOBAL.iter().chain(&CHANGE).chain(&SWITCHES).chain(fields);
     let mut all = all.map(|name| format!("--{}", long(name)));
     let known = match error.get(ContextKind::InvalidArg) {
@@ -306,6 +312,7 @@ fn overview(group: &str) -> String {
 fn usage(operation: &Operation) -> String {
     let target = match operation.refs {
         Refs::None | Refs::Inside => "",
+        Refs::OneOrItems => " [対象]",
         Refs::One => " <対象>",
         Refs::Many => " <対象>...",
     };
@@ -313,7 +320,8 @@ fn usage(operation: &Operation) -> String {
     let mut out = format!("{about_it}\n\n使い方: wmh {name}{target} [指定]\n");
     let reads = matches!(operation.run, Run::Read(_) | Run::Version);
     let value = |name: &&str| (format!("--{} <値>", long(name)), about(name));
-    let mut items: Vec<_> = operation.texts.iter().map(value).collect();
+    let valued = operation.texts.iter().chain(operation.numbers);
+    let mut items: Vec<_> = valued.map(value).collect();
     items.extend(operation.flags.iter().map(|name| {
         let values = if reads { "" } else { " [yes|no]" };
         (format!("--{}{values}", long(name)), about(name))
@@ -359,7 +367,9 @@ mod tests {
     /// 真偽の項目の名前は、ほかの操作の、文字の項目や指定の名前と重ならない
     #[test]
     fn a_flag_is_a_flag_everywhere() {
-        let texts = OPERATIONS.iter().flat_map(|own| own.texts);
+        let texts = OPERATIONS
+            .iter()
+            .flat_map(|own| own.texts.iter().chain(own.numbers));
         let others: Vec<&str> = texts.chain(&CHANGE).chain(&GLOBAL).copied().collect();
         for flag in OPERATIONS.iter().flat_map(|own| own.flags) {
             assert!(!others.contains(flag), "{flag}");

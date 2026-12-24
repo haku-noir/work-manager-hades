@@ -386,7 +386,7 @@ fn revised(
     assert_eq!(bits(&is.now.held.audience), closed);
     let changes = closed != before;
     now.now.held.audience = is.now.held.audience.clone();
-    now.now.held.rev.0 += u32::from(!told.is_empty());
+    now.now.held.rev.0 += u64::from(!told.is_empty());
     for (name, happened) in [
         ("文書の版が増える", grown.is_some()),
         ("版の注記を残す", grown.is_some() && note.is_some()),
@@ -853,7 +853,7 @@ fn wmh_13_only_a_new_body_makes_a_version() {
     let id = register(&mut world, user, DocState::Draft);
     let first = world.doc_versions.clone();
     type Edit = fn(&mut DocRevise);
-    let steps: [(Edit, u32, u32, &[EventKind]); 6] = [
+    let steps: [(Edit, u64, u64, &[EventKind]); 6] = [
         (|_| (), 1, 1, &[]),
         (|own| own.body = Some("本文".into()), 1, 1, &[]),
         (

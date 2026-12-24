@@ -41,7 +41,7 @@ pub use decide::{
     Special, Standing, TaskAccept, TaskAdd, TaskCancel, TaskCheck, TaskCorrect, TaskDepend,
     TaskEdit, TaskFields, TaskNote, TaskReopen, TaskReturn, TaskStep, TaskWait, Unreviewed,
     Visibility, WaitKind, WaitStep, Waiting, authorize, check_task, criteria_standing, decide,
-    init, remedy, shows_group_title, standing, unreviewed,
+    init, remedy, standing, unreviewed,
 };
 pub use rights::in_force;
 pub use shown::{Needs, TEXT_COLUMNS, TextColumn, text_value};

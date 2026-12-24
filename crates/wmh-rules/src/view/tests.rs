@@ -28,7 +28,7 @@ fn act() -> Act {
     }
 }
 
-fn actor_now(admin: bool, rev: u32) -> ActorNow {
+fn actor_now(admin: bool, rev: u64) -> ActorNow {
     ActorNow {
         name: TextId(id(50)),
         admin,

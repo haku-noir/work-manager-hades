@@ -9,7 +9,7 @@ use wmh_rules::reject::{Reject, Stop};
 use wmh_rules::{Reader, Request, caller};
 
 use crate::codec::{broken, read_reply};
-use crate::{CosmosFile, DbView, StoreError};
+use crate::{CosmosFile, DbView, StoreError, Trouble};
 
 /// 操作の名前と、入力の内容の照合値。送り直すときも同じでなければならない
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +86,8 @@ pub struct Reply {
     pub items: Vec<Item>,
     pub grant: Option<Ulid>,
     pub warnings: Vec<Warning>,
+    /// この呼び出しの間に、控えの場所で起きたこと。残さないので、再送では空
+    pub troubles: Vec<Trouble>,
     /// `init` が `cosmos.toml` にしたこと。ほかの操作では `None`
     pub settings: Option<CosmosFile>,
 }

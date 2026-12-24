@@ -5,7 +5,7 @@ use std::fmt;
 
 use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
-use wmh_rules::ids::{CriterionId, GoalId, Ulid};
+use wmh_rules::ids::{CriterionId, GoalId, Rev, Ulid};
 use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::{Ai, Audience, CriterionInput, External, Origin, Permission, Provider};
 
@@ -138,6 +138,10 @@ pub fn criterion(value: &Value) -> Option<CriterionInput> {
     })
 }
 
+fn inner(value: &Value) -> Option<Fields> {
+    value.as_object().cloned().map(Fields)
+}
+
 fn origin(value: &Value) -> Option<Origin> {
     if let Some(text) = value.as_str() {
         let (to, audience) = (Ref::parse(text)?, None);
@@ -224,6 +228,26 @@ impl Fields {
 
     pub fn flag(&mut self, name: &'static str) -> Result<Option<bool>, Refusal> {
         self.read(name, Value::as_bool)
+    }
+
+    /// 選択肢などの番号
+    pub fn number(&mut self, name: &'static str) -> Result<Option<u32>, Refusal> {
+        self.read(name, |own| own.as_u64()?.try_into().ok())
+    }
+
+    /// 更新番号
+    pub fn rev(&mut self, name: &'static str) -> Result<Option<Rev>, Refusal> {
+        self.read(name, |own| Rev::new(own.as_u64()?))
+    }
+
+    /// 中に項目を持つもの。読み終えたら、[`Fields::finish`] で、知らない項目を断る
+    pub fn inner(&mut self, name: &'static str) -> Result<Option<Fields>, Refusal> {
+        self.read(name, inner)
+    }
+
+    /// [`Fields::inner`] の並び
+    pub fn inners(&mut self, name: &'static str) -> Result<Option<Vec<Fields>>, Refusal> {
+        self.all(name, inner)
     }
 
     /// 決まった名前のどれか

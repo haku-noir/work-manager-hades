@@ -44,6 +44,7 @@ pub(crate) fn apply(
         items: outcome.items.clone(),
         grant: outcome.grant,
         warnings: outcome.warnings.clone(),
+        troubles: Vec::new(),
         settings,
     };
     let op = act.op.0.to_string();
@@ -898,7 +899,7 @@ impl Writer<'_> {
 
     /// 置き換える前の更新番号。一つの操作で増えるのは1だけで、同じ操作の中の二度目からは
     /// 増えない（WMH-11）
-    fn old_rev(&mut self, obj: Obj, new: Rev) -> Result<u32, StoreError> {
+    fn old_rev(&mut self, obj: Obj, new: Rev) -> Result<u64, StoreError> {
         let old = match self.written.get(&obj) {
             Some(own) => Some(own.rev.0).filter(|rev| *rev == new.0),
             None => new.0.checked_sub(1),
@@ -963,7 +964,7 @@ impl Writer<'_> {
                 let mut columns = run_columns(&own.now)?;
                 columns.extend([
                     ("task", own.task.0.to_string().into()),
-                    ("task_version", own.task_version.number().into()),
+                    ("task_version", count(own.task_version.number()).into()),
                     ("executor", own.executor.0.to_string().into()),
                 ]);
                 self.save(own.id.into(), "runs", Some(&own.made), own.now.rev, columns)
@@ -1007,7 +1008,7 @@ impl Writer<'_> {
         mut columns: Columns,
     ) -> Result<(), StoreError> {
         self.remember(obj)?;
-        columns.push(("rev", rev.0.into()));
+        columns.push(("rev", count(rev.0).into()));
         columns.push(("updated_op", self.op.to_owned().into()));
         let sql = match made {
             Some(act) => {
@@ -1026,7 +1027,7 @@ impl Writer<'_> {
                     .map(|(name, _)| format!("{name} = ?"))
                     .collect();
                 columns.push(("id", obj.id.to_string().into()));
-                columns.push(("rev", old.into()));
+                columns.push(("rev", count(old).into()));
                 format!(
                     "UPDATE {table} SET {} WHERE id = ? AND rev = ?",
                     names.join(", ")
@@ -1073,8 +1074,8 @@ impl Writer<'_> {
             ("title", title.0.to_string().into()),
             ("summary", text_id(summary).into()),
             ("state", state.to_owned().into()),
-            ("version", version.now.map(|own| own.number()).into()),
-            ("used", version.used.into()),
+            ("version", version.now.map(|own| count(own.number())).into()),
+            ("used", count(version.used).into()),
             ("requester", optional(held.requester.map(|id| id.0)).into()),
             ("owner", held.owner.0.to_string().into()),
             ("ai", ai_text(&held.audience.ai).into()),
@@ -1101,7 +1102,7 @@ impl Writer<'_> {
     }
 
     /// 定義を書く。`version` の0は、まだ版になっていないもの。並びを先に、版の行を最後に書く
-    fn goal_def(&mut self, id: GoalId, version: u32, def: &GoalDef) -> Result<(), StoreError> {
+    fn goal_def(&mut self, id: GoalId, version: u64, def: &GoalDef) -> Result<(), StoreError> {
         let (obj, goal) = (Obj::from(id), id.0.to_string());
         for (no, (criterion, revision)) in def.criteria.iter().enumerate() {
             self.write(
@@ -1149,7 +1150,7 @@ impl Writer<'_> {
     }
 
     /// `goal_def` と同じ
-    fn task_def(&mut self, id: TaskId, version: u32, def: &TaskDef) -> Result<(), StoreError> {
+    fn task_def(&mut self, id: TaskId, version: u64, def: &TaskDef) -> Result<(), StoreError> {
         let (obj, task) = (Obj::from(id), id.0.to_string());
         for (no, (condition, text)) in def.conditions.iter().enumerate() {
             self.uses(Some(*text), obj, Field::Condition);
@@ -1351,7 +1352,7 @@ impl Writer<'_> {
         let mut columns = report_columns(&own.now);
         columns.extend([
             ("task", own.task.0.to_string().into()),
-            ("task_version", own.task_version.number().into()),
+            ("task_version", count(own.task_version.number()).into()),
             ("run", own.run.0.to_string().into()),
             ("executor", own.executor.0.to_string().into()),
             ("result", own.result.name().to_owned().into()),
@@ -1765,6 +1766,11 @@ pub(crate) fn version_of(object: Option<&Object>) -> Version {
 
 /// 表の列の名前と値
 type Columns = Vec<(&'static str, Cell)>;
+
+/// 版と更新番号。規則は、保存できる数しか作らない。それでも収まらなければ、表の決まりが断る値にする
+fn count(number: u64) -> i64 {
+    i64::try_from(number).unwrap_or(-1)
+}
 
 fn text_id(id: Option<TextId>) -> Option<String> {
     optional(id.map(|id| id.0))

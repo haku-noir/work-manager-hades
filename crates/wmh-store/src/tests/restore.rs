@@ -19,6 +19,7 @@ use super::backup::{
 use super::change::{add_agent, add_project, admin, applied, dump, project_of, request, run, view};
 use super::*;
 use crate::apply::{facts, version_of};
+use crate::backup::Met;
 use crate::notes;
 use crate::{Backup, DbView, Input, Position, Restored, Source};
 
@@ -76,7 +77,7 @@ fn object(store: &Store, obj: impl Into<Obj>) -> Option<Object> {
     view(store, |view| view.object(obj).unwrap())
 }
 
-fn rev(store: &Store, obj: impl Into<Obj>) -> u32 {
+fn rev(store: &Store, obj: impl Into<Obj>) -> u64 {
     facts(&object(store, obj).unwrap()).unwrap().2.0
 }
 
@@ -102,14 +103,14 @@ fn title(store: &Store, project: ProjectId) -> String {
 }
 
 /// 使った番号が分からないときの、どの控えにも共通の上限。2026年からの経過秒の10倍で、切り上げる
-fn common(time: u64) -> u32 {
+fn common(time: u64) -> u64 {
     let past = time - 1_767_225_600_000;
-    past.div_ceil(100).try_into().unwrap()
+    past.div_ceil(100)
 }
 
-fn limits(root: &Path) -> Vec<i64> {
+fn limits(root: &Path) -> Vec<u64> {
     let all = notes::read(&folder(root)).unwrap().bodies();
-    all.iter().filter_map(|own| own["top"].as_i64()).collect()
+    all.iter().filter_map(|own| own["top"].as_u64()).collect()
 }
 
 /// WMH-36。内容は控えのものになり、番号は引き継ぐ。内容の変わった対象は、使ったことのない更新番号になる。
@@ -383,7 +384,7 @@ fn wmh_27_37_erased_text_stays_erased() {
     let line = json!({"kind": "gone", "text": text, "erasures": 1}).to_string();
     let mut conn = raw(&root);
     let tx = conn.transaction().unwrap();
-    assert!(notes::write(&tx, &folder(&root), Time(NOON), 0, &[line]).unwrap());
+    assert!(notes::write(&tx, &folder(&root), Time(NOON), 0, &[line], &Met::default()).unwrap());
     tx.commit().unwrap();
     drop(conn);
     restore(&store, empty.id, NOON);
@@ -452,7 +453,7 @@ fn a_restore_stopped_midway_can_be_done_again() {
                 assert!(!open(&store, project), "{point}");
                 assert!(rev(&store, project) > 1000, "{point}");
                 assert_eq!(own.backup, backup);
-                assert!(limits(&root).into_iter().max().unwrap() >= rev(&store, project).into());
+                assert!(limits(&root).into_iter().max().unwrap() >= rev(&store, project));
                 change_at(&store, NOON + DAY);
                 let left = names(&backups(&root)).into_iter();
                 assert_eq!(
@@ -763,8 +764,7 @@ fn a_replacement_stopped_midway_can_be_done_again() {
                 let now = rev(&own.store, own.project);
                 assert_eq!((now > used, now >= used), (!done, true), "{point}");
                 assert!(
-                    limits(&own.root).into_iter().max().unwrap()
-                        >= rev(&own.store, own.project).into()
+                    limits(&own.root).into_iter().max().unwrap() >= rev(&own.store, own.project)
                 );
                 let kept = names(&backups(&own.root)).into_iter();
                 let kept = kept.filter(|name| name.starts_with("broken-"));
@@ -814,7 +814,7 @@ fn wmh_37_41_a_broken_database_needs_its_record_and_administrator() {
     assert!(open(&own.store, own.project));
     let least = common(NOON + 3 * DAY);
     assert_eq!(rev(&own.store, own.project), least + 1);
-    assert_eq!(limits(&own.root), [i64::from(least) + 1000]);
+    assert_eq!(limits(&own.root), [least + 1000]);
     assert!(done.may_miss);
 }
 
@@ -860,7 +860,7 @@ fn wmh_36_37_a_copy_alone_can_start_again() {
     let least = common(NOON + DAY);
     assert_eq!(rev(&store, own.project), least + 1);
     applied(edit(&store, own.project, NOON + DAY));
-    assert_eq!(limits(&fresh), [i64::from(least) + 1000]);
+    assert_eq!(limits(&fresh), [least + 1000]);
     // 戻した後の控えと記録は、この場所のもの
     let next = now(&store, NOON + DAY);
     turn(&store, own.project, Permission::Allow, NOON + DAY);
@@ -1275,7 +1275,7 @@ fn erase_text(root: &Path, text: &str, body: &str, time: u64) {
     let sql = "SELECT erasures FROM texts WHERE id = ?1";
     let count: i64 = tx.query_row(sql, [text], |row| row.get(0)).unwrap();
     let line = json!({"kind": "gone", "text": text, "erasures": count}).to_string();
-    assert!(notes::write(&tx, &folder(root), Time(time), 0, &[line]).unwrap());
+    assert!(notes::write(&tx, &folder(root), Time(time), 0, &[line], &Met::default()).unwrap());
     tx.commit().unwrap();
 }
 
@@ -1361,7 +1361,7 @@ fn wmh_36_two_disasters_from_one_copy_do_not_meet() {
     let request = by_person(&store, NOON);
     let copy = back_up(&store, &request, to.to_str()).unwrap();
     let from = Source::Place(&copy.place);
-    let mut seen: Vec<(u32, u32)> = Vec::new();
+    let mut seen: Vec<(u64, u64)> = Vec::new();
     for (name, late) in [("one", 100), ("two", 900), ("three", 60_000), ("four", DAY)] {
         let store = patient(&dir.join(name));
         let own = next(&request, NOON + late);
@@ -1458,12 +1458,26 @@ fn wmh_36_the_clock_or_the_known_limit_decides_the_skip() {
         assert_eq!(rev(&store, task), least + 1, "{name}");
     }
 
-    // 2025年と2040年
+    // 2040年。番号は、32ビットに収まらなくなっている
+    let late = 2_208_988_800_000;
+    let far = patient(&dir.join("far"));
+    let done = restore_by(&far, &next(&request, late), Source::Place(&first), true);
+    assert!(done.unwrap().unwrap().skipped);
+    assert!(common(late) > u64::from(u32::MAX));
+    assert_eq!(rev(&far, task), common(late) + 1);
+    let copied = copy(&far, "copied", late + 1000);
+    let farther = patient(&dir.join("farther"));
+    let own = next(&request, late + 200_000);
+    restore_by(&farther, &own, Source::Place(&copied), true)
+        .unwrap()
+        .unwrap();
+    assert_eq!(rev(&farther, task), common(late + 200_000) + 1);
+
+    // 2025年
     let early = copy(&store, "early", 1_750_000_000_000);
     for (from, time, why) in [
         (&first, NOON - 1, "控えを作ったとき"),
         (&early, 1_767_225_599_999, "2026年"),
-        (&first, 2_208_988_800_000, "大きすぎる"),
     ] {
         let store = patient(&dir.join("refused"));
         let refused = restore_by(&store, &next(&request, time), Source::Place(from), true);
@@ -1953,11 +1967,11 @@ impl Dice {
 }
 
 /// 今ある版と、その定義
-fn definitions(view: &DbView, task: TaskId) -> Vec<(u32, TaskDef)> {
+fn definitions(view: &DbView, task: TaskId) -> Vec<(u64, TaskDef)> {
     let sql = "SELECT version FROM task_versions WHERE task = ?1 AND version > 0";
     let mut all = view.0.prepare(sql).unwrap();
     let all = all.query_map([task.0.to_string()], |row| row.get(0));
-    let all: Vec<u32> = all.unwrap().map(Result::unwrap).collect();
+    let all: Vec<u64> = all.unwrap().map(Result::unwrap).collect();
     let read = |own| view.task_definition(task, Ver::new(own)).unwrap().unwrap();
     all.into_iter().map(|own| (own, read(own))).collect()
 }
@@ -2044,8 +2058,8 @@ struct Walk {
     marks: [Option<Ulid>; 2],
     /// 最後に戻す前の内容の控え
     previous: Option<Ulid>,
-    revs: BTreeMap<(TaskId, u32), String>,
-    versions: BTreeMap<(TaskId, u32), TaskDef>,
+    revs: BTreeMap<(TaskId, u64), String>,
+    versions: BTreeMap<(TaskId, u64), TaskDef>,
     /// 消した部分。文章のIDと、その中の印
     erased: BTreeSet<(String, String)>,
     /// 最後に戻した控え
@@ -2422,7 +2436,9 @@ impl Walk {
             return;
         }
         let at = self.dice.roll(self.done.len());
-        let (request, id, reply) = self.done[at].clone();
+        let (request, id, mut reply) = self.done[at].clone();
+        // 控えの場所で起きたことは、初めの呼び出しにだけ付く
+        reply.troubles.clear();
         let before = view(&self.store, |view| view.position().unwrap());
         let again = restore_by(&self.store, &request, Source::Id(id), self.lossy);
         assert_eq!(again, Ok(Some(reply)), "{}", self.seed);
@@ -2632,7 +2648,7 @@ impl Walk {
                 let known = self.versions.entry((task, number)).or_insert(def.clone());
                 assert_eq!(*known, def, "{at}");
             }
-            let mut most = self.versions.range((task, 0)..=(task, u32::MAX));
+            let mut most = self.versions.range((task, 0)..=(task, u64::MAX));
             let most = most.next_back().unwrap().0.1;
             assert!(most <= now.version.used, "{at}");
             if self.lossy {
@@ -2649,7 +2665,7 @@ impl Walk {
         }
         let top = limits(&self.root).into_iter().max().unwrap();
         let most = self.revs.keys().map(|own| own.1).max().unwrap_or(0);
-        assert!(i64::from(most) <= top, "{at}");
+        assert!(most <= top, "{at}");
         for (text, part) in &self.erased {
             let body = view(&self.store, |view| {
                 let id = TextId(Ulid::parse(text).unwrap());

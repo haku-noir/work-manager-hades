@@ -115,7 +115,7 @@ fn new_project(store: &Store) -> ProjectId {
     project_of(&applied(run(store, &request(admin(store)), &add)))
 }
 
-fn set_rev(root: &Path, project: ProjectId, rev: u32) {
+fn set_rev(root: &Path, project: ProjectId, rev: u64) {
     let sql = "UPDATE projects SET rev = ?1 WHERE id = ?2";
     let done = raw(root).execute(sql, (rev, project.0.to_string()));
     assert_eq!(done, Ok(1));
@@ -518,7 +518,7 @@ fn wmh_36_37_any_copy_can_be_brought_forward() {
     let mut copies: Vec<(String, Audience)> = Vec::new();
     for (at, denied) in states.into_iter().enumerate() {
         turn(&store, project, denied).unwrap();
-        set_rev(&root, project, 700 * (at as u32 + 1));
+        set_rev(&root, project, 700 * (at as u64 + 1));
         applied(rename(&store, project));
         copies.push((memory(&root).0, audience(&store, project).0));
     }
@@ -536,7 +536,7 @@ fn wmh_36_37_any_copy_can_be_brought_forward() {
             assert!(!shuts(&now, name) || closed[name], "{name}");
         }
         let limits = all.iter().filter_map(|own| own.2["top"].as_u64());
-        assert!(limits.max().unwrap() >= rev.0.into());
+        assert!(limits.max().unwrap() >= rev.0);
     }
 }
 

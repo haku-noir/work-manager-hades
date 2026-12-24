@@ -258,11 +258,11 @@ pub const MOVING: [&str; 10] = [
     "return_reason",
 ];
 
-pub fn ver(number: u32) -> Ver {
+pub fn ver(number: u64) -> Ver {
     Ver::new(number).unwrap()
 }
 
-pub fn task_version(task: TaskId, number: u32, def: &TaskDef, act: Act) -> Change {
+pub fn task_version(task: TaskId, number: u64, def: &TaskDef, act: Act) -> Change {
     Change::Add(Fixed::TaskVersion {
         task,
         version: ver(number),
@@ -271,7 +271,7 @@ pub fn task_version(task: TaskId, number: u32, def: &TaskDef, act: Act) -> Chang
     })
 }
 
-pub fn goal_version(goal: GoalId, number: u32, def: &GoalDef, act: Act) -> Change {
+pub fn goal_version(goal: GoalId, number: u64, def: &GoalDef, act: Act) -> Change {
     Change::Add(Fixed::GoalVersion {
         goal,
         version: ver(number),
@@ -305,7 +305,7 @@ pub fn turned(kind: EventKind, obj: impl Into<Obj>, from: State, to: State) -> C
 }
 
 /// 成果物の状態が移った履歴。今の版を付ける
-pub fn turned_at(version: u32, id: ArtifactId, from: Availability, to: Availability) -> Change {
+pub fn turned_at(version: u64, id: ArtifactId, from: Availability, to: Availability) -> Change {
     let kind = match to {
         Availability::Lost => EventKind::Lost,
         _ => EventKind::State,
@@ -319,7 +319,7 @@ pub fn turned_at(version: u32, id: ArtifactId, from: Availability, to: Availabil
     }
 }
 
-pub fn make_ready(now: &mut TaskNow, number: u32) {
+pub fn make_ready(now: &mut TaskNow, number: u64) {
     (now.state, now.draft) = (TaskState::Ready, None);
     now.version = Version {
         now: Some(ver(number)),
