@@ -395,6 +395,7 @@ fn chain(no: u64, told: &mut Vec<String>) -> Option<String> {
     let mut used = [false; 3];
     let mut lost = false;
     let mut held: Vec<Connection> = Vec::new();
+    let mut expected = Expected::default();
     let points = [
         "redact:noted",
         "redact:written",
@@ -411,6 +412,9 @@ fn chain(no: u64, told: &mut Vec<String>) -> Option<String> {
             0..=2 => {
                 let at = roll.next(3);
                 let own = redact_as(&store, &request, WORDS[at], None);
+                if let Ok(own) = &own {
+                    expected.add(request.op, own);
+                }
                 told.push(format!(
                     "消す{at}={:?}",
                     own.map(|own| (own.found.len(), own.pending))
@@ -464,6 +468,7 @@ fn chain(no: u64, told: &mut Vec<String>) -> Option<String> {
                 let broken = roll.next(4) == 0;
                 if broken {
                     held.clear();
+                    expected.lose_db(&root);
                     break_db(&root);
                     lost = true;
                 }
@@ -510,13 +515,19 @@ fn chain(no: u64, told: &mut Vec<String>) -> Option<String> {
                 }
             }
         }
+        if held.is_empty() {
+            expected.learn(&store);
+            if let Err(why) = expected.check(&store) {
+                return Some(why);
+            }
+        }
     }
     held.clear();
     // ---- 終わりに、一つずつ消す
     for words in WORDS {
         let own = redact_as(&store, &again(&person, tick()), words, None);
         match own {
-            Ok(own) if !own.pending => {}
+            Ok(own) if !own.pending => expected.learn(&store),
             own => return Some(format!("終わりの消去 {own:?}")),
         }
     }
@@ -547,6 +558,9 @@ fn chain(no: u64, told: &mut Vec<String>) -> Option<String> {
         restore_loose(&store, Source::Id(own.id), &again(&person, tick()));
         if !left().is_empty() {
             return Some(format!("戻すと残る {:?}", left()));
+        }
+        if let Err(why) = expected.check(&store) {
+            return Some(format!("戻すと {why}"));
         }
         for (no, project) in projects.iter().enumerate() {
             let there = view(&store, |view| {

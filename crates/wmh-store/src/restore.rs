@@ -22,6 +22,7 @@ use crate::backup::{
     new_id, problems, to_note,
 };
 use crate::codec::{ai_text, broken, event_value, named, number, read_ai_value, ulid};
+use crate::erasures::{self, Mark};
 use crate::lock::Lock;
 use crate::notes::{self, FOLDER};
 use crate::redact::{self, versions_with, whole};
@@ -111,6 +112,10 @@ struct Fixed {
     complete: bool,
     /// 元にした記録から伝えて、新しく送れなくした分。ほかの控えから戻すときのために、記録に書く
     shut: Vec<(Obj, Audience)>,
+    /// 前の消去の変化を足した所
+    again: BTreeSet<Mark>,
+    /// この操作で消したと知らせた所
+    told: BTreeSet<Mark>,
 }
 
 /// 今のDBの様子
@@ -196,8 +201,19 @@ impl Store {
             by => by?,
         };
         let key = Key::of(&view, request, input)?;
-        // 控えの中に、もうある操作。今のDBになくても、その返事は、今の戻す操作のものではない
-        if Record::find(&own, request.op)?.is_some() {
+        let erasures = {
+            let mut lines = notes::whole(&self.folder)?.bodies();
+            if let Now::Broken(own) = &now {
+                lines.extend(own.iter().cloned());
+            }
+            erasures::known(live.as_ref(), &lines)?
+        };
+        // 控えの中に、もうある操作。今のDBになくても、その返事は、今の戻す操作のものではない。済んだ消去の操作も同じ
+        let op = request.op.0.to_string();
+        let taken = erasures
+            .iter()
+            .any(|own| own.op == op && own.is_redaction());
+        if taken || Record::find(&own, request.op)?.is_some() {
             return Err(ChangeError::OpMismatch);
         }
         #[cfg(test)]
@@ -267,12 +283,19 @@ impl Store {
             by,
             at: request.at,
         };
+        // 控えの後に消したことは、控えに残っていなくても、変化として続きに出す
+        let again = erasures::tell(&tx, live.as_ref(), &erasures, (request.op, by))?;
         act.write(&tx, request.channel.name())?;
-        let fixed = known.fix(&tx, &act, accept_loss)?;
+        let mut fixed = known.fix(&tx, &act, accept_loss, again)?;
+        // DBが読めずに記録を失った、この操作の前の回で消した所も、続けて覚える
+        for own in erasures.iter().filter(|own| own.op == op) {
+            fixed.told.extend(own.marks()?);
+        }
         match &live {
             Some(conn) => carry(conn, &tx)?,
             None => notes::adopt(&tx, known.limit.clone()?)?,
         }
+        erasures::remember(&tx, &erasures, request.op)?;
         // 控えの中と空き領域に、消したものが残っていることがある
         if behind || fixed.redacted > 0 {
             let lines = match behind {
@@ -321,13 +344,22 @@ impl Store {
             may_miss: live.is_none(),
             troubles: Vec::new(),
         };
+        let mut reply = json!({"restored": reply(&done)});
+        if !fixed.told.is_empty() {
+            // 当て直して消した所も、次に戻すときに分かるようにする。記録には、書き戻した後に足す
+            reply["told"] = fixed.told.iter().map(Mark::json).collect();
+            reply["act"] = erasures::act(request, Some(by))?;
+            let line = erasures::line(request.op, &key.who, &reply);
+            tx.execute("INSERT INTO unsaid(body) VALUES (?1)", [line])
+                .map_err(StoreError::from)?;
+        }
         tx.execute(
             "INSERT INTO requests(op_id, who, input, reply) VALUES (?1, ?2, ?3, ?4)",
             (
                 request.op.0.to_string(),
                 key.who,
                 key.input,
-                json!({"restored": reply(&done)}).to_string(),
+                reply.to_string(),
             ),
         )
         .map_err(StoreError::from)?;
@@ -359,6 +391,7 @@ impl Store {
         drop(made);
         // もう戻したので、片付けられなくても、次の操作に任せる
         if let Ok(mut conn) = self.open_to_write(deadline) {
+            let _ = self.say_unsaid(&mut conn, request.at, &met);
             let _ = self.finish_erasing(&mut conn, deadline);
         }
         done.troubles = met.all();
@@ -447,7 +480,13 @@ impl Known<'_> {
     }
 
     /// 控えの中の対象と文章を一つずつ見て、直す
-    fn fix(&self, tx: &Transaction, act: &Acting, accept_loss: bool) -> Result<Fixed, StoreError> {
+    fn fix(
+        &self,
+        tx: &Transaction,
+        act: &Acting,
+        accept_loss: bool,
+        again: BTreeSet<Mark>,
+    ) -> Result<Fixed, StoreError> {
         let view = DbView(tx);
         let mut objects = Vec::new();
         for (kind, table, _) in TABLES {
@@ -471,6 +510,7 @@ impl Known<'_> {
         let mut fixed = Fixed {
             complete,
             shut,
+            again,
             ..Fixed::default()
         };
         for obj in objects {
@@ -670,8 +710,16 @@ impl Known<'_> {
             return Ok(());
         }
         for version in versions_with(tx, &id, own.of, &own.field)? {
-            let op = act.op.0.to_string();
-            redact::tell(tx, &op, own.of, version, &own.field, &None)?;
+            let mark = Mark {
+                obj: own.of,
+                version,
+                field: own.field.clone(),
+            };
+            // 元の操作のものを足してあれば、重ねない
+            if !fixed.again.contains(&mark) && fixed.told.insert(mark) {
+                let op = act.op.0.to_string();
+                redact::tell(tx, &op, own.of, version, &own.field, &None)?;
+            }
         }
         fixed.redacted += 1;
         Ok(())

@@ -22,6 +22,7 @@ use wmh_rules::{Audience, Reader, Request, Special, View, authorize, caller, tex
 use crate::apply::version_of;
 use crate::backup::{Met, new_id};
 use crate::codec::{ai_text, broken, named, number, ulid};
+use crate::erasures;
 use crate::lock::Lock;
 use crate::notes::{self, Effect, FOLDER};
 use crate::request::{Key, Record};
@@ -508,7 +509,8 @@ impl Store {
     /// 本文を消す。人が本人として、読む相手を人にして行う。
     ///
     /// 同じ操作の再送では、まだ残っている片付けを進めてから、最初の返事を返す。違う文字列を渡されたと分かれば
-    /// 断る。消すものがなければ、WALと空き領域を空にしてから、何もなかったと返し、何も残さない
+    /// 断る。消すものがなければ、WALと空き領域を空にしてから、何もなかったと返す。それも操作IDの記録に残し、
+    /// 送り直しで、後から書いた文章を消さない
     pub fn redact(
         &self,
         request: &Request,
@@ -537,26 +539,27 @@ impl Store {
             What::Words { words, .. } => Some(*words),
             What::Target(..) => None,
         };
-        let known = Record::find(&tx, request.op)?;
-        if known.is_none() && self.was_done(request.op)? {
-            // 消した後にDBが読めなくなり、操作の記録を失った。同じ文字列を、後から書いた所まで消さない
-            return Err(ChangeError::OpMismatch);
-        }
+        let known = match Record::find(&tx, request.op)? {
+            None => self.noted(request.op)?,
+            known => known,
+        };
         if let Some(record) = known {
             let own = serde_json::from_str(record.reply(&key?)?).ok();
             let own = own.and_then(|own: Value| read_reply(&own["erased"]));
             let mut own = own.ok_or_else(broken)?;
-            // 消した文字列は残していないので、違うものを渡されても、照合値では分からない
-            if words.is_some() {
-                for left in self.look(&view, what)?.hits {
-                    // 直せない控えに残っているのは、分かっている
-                    let mut others = false;
-                    for name in left.holders.iter().filter(|_| !rest) {
-                        others |= !self.is_beyond_repair(&tx, name)?;
-                    }
-                    if left.live || others {
-                        return Err(ChangeError::OpMismatch);
-                    }
+            // 消した文字列は残していないので、違うものを渡されても、照合値では分からない。まだ見つかれば断る
+            let hits = match self.look(&view, what) {
+                Err(ChangeError::Refused(own)) if own.reason == Reason::NotFound => Vec::new(),
+                looked => looked?.hits,
+            };
+            for left in hits {
+                // 直せない控えに残っているのは、分かっている
+                let mut others = false;
+                for name in left.holders.iter().filter(|_| !rest) {
+                    others |= !self.is_beyond_repair(&tx, name)?;
+                }
+                if left.live || others {
+                    return Err(ChangeError::OpMismatch);
                 }
             }
             own.pending = rest;
@@ -571,11 +574,14 @@ impl Store {
         if looked.hits.is_empty() {
             add_tasks(&tx, &looked.stale)?;
             begin_packing(&tx)?;
+            keep(&tx, request, &key, by, &done)?;
             tx.commit().map_err(StoreError::from)?;
+            let _ = self.say_unsaid(&mut conn, request.at, &met);
             // 一覧が空でも、前に書き換えた文字が、WALや空き領域に残っていることがある
             let cleaned = self.clean_up(&mut conn, deadline)?;
             done.pending = cleaned.pending;
             done.outside = self.outside(&conn, words, None)?;
+            done.troubles = met.all();
             return Ok(done);
         }
         let count: u64 = done.found.iter().map(|own| own.count).sum();
@@ -613,21 +619,7 @@ impl Store {
         done.unnoted = notes::note(&tx, &self.folder, request.at, &effect, &met)?;
         #[cfg(test)]
         crate::stop::at("redact:noted");
-        // 確定したことを、確定した後に、記録に足す。確定と同時に「まだ書けていない分」に入れるので、足す前に
-        // 止まっても、次の操作が足す
-        let line = json!({"kind": "erased", "op": request.op.0.to_string()}).to_string();
-        tx.execute("INSERT INTO unsaid(body) VALUES (?1)", [line])
-            .map_err(StoreError::from)?;
-        tx.execute(
-            "INSERT INTO requests(op_id, who, input, reply) VALUES (?1, ?2, ?3, ?4)",
-            (
-                request.op.0.to_string(),
-                key.who,
-                key.input,
-                json!({"erased": reply(&done)}).to_string(),
-            ),
-        )
-        .map_err(StoreError::from)?;
+        keep(&tx, request, &key, by, &done)?;
         #[cfg(test)]
         crate::stop::at("redact:written");
         tx.commit().map_err(StoreError::from)?;
@@ -661,18 +653,22 @@ impl Store {
     }
 
     /// まだ書けていない分を、控えの後の記録に足す
-    fn say_unsaid(&self, conn: &mut Connection, at: Time, met: &Met) -> Result<(), StoreError> {
+    pub(crate) fn say_unsaid(
+        &self,
+        conn: &mut Connection,
+        at: Time,
+        met: &Met,
+    ) -> Result<(), StoreError> {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         notes::note(&tx, &self.folder, at, &Effect::default(), met)?;
         Ok(tx.commit()?)
     }
 
-    /// 控えの後の記録では、確定したことになっている消去か
-    fn was_done(&self, op: OpId) -> Result<bool, StoreError> {
-        let op = op.0.to_string();
-        let all = notes::whole(&self.folder)?.bodies();
-        let done = |own: &Value| own["kind"] == "erased" && own["op"] == *op;
-        Ok(all.iter().any(done))
+    /// 控えの後の記録にだけ残っている消去。DBが読めなくなったか、古い写しに替わって、記録を失ったもの
+    fn noted(&self, op: OpId) -> Result<Option<Record>, StoreError> {
+        let all = erasures::known(None, &notes::whole(&self.folder)?.bodies())?;
+        let own = all.iter().find(|own| own.op == op.0.to_string());
+        own.map(Record::of).transpose()
     }
 
     /// 今のDBと、控えの中を探す
@@ -1028,9 +1024,9 @@ impl Store {
         // 時計は戻ることがあるので、時刻でなく、書いた順で決める
         let until = until.and_then(|op| {
             let op = op.0.to_string();
-            lines
-                .iter()
-                .position(|own| own["kind"] == "gone" && own["op"] == *op)
+            lines.iter().position(|own| {
+                ["gone", "erased"].map(Value::from).contains(&own["kind"]) && own["op"] == *op
+            })
         });
         let folder = self.folder.join(FOLDER);
         let mut all = Vec::new();
@@ -1246,13 +1242,16 @@ fn write(
         reasons.insert(*obj, reason.transpose()?);
     }
     let mut told = BTreeSet::new();
-    // 今のDBにないものには、履歴を付ける対象がない
-    for own in live() {
+    for own in &looked.hits {
         let of = own.row.of;
-        erase(tx, &own.row.text, of, &own.body, own.erasures)?;
+        if own.live {
+            erase(tx, &own.row.text, of, &own.body, own.erasures)?;
+        }
+        // 控えの中にだけあるものも、写しを持つ相手に知らせる。理由は、今のDBにある対象にだけ置く
+        let reason = reasons.get(&of).cloned().flatten();
         for version in &own.versions {
             if told.insert((of, *version, own.row.field.clone())) {
-                tell(tx, &op, of, *version, &own.row.field, &reasons[&of])?;
+                tell(tx, &op, of, *version, &own.row.field, &reason)?;
             }
         }
     }
@@ -1287,7 +1286,7 @@ fn write_reason(
 
 /// 消したことを、版ごとに、変化として残す
 pub(crate) fn tell(
-    tx: &Transaction,
+    tx: &Connection,
     op: &str,
     obj: Obj,
     version: Option<Ver>,
@@ -1470,38 +1469,61 @@ fn is_in_column(
     Ok(false)
 }
 
+/// 済んだ消去を、操作IDの記録に残す。控えの後の記録には、確定した後に足す。確定と同時に「まだ書けていない分」に
+/// 入れるので、足す前に止まっても、次の操作が足す
+fn keep(
+    tx: &Transaction,
+    request: &Request,
+    key: &Key,
+    by: Option<ActorId>,
+    done: &Redacted,
+) -> Result<(), StoreError> {
+    let reply = json!({"erased": reply(done), "act": erasures::act(request, by)?});
+    let line = erasures::line(request.op, &key.who, &reply);
+    tx.execute("INSERT INTO unsaid(body) VALUES (?1)", [line])?;
+    tx.execute(
+        "INSERT INTO requests(op_id, who, input, reply) VALUES (?1, ?2, ?3, ?4)",
+        (
+            request.op.0.to_string(),
+            key.who,
+            key.input,
+            reply.to_string(),
+        ),
+    )?;
+    Ok(())
+}
+
 /// 操作IDの記録に残す返事。消した文字列も、控えの場所も残さない
 fn reply(own: &Redacted) -> Value {
     let found = own.found.iter().map(|own| {
-        json!({
-            "kind": own.obj.kind.name(), "id": own.obj.id.to_string(),
-            "version": own.version.map(Ver::number), "field": own.field, "count": own.count,
-        })
+        let place = erasures::Mark {
+            obj: own.obj,
+            version: own.version,
+            field: own.field.clone(),
+        };
+        let mut place = place.json();
+        place["count"] = own.count.into();
+        place
     });
     json!({
-        "found": found.collect::<Vec<_>>(), "backups": own.backups,
+        "found": found.collect::<Vec<_>>(), "erased": own.erased, "backups": own.backups,
         "elsewhere": own.elsewhere, "unnoted": own.unnoted,
     })
 }
 
 fn read_reply(own: &Value) -> Option<Redacted> {
     let found = own["found"].as_array()?.iter().map(|own| {
+        let place = erasures::Mark::read(own)?;
         Some(Place {
-            obj: Obj {
-                kind: Kind::from_name(own["kind"].as_str()?)?,
-                id: Ulid::parse(own["id"].as_str()?)?,
-            },
-            version: match &own["version"] {
-                Value::Null => None,
-                own => Some(Ver::new(own.as_u64()?)?),
-            },
-            field: own["field"].as_str()?.into(),
+            obj: place.obj,
+            version: place.version,
+            field: place.field,
             count: own["count"].as_u64()?,
         })
     });
     Some(Redacted {
         found: found.collect::<Option<_>>()?,
-        erased: true,
+        erased: own["erased"].as_bool()?,
         pending: false,
         backups: own["backups"].as_u64()?,
         outside: Vec::new(),

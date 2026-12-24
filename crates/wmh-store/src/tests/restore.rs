@@ -2001,7 +2001,7 @@ type Truth = BTreeMap<TaskId, bool>;
 fn wmh_36_37_numbers_and_closings_survive_any_order() {
     let all = walks(0, false);
     let most = [
-        "restored", "stopped", "broken", "aged", "erased", "wiped", "left", "resent",
+        "restored", "stopped", "broken", "aged", "erased", "wiped", "left", "resent", "told",
     ];
     assert!(most.iter().all(|own| all.contains_key(own)), "{all:?}");
 }
@@ -2093,6 +2093,8 @@ struct Walk {
     done: Vec<(Request, Ulid, Restored)>,
     /// 記録に書けていない分が、DBに残っているかもしれない
     unsaid: bool,
+    /// 済んだ消去の、出るはずの変化
+    expected: super::redact::Expected,
     counts: BTreeMap<&'static str, usize>,
 }
 
@@ -2129,6 +2131,7 @@ impl Walk {
             quiet: 0,
             done: Vec::new(),
             unsaid: false,
+            expected: super::redact::Expected::default(),
             counts: BTreeMap::new(),
         }
     }
@@ -2568,8 +2571,10 @@ impl Walk {
         let mut before = self.truth.clone();
         let mut opened = self.opened();
         let mut aged = false;
+        self.expected.learn(&self.store);
         match harm {
             0 => {
+                self.expected.lose_db(&self.root);
                 let _ = fs::remove_file(wal(&self.root));
                 fs::write(db(&self.root), "壊れた").unwrap();
                 self.done.clear();
@@ -2596,6 +2601,7 @@ impl Walk {
                     late || after.is_some_and(|own| !own.is_empty())
                 };
                 if let Some((bytes, truth, _)) = self.old.as_ref().filter(|own| grown(&own.0)) {
+                    self.expected.lose_db(&self.root);
                     let _ = fs::remove_file(wal(&self.root));
                     fs::write(db(&self.root), bytes).unwrap();
                     before = truth.clone();
@@ -2704,6 +2710,15 @@ impl Walk {
 
     fn check(&mut self, step: u64) {
         let at = format!("{} {step} {:?}", self.seed, self.counts);
+        if !self.lossy {
+            // 戻した後の変化を最後まで読めば、消した版のすべてを知れる
+            self.expected.learn(&self.store);
+            let own = self.expected.check(&self.store);
+            assert_eq!(own, Ok(()), "{at}");
+            if self.expected.len() > 0 && self.last.is_some() {
+                self.count("told");
+            }
+        }
         let opened = self.opened();
         let found = view(&self.store, |view| {
             let read = |task: &TaskId| {

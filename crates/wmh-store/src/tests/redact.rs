@@ -330,8 +330,11 @@ fn wmh_27_none_is_said_only_after_looking_at_the_files() {
     let done = redact_as(&store, &request, SECRET, None).unwrap();
     assert!(done.found.is_empty() && !done.erased && !done.pending);
     assert_eq!(holding(&root), [""; 0]);
-    // 何も消していないので、操作の記録も残さない
-    assert_eq!(dump(&store), before);
+    // 変わるのは、操作の記録と、控えの後の記録で覚えている行だけ
+    let after = dump(&store);
+    let new: Vec<_> = after.iter().filter(|own| !before.contains(own)).collect();
+    let names: Vec<_> = new.iter().map(|own| own.split(' ').next()).collect();
+    assert_eq!(names, [Some("notes"), Some("requests")]);
     assert_eq!(summary(&store, projects[0]), "自分で直した");
 }
 
@@ -700,4 +703,6 @@ fn wmh_27_a_missing_target_is_not_found() {
 
 mod again;
 pub use again::{lock, redact_held, write};
+mod after;
 mod chains;
+pub use after::Expected;

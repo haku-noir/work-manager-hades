@@ -274,6 +274,54 @@ fn wmh_27_every_version_with_the_words_is_told() {
     assert_eq!(told.map(|own| own["ref"].clone()).collect::<Vec<_>>(), both);
 }
 
+/// 控えの後に消したことは、戻した後も、同じ形で `changes` に出る。対象ごと失われたものは、参照だけを示す。
+/// 送れるかを決められないので、発端は示さない
+#[test]
+fn wmh_27_37_changes_tell_erasures_after_a_restore() {
+    let place = Place::new();
+    let person = place.init();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let input =
+        |no: u32| json!({"title": format!("架空の題{no}"), "summary": format!("鍵 {SECRET}")});
+    let sourced = [&me[..], &["--source", "url:https://example.com/plan"]].concat();
+    let kept = human.make("task add", &sourced, input(1));
+    let backup = human.ok("backup create", &me, None)["data"]["backup"]["id"].take();
+    let lost = human.make("task add", &sourced, input(2));
+    done(
+        &place,
+        SECRET,
+        &["--as", &person, "--reason", "誤って書いた"],
+    );
+    let told = |env: &[(&str, &str)]| {
+        let caller = place.with(env);
+        let now = caller.ok("changes", &me, None)["data"]["position"].take();
+        let (generation, _) = now.as_str().unwrap().split_once(':').unwrap();
+        let start = format!("{generation}:0");
+        let args = [&me[..], &["--after", &start, "--type", "redacted"]].concat();
+        let own = caller.ok("changes", &args, None)["data"]["items"].take();
+        own.as_array().unwrap().clone()
+    };
+    let before = told(&HUMAN);
+    let refs: Vec<&Value> = before.iter().map(|own| &own["ref"]).collect();
+    assert_eq!(refs, [&json!(kept), &json!(lost)]);
+    let args = [&me[..], &["--backup", backup.as_str().unwrap()]].concat();
+    human.ok("backup restore", &args, None);
+    for env in [HUMAN, [("WMH_FOR", "ai:claude")]] {
+        let after = told(&env);
+        assert_eq!(after[0], before[0], "{env:?}");
+        let mut wanted = before[1].clone();
+        wanted["source"] = Value::Null;
+        assert_eq!(after[1], wanted, "{env:?}");
+    }
+    human.refused("history", &[&[&*lost], &me[..]].concat(), None, "not_found");
+    let past = human.ok("history", &[&[&*kept], &me[..]].concat(), None);
+    let past = past["data"]["events"].as_array().unwrap().clone();
+    let own = past.iter().find(|own| own["type"] == "redacted").unwrap();
+    assert_eq!(own["reason"], "誤って書いた");
+    assert_eq!(own["field"], "summary");
+}
+
 /// 対象で消すと、その版を開いても `lost` と返る。ほかの版と題は残る。根拠にしていた目標は「要再確認」になる
 #[test]
 fn wmh_27_an_erased_version_is_lost() {

@@ -51,8 +51,8 @@
 |---|---|---|
 | `text` | 文章。`of` の対象の、`field` に書いたもの。`erasures` は、本文を消した回数。消した所は［消去］になっている | `id` `of` `field` `text` `ai` `external` `erasures` `op` |
 | `ref` | 参照。`of` の対象から `to` を指す。`path`、`spot`、`whole` は、`to` の中の、人が書いた文字 | `id` `of` `role` `to` `path`\* `spot`\* `whole`\* `op` `ended_op` |
-| `op` | 操作。`by` が行い、`decided_by` が判断した。`no` の順に行われた | `no` `op` `by` `decided_by` `channel` `source` `at` |
-| `event` | 履歴。`of` の対象に起きたこと。`no` の順に起きた。本文を消した記録は、`kind` が `redacted` | `no` `kind` `of` `version` `field` `from` `to` `reason`\* `op` |
+| `op` | 操作。`by` が行い、`decided_by` が判断した。`no` の順に記録した | `no` `op` `by` `decided_by` `channel` `source` `at` |
+| `event` | 履歴。`of` の対象に起きたこと。`no` の順に記録した。本文を消した記録は、`kind` が `redacted`。控えから戻して対象が失われていれば、`of` の対象の行はない | `no` `kind` `of` `version` `field` `from` `to` `reason`\* `op` |
 
 ### 人とProject
 
