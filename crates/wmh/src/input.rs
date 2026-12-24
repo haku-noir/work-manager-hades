@@ -5,8 +5,9 @@ use std::fmt;
 
 use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
+use wmh_rules::ids::{CriterionId, GoalId, Ulid};
 use wmh_rules::refs::{Kind, Obj, Ref};
-use wmh_rules::{Ai, Audience, External, Origin, Permission, Provider};
+use wmh_rules::{Ai, Audience, CriterionInput, External, Origin, Permission, Provider};
 
 use crate::refusal::Refusal;
 
@@ -108,6 +109,33 @@ fn object(value: &Value, kind: Kind) -> Option<Obj> {
         Ref::Wmh(obj, ..) if obj.kind == kind => Some(obj),
         _ => None,
     }
+}
+
+/// 達成条件。知らない項目があれば `None`
+pub fn criterion(value: &Value) -> Option<CriterionInput> {
+    let own = value.as_object()?;
+    let known = |key: &String| matches!(key.as_str(), "id" | "text" | "requires");
+    if !own.keys().all(known) {
+        return None;
+    }
+    let id = own.get("id").map(|own| Ulid::parse(own.as_str()?));
+    let children = own.get("requires").map(|own| {
+        let all = own.as_array()?.iter();
+        all.map(|own| Some(GoalId(object(own, Kind::Goal)?.id)))
+            .collect::<Option<Vec<_>>>()
+    });
+    // `?` は、項目があるのに読めなかったとき
+    Some(CriterionInput {
+        id: match id {
+            Some(own) => Some(CriterionId(own?)),
+            None => None,
+        },
+        text: own.get("text")?.as_str()?.into(),
+        requires: match children {
+            Some(own) => Some(own?),
+            None => None,
+        },
+    })
 }
 
 fn origin(value: &Value) -> Option<Origin> {

@@ -60,7 +60,18 @@ impl DbView<'_> {
 
     /// `refs` の1行。どの対象が、どの役割で、何を指すか。外した参照は、ないものとする。文章は [`DbView::text`] で読む
     pub fn reference(&self, id: RefId) -> Result<Option<(Obj, Role, Ref<TextId>)>, StoreError> {
-        let sql = "SELECT * FROM refs WHERE id = ?1 AND ended_op IS NULL";
+        self.refer("SELECT * FROM refs WHERE id = ?1 AND ended_op IS NULL", id)
+    }
+
+    /// [`DbView::reference`] と同じ。外した参照も返す。履歴を見せるために使う
+    pub fn ever_reference(
+        &self,
+        id: RefId,
+    ) -> Result<Option<(Obj, Role, Ref<TextId>)>, StoreError> {
+        self.refer("SELECT * FROM refs WHERE id = ?1", id)
+    }
+
+    fn refer(&self, sql: &str, id: RefId) -> Result<Option<(Obj, Role, Ref<TextId>)>, StoreError> {
         self.one(sql, id.0.to_string(), |row| {
             let from = Obj {
                 kind: named(row, "from_kind", Kind::from_name)?,

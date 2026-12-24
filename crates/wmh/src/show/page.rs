@@ -5,8 +5,8 @@ use wmh_rules::ids::*;
 use wmh_rules::refs::{Obj, Ref};
 use wmh_rules::rows::*;
 use wmh_rules::{
-    Ai, Audience, DependKind, Permission, Reader, Review, Standing, View, WaitKind, Waiting,
-    audience_of, readable, standing,
+    Ai, Audience, CriterionStanding, DependKind, Permission, Reader, Recheck, Review, Standing,
+    View, WaitKind, Waiting, audience_of, criteria_standing, readable, standing,
 };
 use wmh_store::DbView;
 
@@ -179,7 +179,8 @@ pub fn open(
             Object::Run(own) => page.run(own)?,
             Object::Report(own) => page.report(own)?,
             Object::Artifact(own) => page.artifact(own, version)?,
-            Object::Goal(_) | Object::Question(_) | Object::Doc(_) => {
+            Object::Goal(own) => page.goal(own, version)?,
+            Object::Question(_) | Object::Doc(_) => {
                 return Err(Part::ShowKind(obj.kind).into());
             }
         };
@@ -309,6 +310,96 @@ impl<'a, 'b> Page<'a, 'b> {
         }
         let mut read = read.into_iter();
         Ok(Some(to.map(|_| read.next().unwrap_or_default())))
+    }
+
+    /// 目標の全体。`version` があれば、その版の定義と、その条件への最後の評価
+    fn goal(&mut self, own: &Goal, version: Option<Ver>) -> Result<Value, Refusal> {
+        let (view, obj, now) = (self.view, Obj::from(own.id), &own.now);
+        let def = match (version, &now.draft) {
+            (None, Some(draft)) => draft.clone(),
+            _ => {
+                let at = version.or(now.version.now).ok_or_else(broken)?;
+                view.goal_definition(own.id, Some(at))?.ok_or_else(broken)?
+            }
+        };
+        let criteria = self.criteria(own.id, &def.criteria)?;
+        let parents = view.above(Node::Goal(own.id))?.into_iter().map(Obj::from);
+        let projects = view.projects(obj)?.into_iter().map(Obj::from);
+        let achievement = match view.achieved(own.id)? {
+            None => Value::Null,
+            Some(own) => {
+                let mut value = self.judgment(own.act)?;
+                let note = self.text("achievement", own.note)?;
+                merge(
+                    &mut value,
+                    json!({"goal_version": own.version.number(), "note": note}),
+                );
+                value
+            }
+        };
+        Ok(json!({
+            "requester": now.held.requester.map(actor_ref), "owner": actor_ref(now.held.owner),
+            "created_by": actor_ref(own.made.by), "created_at": rfc3339(own.made.at),
+            "source": self.source(own.made)?,
+            "outcome": self.text("outcome", def.outcome)?, "scope": self.text("scope", def.scope)?,
+            "out_of_scope": self.text("out_of_scope", def.out_of_scope)?,
+            "assignee": now.assignee.map(actor_ref), "criteria": criteria,
+            "parents": self.links("parents", parents)?,
+            "projects": self.links("projects", projects)?, "achievement": achievement,
+        }))
+    }
+
+    /// 達成条件と、その改訂への最後の評価。崩れた根拠は、今の条件にだけ示す
+    fn criteria(&mut self, id: GoalId, all: &[(CriterionId, u32)]) -> Result<Vec<Value>, Refusal> {
+        let view = self.view;
+        let standing = criteria_standing(view, id)?;
+        let mut shown = Vec::new();
+        for (criterion, revision) in all {
+            let (text, children) = view.criterion(*criterion, *revision)?.ok_or_else(broken)?;
+            let Some(text) = self.text("criteria", Some(text))? else {
+                continue;
+            };
+            let mut value = json!({
+                "id": criterion.0.to_string(), "text": text,
+                "requires": self.links("requires", children.into_iter().map(Obj::from))?,
+                "result": Assessed::Unknown.name(), "evidence": [], "note": null,
+                "assessed_by": null, "needs_recheck": [],
+            });
+            if let Some(last) = view.assessment(*criterion, *revision)? {
+                let mut evidence = Vec::new();
+                for (id, _) in &last.evidence {
+                    evidence.extend(self.cited("evidence", *id)?.map(|own| own.to_string()));
+                }
+                let more = json!({
+                    "result": last.result.name(), "evidence": evidence,
+                    "note": self.text("note", last.note)?,
+                    "assessed_by": actor_ref(last.act.decided_by),
+                });
+                merge(&mut value, more);
+            }
+            let same = |own: &&CriterionStanding| (own.id, own.revision) == (*criterion, *revision);
+            if let Some(own) = standing.iter().find(same) {
+                value["needs_recheck"] = self.needs_recheck(id, own)?.into();
+            }
+            shown.push(value);
+        }
+        Ok(shown)
+    }
+
+    /// 送れない相手に何かが起きたことは、伏せた印も付けずに省く
+    fn needs_recheck(&self, goal: GoalId, own: &CriterionStanding) -> Result<Vec<Value>, Refusal> {
+        let all = own.recheck_for(self.view, self.reader)?.into_iter();
+        let all = all.map(|own| {
+            let (code, on, version) = match own {
+                Recheck::ChildReopened(id) => ("child_reopened", id.into(), None),
+                Recheck::ReportNotAccepted(id) => ("report_not_accepted", id.into(), None),
+                Recheck::EvidenceLost(obj, version) => ("evidence_lost", obj, version),
+                // どこを指していたかを示せないので、参照を持つ目標を示す
+                Recheck::ReferenceErased(_) => ("evidence_lost", goal.into(), None),
+            };
+            json!({"code": code, "ref": reference(on, version)})
+        });
+        Ok(all.collect())
     }
 
     fn task(&mut self, own: &Task, version: Option<Ver>) -> Result<Value, Refusal> {
@@ -562,6 +653,17 @@ impl<'a, 'b> Page<'a, 'b> {
     /// 参照。WMHの対象なら、その対象も送れるときだけ返す
     fn cited(&mut self, name: &'static str, id: RefId) -> Result<Option<Ref>, Refusal> {
         let to = self.reference(name, id)?;
+        self.reached(name, to)
+    }
+
+    /// [`Page::cited`] と同じ。後で外した参照も返す
+    pub fn ever_cited(&mut self, name: &'static str, id: RefId) -> Result<Option<Ref>, Refusal> {
+        let (.., to) = self.view.ever_reference(id)?.ok_or_else(broken)?;
+        let to = self.words(name, to)?;
+        self.reached(name, to)
+    }
+
+    fn reached(&mut self, name: &'static str, to: Option<Ref>) -> Result<Option<Ref>, Refusal> {
         if let Some(Ref::Wmh(obj, ..)) = &to
             && self.link(name, Some(*obj))?.is_none()
         {

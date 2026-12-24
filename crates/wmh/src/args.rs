@@ -51,6 +51,7 @@ impl Args {
                 )));
             }
         }
+        let args = joined(args);
         let own = command().try_get_matches_from(args).map_err(bad_usage)?;
         let (mut words, mut at) = (Vec::new(), own);
         while let Some((word, below)) = at.remove_subcommand() {
@@ -151,9 +152,11 @@ fn switch(name: &'static str) -> Arg {
     Arg::new(name).long(name).action(ArgAction::SetTrue)
 }
 
-fn leaf(name: &'static str, operation: &Operation) -> Command {
-    let mut own = Command::new(name).disable_help_flag(true);
-    let (options, switches): (&[&'static str], &[&'static str]) = match operation.run {
+type Names = &'static [&'static str];
+
+/// どの操作にも共通の指定のうち、その操作に使えるもの。値を取るものと、取らないもの
+fn common(operation: &Operation) -> (Names, Names) {
+    match operation.run {
         Run::Version => (&[], &[]),
         Run::Init => (&INIT, &SWITCHES),
         Run::Read(_) => (&READ, &[]),
@@ -162,21 +165,46 @@ fn leaf(name: &'static str, operation: &Operation) -> Command {
             (&CHANGE[..CHANGE.len() - 1], &SWITCHES)
         }
         Run::Change(_) | Run::ChangeEach(_) => (&CHANGE, &SWITCHES),
-    };
+    }
+}
+
+fn leaf(name: &'static str, operation: &Operation) -> Command {
+    let mut own = Command::new(name).disable_help_flag(true);
+    let (options, switches) = common(operation);
     let options = options.iter().chain(operation.texts);
     own = own.args(options.map(|name| Arg::new(*name).long(long(name))));
     own = own.args(switches.iter().map(|name| switch(name)));
-    // `--admin` だけなら真。`--admin no` で偽
+    // `--admin` だけなら真。`--admin no` で偽。[`joined`] が、いつも値を付けた形にする
     own = own.args(operation.flags.iter().map(|name| {
-        let flag = Arg::new(*name).long(long(name)).num_args(0..=1);
-        flag.default_missing_value("yes")
-            .value_parser(["yes", "no"])
+        let flag = Arg::new(*name).long(long(name)).require_equals(true);
+        flag.value_parser(["yes", "no"])
     }));
     match operation.refs {
         Refs::None | Refs::Inside => own,
         Refs::One => own.arg(Arg::new("refs").required(true)),
-        Refs::Many => own.arg(Arg::new("refs").required(true).num_args(1..)),
+        Refs::Many => own.arg(Arg::new("refs").required(true).action(ArgAction::Append)),
     }
+}
+
+/// 真偽の指定を、`--名前=値` の形にする。後に続く対象の参照を、その値と読み違えないため
+fn joined(args: &[OsString]) -> Vec<OsString> {
+    let flags = OPERATIONS.iter().flat_map(|own| own.flags);
+    let flags: Vec<String> = flags.map(|name| format!("--{}", long(name))).collect();
+    let mut all = Vec::new();
+    let mut args = args.iter().peekable();
+    while let Some(own) = args.next() {
+        let Some(name) = own
+            .to_str()
+            .filter(|own| flags.iter().any(|flag| flag == own))
+        else {
+            all.push(own.clone());
+            continue;
+        };
+        let value = args.next_if(|next| *next == "yes" || *next == "no");
+        let value = value.and_then(|own| own.to_str()).unwrap_or("yes");
+        all.push(format!("{name}={value}").into());
+    }
+    all
 }
 
 /// 項目の名前を、指定の名前にする
@@ -202,4 +230,151 @@ fn bad_usage(error: clap::Error) -> Refusal {
         Some(name) => format!("指定の書き方が合わない: {name}"),
         None => "指定の書き方が合わない".into(),
     })
+}
+
+// ---- 使い方 ----
+
+/// 指定の説明。項目には、名前だけを出す
+const ABOUT: [(&str, &str); 20] = [
+    ("json", "返事を、約束の形のJSONで出す"),
+    ("space", "データの領域。扱えるのは main だけ"),
+    ("data", "データの根元。絶対パス"),
+    ("as", "操作する人。wmh:actor/<ID>"),
+    ("for", "読む相手。human、index、ai、ai:<プロバイダ>"),
+    (
+        "decided-by",
+        "代わりに記録するときの、判断した人。--source も要る",
+    ),
+    ("channel", "経路。cli か screen"),
+    ("source", "発端の参照。@<ファイル> なら、ファイルから読む"),
+    ("op", "操作ID（ULID）。同じIDで送り直すと、一度だけ反映する"),
+    ("input", "項目をJSONで渡すファイル。- なら標準入力"),
+    ("expect", "読んだときの更新番号。違っていれば断る"),
+    ("dry-run", "何が変わるかを示し、保存しない"),
+    (
+        "secret-checked",
+        "秘密らしい文字列を、秘密ではないと確かめた",
+    ),
+    ("limit", "返す件数。200まで"),
+    ("after", "続きを読む位置。前の返事の next"),
+    ("type", "変化の種類。コンマで区切って、いくつでも"),
+    ("wait", "変化があるまで待つ秒数。3600まで"),
+    ("to", "相手"),
+    ("show_restricted", "制限のあるものも、題を出す"),
+    ("help", "この使い方"),
+];
+
+fn about(name: &str) -> &'static str {
+    let found = ABOUT.iter().find(|(own, _)| *own == name);
+    found.map_or("", |(_, about)| about)
+}
+
+/// `--help` があれば、人向けの使い方。操作が分かれば、その操作のもの、語の途中までなら、その下の一覧
+pub fn help(args: &[OsString]) -> Option<String> {
+    if !args.iter().any(|own| own == "--help") {
+        return None;
+    }
+    let mut words = Vec::new();
+    let mut args = args.iter().filter_map(|own| own.to_str());
+    while let Some(own) = args.next() {
+        if own == "--space" {
+            args.next();
+        } else if !own.starts_with('-') {
+            words.push(own);
+        }
+    }
+    let first = words.first().copied().unwrap_or_default();
+    let two = words.get(..2).unwrap_or_default().join(" ");
+    let found = OPERATIONS
+        .iter()
+        .find(|own| own.name == two || own.name == first);
+    Some(found.map_or_else(|| overview(first), usage))
+}
+
+/// 操作の一覧。`group` の操作があれば、それだけ
+fn overview(group: &str) -> String {
+    let below = |own: &&Operation| own.name.split(' ').next() == Some(group);
+    let mut all: Vec<&Operation> = OPERATIONS.iter().filter(below).collect();
+    if all.is_empty() {
+        all = OPERATIONS.iter().collect();
+    }
+    let mut out = String::from("使い方: wmh <操作> [対象] [指定]\n\n操作:\n");
+    let rows = all.iter().map(|own| (own.name.to_owned(), own.about));
+    table(&mut out, rows.collect());
+    out + "\n操作ごとの使い方: wmh <操作> --help"
+}
+
+fn usage(operation: &Operation) -> String {
+    let target = match operation.refs {
+        Refs::None | Refs::Inside => "",
+        Refs::One => " <対象>",
+        Refs::Many => " <対象>...",
+    };
+    let (name, about_it) = (operation.name, operation.about);
+    let mut out = format!("{about_it}\n\n使い方: wmh {name}{target} [指定]\n");
+    let reads = matches!(operation.run, Run::Read(_) | Run::Version);
+    let value = |name: &&str| (format!("--{} <値>", long(name)), about(name));
+    let mut items: Vec<_> = operation.texts.iter().map(value).collect();
+    items.extend(operation.flags.iter().map(|name| {
+        let values = if reads { "" } else { " [yes|no]" };
+        (format!("--{}{values}", long(name)), about(name))
+    }));
+    if !reads && (!items.is_empty() || !operation.only_json.is_empty()) {
+        out += "\n項目（--input のJSONでも渡せる。名前の - は _ にする）:\n";
+        table(&mut out, std::mem::take(&mut items));
+        if !operation.only_json.is_empty() {
+            let all = operation.only_json.join("、");
+            out += &format!("  JSONでだけ渡せる項目: {all}\n");
+        }
+    }
+    let (options, switches) = common(operation);
+    items.extend(options.iter().map(value));
+    let switches = switches.iter().chain(&["json", "help"]);
+    items.extend(switches.map(|name| (format!("--{name}"), about(name))));
+    items.push(value(&"space"));
+    out += "\n指定:\n";
+    table(&mut out, items);
+    out.trim_end().into()
+}
+
+/// 名前と説明を、説明の始まりをそろえて並べる
+fn table(out: &mut String, rows: Vec<(String, &str)>) {
+    // `値` は、端末で2文字分の幅を取る
+    let width = |own: &str| {
+        own.chars()
+            .map(|c| if c.is_ascii() { 1 } else { 2 })
+            .sum::<usize>()
+    };
+    let most = rows.iter().map(|(own, _)| width(own)).max().unwrap_or(0);
+    for (name, about) in rows {
+        let pad = " ".repeat(most - width(&name) + 2);
+        *out += format!("  {name}{pad}{about}").trim_end();
+        out.push('\n');
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 真偽の項目の名前は、ほかの操作の、文字の項目や指定の名前と重ならない
+    #[test]
+    fn a_flag_is_a_flag_everywhere() {
+        let texts = OPERATIONS.iter().flat_map(|own| own.texts);
+        let others: Vec<&str> = texts.chain(&CHANGE).chain(&GLOBAL).copied().collect();
+        for flag in OPERATIONS.iter().flat_map(|own| own.flags) {
+            assert!(!others.contains(flag), "{flag}");
+        }
+    }
+
+    #[test]
+    fn every_common_option_is_explained() {
+        for operation in OPERATIONS {
+            assert!(!operation.about.is_empty(), "{}", operation.name);
+            let (options, switches) = common(operation);
+            for name in options.iter().chain(switches).chain(&GLOBAL) {
+                assert!(!about(name).is_empty(), "{name}");
+            }
+        }
+    }
 }
