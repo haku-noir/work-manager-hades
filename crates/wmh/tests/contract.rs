@@ -1,0 +1,324 @@
+//! 約束（`contracts/WMH-IO.md`、`COMMON-CONTRACT.md` の1章）の全体を、漏れなく呼んでいるかを確かめる。
+//! 一つずつの例との比べは、`examples.rs`、`cli.rs`、`redact.rs`、`export.rs` にある。
+
+mod common;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+
+use common::world::World;
+use common::{Caller, Out, Place, contract};
+use serde_json::{Value, json};
+
+/// 呼べない例と、そのわけ。例が増えて、どの試験も呼ばなければ落ちる
+const NOT_CALLED: [(&str, &str); 0] = [];
+
+/// 呼ぶが、返事の全体は比べられない例と、比べていない所
+const PARTLY: [(&str, &str); 19] = [
+    ("backup-create.ok", "控えの番号、日時、位置、件数、名前"),
+    (
+        "backup-create.to-by-person",
+        "控えの番号、日時、位置、件数、名前",
+    ),
+    (
+        "backup-list.ok",
+        "控えの番号、日時、位置、件数、名前、作った順",
+    ),
+    ("backup-restore.cannot-reapply", "操作ID"),
+    (
+        "backup-restore.database-broken",
+        "返す値。項目の名前と、番号の引き継ぎ方は比べる",
+    ),
+    ("backup-restore.ok", "控えの番号、位置、当て直した数、名前"),
+    ("backup-verify.ok", "控えの番号、日時、位置、件数、名前"),
+    (
+        "changes.acceptance",
+        "操作IDと時刻。取り消しは、試験の中で行う",
+    ),
+    ("changes.more", "残りの件数"),
+    ("changes.ok", "位置"),
+    (
+        "changes.visibility",
+        "位置と時刻、例に載っていない成果物の変化。変更は、試験の中で行う",
+    ),
+    ("diff.task", "参照する資料の違い。例の世界の作り方による"),
+    ("doc-add.secret", "渡す本文。例の文は、鍵の代わりの文"),
+    ("history.ok", "題と権利の直し。例に載っていない"),
+    (
+        "history.report-returned",
+        "題と権利の直し。例に載っていない",
+    ),
+    ("links.thread", "件数と頁の切れ目"),
+    ("redact.count-given", "控えの数と、秘密を無効にする知らせ"),
+    ("redact.ok", "控えの数、場所、時刻"),
+    (
+        "resolve.lost-version",
+        "版と更新番号、時刻。控えから戻すのは、試験の中で行う",
+    ),
+];
+
+/// まだ `unsupported` を返す呼び方と、そのわけ
+const UNSUPPORTED: [(&str, &str); 4] = [
+    (
+        "backup create --dry-run",
+        "控えを作る操作の、試す形を作っていない",
+    ),
+    (
+        "backup restore --dry-run",
+        "戻す操作の、試す形を作っていない",
+    ),
+    ("export --dry-run", "書き出す操作の、試す形を作っていない"),
+    ("init --dry-run", "領域を作る操作の、試す形を作っていない"),
+];
+
+fn examples() -> BTreeMap<String, Value> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/wmh-io/examples");
+    let all = fs::read_dir(folder).unwrap().map(|own| {
+        let name = own.unwrap().file_name().into_string().unwrap();
+        let name = name.strip_suffix(".json").unwrap().to_owned();
+        let own = contract(&format!("wmh-io/examples/{name}.json"));
+        (name, own)
+    });
+    all.collect()
+}
+
+/// どの例も、どれかの試験が呼ぶか、呼べないわけがある
+#[test]
+fn every_example_is_called() {
+    let sources = [
+        include_str!("cli.rs"),
+        include_str!("examples.rs"),
+        include_str!("export.rs"),
+        include_str!("redact.rs"),
+    ];
+    let lines = sources.iter().flat_map(|own| own.lines());
+    let code: Vec<&str> = lines
+        .filter(|own| !own.trim_start().starts_with("//"))
+        .collect();
+    let code = code.join("\n");
+    let all: BTreeSet<String> = examples().into_keys().collect();
+    let left = all
+        .iter()
+        .filter(|own| !code.contains(&format!("\"{own}\"")));
+    let left: Vec<&str> = left.map(String::as_str).collect();
+    let known = NOT_CALLED.map(|own| own.0);
+    assert_eq!(left, known, "どの試験も呼んでいない例");
+    for (name, why) in NOT_CALLED.iter().chain(&PARTLY) {
+        assert!(all.contains(*name) && !why.is_empty(), "{name}");
+    }
+}
+
+/// 例の引数。`--json` を除く。例にある絶対パスは、本物の場所を触らないように、一時フォルダの中に替える
+fn argv(place: &Place, example: &Value) -> Vec<String> {
+    let all = example["argv"].as_array().unwrap()[1..].iter();
+    let all = all.map(|own| {
+        own.as_str()
+            .unwrap()
+            .replace("D:/cosmos", &place.path("ours"))
+    });
+    let all: Vec<String> = all.filter(|own| own != "--json").collect();
+    assert!(
+        all.iter()
+            .all(|own| !own.contains(":/") || own.contains(&place.path("")[..]))
+    );
+    all
+}
+
+fn caller<'a>(place: &'a Place, example: &Value) -> Caller<'a> {
+    let mut own = place.with(&[]);
+    for (name, value) in example["env"].as_object().unwrap() {
+        own = own.set(name, value.as_str().unwrap());
+    }
+    own
+}
+
+fn call(place: &Place, example: &Value, args: &[String]) -> Out {
+    let input = Some(&example["input"]).filter(|own| !own.is_null());
+    let mut input = input.map(Value::to_string);
+    if args.iter().any(|own| own == "--match") {
+        input = Some("どこにもない文字列".into());
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    caller(place, example).run(&args, input.as_deref().map(str::as_bytes))
+}
+
+/// 対象の参照を、指定の後に回す。操作の名前と、値を取る指定の組は、崩さない
+fn turned(op: &str, args: &[String]) -> Vec<String> {
+    let words = op.split(' ').count();
+    let (name, rest) = args.split_at(words);
+    let at = rest.iter().position(|own| own.starts_with("--"));
+    let (targets, options) = rest.split_at(at.unwrap_or(rest.len()));
+    [name, options, targets].concat()
+}
+
+/// 新しく作られるもののIDをそろえる
+fn even(out: &Out) -> Value {
+    let mut own = out.json();
+    for item in own["data"]["items"].as_array_mut().into_iter().flatten() {
+        if item["made"] == true {
+            item["ref"] = "作られたもの".into();
+        }
+    }
+    for warning in own["warnings"].as_array_mut().into_iter().flatten() {
+        warning["ref"].take();
+    }
+    for key in ["grant", "record"] {
+        if own["data"][key].is_string() {
+            own["data"][key].take();
+        }
+    }
+    own
+}
+
+/// DBのフォルダの、ファイルの名前と中身。共有メモリのファイルは、読むだけでも変わる
+fn saved(place: &Place) -> BTreeMap<String, Vec<u8>> {
+    let mut all = BTreeMap::new();
+    let mut folders = vec![place.db().parent().unwrap().to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for own in fs::read_dir(folder).unwrap() {
+            let own = own.unwrap().path();
+            let name = own.to_str().unwrap().to_owned();
+            if own.is_dir() {
+                folders.push(own);
+            } else if !name.ends_with("-shm") {
+                let bytes = fs::read(&own).unwrap();
+                if !(name.ends_with("-wal") && bytes.is_empty()) {
+                    all.insert(name, bytes);
+                }
+            }
+        }
+    }
+    all
+}
+
+/// `ops.json` のすべての操作が、成功の例のとおりに呼べる。変更の操作は `--dry-run` で呼び、何も保存しない。
+/// 対象と指定の順を入れ替えても、同じ返事になる。`--json` を付けなければ、同じ終了コードで、人向けに出る
+#[test]
+fn every_operation_works() {
+    let examples = examples();
+    let ops = contract("wmh-io/ops.json");
+    let ops = ops["ops"].as_array().unwrap();
+    let work = |ops: &[Value]| -> Vec<String> {
+        let mut unsupported = Vec::new();
+        for own in ops {
+            let op = own["op"].as_str().unwrap();
+            let changes = own["type"] == "change";
+            // 会話の値のファイルが要る例は、`examples.rs` で用意する
+            // 位置を渡す例は、世代が例の世界のものなので、位置を省く例を使う
+            let example = examples.iter().find(|(name, own)| {
+                let plain = own["env"]["WMH_AI"].is_null() && !own.to_string().contains("--after");
+                own["op"] == op
+                    && own["stdout"]["ok"] == true
+                    && (plain || *name == "changes.start")
+            });
+            let (_, example) = example.unwrap_or_else(|| panic!("成功の例がない: {op}"));
+            let place = Place::new();
+            World::full(&place);
+            let mut args = argv(&place, example);
+            if changes && !args.iter().any(|own| own == "--dry-run") {
+                args.push("--dry-run".into());
+            }
+            if op == "backup verify" {
+                let made = place.with(&[]).ok("backup list", &[], None);
+                args[2] = made["data"]["backups"][0]["id"].as_str().unwrap().into();
+            }
+            let before = saved(&place);
+            let json = |args: &[String]| {
+                let out = call(&place, example, &[args, &["--json".into()]].concat());
+                common::shape::check(op, &out.json(), out.code);
+                out
+            };
+            let first = json(&args);
+            if first.json()["error"]["code"] == "unsupported" {
+                unsupported.push(format!("{op} --dry-run"));
+                continue;
+            }
+            assert_eq!(first.code, 0, "{op}: {}", first.stdout);
+            let other = json(&turned(op, &args));
+            assert_eq!(even(&other), even(&first), "{op}");
+            // 人向け。標準エラーには、変更の操作の、操作IDの行だけが出る
+            let human = call(&place, example, &args);
+            assert_eq!((human.code, &human.stderr), (0, &first.stderr), "{op}");
+            assert!(!human.stdout.trim().is_empty(), "{op}");
+            assert!(!human.stdout.starts_with('{'), "{op}");
+            assert_eq!(human.stderr.starts_with("op: "), changes, "{op}");
+            assert_eq!(human.stderr.lines().count(), usize::from(changes), "{op}");
+            assert!(before == saved(&place), "{op}: ファイルが変わった");
+        }
+        unsupported
+    };
+    let mut unsupported: Vec<String> = std::thread::scope(|scope| {
+        let parts = ops.chunks(ops.len().div_ceil(6));
+        let parts: Vec<_> = parts.map(|own| scope.spawn(|| work(own))).collect();
+        let parts = parts.into_iter().flat_map(|own| own.join().unwrap());
+        parts.collect()
+    });
+    unsupported.sort();
+    assert_eq!(unsupported, UNSUPPORTED.map(|own| own.0));
+    assert!(UNSUPPORTED.iter().all(|own| !own.1.is_empty()));
+}
+
+/// 断る例は、`--json` を付けなければ、同じ終了コードで、理由を標準エラーに出す。標準出力には何も出さない。
+/// 終了コードの0から4までが、どれも一度は出る
+#[test]
+fn refusals_are_told_to_people_with_the_same_exit_code() {
+    let place = Place::new();
+    World::full(&place);
+    let mut codes = BTreeSet::from([0]);
+    let mut names = BTreeSet::new();
+    let listed = contract("wmh-io/ops.json");
+    let listed = &listed["exit_codes"];
+    for (name, example) in examples() {
+        let args = argv(&place, &example);
+        let error = &example["stdout"]["error"];
+        // 用意の要る例は、`--json` でも、例とは違う答えになる。`init` は、設定ファイルを作ることがある
+        if example["exit"] == 0 || example["op"] == "init" {
+            continue;
+        }
+        let with = call(&place, &example, &[&args[..], &["--json".into()]].concat());
+        if with.json()["error"]["code"] != error["code"] {
+            continue;
+        }
+        let without = call(&place, &example, &args);
+        assert_eq!(without.code, with.code, "{name}");
+        assert_eq!(json!(without.code), example["exit"], "{name}");
+        assert_eq!(without.stdout, "", "{name}");
+        let told = without.stderr.strip_prefix(&with.stderr).unwrap();
+        assert!(told.starts_with("wmh: "), "{name}: {told}");
+        let code = error["code"].as_str().unwrap();
+        assert!(told.contains(&format!("（{code}")), "{name}: {told}");
+        for own in error["refs"].as_array().unwrap() {
+            assert!(told.contains(own.as_str().unwrap()), "{name}: {told}");
+        }
+        codes.insert(without.code);
+        names.insert(code.to_owned());
+    }
+    // 接続できないものと、内部の異常
+    let example = contract("wmh-io/examples/resolve.internal.json");
+    for (sql, code) in [("UPDATE tasks SET ai = '{'", 4), ("", 3)] {
+        if sql.is_empty() {
+            fs::write(place.db(), "DBではないもの").unwrap();
+        } else {
+            let conn = rusqlite::Connection::open(place.db()).unwrap();
+            conn.execute_batch(sql).unwrap();
+        }
+        let out = call(&place, &example, &argv(&place, &example));
+        assert_eq!(
+            (out.code, out.stdout.as_str()),
+            (code, ""),
+            "{}",
+            out.stderr
+        );
+        assert!(out.stderr.starts_with("wmh: "), "{}", out.stderr);
+        codes.insert(out.code);
+    }
+    let all: BTreeSet<i32> = listed
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(|own| own.parse().unwrap())
+        .collect();
+    assert_eq!(codes, all);
+    assert!(names.len() >= 7, "{names:?}");
+}
