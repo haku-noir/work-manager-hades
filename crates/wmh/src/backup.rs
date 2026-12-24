@@ -58,6 +58,10 @@ pub fn restore(call: &Call) -> Result<Reply, Refusal> {
         }
     };
     let (request, store) = (call.request()?, call.store()?);
+    let (source, conversation) = (request.source.as_ref(), &request.conversation);
+    if let Some(refusal) = call.secret(&content["fields"], source, conversation) {
+        return Err(refusal);
+    }
     let input = Input::new("backup restore", &content);
     let own = store.restore(&request, &input, from, accept_loss)?;
     let own = own.ok_or_else(missing)?;

@@ -22,6 +22,7 @@ mod backup;
 mod change;
 mod changes;
 mod notes;
+mod redact;
 mod restore;
 use change::Fresh;
 use wmh_rules::Ids;
@@ -82,6 +83,11 @@ impl Process {
     }
 
     fn start(root: &Path, stop_at: Option<&str>, task: &str) -> Self {
+        Self::start_in(root, stop_at, task, None)
+    }
+
+    /// `temporary` があれば、OSの一時フォルダの代わりにする
+    fn start_in(root: &Path, stop_at: Option<&str>, task: &str, temporary: Option<&Path>) -> Self {
         let mut command = Command::new(std::env::current_exe().unwrap());
         command
             .args(["--exact", "tests::child_process", "--ignored"])
@@ -92,6 +98,9 @@ impl Process {
             .stdout(Stdio::piped());
         if let Some(point) = stop_at {
             command.env(STOP_AT, point);
+        }
+        for name in temporary.map_or(&[][..], |_| &["TMP", "TEMP", "TMPDIR", "SQLITE_TMPDIR"]) {
+            command.env(name, temporary.unwrap());
         }
         Self(command.spawn().unwrap())
     }
@@ -140,6 +149,7 @@ fn child_process() {
         "init" => println!("result={:?}", init(&patient(root), GENERATION)),
         "claim" => println!("result={:?}", claim_data_root(&places(root))),
         task if task.starts_with("back ") => backup::child(&patient(root), &task[5..]),
+        task if task.starts_with("redact ") => redact::child(&patient(root), &task[7..]),
         task if task.starts_with("rescue ") => restore::rescue(&patient(root), &task[7..]),
         task if task.starts_with("restore ") => restore::child(&patient(root), &task[8..]),
         task if task.starts_with("shut ") => notes::child(&patient(root), &task[5..]),

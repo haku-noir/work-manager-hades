@@ -13,6 +13,7 @@ mod error;
 mod listed;
 mod lock;
 mod notes;
+mod redact;
 mod request;
 mod restore;
 mod schema;
@@ -36,6 +37,7 @@ pub use config::{
 };
 pub use error::StoreError;
 pub use listed::Listed;
+pub use redact::{ERASED, Outside, OutsideKind, Place, Redacted, What, Words};
 pub use request::{ChangeError, Done, Input, Reply};
 pub use restore::{Restored, Source};
 pub use show::{Achieved, DocText, Integrated};

@@ -13,6 +13,7 @@ rusqlite.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 toml.workspace = true
+unicode-normalization.workspace = true
 wmh-rules = { path = "../wmh-rules" }
 
 [dev-dependencies]

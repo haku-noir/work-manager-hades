@@ -36,6 +36,9 @@ pub(crate) struct Effect {
     pub top: u64,
     /// 前からある対象と、新しく送れなくなった分だけの値
     pub shut: Vec<(Obj, Audience)>,
+    /// 消した文章のIDと、何回目の消去になるか。それと、消した操作
+    pub gone: Vec<(String, i64)>,
+    pub op: String,
 }
 
 /// まだ記録に書けていない行の中身
@@ -93,6 +96,10 @@ pub(crate) fn note(
         .collect::<Result<_, _>>()?;
     let known = told.len();
     told.extend(effect.shut.iter().map(|(obj, own)| shut(*obj, own, time)));
+    told.extend(effect.gone.iter().map(|(text, erasures)| {
+        json!({"kind": "gone", "text": text, "erasures": erasures, "at": time, "op": effect.op})
+            .to_string()
+    }));
     if write(tx, folder, at, effect.top, &told, met)? {
         tx.execute("DELETE FROM unsaid", [])?;
         return Ok(false);

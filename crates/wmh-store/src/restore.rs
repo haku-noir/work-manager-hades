@@ -24,6 +24,7 @@ use crate::backup::{
 use crate::codec::{ai_text, broken, event_value, named, number, read_ai_value, ulid};
 use crate::lock::Lock;
 use crate::notes::{self, FOLDER};
+use crate::redact::{self, versions_with, whole};
 use crate::request::{Key, Record};
 use crate::store::Replacing;
 use crate::{ChangeError, DbView, Input, Position, Store, StoreError, Trouble};
@@ -40,8 +41,6 @@ const TABLES: [(Kind, &str, bool); 9] = [
     (Kind::Artifact, "artifacts", true),
     (Kind::Question, "questions", true),
 ];
-/// 全体を消した文章
-pub(crate) const ERASED: &str = "［消去］";
 /// 書き戻すときに、一度に写すページの数。鍵は、終わるまで放さない
 const PAGES: i32 = 50;
 /// 使った番号の分からない控えから戻すときに、番号を数え始める時刻（2026年1月1日0時、UTC）と、番号を一つ進める
@@ -94,6 +93,8 @@ struct Known<'a> {
     after: Vec<Value>,
     /// `after` が、途切れずにそろっているか
     whole: bool,
+    /// 今のDBにある、まだ直していない控えの文章の、消した回数と、消した後の本文
+    left: BTreeMap<String, (i64, Option<String>)>,
     /// 使ったかもしれない番号の上限。決められなければ、そのわけ
     limit: Result<u64, StoreError>,
 }
@@ -158,6 +159,8 @@ impl Store {
             _ => None,
         };
         if let Some(conn) = &mut live {
+            // 控えが直っていれば、戻すときに、消した分を探さなくてよい
+            self.finish_erasing(conn, deadline)?;
             let tx = conn.transaction().map_err(StoreError::from)?;
             let key = Key::of(&DbView(&tx), request, input);
             if let Some(record) = Record::find(&tx, request.op)? {
@@ -242,12 +245,18 @@ impl Store {
         };
         let mut after = linked.after;
         after.extend(unsaid.iter().cloned());
+        // 今のDBが読めないか古ければ、片付けの続きを、表でなく記録から決める
+        let behind = live.is_none() || !(sure && ahead.is_empty());
         let known = Known {
             now: live.as_ref().map(DbView),
             ahead,
             sure,
             after,
             whole: linked.whole,
+            left: match &live {
+                Some(conn) => redact::left(conn)?,
+                None => BTreeMap::new(),
+            },
             limit,
         };
         let tx = own
@@ -263,6 +272,14 @@ impl Store {
         match &live {
             Some(conn) => carry(conn, &tx)?,
             None => notes::adopt(&tx, known.limit.clone()?)?,
+        }
+        // 控えの中と空き領域に、消したものが残っていることがある
+        if behind || fixed.redacted > 0 {
+            let lines = match behind {
+                true => notes::whole(&self.folder)?.bodies(),
+                false => Vec::new(),
+            };
+            redact::after_restore(&tx, &[lines, unsaid.clone()].concat())?;
         }
         let generation = new_id(request.at)?.to_string();
         tx.execute("DELETE FROM backup_info", [])
@@ -340,6 +357,10 @@ impl Store {
         }
         drop(own);
         drop(made);
+        // もう戻したので、片付けられなくても、次の操作に任せる
+        if let Ok(mut conn) = self.open_to_write(deadline) {
+            let _ = self.finish_erasing(&mut conn, deadline);
+        }
         done.troubles = met.all();
         // もう書き戻したので、確かめられないだけの失敗も、途中で止まったのと同じに扱い、送り直してもらう
         match self.generation() {
@@ -405,6 +426,12 @@ impl Store {
             }
         }
     }
+}
+
+/// 対象の種類の表
+pub(crate) fn table_of(kind: Kind) -> Result<&'static str, StoreError> {
+    let own = TABLES.iter().find(|own| own.0 == kind);
+    Ok(own.ok_or_else(broken)?.1)
 }
 
 impl Known<'_> {
@@ -568,7 +595,7 @@ impl Known<'_> {
     /// 消した跡があるか、今のDBにない文章
     fn texts(&self, tx: &Transaction) -> Result<Vec<Text>, StoreError> {
         let read = |view: &DbView, id: Option<&str>| {
-            let sql = "SELECT id, of_kind, of_id, field, erasures, op_id FROM texts
+            let sql = "SELECT id, of_kind, of_id, field, erasures FROM texts
                        WHERE ?1 IS NULL OR id = ?1";
             view.all(sql, [id], |row| {
                 Ok(Text {
@@ -578,7 +605,6 @@ impl Known<'_> {
                         id: ulid(row, "of_id")?,
                     },
                     field: row.get("field")?,
-                    op: row.get("op_id")?,
                     erasures: row.get("erasures")?,
                     now: None,
                 })
@@ -618,9 +644,17 @@ impl Known<'_> {
             .filter(|line| line["kind"] == "gone" && line["text"] == *id);
         let gone = gone.filter_map(|line| line["erasures"].as_i64()).max();
         let now = own.now.filter(|now| *now > own.erasures);
+        let left = self
+            .left
+            .get(&id)
+            .filter(|(count, _)| *count > own.erasures);
         let (body, count) = match (gone, now) {
+            (_, None) if let Some((count, body)) = left => match body {
+                Some(body) => (body.clone(), *count),
+                None => (whole(tx, &id)?, *count),
+            },
             (Some(gone), now) if gone > own.erasures.max(now.unwrap_or_default()) => {
-                (ERASED.to_owned(), gone)
+                (whole(tx, &id)?, gone)
             }
             (_, Some(count)) => {
                 let sql = "SELECT body FROM texts WHERE id = ?1";
@@ -631,24 +665,14 @@ impl Known<'_> {
         };
         let sql = "SELECT body FROM texts WHERE id = ?1";
         let old: String = tx.query_row(sql, [&id], |row| row.get(0))?;
-        let sql = "UPDATE texts SET body = ?2, erasures = ?3 WHERE id = ?1";
-        tx.execute(sql, (&id, &body, count))?;
+        redact::erase(tx, &id, own.of, &body, count)?;
         if body == old {
             return Ok(());
         }
-        tx.execute(
-            "UPDATE requests SET input = NULL WHERE op_id = ?1",
-            [&own.op],
-        )?;
-        let version = version_with(tx, own)?;
-        act.tell(
-            tx,
-            EventKind::Redacted,
-            own.of,
-            version,
-            Some(&own.field),
-            None,
-        )?;
+        for version in versions_with(tx, &id, own.of, &own.field)? {
+            let op = act.op.0.to_string();
+            redact::tell(tx, &op, own.of, version, &own.field, &None)?;
+        }
         fixed.redacted += 1;
         Ok(())
     }
@@ -658,27 +682,9 @@ struct Text {
     id: TextId,
     of: Obj,
     field: String,
-    /// 書いた操作
-    op: String,
     /// 消した回数。控えの中と、今のDBのもの
     erasures: i64,
     now: Option<i64>,
-}
-
-/// その文章を使っている、最も新しい版。版に入らない文章なら、対象の今の版
-fn version_with(conn: &Connection, own: &Text) -> Result<Option<Ver>, StoreError> {
-    let sql = "SELECT max(version) FROM (
-         SELECT version FROM goal_versions WHERE ?1 IN (outcome, scope, out_of_scope)
-         UNION ALL SELECT version FROM task_versions
-             WHERE ?1 IN (purpose, scope, out_of_scope, integrate_into)
-         UNION ALL SELECT version FROM acceptance_conditions WHERE text = ?1
-         UNION ALL SELECT version FROM question_versions WHERE ?1 IN (text, recommended_reason)
-         UNION ALL SELECT version FROM question_options WHERE ?1 IN (label, text)
-         UNION ALL SELECT version FROM document_versions WHERE ?1 IN (body, note)
-         UNION ALL SELECT version FROM artifact_versions WHERE ?1 IN (place, digest))";
-    let found: Option<u64> = conn.query_row(sql, [own.id.0.to_string()], |row| row.get(0))?;
-    let now = version_of(DbView(conn).object(own.of)?.as_ref()).now;
-    Ok(found.and_then(Ver::new).or(now))
 }
 
 /// 対象ごとの、控えの値と、当て直した値
@@ -779,14 +785,20 @@ impl Acting {
     }
 }
 
-/// 控えの後の記録についてDBが覚えていることと、戻す操作の成功の記録は、戻さずに引き継ぐ。成功の記録まで
-/// 戻すと、送り直しで、もう一度戻してしまう
+/// 控えの後の記録についてDBが覚えていることと、戻す操作と消す操作の成功の記録は、戻さずに引き継ぐ。成功の
+/// 記録まで戻すと、送り直しで、もう一度戻すか、後から書いた文章まで消してしまう
 fn carry(now: &Connection, tx: &Transaction) -> Result<(), StoreError> {
-    tx.execute_batch("DELETE FROM notes; DELETE FROM troubles;")?;
+    tx.execute_batch(
+        "DELETE FROM notes; DELETE FROM troubles;
+         DELETE FROM erasing; DELETE FROM unpacked;",
+    )?;
     for all in [
         "notes",
         "troubles",
-        "requests WHERE json_extract(reply, '$.restored') IS NOT NULL",
+        "erasing",
+        "unpacked",
+        "requests WHERE coalesce(json_extract(reply, '$.restored'),
+                                 json_extract(reply, '$.erased')) IS NOT NULL",
     ] {
         let table = all.split(' ').next().unwrap_or_default();
         let mut rows = now.prepare(&format!("SELECT * FROM {all}"))?;

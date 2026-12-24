@@ -3,7 +3,7 @@
 use crate::refusal::Refusal;
 
 /// 約束にあるが、まだ扱えない操作
-pub const OPERATIONS: &[&str] = &["find", "diff", "brief", "next", "links", "export", "redact"];
+pub const OPERATIONS: &[&str] = &["find", "diff", "brief", "next", "links", "export"];
 
 /// 扱える操作の、まだ扱えない `--dry-run`
 #[derive(Clone, Copy)]
