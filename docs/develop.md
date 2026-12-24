@@ -15,6 +15,7 @@
 | ビルド | `cargo build` |
 | 試験 | `cargo test` |
 | 長く流す試験 | `cargo test -p wmh-rules --lib -- --ignored everything`、`cargo test -p wmh-store --test same_as_rules -- --ignored everything` |
+| 同時の操作を長く流す試験 | `cargo test -p wmh --test together -- --ignored --nocapture`。環境変数 `WMH_TOGETHER_ROUNDS`（回数）、`WMH_TOGETHER_AT_ONCE`（同時に動かす数）、`WMH_TOGETHER_SEED`（種）で変えられる |
 | 検査の全部 | `python -I -B tools/check.py` |
 
 `tools/check.py` は次を順に流し、一つでも失敗したら終了コード1で終わる。
@@ -29,6 +30,8 @@
 8. 検査の道具の試験（`tools/test_check.py`）
 
 すべての操作を混ぜた無作為の列は、短いものを `cargo test` で、長いものを上の命令で流す。`tools/check.py` は、長いものを流さない。状態、権利、公開範囲の決まりか、表を変えたときは、長いものも流す。
+
+本物の `wmh` を、別々のプロセスとして同時に動かす試験（`crates/wmh/tests/together.rs`）も、同じに分ける。鍵、控え、戻す操作、消す操作の作りを変えたときは、長いものも流す。終わりには、`tests/common/always.rs` が、DBの行だけから、9章の決まりを番号ごとに確かめる。
 
 ## 部品
 
