@@ -168,6 +168,31 @@ impl From<ChangeError> for Refusal {
         match error {
             ChangeError::Refused(reject) => reject.into(),
             ChangeError::Store(error) => error.into(),
+            // 件数だけなら、文字列そのものは分からない
+            ChangeError::Unconfirmed { count } => Self {
+                rule: Some(27),
+                next: vec!["redact --dry-run"],
+                ..Self::new(
+                    "blocked",
+                    format!(
+                        "当たる所は{count}件。短い文字列は、ほかの所にも当たりやすい。一覧（--dry-run）で確かめてから、件数を --count で渡してください"
+                    ),
+                )
+            },
+            ChangeError::ReaderNotHuman => Self {
+                rule: Some(17),
+                ..Self::new(
+                    "not_permitted",
+                    "本文を消すときは、読む相手を人にする（--for human）。一覧に、どの所も出るため",
+                )
+            },
+            ChangeError::BackupInUse(place) => Self::new(
+                "busy",
+                format!(
+                    "控え {place} を、ほかの道具が使っている。閉じてから、同じ操作IDで送り直してください"
+                ),
+            ),
+            ChangeError::ReasonHoldsIt => Self::invalid("理由に、消す本文が入っている"),
             ChangeError::OpMismatch => Self {
                 rule: Some(10),
                 ..Self::new("op_mismatch", "この操作IDは、別の内容で使われている")
@@ -180,7 +205,7 @@ impl From<ChangeError> for Refusal {
 pub fn refused(op: &Op, error: ChangeError) -> Refusal {
     let reason = match &error {
         ChangeError::Refused(reject) => Some(reject.reason),
-        ChangeError::Store(_) | ChangeError::OpMismatch => None,
+        _ => None,
     };
     let own = Refusal::from(error);
     let listed = match op {

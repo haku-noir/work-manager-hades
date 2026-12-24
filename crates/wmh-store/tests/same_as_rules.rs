@@ -2663,8 +2663,11 @@ fn remedies_stop_when_restored_in_the_database() {
 }
 
 /// 名前は文章のようで、`texts` を指さない列。決まった名前か、文章そのものか、控えの後の記録
-const NOT_TEXTS: [&str; 4] = [
+const NOT_TEXTS: [&str; 6] = [
     "entrustments.reason",
+    // 消した後に、控えの中で直す文章。片付けが済めば空になり、誰にも示さない
+    "erasing.body",
+    "erasing.text",
     "notes.place",
     "texts.body",
     "unsaid.body",

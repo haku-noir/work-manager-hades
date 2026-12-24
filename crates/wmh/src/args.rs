@@ -172,6 +172,7 @@ fn leaf(name: &'static str, operation: &Operation) -> Command {
     let (options, switches) = common(operation);
     let options = options.iter().chain(operation.texts);
     let options = options.chain(operation.numbers);
+    let options = options.chain(operation.options);
     own = own.args(options.map(|name| Arg::new(*name).long(long(name))));
     own = own.args(switches.iter().map(|name| switch(name)));
     // `--admin` だけなら真。`--admin no` で偽。[`joined`] が、いつも値を付けた形にする
@@ -219,9 +220,13 @@ fn bad_usage(error: clap::Error) -> Refusal {
     if error.kind() == ErrorKind::MissingRequiredArgument {
         return no_target("対象を、操作の名前の後に書く。書き方は --help で分かる");
     }
-    let fields = OPERATIONS
-        .iter()
-        .flat_map(|own| own.texts.iter().chain(own.numbers).chain(own.flags));
+    let fields = OPERATIONS.iter().flat_map(|own| {
+        own.texts
+            .iter()
+            .chain(own.numbers)
+            .chain(own.flags)
+            .chain(own.options)
+    });
     let all = GLOBAL.iter().chain(&CHANGE).chain(&SWITCHES).chain(fields);
     let mut all = all.map(|name| format!("--{}", long(name)));
     let known = match error.get(ContextKind::InvalidArg) {
@@ -240,7 +245,7 @@ fn bad_usage(error: clap::Error) -> Refusal {
 // ---- 使い方 ----
 
 /// 指定の説明。項目には、名前だけを出す
-const ABOUT: [(&str, &str); 23] = [
+const ABOUT: [(&str, &str); 26] = [
     ("json", "返事を、約束の形のJSONで出す"),
     ("space", "データの領域。扱えるのは main だけ"),
     ("data", "データの根元。絶対パス"),
@@ -272,6 +277,12 @@ const ABOUT: [(&str, &str); 23] = [
     ),
     ("all", "置き換え済みと却下の文書、差し戻された報告も探す"),
     ("same_version", "同じ版へ結んだものだけにする"),
+    (
+        "match",
+        "消す文字列。値は - だけで、文字列は標準入力から渡す",
+    ),
+    ("count", "一覧で見た件数。短い文字列を消すときに要る"),
+    ("target", "本文の全体を消す、報告か、文書か成果物の版"),
     ("help", "この使い方"),
 ];
 
@@ -341,7 +352,7 @@ fn usage(operation: &Operation) -> String {
         }
     }
     let (options, switches) = common(operation);
-    items.extend(options.iter().map(value));
+    items.extend(operation.options.iter().chain(options).map(value));
     let switches = switches.iter().chain(&["json", "help"]);
     items.extend(switches.map(|name| (format!("--{name}"), about(name))));
     items.push(value(&"space"));

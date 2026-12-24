@@ -8,7 +8,7 @@ use wmh_rules::rows::{
 };
 
 use crate::codec::{broken, named, optional_ulid, ulid};
-use crate::restore::ERASED;
+use crate::redact::ERASED;
 use crate::view::{act, grant, permit};
 use crate::{DbView, StoreError};
 
@@ -184,16 +184,21 @@ impl DbView<'_> {
         Ok(found?.pop())
     }
 
-    /// 報告か、文書のその版の、本文の全体が消してあるか
+    /// 報告か、文書か成果物のその版の、本文の全体が消してあるか。成果物では、置き場所を見る
     pub fn is_emptied(&self, of: Obj, version: Option<Ver>) -> Result<bool, StoreError> {
         let from = match of.kind {
-            Kind::Report => "reports AS own WHERE own.id = ?1 AND ?2 IS NULL",
-            Kind::Doc => "document_versions AS own WHERE own.doc = ?1 AND own.version = ?2",
+            Kind::Report => "own.body FROM reports own WHERE own.id = ?1 AND ?2 IS NULL",
+            Kind::Doc => {
+                "own.body FROM document_versions own WHERE own.doc = ?1 AND own.version = ?2"
+            }
+            Kind::Artifact => {
+                "own.place FROM artifact_versions own WHERE own.artifact = ?1 AND own.version = ?2"
+            }
             _ => return Ok(false),
         };
         let sql = format!(
             "SELECT 1 FROM texts WHERE erasures > 0 AND body = ?3
-             AND id IN (SELECT own.body FROM {from})"
+             AND id IN (SELECT {from})"
         );
         let version = version.map(Ver::number);
         let found = self.all(&sql, (of.id.to_string(), version, ERASED), |_| Ok(()))?;

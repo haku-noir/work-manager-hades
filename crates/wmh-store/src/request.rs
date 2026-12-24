@@ -110,6 +110,16 @@ pub enum ChangeError {
     Refused(Reject),
     /// 同じ操作IDが、違う内容で使われている（WMH-10）
     OpMismatch,
+    /// 短い文字列を消すのに、一覧で見た件数がないか、今の件数と違う
+    Unconfirmed {
+        count: u64,
+    },
+    /// 本文を消す操作で、読む相手が人ではない。一覧には、公開範囲によらず、すべての所が出る
+    ReaderNotHuman,
+    /// 控えが使用中で、中を見られない。持つのは、その場所。何も変えていない
+    BackupInUse(String),
+    /// 消した理由に、消す本文が入っている
+    ReasonHoldsIt,
     Store(StoreError),
 }
 

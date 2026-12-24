@@ -3477,15 +3477,23 @@ fn wmh_17_a_goal_shows_only_what_the_reader_may_know() {
     );
 }
 
-/// 文章を消した形にする
-fn erase(place: &Place, body: &str) {
-    let conn = rusqlite::Connection::open(place.db()).unwrap();
-    let sql = "UPDATE texts SET body = '［消去］', erasures = erasures + 1 WHERE body = ?1";
-    assert_eq!(conn.execute(sql, [body]).unwrap(), 1);
+/// `words` を、消す操作で消す
+fn erase(place: &Place, person: &str, words: &str) {
+    let args = [
+        "redact",
+        "--match",
+        "-",
+        "--reason",
+        "誤って書いた",
+        "--as",
+        person,
+        "--json",
+    ];
+    let own = place.with(&HUMAN).reply("redact", &args, Some(words));
+    assert_eq!(own["data"]["erased"], true, "{own}");
 }
 
-/// 根拠の参照の中が消されたら、指していた相手の代わりに、目標そのものを `evidence_lost` に示す。消す操作は
-/// まだないので、表を直に書き換える
+/// 根拠の参照の中が消されたら、指していた相手の代わりに、目標そのものを `evidence_lost` に示す
 #[test]
 fn evidence_with_an_erased_reference_needs_another_look() {
     let (place, person, _) = team();
@@ -3507,7 +3515,7 @@ fn evidence_with_an_erased_reference_needs_another_look() {
         Some(&input.to_string()),
     );
     assert_eq!(read()["needs_recheck"], json!([]));
-    erase(&place, "docs/秘.md");
+    erase(&place, &person, "docs/秘.md");
     assert_eq!(
         read()["needs_recheck"],
         json!([{"code": "evidence_lost", "ref": goal}])
@@ -4941,11 +4949,10 @@ fn a_document_is_revised_and_replaced() {
     }
 }
 
-/// 本文をまとめて消した版は `lost` になり、題は返す。一部だけを消した版は、残りを返す。消す操作はまだないので、
-/// 表を直に書き換える
+/// 本文をまとめて消した版は `lost` になり、題は返す。一部だけを消した版は、残りを返す
 #[test]
 fn an_emptied_body_is_told_as_lost() {
-    let (place, _, agent) = team();
+    let (place, person, agent) = team();
     let claude = place.with(&CLAUDE);
     let me = ["--as", agent.as_str()];
     let doc = claude.make("doc add", &me, json!({"title": "検討", "body": "消す本文"}));
@@ -4990,11 +4997,9 @@ fn an_emptied_body_is_told_as_lost() {
     let mark = claude.make("doc add", &me, input);
     assert_eq!(show(&place, &CLAUDE, &[&mark])[0]["status"], "ok");
     assert_eq!(read("show"), ["ok"; 4]);
-    erase(&place, "消す本文");
-    erase(&place, "報告の本文");
-    let conn = rusqlite::Connection::open(place.db()).unwrap();
-    let sql = "UPDATE texts SET body = '［消去］と残り', erasures = erasures + 1 WHERE body = '消す本文と残り'";
-    assert_eq!(conn.execute(sql, []).unwrap(), 1);
+    // 第2版は、一部だけが消える
+    erase(&place, &person, "消す本文");
+    erase(&place, &person, "報告の本文");
     assert_eq!(read("show"), ["lost", "ok", "ok", "lost"]);
     assert_eq!(read("resolve"), ["lost", "ok", "ok", "lost"]);
     let shown = show(&place, &CLAUDE, &[&first, &second]);

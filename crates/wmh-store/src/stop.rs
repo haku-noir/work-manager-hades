@@ -65,6 +65,17 @@ pub const REBUILD: [&str; 5] = [
     "rebuild:moved",
     "rebuild:cleared",
 ];
+/// 本文を消すとき。控えの分は、直す控えごとに着く。記録に書く所は [`NOTE`] にある
+pub const REDACT: [&str; 8] = [
+    "redact:noted",
+    "redact:written",
+    "redact:committed",
+    "redact:copied",
+    "redact:checked",
+    "redact:placed",
+    "redact:packed",
+    "redact:truncated",
+];
 pub const CLAIM: [&str; 2] = ["claim:written", "claim:placed"];
 /// 止める試験はなく、割り込みだけに使う
 pub const READ: [&str; 1] = ["read:files"];
@@ -90,6 +101,7 @@ pub fn at(point: &str) {
         &NOTE,
         &BACKUP,
         &COPY,
+        &REDACT,
         &CLAIM,
         &READ,
     ]
