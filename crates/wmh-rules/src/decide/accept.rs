@@ -36,7 +36,7 @@ pub struct TaskCorrect {
 }
 
 /// 更新番号が渡されたか。読まずに判断することを防ぐ（WMH-11）。
-fn expected<E>(expect: Option<Rev>) -> Result<(), Stop<E>> {
+pub(super) fn expected<E>(expect: Option<Rev>) -> Result<(), Stop<E>> {
     match expect {
         Some(_) => Ok(()),
         None => Err(Reason::Missing(Input::Expect).stop()),

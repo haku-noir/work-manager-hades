@@ -423,12 +423,13 @@ fn disguise(world: &World, reader: &Reader, shut: bool) -> World {
             *own = value.clone();
         }
     }
-    // 参照の文章だけが送れないなら、中身も違うものにする
-    let texts = world.texts.values_mut();
-    for text in texts.filter(|text| text.field == Field::Reference) {
+    // 文章だけが送れないなら、その値を変える。参照の文章なら、中身も違うものにする
+    for text in world.texts.values_mut() {
         if let Some(own) = text.audience.as_mut().filter(|own| !sends(own, reader)) {
             *own = value.clone();
-            text.body = if shut { "docs/other.md" } else { "x" }.into();
+            if text.field == Field::Reference {
+                text.body = if shut { "docs/other.md" } else { "x" }.into();
+            }
         }
     }
     world
@@ -542,12 +543,61 @@ pub fn replace_targets(dice: &[u8], world: &World) -> (Request, Op) {
     (request, op)
 }
 
+/// 結べる人が、結び付きのある対象に、同じ役割でパスを結ぶか、外す操作。
+fn relink(dice: &[u8], world: &World) -> (Request, Op) {
+    let at = |at: usize, sides: usize| usize::from(dice[at]) % sides;
+    let ties = world
+        .refs
+        .values()
+        .filter_map(|(from, role, _)| match role {
+            Role::ReflectedIn => Some((*from, LinkRole::ReflectedIn)),
+            Role::Related => Some((*from, LinkRole::Related)),
+            _ => None,
+        });
+    let ties = Vec::from_iter(ties);
+    let (from, role) = ties[at(0, ties.len())];
+    let who = match &world.objects[&from] {
+        Object::Project(_) => world.actors[0],
+        Object::Report(own) => own.made.by,
+        Object::Artifact(own) => own.made.by,
+        own => own.held().unwrap().owner,
+    };
+    let mut request = by(who);
+    request.given.reader_arg = Some(Reader::Ai(provider(["claude", "codex"][at(1, 2)])));
+    let path = ["docs/list.md", "docs/other.md", "x"][at(2, 3)];
+    let step = LinkStep {
+        from,
+        expect: None,
+        to: Ref::parse(&format!("git:9f1c2d3@1111aaaa:{path}")).unwrap(),
+        role,
+    };
+    match at(3, 2) {
+        0 => (request, Op::LinkAdd(step)),
+        _ => (request, Op::LinkRemove(step)),
+    }
+}
+
 /// 緩めるだけの `visibility` か、ほかの操作か。
 ///
 /// 厳しくする `visibility` は、読めない記録が途中にあっても断らない。結んだ記録ごとに、新しく
 /// 送れなくなった分を先へ伝えるので、その先の変わり方に、読めない記録の値が表れることがある。
 /// `docs/detail.md` の7章で認めたことなので、比べない。
-fn is_compared(world: &World, op: &Op) -> bool {
+///
+/// どのAIか分からない相手向けに、会話の値なしで書くと、元に挙げた対象の、どれかのAIに送れる文章の値も
+/// 引き継ぐ。これも、7章で認めたこととして比べない。
+fn is_compared(world: &World, request: &Request, op: &Op) -> bool {
+    let reader = tasks::reader_of(request);
+    let hides = |own: &Origin| match own.to {
+        Ref::Wmh(obj, ..) => world.texts.values().any(|text| {
+            let value = text.audience.as_ref().filter(|_| text.of == obj);
+            value.is_some_and(|own| !sends(own, reader))
+        }),
+        _ => false,
+    };
+    let guesses = *reader == Reader::AnyAi && request.conversation == Conversation::NotGiven;
+    if guesses && flow::origins_of(op).into_iter().flatten().any(hides) {
+        return false;
+    }
     let Op::Visibility(change) = op else {
         return true;
     };
@@ -588,13 +638,13 @@ proptest! {
     #[test]
     fn wmh_17_no_answer_depends_on_a_withheld_value(
         steps in many(dice(), 1..20),
-        start in 0..3usize,
+        start in 0..5usize,
     ) {
-        let starts = [World::with_records, World::with_tasks, World::with_questions];
+        let starts = [World::with_records, World::with_tasks, World::with_questions, World::with_artifacts, World::with_docs];
         let mut world = starts[start]();
         for dice in &steps {
             let (request, op) = read_all(dice, &world);
-            let decided = match is_compared(&world, &op) {
+            let decided = match is_compared(&world, &request, &op) {
                 true => same_for_any_withheld(&mut world, &request, &op),
                 false => world.decide(&request, &op),
             };
@@ -609,9 +659,9 @@ proptest! {
     fn wmh_17_no_answer_depends_on_a_withheld_path(
         steps in many(dice(), 1..20),
         names in many(0..3usize, 40),
-        questions in any::<bool>(),
+        start in 0..3usize,
     ) {
-        let mut world = if questions { World::with_questions() } else { World::with_tasks() };
+        let mut world = [World::with_tasks, World::with_questions, World::with_docs][start]();
         let paths = world.texts.values_mut().filter(|text| text.field == Field::Reference);
         for (text, at) in paths.zip(names) {
             let name = ["codex", "claude", ""][at];
@@ -623,10 +673,11 @@ proptest! {
         for (at, dice) in steps.iter().enumerate() {
             let (request, op) = match at % 2 {
                 0 => read_all(dice, &world),
-                _ if questions => replace_targets(dice, &world),
+                _ if start == 1 => replace_targets(dice, &world),
+                _ if start == 2 => relink(dice, &world),
                 _ => replace_inputs(dice, &world),
             };
-            if is_compared(&world, &op)
+            if is_compared(&world, &request, &op)
                 && let Ok(outcome) = same_for_any_withheld(&mut world, &request, &op)
             {
                 world.apply(&outcome);

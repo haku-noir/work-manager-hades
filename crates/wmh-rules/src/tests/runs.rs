@@ -1,11 +1,15 @@
 //! 実行の開始、報告、確定の試験。別の判定は、前の世界と入力から、あるはずの世界を作って比べる。
 
-use std::{array, collections::BTreeSet, vec};
+use std::{
+    array,
+    collections::{BTreeMap, BTreeSet},
+    vec,
+};
 
 use super::{
     examples::refused,
     tasks::*,
-    visibility::{Bits, bits, open},
+    visibility::{Bits, bits, check_values, from_origin, made_with, open},
     *,
 };
 
@@ -150,9 +154,7 @@ pub fn allowed(world: &World, request: &Request, op: &Op, by: ActorId) -> bool {
                 };
                 on && filled(&own.summary).is_some()
                     && filled(&own.body).is_some()
-                    && own.artifacts.iter().all(|(id, at)| {
-                        shows((*id).into()) && world.versions.contains(&((*id).into(), *at))
-                    })
+                    && artifacts::reported_well(world, reader, &own.artifacts)
                     && own.derived_from.iter().all(|own| match own.to {
                         Ref::Wmh(obj, ..) => shows(obj),
                         _ => own.audience.is_some(),
@@ -202,8 +204,8 @@ pub fn check(
     let act = outcome.act;
     let agent = world.actor(act.by).kind == ActorKind::Agent;
     let is_new = |obj: &Obj| !old.objects.contains_key(obj);
-    let new: Vec<Obj> = world.objects.keys().copied().filter(is_new).collect();
-    let made = |kind| new.iter().find(|obj| obj.kind == kind).copied();
+    let new_objs: Vec<Obj> = world.objects.keys().copied().filter(is_new).collect();
+    let made = |kind| new_objs.iter().find(|obj| obj.kind == kind).copied();
     let run_state = |own| Some(Value::State(State::Run(own)));
     let task_state = |own| Some(Value::State(State::Task(own)));
     let mut expected = old.objects.clone();
@@ -252,11 +254,15 @@ pub fn check(
         run.now.rev.0 += u32::from(known.is_some());
         events.push((run.id.into(), EventKind::Run, run_state(was), run_state(to)));
     }
+    let is_correction = matches!(op, Op::RunReport(own) if own.corrects.is_some());
     let mut own = task(old, on);
     own.now.held.rev.0 += 1;
     let mut order = vec![Obj::from(run.id), on.into()];
     let mut warned = Vec::new();
-    let mut texts: Vec<(Field, String)> = Vec::new();
+    let mut registered = Vec::new();
+    let mut texts: Vec<(Obj, Field, String)> = Vec::new();
+    let mut turned: Vec<(Obj, Audience)> = Vec::new();
+    let mut grown = 0;
 
     if let Op::RunReport(told) = op {
         let obj = made(Kind::Report).unwrap();
@@ -287,20 +293,145 @@ pub fn check(
             closed = both(closed, value(old.id.into()));
         }
         for origin in &told.derived_from {
-            closed = both(closed, origin.audience.as_ref().map_or([true; 6], bits));
-            if let Ref::Wmh(obj, ..) = origin.to {
-                closed = both(closed, value(obj));
-            }
+            closed = both(closed, from_origin(old, request, agent, origin));
         }
         if let (true, Conversation::Value(ai)) = (agent, &request.conversation) {
             let (ai, external) = (ai.clone(), External::Public);
             closed = both(closed, bits(&Audience { ai, external }));
         }
-        assert_eq!(bits(&new.now.audience), closed, "{op:?}");
-        let mut listed: Vec<(ArtifactId, Ver)> = Vec::new();
-        for own in &told.artifacts {
-            listed.extend((!listed.contains(own)).then_some(*own));
+        // 版を足す成果物が、報告か、一緒に登録するものの元にもなるなら、その版の元の値も合わせる
+        let made_from = |one: &ReportedArtifact| match one {
+            ReportedArtifact::Listed(..) => vec![],
+            ReportedArtifact::Version { content, .. } | ReportedArtifact::New { content, .. } => {
+                let all = content.made_from.iter().flatten();
+                all.filter_map(|to| match to {
+                    Ref::Wmh(obj, ..) => Some(*obj),
+                    _ => None,
+                })
+                .collect()
+            }
+        };
+        let mut used = vec![Obj::from(on)];
+        used.extend(replaced.iter().map(|own| Obj::from(own.id)));
+        used.extend(told.derived_from.iter().filter_map(|own| match own.to {
+            Ref::Wmh(obj, ..) => Some(obj),
+            _ => None,
+        }));
+        for (at, one) in told.artifacts.iter().enumerate() {
+            let ReportedArtifact::Version { artifact, content } = one else {
+                continue;
+            };
+            if artifacts::unchanged(old, *artifact, content) {
+                continue;
+            }
+            let others = told.artifacts.iter().enumerate();
+            let others = others
+                .filter(|own| own.0 != at)
+                .flat_map(|own| made_from(own.1));
+            let below = made_with(old, (*artifact).into());
+            if used
+                .iter()
+                .copied()
+                .chain(others)
+                .any(|obj| below.contains(&obj))
+            {
+                closed = made_from(one)
+                    .into_iter()
+                    .fold(closed, |now, obj| both(now, value(obj)));
+                seen.insert("報告に、版の元の値も合わせる".into());
+            }
         }
+        assert_eq!(bits(&new.now.audience), closed, "{op:?}");
+        // 一緒に登録した成果物。値は報告に合わせ、依頼者と決定権者はTaskと同じ
+        let limits = artifacts::Limits {
+            request,
+            agent,
+            report: closed,
+            spread: [true; 6],
+        };
+        // 一緒に版を足す成果物どうしが、元と、それを元にしたものなら、厳しくなった分が伝わる
+        let mut values: Vec<(ArtifactId, Bits)> = Vec::new();
+        for one in &told.artifacts {
+            if let ReportedArtifact::Version { artifact, content } = one {
+                values.push((
+                    *artifact,
+                    artifacts::direct(old, *artifact, content, limits),
+                ));
+            }
+        }
+        for _ in 0..values.len() {
+            for (from, after) in values.clone() {
+                let before = value(from.into());
+                let below = made_with(old, from.into());
+                for (to, now) in &mut values {
+                    if *to != from && below.contains(&Obj::from(*to)) {
+                        let kept: Bits = array::from_fn(|at| after[at] || !before[at]);
+                        *now = both(*now, kept);
+                    }
+                }
+            }
+        }
+        let spread_to = |id: ArtifactId| values.iter().find(|own| own.0 == id).unwrap().1;
+        let mut listed: Vec<(ArtifactId, Ver)> = Vec::new();
+        let mut filed = Vec::new();
+        let is_artifact = |obj: &&Obj| obj.kind == Kind::Artifact;
+        let mut fresh = new_objs.iter().filter(is_artifact);
+        for one in &told.artifacts {
+            let version = match one {
+                ReportedArtifact::Listed(id, version) => (*id, *version),
+                ReportedArtifact::Version { artifact, content } => {
+                    let by = Some(run.id);
+                    let limits = artifacts::Limits {
+                        spread: spread_to(*artifact),
+                        ..limits
+                    };
+                    let own = artifacts::revised(world, old, *artifact, content, by, limits);
+                    let version = (*artifact, own.version);
+                    let was = artifacts::artifact(old, *artifact).now.version;
+                    grown += usize::from(was != own.own.now.version);
+                    seen.insert(
+                        if own.changed {
+                            "報告で版を足す"
+                        } else {
+                            "報告で同じ版を挙げる"
+                        }
+                        .into(),
+                    );
+                    filed.push(own);
+                    version
+                }
+                ReportedArtifact::New {
+                    title,
+                    kind,
+                    content,
+                } => {
+                    let id = ArtifactId(fresh.next().unwrap().id);
+                    let bare = bits(&Audience {
+                        ai: open(),
+                        external: External::None,
+                    });
+                    let held = &task(old, on).now.held;
+                    let row = (Some(run.id), (held.requester, held.owner), act);
+                    let names = (&title[..], None, &kind[..]);
+                    let own = artifacts::registered(
+                        world,
+                        old,
+                        id,
+                        names,
+                        content,
+                        (bare, bare),
+                        row,
+                        limits,
+                    );
+                    grown += 1;
+                    seen.insert("報告と一緒に登録する".into());
+                    filed.push(own);
+                    (id, Ver::new(1).unwrap())
+                }
+            };
+            listed.extend((!listed.contains(&version)).then_some(version));
+        }
+        assert_eq!(fresh.count(), 0);
         let expected_report = Report {
             id: ReportId(obj.id),
             task: on,
@@ -330,7 +461,7 @@ pub fn check(
         ] {
             let text = text.and_then(|text| filled(text));
             assert_eq!(id.map(|id| body(world, id)), text);
-            texts.extend(text.map(|text| (field, text)));
+            texts.extend(text.map(|text| (obj, field, text)));
         }
         if let Some(mut old) = replaced.clone() {
             // WMH-13：前の報告は、印と、受入待ちだったときの状態だけが変わる
@@ -351,12 +482,27 @@ pub fn check(
             (own.now.state, own.now.in_review) = (TaskState::InReview, Some(ReportId(obj.id)));
         }
         let old_version = own.now.version.now != Some(run.task_version);
-        for (code, happened) in [
-            (WarningCode::StricterApplied, closed != given),
-            (WarningCode::OlderVersion, old_version),
-        ] {
-            let obj = Some((obj, None));
+        for (code, about, happened) in [
+            (WarningCode::StricterApplied, obj, closed != given),
+            (WarningCode::OlderVersion, obj, old_version),
+        ]
+        .into_iter()
+        .chain(filed.iter().map(|own| {
+            let obj = Obj::from(own.own.id);
+            (WarningCode::StricterApplied, obj, own.warned)
+        })) {
+            let obj = Some((about, None));
             warned.extend(happened.then_some(Warning { code, obj }));
+        }
+        for own in filed {
+            let obj = Obj::from(own.own.id);
+            turned.extend(own.turned.then(|| (obj, own.own.now.held.audience.clone())));
+            texts.extend(own.texts);
+            events.extend(own.events);
+            if own.changed {
+                registered.push(obj);
+            }
+            expected.insert(obj, Object::Artifact(own.own));
         }
         let origins = world.refs.values().filter(|own| own.0 == obj);
         let origins = origins.filter(|own| own.1 == Role::DerivedFrom);
@@ -403,7 +549,7 @@ pub fn check(
         }
     }
     if let Op::RunSettle(told) = op {
-        texts.push((Field::Reason, told.reason.clone()));
+        texts.push((run.id.into(), Field::Reason, told.reason.clone()));
         let name = [
             ("不明を確定する", RunState::Unknown),
             ("不明にする", RunState::Running),
@@ -416,11 +562,26 @@ pub fn check(
     }
 
     // WMH-13：変わるのはこれだけ
-    let version = own.now.version.now;
     let run_obj = Obj::from(run.id);
     expected.insert(run_obj, Object::Run(run));
     expected.insert(on.into(), Object::Task(own));
+    // 厳しくした成果物を元にしたものには、値が伝わる
+    check_values(world, old, &turned, false, None);
+    let mut spread = Vec::new();
+    for (other, own) in &mut expected {
+        let is = &world.objects[other];
+        if is.audience() != own.audience() {
+            *own.audience_mut().unwrap() = is.audience().unwrap().clone();
+            // 報告で変わった対象の更新番号は、一度だけ増える
+            let was = old.objects.get(other).map(Object::rev);
+            let known = was != Some(own.rev());
+            own.rev_mut().0 += u32::from(!known);
+            spread.push(*other);
+        }
+    }
     assert_eq!(world.objects, expected, "{op:?}");
+    let count = world.artifact_versions.len() - old.artifact_versions.len();
+    assert_eq!(count, grown);
     assert_eq!(world.task_versions, old.task_versions);
     assert_eq!(world.acceptances, old.acceptances);
     assert_eq!(
@@ -432,15 +593,55 @@ pub fn check(
         (&old.handed, &old.entrusted)
     );
 
-    // 返すのは、実行、報告、Taskの順
+    // 返すのは、実行、報告、登録した成果物、Taskの順。その後に、値が伝わったもの
+    let at = order.len() - 1 - usize::from(is_correction);
+    order.splice(at..at, registered.iter().copied());
+    let reader = reader_of(request);
+    let mut known = order.clone();
+    known.extend(
+        spread
+            .iter()
+            .copied()
+            .filter(|obj| !order.contains(obj) && shown(old, *obj, reader)),
+    );
     let items = outcome.items.iter();
-    let items = items.map(|own| (own.obj, own.rev, own.version, own.made));
-    let order = order.into_iter().map(|obj| {
-        let own = &world.objects[&obj];
-        (obj, own.rev(), flow::version_of(own), is_new(&obj))
-    });
-    assert_eq!(items.collect::<Vec<_>>(), order.collect::<Vec<_>>());
-    assert_eq!((&outcome.warnings, outcome.grant), (&warned, None));
+    let items: Vec<_> = items
+        .map(|own| (own.obj, own.rev, own.version, own.made))
+        .collect();
+    let row = |obj: &Obj| {
+        let own = &world.objects[obj];
+        (*obj, own.rev(), flow::version_of(own), is_new(obj))
+    };
+    let (first, rest) = items.split_at(order.len());
+    assert_eq!(first, order.iter().map(row).collect::<Vec<_>>());
+    let set = |all: &[(Obj, Rev, Option<Ver>, bool)]| all.iter().copied().collect::<BTreeSet<_>>();
+    let expected: Vec<_> = known[order.len()..].iter().map(row).collect();
+    assert_eq!((rest.len(), set(rest)), (expected.len(), set(&expected)));
+    let kept = |own: &&Warning| {
+        !own.obj
+            .is_some_and(|own| old.objects.contains_key(&own.0) && !shown(old, own.0, reader))
+    };
+    warned = warned.iter().filter(kept).copied().collect();
+    // 先に伝わった分で足りていれば、その成果物の知らせはない
+    let quiet: Vec<Obj> = turned.iter().map(|own| own.0).collect();
+    let set = |all: &[Warning]| {
+        let mut all: Vec<_> = all.iter().map(|own| (own.code.name(), own.obj)).collect();
+        all.sort();
+        all
+    };
+    let missing = warned.iter().filter(|own| !outcome.warnings.contains(own));
+    let missing: Vec<Obj> = missing.map(|own| own.obj.unwrap().0).collect();
+    assert!(
+        missing
+            .iter()
+            .all(|obj| quiet.len() > 1 && quiet.contains(obj)),
+        "{op:?}"
+    );
+    warned.retain(|own| outcome.warnings.contains(own));
+    assert_eq!(
+        (set(&outcome.warnings), outcome.grant),
+        (set(&warned), None)
+    );
 
     // 履歴。理由は、確定した実行にだけ付く
     let mut reason = None;
@@ -451,24 +652,51 @@ pub fn check(
             Change::Text(own) => {
                 let apart = own.field == Field::Reason;
                 assert_eq!(own.audience.is_some(), apart && agent);
-                assert_eq!(own.of == run_obj, apart);
                 reason = reason.or(apart.then_some(own.id));
-                written.push((own.field, own.body.clone()));
+                written.push((own.of, own.field, own.body.clone()));
             }
             Change::Add(Fixed::Proxy(_)) => panic!("代理の記録がある"),
             _ => {}
         }
     }
-    assert_eq!(written, texts);
+    let sorted = |mut all: Vec<(Obj, Field, String)>| {
+        all.sort_by_key(|own| (own.0, own.1.name(), own.2.clone()));
+        all
+    };
+    assert_eq!(sorted(written), sorted(texts));
     let mut happened = Vec::new();
+    let mut closings = BTreeMap::new();
     for change in &outcome.changes {
         let Change::Event(own) = change else { continue };
-        assert_eq!(own.version, version.filter(|_| own.obj.kind == Kind::Task));
+        if own.kind == EventKind::Visibility {
+            // 二度に分けて厳しくなっても、前後はつながる
+            let own_change = (own.from.clone(), own.to.clone());
+            let known: &mut (Option<Value>, Option<Value>) =
+                closings.entry(own.obj).or_insert(own_change.clone());
+            known.1 = own_change.1;
+            continue;
+        }
+        assert_eq!(own.version, flow::version_of(&world.objects[&own.obj]));
         let settled = own.kind == EventKind::Run;
         assert_eq!((own.field, own.reason), (None, reason.filter(|_| settled)));
         happened.push((own.obj, own.kind, own.from.clone(), own.to.clone()));
     }
-    assert_eq!(happened, events, "{op:?}");
+    let audience = |world: &World, obj: &Obj| {
+        let own = world.objects[obj].audience();
+        own.map(|own| Value::Audience(own.clone()))
+    };
+    let changed = old
+        .objects
+        .keys()
+        .filter(|obj| audience(old, obj) != audience(world, obj));
+    let changed = changed.map(|obj| (*obj, (audience(old, obj), audience(world, obj))));
+    assert_eq!(closings, changed.collect(), "{op:?}");
+    events.retain(|own| own.1 != EventKind::Visibility);
+    assert_eq!(happened.len(), events.len(), "{op:?}");
+    assert!(
+        events.iter().all(|own| happened.contains(own)),
+        "{happened:?} {events:?}"
+    );
 }
 
 // ---- 場面 ----
@@ -971,7 +1199,7 @@ fn wmh_17_a_report_lists_what_can_be_read() {
     own.audience_mut().unwrap().ai = deny("codex");
     let version = |number| Ver::new(number).unwrap();
     let list = |artifacts: &[(ArtifactId, u32)]| {
-        let artifacts = artifacts.iter().map(|own| (own.0, version(own.1)));
+        let artifacts = artifacts.iter().map(|own| (own.0, version(own.1)).into());
         Op::RunReport(RunReport {
             artifacts: artifacts.collect(),
             ..told(Reported::Run(run), Ending::Succeeded)
@@ -1227,14 +1455,14 @@ fn wmh_1_13_a_correction_lists_its_own_artifacts() {
     let task = world.put_fixed_task(user, Some(worker), TaskState::InProgress);
     let [a, b] = [0; 2].map(|_| (world.put_artifact(user, &[], None), Ver::new(1).unwrap()));
     let first = RunReport {
-        artifacts: vec![a],
+        artifacts: vec![a.into()],
         ..told(Reported::Task(task), Ending::Succeeded)
     };
     let outcome = world.run(&by(worker), &Op::RunReport(first));
     let mut all = vec![ReportId(outcome.items[1].obj.id)];
-    let correct_last = |world: &mut World, all: &mut Vec<ReportId>, artifacts| {
+    let correct_last = |world: &mut World, all: &mut Vec<ReportId>, artifacts: Vec<_>| {
         let own = RunReport {
-            artifacts,
+            artifacts: artifacts.into_iter().map(Into::into).collect(),
             ..correct(world, *all.last().unwrap())
         };
         let outcome = world.run(&by(worker), &Op::RunReport(own));
@@ -1423,7 +1651,7 @@ fn wmh_26_32_an_artifact_follows_the_report_it_came_with() {
     let task = world.put_fixed_task(user, Some(worker), TaskState::InProgress);
     let (_, old, artifact) = world.put_report(task, worker, &[]);
     let own = RunReport {
-        artifacts: vec![(artifact, Ver::new(1).unwrap())],
+        artifacts: vec![(artifact, Ver::new(1).unwrap()).into()],
         ai: Some(deny("a")),
         ..correct(&world, old)
     };

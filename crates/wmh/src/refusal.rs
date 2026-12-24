@@ -215,6 +215,12 @@ pub fn label(input: Input) -> &'static str {
         Input::Items => "確定する問い",
         Input::Choice => "選択肢の番号か本文",
         Input::Condition => "再検討の条件",
+        Input::Kind => "種類",
+        Input::Place => "場所",
+        Input::Into => "取り込み先",
+        Input::Artifacts => "成果物",
+        Input::State => "状態",
+        Input::ReplacedBy => "後の文書",
     }
 }
 
@@ -302,6 +308,7 @@ fn sentence(reason: Reason) -> String {
         Reason::EvidenceLost => "根拠の本文か実体が失われている",
         Reason::ChildNotAchieved => "条件に必要な子の目標が、達成されていない",
         Reason::CriteriaUnmet => "確かめていない条件か、確かめ直す条件がある",
+        Reason::NotRegistrant => "この成果物を登録した人ではない",
         Reason::NotAsker => "質問した側ではない",
         Reason::AskerCannotConclude | Reason::NotConcluder => {
             "この問いの答えは、宛先か、宛先が認めた相手が確定する"

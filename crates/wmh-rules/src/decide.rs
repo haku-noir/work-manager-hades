@@ -20,8 +20,10 @@ use crate::{
 mod accept;
 mod achieve;
 mod actors;
+mod artifacts;
 mod cancel;
 mod conclude;
+mod docs;
 mod goals;
 mod grants;
 mod init;
@@ -29,6 +31,7 @@ pub(crate) mod links;
 mod parts;
 mod projects;
 mod questions;
+mod relate;
 mod runs;
 mod special;
 mod tasks;
@@ -38,8 +41,12 @@ pub use accept::{TaskAccept, TaskCorrect, TaskReturn};
 pub use achieve::{
     CriterionStanding, GoalAchieve, GoalAssess, GoalTurn, Recheck, criteria_standing,
 };
+pub use artifacts::{
+    ArtifactAdd, ArtifactContent, ArtifactIntegrated, ArtifactVersionAdd, ReportedArtifact,
+};
 pub use cancel::{TaskCancel, TaskReopen};
 pub use conclude::{ConcludeItem, ConclusionInput, QuestionConclude, QuestionDefer};
+pub use docs::{DocAdd, DocRevise};
 pub use goals::{CriterionInput, GoalAdd, GoalEdit, GoalFields, GoalRequire, GoalStep};
 pub use grants::{GrantGive, GrantRevoke, GrantTakeOver, Power};
 pub use init::{Init, init};
@@ -50,6 +57,7 @@ pub use questions::{
     OptionInput, QuestionAnswer, QuestionAsk, QuestionDraft, QuestionEdit, QuestionTurn,
     shows_group_title,
 };
+pub use relate::{LinkRole, LinkStep};
 pub use runs::{Ending, Reported, RunReport, RunSettle, Settled};
 pub use special::{Special, authorize};
 pub use tasks::{TaskAdd, TaskCheck, TaskEdit, TaskFields, TaskNote, TaskStep, check_task};
@@ -114,6 +122,13 @@ pub enum Op {
     QuestionDefer(QuestionDefer),
     QuestionWithdraw(QuestionTurn),
     QuestionReopen(QuestionTurn),
+    ArtifactAdd(ArtifactAdd),
+    ArtifactVersion(ArtifactVersionAdd),
+    ArtifactIntegrated(ArtifactIntegrated),
+    DocAdd(DocAdd),
+    DocRevise(DocRevise),
+    LinkAdd(LinkStep),
+    LinkRemove(LinkStep),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -210,6 +225,12 @@ pub fn decide<V: View>(
         Op::QuestionEdit(edit) => edit.check()?,
         Op::QuestionAnswer(answer) => answer.check()?,
         Op::QuestionConclude(conclude) => conclude.check()?,
+        Op::ArtifactAdd(add) => add.check()?,
+        Op::ArtifactVersion(add) => add.check()?,
+        Op::ArtifactIntegrated(step) => step.check()?,
+        Op::DocAdd(add) => add.check()?,
+        Op::DocRevise(revise) => revise.check()?,
+        Op::LinkAdd(step) | Op::LinkRemove(step) => step.check()?,
         Op::QuestionDefer(defer) => filled(Some(&defer.condition), Input::Condition)?,
         Op::QuestionWithdraw(turn) | Op::QuestionReopen(turn) => {
             filled(Some(&turn.reason), Input::Reason)?;
@@ -256,6 +277,13 @@ pub fn decide<V: View>(
         Op::QuestionDefer(defer) => desk.defer_question(defer),
         Op::QuestionWithdraw(turn) => desk.withdraw_question(turn),
         Op::QuestionReopen(turn) => desk.reopen_question(turn),
+        Op::ArtifactAdd(add) => desk.add_artifact(add),
+        Op::ArtifactVersion(add) => desk.add_version(add),
+        Op::ArtifactIntegrated(step) => desk.integrate(step),
+        Op::DocAdd(add) => desk.add_doc(add),
+        Op::DocRevise(revise) => desk.revise_doc(revise),
+        Op::LinkAdd(step) => desk.relate(step, true),
+        Op::LinkRemove(step) => desk.relate(step, false),
     })
 }
 
@@ -416,7 +444,7 @@ impl<V: View> Desk<'_, V> {
         }
     }
 
-    /// 根拠、資料、問いの対象に挙げた、WMHの対象と版が、あって、読む相手に送れるか（WMH-17）。版が
+    /// 根拠、資料、問いの対象、結ぶ相手に挙げた、WMHの対象と版が、あって、読む相手に送れるか（WMH-17）。版が
     /// あるかは、送れることを確かめた後に見る。
     fn cited(&self, refs: &[Ref]) -> Result<(), Stop<V::Error>> {
         for to in refs {

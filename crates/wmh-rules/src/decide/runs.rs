@@ -1,6 +1,7 @@
 //! 実行の開始、報告、確定（WMH-2、13、15、18、19、33）。
 
 use super::{
+    artifacts::{Maker, Prepared, check_reported},
     links::{Waiting, standing},
     tasks::turn,
     visibility::Basis,
@@ -66,7 +67,8 @@ pub struct RunReport {
     pub body: String,
     pub checked: Option<String>,
     pub unchecked: Option<String>,
-    pub artifacts: Vec<(ArtifactId, Ver)>,
+    /// 挙げる成果物。実行が作ったものは、一緒に登録する。
+    pub artifacts: Vec<ReportedArtifact>,
     /// 訂正する、前の報告。`on` は、その報告の実行かTask。
     pub corrects: Option<ReportId>,
     /// 実行した人。省くと、記録する人か、実行を始めた人。ほかの人の分を記録できるのは、エージェントが、
@@ -89,18 +91,19 @@ pub struct RunSettle {
 impl RunReport {
     pub(super) fn check<E>(&self) -> Result<(), Stop<E>> {
         filled(Some(&self.summary), Input::Summary)?;
-        filled(Some(&self.body), Input::Body)
+        filled(Some(&self.body), Input::Body)?;
+        check_reported(&self.artifacts)
     }
 }
 
-/// 報告の値を決める元と、挙げる成果物の版。
-struct Content {
+/// 報告の値を決める元と、挙げる成果物。
+struct Content<'a> {
     sources: Vec<Audience>,
-    artifacts: Vec<(ArtifactId, Ver)>,
+    artifacts: Vec<Prepared<'a>>,
 }
 
 /// 代理にならない操作の、判断の種類。代理の記録を作らないので、どこにも残らない。
-const NOT_JUDGED: Decision = Decision::Register;
+pub(super) const NOT_JUDGED: Decision = Decision::Register;
 
 impl<V: View> Desk<'_, V> {
     pub(super) fn start_run(&mut self, step: &TaskStep) -> Done<V> {
@@ -177,15 +180,18 @@ impl<V: View> Desk<'_, V> {
         let others = self.now.running(own.id)?.is_some_and(|on| on != run.id);
         let reviewed =
             report.result == Ending::Succeeded && own.now.state == TaskState::InProgress && !others;
-        self.file_report(id, report, content, (&run, &own), reviewed)?;
+        let artifacts = self.file_report(id, report, content, (&run, &own), reviewed)?;
+        own = self.reread(own.id)?;
         let event = reviewed.then(|| turn(&mut own, TaskState::InReview));
         if reviewed {
             own.now.in_review = Some(id);
         }
         self.put(Object::Task(own.clone()))?;
         self.tell(&own, Vec::from_iter(event), None)?;
-        let targets = [run.id.into(), id.into(), own.id.into()];
-        Ok((targets.into(), NOT_JUDGED))
+        let mut targets = Vec::from([run.id.into(), id.into()]);
+        targets.extend(artifacts);
+        targets.push(own.id.into());
+        Ok((targets, NOT_JUDGED))
     }
 
     /// 前の報告を書き換えずに、新しい報告で置き換える（WMH-13）。受入待ちなら、代わりに受入の対象に
@@ -235,7 +241,10 @@ impl<V: View> Desk<'_, V> {
         self.open(id.into())?;
         let (run, _) = self.run_and_task(old.run)?;
         let pending = old.now.state == ReportState::Pending;
-        self.file_report(id, report, content, (&run, &own), pending)?;
+        let artifacts = self.file_report(id, report, content, (&run, &own), pending)?;
+        own = self.reread(own.id)?;
+        let again = crate::view::report(&self.now, old.id)?;
+        old = again.ok_or(Stop::Broken("訂正する報告がない"))?;
         old.now.corrected_by = Some(id);
         let mut event = Event::new(EventKind::Replaced, old.id.into());
         if pending {
@@ -244,11 +253,13 @@ impl<V: View> Desk<'_, V> {
             [event.from, event.to] = states.map(|own| Some(Value::State(State::Report(own))));
             own.now.in_review = Some(id);
         }
-        let targets = [id.into(), old.id.into(), own.id.into()];
+        let mut targets = Vec::from([id.into()]);
+        targets.extend(artifacts);
+        targets.extend([Obj::from(old.id), own.id.into()]);
         self.put(Object::Report(old))?;
         self.event(event)?;
         self.put(Object::Task(own))?;
-        Ok((targets.into(), NOT_JUDGED))
+        Ok((targets, NOT_JUDGED))
     }
 
     pub(super) fn settle_run(&mut self, settle: &RunSettle) -> Done<V> {
@@ -278,7 +289,11 @@ impl<V: View> Desk<'_, V> {
     // ---- 部品 ----
 
     /// 報告の元と、挙げた成果物の版を読む。どれも、あって、読む相手に送れるものだけ（WMH-17）。
-    fn read_content(&self, report: &RunReport, own: &Task) -> Result<Content, Stop<V::Error>> {
+    fn read_content<'r>(
+        &self,
+        report: &'r RunReport,
+        own: &Task,
+    ) -> Result<Content<'r>, Stop<V::Error>> {
         let sources = self.sources(
             Kind::Report,
             Basis {
@@ -287,14 +302,16 @@ impl<V: View> Desk<'_, V> {
                 ..Basis::default()
             },
         )?;
-        let mut artifacts = Vec::new();
-        for listed in &report.artifacts {
-            let to = Ref::Wmh(listed.0.into(), Some(listed.1), None);
-            self.cited(&[to])?;
-            if !artifacts.contains(listed) {
-                artifacts.push(*listed);
-            }
-        }
+        let mut sources = sources;
+        let artifacts = self.read_reported(&report.artifacts)?;
+        let origins = report.derived_from.iter().filter_map(|own| match own.to {
+            Ref::Wmh(obj, ..) => Some(obj),
+            _ => None,
+        });
+        let mut named: Vec<Obj> = origins.collect();
+        named.push(own.id.into());
+        named.extend(report.corrects.map(Obj::from));
+        sources.extend(self.entangled(&artifacts, &named)?);
         Ok(Content { sources, artifacts })
     }
 
@@ -322,7 +339,7 @@ impl<V: View> Desk<'_, V> {
         }
     }
 
-    /// 報告を足す。実行、版、実行した人、結果は、実行のものになる。
+    /// 報告を足す。実行、版、実行した人、結果は、実行のものになる。一緒に登録した成果物を返す。
     fn file_report(
         &mut self,
         id: ReportId,
@@ -330,7 +347,7 @@ impl<V: View> Desk<'_, V> {
         content: Content,
         (run, own): (&Run, &Task),
         reviewed: bool,
-    ) -> Result<(), Stop<V::Error>> {
+    ) -> Result<Vec<Obj>, Stop<V::Error>> {
         let obj = Obj::from(id);
         let given = (report.ai.clone(), report.external);
         let audience = self.made_value(obj, given, &content.sources)?;
@@ -349,6 +366,12 @@ impl<V: View> Desk<'_, V> {
         if own.now.version.now != Some(run.task_version) {
             self.warn(WarningCode::OlderVersion, obj);
         }
+        let maker = Maker {
+            run: run.id,
+            requester: own.now.held.requester,
+            owner: own.now.held.owner,
+        };
+        let filed = self.file_artifacts(content.artifacts, maker, &audience)?;
         self.make(Object::Report(Report {
             id,
             task: own.id,
@@ -360,7 +383,7 @@ impl<V: View> Desk<'_, V> {
             body,
             checked: checked?,
             unchecked: unchecked?,
-            artifacts: content.artifacts,
+            artifacts: filed.listed,
             corrects: report.corrects,
             made: self.act,
             now: ReportNow {
@@ -372,7 +395,8 @@ impl<V: View> Desk<'_, V> {
                 rev: Rev(1),
                 audience,
             },
-        }))
+        }))?;
+        Ok(filed.changed)
     }
 
     /// 実行と、そのTask。
@@ -381,6 +405,11 @@ impl<V: View> Desk<'_, V> {
         let own = run(&self.now, id)?.ok_or(Stop::Broken("実行がない"))?;
         let task = task(&self.now, own.task)?.ok_or(Stop::Broken("実行のTaskがない"))?;
         Ok((own, task))
+    }
+
+    /// 登録した成果物の値が、Taskにも伝わっていることがあるので、書く前に読み直す。
+    fn reread(&self, id: TaskId) -> Result<Task, Stop<V::Error>> {
+        task(&self.now, id)?.ok_or(Stop::Broken("実行のTaskがない"))
     }
 
     fn expect_run(&self, expect: Option<Rev>, own: &Run) -> Result<(), Stop<V::Error>> {

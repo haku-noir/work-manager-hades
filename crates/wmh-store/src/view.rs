@@ -7,7 +7,7 @@ use wmh_rules::change::{Field, NewText};
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj, Ref, Spot, Unit};
 use wmh_rules::rows::*;
-use wmh_rules::{Source, TextAudience, View};
+use wmh_rules::{Audience, Source, TextAudience, View};
 
 use crate::StoreError;
 use crate::codec::{audience, broken, named, optional_ulid, ulid};
@@ -530,6 +530,16 @@ fn target(row: &Row) -> Result<Ref<TextId>, StoreError> {
     }
 }
 
+/// 使っている対象と、その版
+fn used(row: &Row) -> Result<(Obj, Option<Ver>), StoreError> {
+    let obj = Obj {
+        kind: named(row, "kind", Kind::from_name)?,
+        id: ulid(row, "id")?,
+    };
+    let version: Option<u32> = row.get("version")?;
+    Ok((obj, version.and_then(Ver::new)))
+}
+
 impl View for DbView<'_> {
     type Error = StoreError;
 
@@ -783,6 +793,68 @@ impl View for DbView<'_> {
         Ok(self.0.query_row(sql, own, |row| row.get(0))?)
     }
 
+    fn artifact_version(
+        &self,
+        artifact: ArtifactId,
+        version: Ver,
+    ) -> Result<Option<ArtifactVersion>, StoreError> {
+        DbView::artifact_version(self, artifact, version)
+    }
+
+    fn is_accepted(&self, artifact: ArtifactId, version: Ver) -> Result<bool, StoreError> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM run_artifacts
+                                  JOIN acceptances USING (report)
+                                  WHERE artifact = ?1 AND version = ?2 AND ended_op IS NULL)";
+        let own = (artifact.0.to_string(), version.number());
+        Ok(self.0.query_row(sql, own, |row| row.get(0))?)
+    }
+
+    fn doc_body(&self, doc: DocId, version: Ver) -> Result<Option<TextId>, StoreError> {
+        let sql = "SELECT body FROM document_versions WHERE doc = ?1 AND version = ?2";
+        let own = (doc.0.to_string(), version.number());
+        let found = self.all(sql, own, |row| Ok(TextId(ulid(row, "body")?)))?;
+        Ok(found.into_iter().next())
+    }
+
+    fn citing(&self, doc: DocId) -> Result<Vec<(Obj, Option<Ver>)>, StoreError> {
+        let sql = "SELECT 'question' AS kind, own.id AS id, own.version AS version
+             FROM refs JOIN question_targets used ON used.ref = refs.id
+             JOIN questions own ON own.id = used.question AND own.version = used.version
+             WHERE target = ?1 AND own.state IN ('open', 'deferred')
+             UNION
+             SELECT 'task', own.id, own.version
+             FROM refs JOIN task_inputs used ON used.ref = refs.id
+             JOIN tasks own ON own.id = used.task
+             WHERE target = ?1 AND own.state NOT IN ('done', 'cancelled') AND used.version = (
+                 SELECT CASE min(version) WHEN 0 THEN 0 ELSE own.version END
+                 FROM task_versions WHERE task = own.id)
+             UNION
+             SELECT 'goal', own.id, own.version
+             FROM refs JOIN assessment_evidence used ON used.ref = refs.id
+             JOIN goals own ON own.id = used.goal
+             JOIN goal_version_criteria now
+               ON now.goal = own.id AND now.version = own.version
+             WHERE target = ?1 AND own.state = 'active' AND used.assessment = (
+                 SELECT CASE result WHEN 'met' THEN id END FROM assessments last
+                 WHERE last.criterion = now.criterion AND last.revision = now.revision
+                 ORDER BY seq DESC LIMIT 1)";
+        self.all(sql, [Obj::from(doc).to_string()], used)
+    }
+
+    fn related(&self, of: Obj, role: Role) -> Result<Vec<RefId>, StoreError> {
+        let sql = "SELECT id FROM refs WHERE from_kind = ?1 AND from_id = ?2 AND role = ?3
+                   AND ended_op IS NULL ORDER BY id";
+        let own = (of.kind.name(), of.id.to_string(), role.name());
+        self.all(sql, own, |row| Ok(RefId(ulid(row, "id")?)))
+    }
+
+    fn own_values(&self, of: Obj) -> Result<Vec<Audience>, StoreError> {
+        let sql = "SELECT ai, external FROM texts
+                   WHERE of_kind = ?1 AND of_id = ?2 AND ai IS NOT NULL";
+        let all = self.all(sql, (of.kind.name(), of.id.to_string()), audience)?;
+        Ok(all.into_iter().flatten().collect())
+    }
+
     fn has_version(&self, of: Obj, version: Ver) -> Result<bool, StoreError> {
         let sql = match of.kind {
             Kind::Goal => {
@@ -906,14 +978,7 @@ impl View for DbView<'_> {
                  WHERE last.criterion = now.criterion AND last.revision = now.revision
                  ORDER BY seq DESC LIMIT 1)
              ORDER BY kind DESC, id";
-        self.all(sql, [of.0.to_string()], |row| {
-            let obj = Obj {
-                kind: named(row, "kind", Kind::from_name)?,
-                id: ulid(row, "id")?,
-            };
-            let version: Option<u32> = row.get("version")?;
-            Ok((obj, version.and_then(Ver::new)))
-        })
+        self.all(sql, [of.0.to_string()], used)
     }
 
     fn running(&self, task: TaskId) -> Result<Option<RunId>, StoreError> {

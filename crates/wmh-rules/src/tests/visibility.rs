@@ -4,6 +4,7 @@
 //! `View` の答えは使わない。
 
 use std::{
+    array,
     collections::{BTreeMap, BTreeSet},
     vec,
 };
@@ -19,6 +20,33 @@ pub fn bits(value: &Audience) -> Bits {
     let [a, b, c, d] = ["claude", "codex", "other", "newcomer"].map(|to| allows(value, to));
     let limited = value.external != External::None;
     [a, b, c, d, limited, value.external == External::Public]
+}
+
+/// 内容の元に挙げた対象から引き継ぐ値。会話の値がないとき、エージェントが挙げたなら、その対象に書いた文章のうち、
+/// 書いた人が読んだかもしれないものの値も合わせる（7章）。`old` は、操作の前の世界。
+pub fn from_origin(old: &World, request: &Request, agent: bool, origin: &Origin) -> Bits {
+    let mut all = Vec::from_iter(origin.audience.clone());
+    if let Ref::Wmh(obj, ..) = origin.to {
+        all.extend(old.objects[&obj].audience().cloned());
+        if agent && request.conversation == Conversation::NotGiven {
+            let words = old.texts.values().filter(|own| own.of == obj);
+            let words = words.filter_map(|own| own.audience.clone());
+            // どのAIか分からなければ、どれかのAIに送れるものは、読んだかもしれない
+            let reader = match tasks::reader_of(request) {
+                Reader::AnyAi => &Reader::Index,
+                reader => reader,
+            };
+            all.extend(words.filter(|own| flow::sends(own, reader)));
+        }
+    }
+    all.iter().map(bits).fold([true; 6], |now, own| {
+        array::from_fn(|at| now[at] && own[at])
+    })
+}
+
+/// `of` を、直接か間接に、内容の元にしたもの。自分も含む。
+pub fn made_with(old: &World, of: Obj) -> BTreeSet<Obj> {
+    closure(&BTreeSet::from([of]), &pairs(old).derived)
 }
 
 /// 行から求めた、上から下への組。
@@ -175,6 +203,20 @@ pub fn check_values(
 /// 人が緩めた分。その相手に送れなくなるまで残る。
 pub type Loosened = BTreeSet<(Obj, usize)>;
 
+/// 列を始める世界で、人がもう緩めてあったもの。
+pub fn loosened(world: &World) -> Loosened {
+    let mut all = Loosened::new();
+    for (source, user) in pairs(world).derived {
+        let [up, low] = [source, user].map(|obj| bits(audience(world, obj).unwrap()));
+        all.extend(
+            (0..6)
+                .filter(|to| low[*to] && !up[*to])
+                .map(|to| (user, to)),
+        );
+    }
+    all
+}
+
 /// WMH-26：緩むのは人が `visibility` で緩めた分だけで、それを除けば、元より緩いものはない。
 pub fn check_sources(world: &World, old: &World, op: &Op, loosened: &mut Loosened) {
     for obj in world.objects.keys() {
@@ -197,14 +239,14 @@ pub fn check_sources(world: &World, old: &World, op: &Op, loosened: &mut Loosene
             let looser = low[to] && !up[to];
             assert!(
                 !looser || loosened.contains(&(user, to)),
-                "{user} {source} {to}"
+                "{user} {source} {to} {op:?}"
             );
         }
     }
 }
 
 /// 5章の表：公開範囲を厳しくできる人。
-fn narrows(world: &World, who: ActorId, obj: Obj) -> bool {
+pub fn narrows(world: &World, who: ActorId, obj: Obj) -> bool {
     let of_task = |id: TaskId| match &world.objects[&id.into()] {
         Object::Task(own) => own.now.assignee == Some(who) || own.now.held.owner == who,
         other => panic!("{other:?}"),

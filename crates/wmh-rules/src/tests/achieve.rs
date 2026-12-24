@@ -228,7 +228,7 @@ pub fn check(
         for ((id, accepted), given) in evidence {
             let (from, role, to) = world.refs[id].clone();
             assert_eq!((from, role), (obj, Role::Evidence));
-            assert_eq!(to.map(|id| body(world, id)), *given);
+            assert_eq!(written(world, &to), *given);
             let live = match given {
                 Ref::Wmh(obj, ..) if obj.kind == Kind::Report => {
                     accepted_now(old, ReportId(obj.id))
