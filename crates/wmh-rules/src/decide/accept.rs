@@ -87,7 +87,7 @@ impl<V: View> Desk<'_, V> {
         self.open(obj)?;
         let trusted = entrusted(&self.now, report.executor)?;
         let by = self.by.id;
-        self.own_result = by == report.executor || trusted.contains(&by);
+        self.own_result = [report.executor, report.made.by].contains(&by) || trusted.contains(&by);
         let note = self.write_apart(report.id.into(), Field::Note, accept.note.as_ref())?;
         let id = AcceptanceId(self.ids.next());
         self.record = Some(id.0);

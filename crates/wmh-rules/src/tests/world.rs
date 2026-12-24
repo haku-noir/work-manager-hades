@@ -2123,8 +2123,10 @@ impl World {
                 let mut own = DocRevise {
                     doc,
                     expect: Some(own.now.held.rev),
+                    title: None,
                     body: None,
                     summary: None,
+                    projects: None,
                     state: None,
                     replaced_by: None,
                     note: None,
@@ -3690,8 +3692,18 @@ fn read_doc(roll: Roll, world: &World, request: &mut Request) -> Op {
             1 => Some(Rev(1)),
             _ => own.map(|own| own.now.held.rev),
         },
+        title: match roll(12) {
+            0 | 1 => Some("別の題".into()),
+            2 => Some("題".into()),
+            3 if roll(4) == 0 => Some(" ".into()),
+            _ => None,
+        },
         body: (roll(2) == 0).then(|| words(roll)),
         summary: summary[roll(5)].clone(),
+        projects: (roll(4) == 0).then(|| {
+            let all = world.projects.iter().copied();
+            all.filter(|_| roll(2) == 0).collect()
+        }),
         state: state.filter(|own| !fits || *own == DocState::Replaced),
         replaced_by: next,
         note: [None, Some("注記".into()), Some(" ".into())][roll(3)].clone(),

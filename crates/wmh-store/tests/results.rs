@@ -1073,3 +1073,24 @@ fn versions_come_from_kept_versions_in_any_order() {
     let event = second.pop().unwrap();
     desk.hand(&[vec![event], wrong, second].concat());
 }
+
+/// WMH-22、25。人の実行を記録したエージェントが、その受入も代理で記録したら、必ず印を付ける
+#[test]
+fn wmh_22_25_the_recorder_of_a_report_is_marked() {
+    let mut desk = Desk::new("recorder-mark");
+    let [admin, agent] = [0, 2].map(|at| desk.both.world.actors[at]);
+    begin(&mut desk);
+    desk.both.acting = Some((agent, agent));
+    let (own, _) = hand_in_result(&mut desk, &[]);
+    assert_eq!((own.executor, own.made.by), (admin, agent));
+    desk.both.acting = Some((agent, admin));
+    let right = accepting(&mut desk, &own);
+    let mut wrong = right.changes.clone();
+    let Some(Change::Add(Fixed::Proxy(row))) = wrong.last_mut() else {
+        panic!()
+    };
+    assert!(std::mem::replace(&mut row.own_result, false));
+    let why = "代理の判断に、確かめを待つ記録が一つずつない";
+    desk.refuse_because("記録した人の印のない代理の記録", why, &wrong);
+    desk.hand(&right.changes);
+}

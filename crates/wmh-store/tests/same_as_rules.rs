@@ -1064,8 +1064,10 @@ fn pass_doc_steps(both: &mut Both) {
         let mut own = DocRevise {
             doc,
             expect: Some(own.now.held.rev),
+            title: None,
             body: None,
             summary: None,
+            projects: None,
             state: None,
             replaced_by: None,
             note: Some("架空の注記".into()),
@@ -1080,7 +1082,10 @@ fn pass_doc_steps(both: &mut Both) {
         to: Ref::Wmh(third.into(), None, None),
         audience: None,
     };
-    let steps: [(DocId, Edit, Option<&str>); 9] = [
+    let steps: [(DocId, Edit, Option<&str>); 12] = [
+        (first, &|own| own.title = Some("別の架空の題".into()), None),
+        (first, &|own| own.projects = Some(vec![]), None),
+        (first, &|own| own.projects = Some(vec![project]), None),
         (first, &|own| own.body = Some("直した本文".into()), None),
         (first, &|own| own.body = Some("直した本文".into()), None),
         (first, &|own| own.summary = Some(" ".into()), None),
@@ -1491,8 +1496,10 @@ fn pass_citing_steps(both: &mut Both) {
         let op = Op::DocRevise(DocRevise {
             doc,
             expect: Some(own.now.held.rev),
+            title: None,
             body: Some(text.into()),
             summary: None,
+            projects: None,
             state: None,
             replaced_by: None,
             note: None,

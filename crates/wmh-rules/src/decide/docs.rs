@@ -24,10 +24,13 @@ pub struct DocAdd {
 pub struct DocRevise {
     pub doc: DocId,
     pub expect: Option<Rev>,
+    pub title: Option<String>,
     /// 前と違えば、新しい版になる。
     pub body: Option<String>,
     /// 空なら、要点を消す。
     pub summary: Option<String>,
+    /// 結ぶProjectのすべて。挙げなかったものは外す。
+    pub projects: Option<Vec<ProjectId>>,
     pub state: Option<DocState>,
     /// 後の文書。渡せば、状態を省いても、置き換え済みにする。
     pub replaced_by: Option<DocId>,
@@ -50,6 +53,7 @@ impl DocAdd {
 impl DocRevise {
     pub(super) fn check<E>(&self) -> Result<(), Stop<E>> {
         expected(self.expect)?;
+        filled(self.title.as_ref(), Input::Title)?;
         filled(self.body.as_ref(), Input::Body)?;
         let stays = self.state.is_some_and(|to| to != DocState::Replaced);
         match stays && self.replaced_by.is_some() {
@@ -118,10 +122,16 @@ impl<V: View> Desk<'_, V> {
         if let Some(next) = revise.replaced_by {
             self.seen(next.into(), || [(next.into(), None)].into())?;
         }
+        let projects = Turned::new(self.now.projects(obj)?, revise.projects.as_ref());
+        for project in revise.projects.iter().flatten().chain(&projects.removed) {
+            self.seen((*project).into(), || [((*project).into(), None)].into())?;
+        }
+        let ties: Vec<Obj> = projects.added.iter().map(|id| (*id).into()).collect();
         let sources = self.sources(
             Kind::Doc,
             Basis {
                 derived_from: &revise.derived_from,
+                ties: &ties,
                 ..Basis::default()
             },
         )?;
@@ -138,11 +148,20 @@ impl<V: View> Desk<'_, V> {
 
         self.open(obj)?;
         let (mut own, mut events) = (old.clone(), Vec::new());
+        if let Some(title) = &revise.title {
+            let title = self.rewrite(obj, Field::Title, Some(old.now.title), title)?;
+            own.now.title = title.unwrap_or(old.now.title);
+        }
         if let Some(summary) = &revise.summary {
             own.now.summary = self.rewrite(obj, Field::Summary, old.now.summary, summary)?;
         }
-        let summary = |now: &DocNow| [(Field::Summary, now.summary)];
-        edited(obj, summary(&old.now), summary(&own.now), &mut events);
+        let texts = |now: &DocNow| {
+            [
+                (Field::Title, Some(now.title)),
+                (Field::Summary, now.summary),
+            ]
+        };
+        edited(obj, texts(&old.now), texts(&own.now), &mut events);
         let reason = match body {
             Some(text) => {
                 let (version, event) = next_version(&mut own.now.version, obj)?;
@@ -156,6 +175,10 @@ impl<V: View> Desk<'_, V> {
             None => self.write_reason(obj, revise.note.as_ref())?,
         };
         events.extend(turn_doc(&mut own, state, replaced_by));
+        for (project, added) in projects.all() {
+            let edge = Edge::Project { project, obj };
+            events.push(self.retie(obj, edge, project.into(), added)?);
+        }
         events.extend(self.derive(obj, &revise.derived_from)?);
         if !events.is_empty() {
             self.put(Object::Doc(own.clone()))?;

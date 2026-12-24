@@ -750,7 +750,8 @@ fn an_undone_judgement_needs_a_reason() {
             counts[usize::from(live)] += 1;
             match (live, got) {
                 (true, Err(Stop::Reject(got))) => {
-                    assert_eq!(got.reason, Reason::Missing(Input::Reason), "{own:?}");
+                    let expected = (Reason::Missing(Input::Reason), Code::InvalidInput);
+                    assert_eq!((got.reason, got.code()), expected, "{own:?}");
                 }
                 // もう今の状態でない判断と、直してもらう判断は、省ける
                 (false, Ok(outcome)) => assert_eq!(outcome.warnings, []),

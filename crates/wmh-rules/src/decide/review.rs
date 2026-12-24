@@ -56,7 +56,8 @@ struct Planned<'a> {
 /// まだ確かめていない代理の記録。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Unreviewed {
-    /// 残した順。`own_result` は、実行した本人か、本人が任せた相手が、その結果の受入を記録したこと。
+    /// 残した順。`own_result` は、実行した本人、報告を記録した人、本人が任せた相手のどれかが、その結果の受入を
+    /// 記録したこと。
     pub shown: Vec<Proxy>,
     /// 対象を、読む相手に送れないものの数。
     pub withheld: usize,
