@@ -91,6 +91,10 @@ fn goal(key: &str) -> GoalId {
     GoalId(obj(key).id)
 }
 
+fn question(key: &str) -> QuestionId {
+    QuestionId(obj(key).id)
+}
+
 fn task(key: &str) -> TaskId {
     TaskId(obj(key).id)
 }
@@ -115,12 +119,14 @@ struct With<'a> {
     source: Option<&'a str>,
     /// 例の操作IDの名前
     op: Option<&'a str>,
+    /// 判断した人。操作した人なら省く
+    decided_by: Option<&'a str>,
 }
 
 fn from(source: &Value) -> With<'_> {
     With {
         source: source.as_str(),
-        op: None,
+        ..With::default()
     }
 }
 
@@ -263,6 +269,17 @@ impl World {
         own
     }
 
+    /// 決定を反映した場所を、尋ねた人が結ぶ
+    pub fn reflect(&mut self, key: &str, to: &str) {
+        let link = LinkStep {
+            from: obj(key),
+            expect: None,
+            to: Ref::parse(to).unwrap(),
+            role: LinkRole::ReflectedIn,
+        };
+        self.plain(&words(key, "owner").unwrap(), 100, Op::LinkAdd(link));
+    }
+
     /// `by` 番目のActorが、`minute` 分に行う
     pub fn step(&mut self, by: usize, minute: u64, op: Op) -> wmh_store::Reply {
         self.act(ACTORS[by], minute, With::default(), &Wanted::default(), op)
@@ -299,7 +316,7 @@ impl World {
                 }),
                 ..Given::default()
             },
-            decided_by: None,
+            decided_by: with.decided_by.map(|own| ActorId(obj(own).id)),
             channel: Channel::Cli,
             source: with.source.and_then(Ref::parse),
             at: Time(START + minute * 60_000),
@@ -349,6 +366,9 @@ impl World {
         for key in ["T10", "T11", "T12", "T13"] {
             self.task(key);
         }
+        for key in ["Q2", "Q3", "Q4", "Q5", "Q6"] {
+            self.question(key);
+        }
         for key in ["G1", "G3", "G6"] {
             self.retitle(key, 0);
         }
@@ -366,11 +386,8 @@ impl World {
             self.retitle(key, 0);
         }
         for (key, own) in DATA["objects"].as_object().unwrap() {
-            // 問いは、まだ置かない
-            if own["kind"] != "question" {
-                let rev = self.rev(key);
-                assert_eq!(u64::from(rev), own["rev"].as_u64().unwrap(), "{key}");
-            }
+            let rev = self.rev(key);
+            assert_eq!(u64::from(rev), own["rev"].as_u64().unwrap(), "{key}");
         }
     }
 
@@ -713,6 +730,7 @@ impl World {
         let named = |name, source| With {
             op: (key == "T2").then_some(name),
             source,
+            ..With::default()
         };
         let with = named("h1", own["source"].as_str());
         let by = words(key, "by").unwrap();
@@ -788,16 +806,16 @@ impl World {
                 self.run("E2");
             }
             "T3" => {
-                // 例では、問いの答えを待っている
+                self.question("Q1");
                 let wait = &own["waits"][0];
                 let wanted = Wanted {
                     rows: vec![ulid(&wait["id"])],
                     ..Wanted::default()
                 };
                 let step = WaitStep::Add {
-                    kind: WaitKind::External,
-                    on: None,
-                    text: Some("架空の都合".into()),
+                    kind: WaitKind::Question,
+                    on: Some(question("Q1")),
+                    text: None,
                     blocks: true,
                 };
                 let wait = TaskWait {
@@ -828,6 +846,7 @@ impl World {
                 let with = With {
                     source: Some("acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=15"),
                     op: Some("judged-L-75"),
+                    ..With::default()
                 };
                 self.act("L", 75, with, &Wanted::default(), Op::TaskAccept(accept));
                 self.integrated();
@@ -847,6 +866,78 @@ impl World {
             }
             _ => {}
         }
+    }
+
+    /// 問いと、届いた答え、確定した答え。例の、反映した場所は、結ぶと更新番号が例より進むので、結ばない
+    fn question(&mut self, key: &str) {
+        let own = own(key);
+        let options = keys(&own["options"]).into_iter();
+        let options = options.map(|label| OptionInput {
+            label: label.into(),
+            text: None,
+        });
+        let draft = QuestionDraft {
+            kind: QuestionKind::from_name(own["qkind"].as_str().unwrap()).unwrap(),
+            to: words(key, "to").map(|own| ActorId(obj(&own).id)),
+            title: words(key, "title").unwrap(),
+            summary: words(key, "summary"),
+            text: words(key, "text").unwrap(),
+            options: options.collect(),
+            recommended: own["recommended"].as_u64().map(|own| own as u32),
+            recommended_reason: words(key, "reason"),
+            targets: cited(&own["targets"]),
+            links: keys(&own["links"])
+                .into_iter()
+                .map(|on| Node::Task(task(on)))
+                .collect(),
+            person_only: own["person_only"].as_bool().unwrap(),
+            requester: None,
+            ai: None,
+            external: None,
+            derived_from: Vec::new(),
+            conclusion: None,
+        };
+        let ask = QuestionAsk {
+            group_title: None,
+            questions: vec![draft],
+        };
+        self.add(&words(key, "by").unwrap(), key, Op::QuestionAsk(ask));
+        for row in own["answers"].as_array().unwrap() {
+            let answer = QuestionAnswer {
+                question: question(key),
+                expect: None,
+                kind: AnswerKind::from_name(row[0].as_str().unwrap()).unwrap(),
+                text: row[1].as_str().unwrap().into(),
+                evidence: Vec::new(),
+            };
+            let (by, minute) = (row[2].as_str().unwrap(), row[4].as_u64().unwrap());
+            self.plain(by, minute, Op::QuestionAnswer(answer));
+        }
+        let told = &own["conclusion"];
+        if told.is_null() {
+            return;
+        }
+        let item = ConcludeItem {
+            question: question(key),
+            expect: Some(Rev(self.rev(key))),
+            answer: ConclusionInput {
+                choice: told["choice"].as_u64().map(|own| own as u32),
+                text: told["text"].as_str().map(Into::into),
+                ..ConclusionInput::default()
+            },
+            for_old_target: false,
+        };
+        let with = With {
+            source: told["source"].as_str(),
+            op: (key == "Q3").then_some("judged-U-53"),
+            decided_by: told["decided"].as_str(),
+        };
+        let (by, minute) = (
+            told["recorded"].as_str().unwrap(),
+            told["at"].as_u64().unwrap(),
+        );
+        let conclude = Op::QuestionConclude(QuestionConclude { items: vec![item] });
+        self.act(by, minute, with, &Wanted::default(), conclude);
     }
 
     /// [`World::retitle`] と同じ。時刻を選ぶ
@@ -927,6 +1018,7 @@ impl World {
                 "E2" => Some("h5"),
                 _ => None,
             },
+            ..With::default()
         };
         if key == "E2" {
             // 例の更新番号に合わせる。参照を結んでも、版も状態も変わらない
@@ -950,6 +1042,7 @@ impl World {
             let with = With {
                 source: told["source"].as_str(),
                 op: told["op"].as_str(),
+                ..With::default()
             };
             let minute = told["at"].as_u64().unwrap();
             let by = told["by"].as_str().unwrap();

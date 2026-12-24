@@ -13,7 +13,7 @@ from world import GRANTS, REQUIRES, W, ulid  # noqa: E402
 
 # 例に出る操作IDの、名前と分（make_examples.py）
 OPS = {"h1": 25, "h2": 43, "h3": 58, "h4": 60, "h5": 90, "h6": 95, "h8": 45, "h10": 55,
-       "judged-L-75": 75, "judged-U-29": 29}
+       "judged-L-75": 75, "judged-U-29": 29, "judged-U-53": 53}
 
 
 def minute(time):
