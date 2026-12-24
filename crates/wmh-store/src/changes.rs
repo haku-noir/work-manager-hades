@@ -125,7 +125,11 @@ impl DbView<'_> {
             recorded,
         )?;
         for item in &mut items {
-            item.origin = self.origin(item.event.obj)?;
+            // 消したという変化は、戻した内容にない対象のものもある。発端は分からない
+            let erased = item.event.kind == EventKind::Redacted;
+            if !erased || self.object(item.event.obj)?.is_some() {
+                item.origin = self.origin(item.event.obj)?;
+            }
         }
         let sql = format!("SELECT count(*) AS count {chosen}");
         let total = self.all(&sql, (from, &kinds, kind, &id), |row| {

@@ -9,6 +9,7 @@ use wmh_rules::reject::{Reject, Stop};
 use wmh_rules::{Reader, Request, caller};
 
 use crate::codec::{broken, read_reply};
+use crate::erasures::Erasure;
 use crate::{CosmosFile, DbView, StoreError, Trouble};
 
 /// 操作の名前と、入力の内容の照合値。送り直すときも同じでなければならない
@@ -160,6 +161,15 @@ impl Record {
             })
         });
         Ok(found.optional()?)
+    }
+
+    /// DBの記録を失い、控えの後の記録にだけ残っている操作
+    pub fn of(own: &Erasure) -> Result<Self, StoreError> {
+        Ok(Self {
+            who: own.who()?,
+            input: None,
+            reply: own.reply.to_string(),
+        })
     }
 
     /// 同じ操作の再送なら、最初の返事

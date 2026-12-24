@@ -215,7 +215,7 @@ impl Fields {
         name: &'static str,
         read: impl FnOnce(&Value) -> Option<T>,
     ) -> Result<Option<T>, Refusal> {
-        let bad = || Refusal::invalid(format!("項目の形が違う: {name}"));
+        let bad = || Refusal::invalid(format!("項目の形が違う: {name}。書き方は --help で分かる"));
         let value = self.0.remove(name);
         value.map(|own| read(&own).ok_or_else(bad)).transpose()
     }

@@ -4,9 +4,9 @@
 
 A command-line tool that keeps goals, questions, tasks, runs and decisions, together with how they came about. It can be used by people alone or together with AI agents, so that the current agreement and the reasons behind it can still be followed after people or methods change.
 
-**Under development. Not usable yet.**
+There are no packaged releases. Build it from source with `cargo build`; you need [rustup](https://rustup.rs/) and a C compiler. This makes `target/debug/wmh`.
 
-The documents are written in Japanese. Start with [docs/design.md](docs/design.md) and [docs/detail.md](docs/detail.md).
+The messages and the documents are written in Japanese. [README.md](README.md) walks through the first steps, from `wmh init` to the first backup. For the ideas behind it, see [docs/design.md](docs/design.md) and [docs/detail.md](docs/detail.md).
 
 ## License
 

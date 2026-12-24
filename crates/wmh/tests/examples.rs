@@ -399,7 +399,7 @@ fn links_match_the_examples() {
 /// WMH-25
 #[test]
 fn reviews_match_the_examples() {
-    for name in ["review.confirm", "review.cancel"] {
+    for name in ["review.by-proxy", "review.confirm", "review.cancel"] {
         let place = Place::new();
         World::full(&place);
         same(&place, &example(name));
@@ -608,16 +608,136 @@ fn changes_match_the_examples() {
     let got: Vec<&Value> = all.iter().filter(|own| ops.contains(&&own["op"])).collect();
     assert_eq!(got, wanted.iter().collect::<Vec<_>>());
 
-    // 上限で切った返事の、残りと位置（`changes.more`）
+    // 上限で切った返事。残りの件数だけが、この世界のもの
     let at = all.iter().position(|own| *own == wanted[0]).unwrap() as u64;
-    let own = read(&from(at), &["--limit", "2"]);
-    assert_eq!(own["data"]["items"], json!(wanted[..2]));
-    let (next, left) = (from(at + 2), all.len() as u64 - at - 2);
-    assert_eq!(own["data"]["position"], next);
-    assert_eq!(
-        own["more"],
-        json!({"limited": left, "withheld": 0, "next": next})
+    let more = example("changes.more");
+    let positions = [(":407", format!(":{at}")), (":409", format!(":{}", at + 2))];
+    let positions = positions.each_ref().map(|(from, to)| (*from, to.as_str()));
+    let mut more = replaced(&more, &positions);
+    more["stdout"]["more"]["limited"] = (all.len() as u64 - at - 2).into();
+    same(&place, &more);
+}
+
+/// 参照から、版を除く
+fn plain_ref(own: &str) -> String {
+    own.split('@').next().unwrap().into()
+}
+
+/// 公開範囲を変え、本文を消した後の変化を、索引のために読む。例の操作IDで行う。時刻と、位置は選べない
+#[test]
+fn a_closed_object_is_told_like_the_example() {
+    let place = Place::new();
+    World::full(&place);
+    let wanted = example("changes.visibility");
+    let items = wanted["stdout"]["data"]["items"].as_array().unwrap();
+    let text = |at: usize, key: &str| items[at][key].as_str().unwrap();
+    let human = place.with(&[("WMH_FOR", "human")]);
+    let person = common::world::reference("U");
+    let shut = json!({"ai": {"all": "deny"}, "linked": false}).to_string();
+    // どちらもリードのものなので、管理者として、先に権利を引き取る。報告の権利は、Taskの権利で決まる
+    for on in [plain_ref(text(0, "ref")), common::world::reference("T2")] {
+        human.ok("grant take-over", &[&on, "--as", &person], None);
+    }
+    let start = position(&place);
+    let args = [
+        text(0, "ref"),
+        text(1, "ref"),
+        "--as",
+        &person,
+        "--op",
+        text(0, "op"),
+    ];
+    human.ok("visibility", &args, Some(&shut));
+    let args = ["--target", text(2, "ref"), "--reason", "誤って書いた"];
+    let args = [&args[..], &["--as", &person, "--op", text(2, "op")]].concat();
+    human.ok("redact", &args, None);
+    let from = format!(":{start}");
+    let mut got = play(&place, &replaced(&wanted, &[(":412", &from)]));
+    let mut wanted = wanted["stdout"].clone();
+    // 報告を閉じると、報告に挙げた成果物にも伝わる。例の位置は4件分進むが、例にはこの1件が載っていない
+    let film = got["data"]["items"].as_array_mut().unwrap().remove(2);
+    let artifact = common::world::reference("A1");
+    assert_eq!(film["type"], "visibility");
+    assert_eq!(film["ref"], format!("{artifact}@2"));
+    for own in [&mut got, &mut wanted] {
+        own["data"]["position"] = Value::Null;
+        let items = own["data"]["items"].as_array_mut().unwrap();
+        items.iter_mut().for_each(|own| own["at"] = Value::Null);
+    }
+    assert_eq!(got, wanted);
+}
+
+/// 控えの後にできた版は、戻すと失われる。その後の版は、番号を飛ばさずに続く（WMH-36）
+#[test]
+fn a_version_lost_by_a_restore_matches_the_example() {
+    let place = Place::new();
+    World::full(&place);
+    let wanted = example("resolve.lost-version");
+    let doc = wanted["argv"][2]
+        .as_str()
+        .unwrap()
+        .split('@')
+        .next()
+        .unwrap();
+    let human = place.with(&[("WMH_FOR", "human")]);
+    let person = common::world::reference("U");
+    let me = ["--as", person.as_str()];
+    let made = human.ok("backup create", &me, None);
+    let revise = |body: &str| {
+        let own = human.ok("show", &[&[doc][..], &me].concat(), None);
+        let own = &own["data"]["items"][0];
+        let (rev, owner) = (own["rev"].to_string(), own["detail"]["owner"].as_str());
+        let args = [
+            doc,
+            "--expect",
+            &rev,
+            "--body",
+            body,
+            "--as",
+            owner.unwrap(),
+        ];
+        let agent = place.with(&[("WMH_FOR", "ai:claude")]);
+        agent.ok("doc revise", &args, None)["data"]["items"][0]["version"].clone()
+    };
+    let lost = revise("控えの後の本文");
+    let id = made["data"]["backup"]["id"].as_str().unwrap();
+    human.ok(
+        "backup restore",
+        &[&me[..], &["--backup", id]].concat(),
+        None,
     );
+    let now = revise("戻した後の本文");
+    // 例の版の番号に、この世界の番号を当てる
+    let numbers = [("@3", format!("@{lost}")), ("@4", format!("@{now}"))];
+    let numbers = numbers.each_ref().map(|(from, to)| (*from, to.as_str()));
+    let mut wanted = replaced(&wanted, &numbers);
+    let mut got = play(&place, &wanted);
+    let numbers = [lost, now.clone()];
+    for (own, number) in wanted["stdout"]["data"]["items"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .zip(numbers)
+    {
+        (own["version"], own["current_version"]) = (number, now.clone());
+    }
+    for own in [&mut got, &mut wanted["stdout"]] {
+        for own in own["data"]["items"].as_array_mut().unwrap() {
+            (own["rev"], own["updated_at"]) = (Value::Null, Value::Null);
+        }
+    }
+    assert_eq!(got, wanted["stdout"]);
+}
+
+/// 保存した値が、決まった形でない
+#[test]
+fn an_internal_error_matches_the_example() {
+    let place = Place::new();
+    World::full(&place);
+    let conn = rusqlite::Connection::open(place.db()).unwrap();
+    conn.execute_batch("UPDATE tasks SET ai = '{'").unwrap();
+    drop(conn);
+    same(&place, &example("resolve.internal"));
 }
 
 /// 受入を取り消し、その変化を読む（`changes.acceptance`）。取り消した操作のIDと時刻は選べない

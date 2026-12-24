@@ -65,6 +65,13 @@ pub fn check(op: &str, reply: &Value, exit: i32) {
     assert!(found.is_empty(), "{op}: {found:#?}\n{reply}");
 }
 
+/// `shape` に合わない所
+pub fn differences(value: &Value, shape: &Value, defs: &Value) -> Vec<String> {
+    let mut found = Vec::new();
+    compare(value, shape, defs, "$", &mut found);
+    found
+}
+
 fn compare(value: &Value, shape: &Value, defs: &Value, at: &str, found: &mut Vec<String>) {
     let empty = Vec::new();
     for (rule, own) in shape.as_object().expect("形の定義がない") {

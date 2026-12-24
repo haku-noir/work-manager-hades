@@ -245,6 +245,67 @@ class Isolation(Workspace):
         self.assertEqual(len(check.std_free_build_problems(self.root, capture_output=True)), 1)
 
 
+class Evidence(Workspace):
+    """9章の決まりごとに、確かめたものが付いているか"""
+    TEST = "#[test]\nfn wmh_1_works() {}\n"
+
+    def setUp(self):
+        super().setUp()
+        self.rules("モデル（作業）、試験", "前提")
+        self.write("model/WmhWork.tla", "WMH1_Holds == TRUE\n")
+        self.write("model/checks.json", '{"configs": {"Work_one": {"spec": "WmhWork", "status": "holds"}}}')
+        self.write("model/results.json", '{"Work_one": {}}')
+        self.write("crates/wmh/tests/one.rs", self.TEST)
+
+    def rules(self, *hows):
+        rows = "".join("| WMH-%d | 決まり | %s |\n" % (no, how) for no, how in enumerate(hows, 1))
+        self.write("docs/detail.md", "\n## 9　守る決まり\n\n" + rows + "\n## 10　表\n")
+
+    def problem(self, *words):
+        found = check.evidence(self.root)[1]
+        self.assertEqual(len(found), 1, found)
+        for word in words:
+            self.assertIn(word, found[0])
+
+    def test_the_base_form_passes(self):
+        rows, bad = check.evidence(self.root)
+        self.assertEqual(bad, [])
+        self.assertEqual(rows[0][2:], (["WMH1_Holds"], [("wmh", "wmh_1_works")], False))
+        self.assertTrue(rows[1][4])
+
+    def test_the_repository_passes(self):
+        rows, bad = check.evidence(check.ROOT)
+        self.assertEqual(bad, [])
+        self.assertGreater(len(rows), 40)
+
+    def test_a_rule_without_a_test_is_found(self):
+        for source in ["", "// " + self.TEST.replace("\n", " "), "fn wmh_1_works() {}\n",
+                       self.TEST.replace("fn", '#[ignore = "長い"]\nfn'), self.TEST.replace("wmh_1", "one")]:
+            with self.subTest(source=source):
+                self.write("crates/wmh/tests/one.rs", source)
+                self.problem("WMH-1", "試験がない")
+
+    def test_a_name_listed_in_a_macro_is_a_test(self):
+        self.write("crates/wmh/tests/one.rs", 'macro_rules! all {\n    ($n:ident) => {\n        #[test]\n'
+                   '        fn $n() {}\n    };\n}\nall! {\n    wmh_1_works: "場面",\n}\n')
+        self.assertEqual(check.evidence(self.root)[1], [])
+
+    def test_a_model_without_the_property_is_found(self):
+        for path, text in [("model/WmhWork.tla", "WMH2_Holds == TRUE\n"), ("model/results.json", "{}")]:
+            with self.subTest(path=path):
+                self.setUp()
+                self.write(path, text)
+                self.problem("WMH-1", "調べた性質がない")
+
+    def test_an_unknown_number_is_found(self):
+        self.write("crates/wmh/tests/two.rs", self.TEST.replace("wmh_1", "wmh_1_7"))
+        self.problem("9章にない", "WMH-7")
+
+    def test_a_rule_without_a_way_is_found(self):
+        self.rules("モデル（作業）、試験", "未定")
+        self.problem("WMH-2", "確かめたものがない")
+
+
 class Licenses(Workspace):
     def test_every_crate_states_the_license(self):
         for line in ["", 'license = "MIT"\n']:

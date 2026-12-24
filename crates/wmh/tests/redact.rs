@@ -49,8 +49,8 @@ fn holding(place: &Place) -> usize {
     all.count()
 }
 
-/// 例と同じ所に、秘密を書いておく
-fn hide(place: &Place) {
+/// 例と同じ所に、`secret` を書いておく
+fn hide(place: &Place, secret: &str) {
     let conn = Connection::open(place.db()).unwrap();
     let report = reference("R4");
     let report = report.split('/').nth(1).unwrap();
@@ -59,8 +59,8 @@ fn hide(place: &Place) {
     let sql = "UPDATE texts SET body = body || ?1, erasures = erasures + 1
                WHERE id IN (SELECT body FROM reports WHERE id = ?2
                             UNION SELECT body FROM document_versions WHERE doc = ?2)";
-    conn.execute(sql, [SECRET, report]).unwrap();
-    conn.execute(sql, [&*format!("{SECRET}\n{SECRET}"), doc])
+    conn.execute(sql, [secret, report]).unwrap();
+    conn.execute(sql, [&*format!("{secret}\n{secret}"), doc])
         .unwrap();
 }
 
@@ -68,7 +68,7 @@ fn hide(place: &Place) {
 fn redacting_matches_the_examples() {
     let place = Place::new();
     World::full(&place);
-    hide(&place);
+    hide(&place, SECRET);
     let to = place.path("外付けの保存場所");
     fs::create_dir(&to).unwrap();
     let person = reference("U");
@@ -105,6 +105,38 @@ fn redacting_matches_the_examples() {
         assert_eq!(got, wanted, "{name}");
     }
     assert_eq!(holding(&place), 0);
+}
+
+/// 短い文字列は、件数を渡したときだけ消す
+#[test]
+fn a_short_string_matches_the_examples() {
+    const SHORT: &str = "7391";
+    let place = Place::new();
+    World::full(&place);
+    hide(&place, SHORT);
+    for name in ["redact.count-needed", "redact.count-given"] {
+        let example = contract(&format!("wmh-io/examples/{name}.json"));
+        let argv = example["argv"].as_array().unwrap()[1..].iter();
+        let argv: Vec<&str> = argv.map(|own| own.as_str().unwrap()).collect();
+        let mut got = place.with(&HUMAN).reply("redact", &argv, Some(SHORT));
+        let mut wanted = example["stdout"].clone();
+        let asked = got["error"]["message"].take();
+        assert_eq!(asked.is_string(), name == "redact.count-needed", "{got}");
+        if let Some(asked) = asked.as_str() {
+            assert!(asked.contains("5件"), "{asked}");
+        }
+        wanted["error"]["message"].take();
+        if got["ok"] == true {
+            for own in [&mut got, &mut wanted] {
+                own["error"].take();
+                own["data"]["backups_erased"].take();
+            }
+            // 消したので、秘密を無効にするよう知らせる。例には、短い文字列の分がない
+            let told = got["warnings"].as_array_mut().unwrap().pop();
+            assert_eq!(told.unwrap()["code"], "revoke_secret");
+        }
+        assert_eq!(got, wanted, "{name}");
+    }
 }
 
 /// 文章を持つどの列に書いてあっても、見つけて消す。消した後も、すべての対象を開け、履歴を読める
@@ -272,6 +304,54 @@ fn wmh_27_every_version_with_the_words_is_told() {
     let told = human.ok("changes", &after, None);
     let told = told["data"]["items"].as_array().unwrap().iter();
     assert_eq!(told.map(|own| own["ref"].clone()).collect::<Vec<_>>(), both);
+}
+
+/// 控えの後に消したことは、戻した後も、同じ形で `changes` に出る。対象ごと失われたものは、参照だけを示す。
+/// 送れるかを決められないので、発端は示さない
+#[test]
+fn wmh_27_37_changes_tell_erasures_after_a_restore() {
+    let place = Place::new();
+    let person = place.init();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let input =
+        |no: u32| json!({"title": format!("架空の題{no}"), "summary": format!("鍵 {SECRET}")});
+    let sourced = [&me[..], &["--source", "url:https://example.com/plan"]].concat();
+    let kept = human.make("task add", &sourced, input(1));
+    let backup = human.ok("backup create", &me, None)["data"]["backup"]["id"].take();
+    let lost = human.make("task add", &sourced, input(2));
+    done(
+        &place,
+        SECRET,
+        &["--as", &person, "--reason", "誤って書いた"],
+    );
+    let told = |env: &[(&str, &str)]| {
+        let caller = place.with(env);
+        let now = caller.ok("changes", &me, None)["data"]["position"].take();
+        let (generation, _) = now.as_str().unwrap().split_once(':').unwrap();
+        let start = format!("{generation}:0");
+        let args = [&me[..], &["--after", &start, "--type", "redacted"]].concat();
+        let own = caller.ok("changes", &args, None)["data"]["items"].take();
+        own.as_array().unwrap().clone()
+    };
+    let before = told(&HUMAN);
+    let refs: Vec<&Value> = before.iter().map(|own| &own["ref"]).collect();
+    assert_eq!(refs, [&json!(kept), &json!(lost)]);
+    let args = [&me[..], &["--backup", backup.as_str().unwrap()]].concat();
+    human.ok("backup restore", &args, None);
+    for env in [HUMAN, [("WMH_FOR", "ai:claude")]] {
+        let after = told(&env);
+        assert_eq!(after[0], before[0], "{env:?}");
+        let mut wanted = before[1].clone();
+        wanted["source"] = Value::Null;
+        assert_eq!(after[1], wanted, "{env:?}");
+    }
+    human.refused("history", &[&[&*lost], &me[..]].concat(), None, "not_found");
+    let past = human.ok("history", &[&[&*kept], &me[..]].concat(), None);
+    let past = past["data"]["events"].as_array().unwrap().clone();
+    let own = past.iter().find(|own| own["type"] == "redacted").unwrap();
+    assert_eq!(own["reason"], "誤って書いた");
+    assert_eq!(own["field"], "summary");
 }
 
 /// 対象で消すと、その版を開いても `lost` と返る。ほかの版と題は残る。根拠にしていた目標は「要再確認」になる

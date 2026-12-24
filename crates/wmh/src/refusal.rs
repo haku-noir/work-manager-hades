@@ -83,7 +83,7 @@ impl From<Reject> for Refusal {
     fn from(reject: Reject) -> Self {
         let missing = reject.missing().into_iter().map(|input| {
             let hint = match (reject.reason, input) {
-                (_, Input::As) => "--as か WMH_ACTOR が要る".into(),
+                (_, Input::As) => "--as で渡す。人でなければ、WMH_ACTOR でも渡せる".into(),
                 (Reason::NotReady(_) | Reason::GoalNotReady(_), _) => {
                     format!("{}がない", label(input))
                 }

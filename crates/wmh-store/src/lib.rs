@@ -9,6 +9,7 @@ mod backup;
 mod changes;
 mod codec;
 mod config;
+mod erasures;
 mod error;
 mod export;
 mod listed;

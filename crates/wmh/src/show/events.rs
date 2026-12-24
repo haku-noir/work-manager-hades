@@ -120,10 +120,14 @@ fn read(view: &DbView, after: Position, asked: &Asked) -> Result<Found, Refusal>
         position: own.position,
     };
     for own in own.items {
-        let object = view.object(own.event.obj)?.ok_or_else(broken)?;
+        let object = view.object(own.event.obj)?;
         // 公開範囲と消去の変化は、受けた側が写しを片付ける合図なので、送れない相手にも、参照だけを示す
-        let always = matches!(own.event.kind, EventKind::Visibility | EventKind::Redacted);
-        if always || audience_of(view, &object)?.readable(&reader) {
+        let shows = match (own.event.kind, object) {
+            // 控えから戻して、対象が失われていることもある
+            (EventKind::Redacted, _) | (EventKind::Visibility, Some(_)) => true,
+            (_, object) => audience_of(view, &object.ok_or_else(broken)?)?.readable(&reader),
+        };
+        if shows {
             found.items.push(change(view, &reader, own)?);
         } else {
             found.withheld += 1;

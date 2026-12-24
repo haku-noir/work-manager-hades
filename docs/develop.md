@@ -15,6 +15,7 @@
 | ビルド | `cargo build` |
 | 試験 | `cargo test` |
 | 長く流す試験 | `cargo test -p wmh-rules --lib -- --ignored everything`、`cargo test -p wmh-store --test same_as_rules -- --ignored everything` |
+| 同時の操作を長く流す試験 | `cargo test -p wmh --test together -- --ignored --nocapture`。環境変数 `WMH_TOGETHER_ROUNDS`（回数）、`WMH_TOGETHER_AT_ONCE`（同時に動かす数）、`WMH_TOGETHER_SEED`（種）で変えられる |
 | 検査の全部 | `python -I -B tools/check.py` |
 
 `tools/check.py` は次を順に流し、一つでも失敗したら終了コード1で終わる。
@@ -25,10 +26,15 @@
 4. 約束の写しが変わっていないかの確かめ（`contracts/bundle.py verify`）と、入出力の例の確かめ（`contracts/wmh-io/check.py`、`test_check.py`）。`contracts/` は `integration-guardian-kronos` の写しなので、ここでは直さない
 5. `wmh-rules` の文字と依存の確かめ
 6. `wmh-rules` を、`std` のない `x86_64-unknown-none` でビルド
-7. 全部のcrateのライセンスの記載
-8. 検査の道具の試験（`tools/test_check.py`）
+7. `docs/detail.md` の9章の決まりごとに、確かめたもの（モデルの性質、試験、前提）が付いているか
+8. 全部のcrateのライセンスの記載
+9. 検査の道具の試験（`tools/test_check.py`）
+
+どの決まりを何で確かめたかの表は、`python -I -B tools/check.py rules` で見られる。試験は、名前の先頭に決まりの番号を付けると、表に載る（`wmh_1_11_…` はWMH-1とWMH-11）。
 
 すべての操作を混ぜた無作為の列は、短いものを `cargo test` で、長いものを上の命令で流す。`tools/check.py` は、長いものを流さない。状態、権利、公開範囲の決まりか、表を変えたときは、長いものも流す。
+
+本物の `wmh` を、別々のプロセスとして同時に動かす試験（`crates/wmh/tests/together.rs`）も、同じに分ける。鍵、控え、戻す操作、消す操作の作りを変えたときは、長いものも流す。終わりには、`tests/common/always.rs` が、DBの行だけから、9章の決まりを番号ごとに確かめる。
 
 ## 部品
 
