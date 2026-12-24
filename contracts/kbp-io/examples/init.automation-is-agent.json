@@ -1,0 +1,40 @@
+{
+ "name": "init.automation-is-agent",
+ "op": "init",
+ "about": "WMHを読む担当に、エージェントを渡した",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "init",
+  "--data",
+  "D:/cosmos",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00VQ28VT7YVGTEH3QR",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "admin": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "automation": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16"
+ },
+ "exit": 2,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00VQ28VT7YVGTEH3QR",
+  "error": {
+   "rule": null,
+   "refs": [],
+   "missing": [],
+   "next": [],
+   "code": "invalid_input",
+   "message": "渡された自動処理の担当では、WMHを読めない。活動中の、自動処理の担当を渡す"
+  }
+ }
+}
