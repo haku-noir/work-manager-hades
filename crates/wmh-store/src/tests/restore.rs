@@ -2316,7 +2316,7 @@ impl Walk {
                     let sum: String = conn.query_row(sum, [], |row| row.get(0)).unwrap();
                     sum
                 };
-                let record = notes::read(&folder(&self.root)).unwrap();
+                let record = notes::read(&folder(&self.root)).unwrap_or_default();
                 let old = self.old.as_ref().map_or(0, |own| own.2);
                 let late = record.bodies().into_iter().any(|own| {
                     (own["kind"] == "limit" || own["kind"] == "shut")
