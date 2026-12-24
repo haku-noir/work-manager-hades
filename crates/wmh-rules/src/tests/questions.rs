@@ -6,7 +6,7 @@ use super::{
     examples::refused,
     flow::sends,
     tasks::*,
-    visibility::{Bits, bits, check_values, open},
+    visibility::{Bits, bits, check_values, from_origin, open},
     *,
 };
 
@@ -355,16 +355,19 @@ fn both(a: Bits, b: Bits) -> Bits {
 }
 
 /// 結ぶ相手と元に合わせた値。
-fn joined(old: &World, first: Bits, links: &BTreeSet<Node>, origins: &[Origin]) -> Bits {
+fn joined(
+    old: &World,
+    (request, agent): (&Request, bool),
+    first: Bits,
+    links: &BTreeSet<Node>,
+    origins: &[Origin],
+) -> Bits {
     let value = |obj: Obj| bits(old.objects[&obj].audience().unwrap());
     let mut closed = links
         .iter()
         .fold(first, |now, on| both(now, value((*on).into())));
     for origin in origins {
-        closed = both(closed, origin.audience.as_ref().map_or([true; 6], bits));
-        if let Ref::Wmh(obj, ..) = origin.to {
-            closed = both(closed, value(obj));
-        }
+        closed = both(closed, from_origin(old, request, agent, origin));
     }
     closed
 }
@@ -496,7 +499,10 @@ pub fn check(
                     external: own.external.unwrap_or(External::None),
                 });
                 let ties: BTreeSet<Node> = own.links.iter().copied().collect();
-                let closed = both(joined(old, first, &ties, &own.derived_from), told);
+                let closed = both(
+                    joined(old, (request, agent), first, &ties, &own.derived_from),
+                    told,
+                );
                 assert_eq!(bits(&new.now.held.audience), closed);
                 closed_title = both(closed_title, closed);
                 warned.extend((closed != first).then_some(item.obj));
@@ -655,7 +661,7 @@ pub fn check(
                 );
             }
             let first = bits(&was.now.held.audience);
-            let mut closed = joined(old, first, &gained, &edit.derived_from);
+            let mut closed = joined(old, (request, agent), first, &gained, &edit.derived_from);
             let wrote = outcome.changes.iter().any(|change| match change {
                 Change::Text(own) => ![Field::Reference, Field::Reason].contains(&own.field),
                 _ => false,

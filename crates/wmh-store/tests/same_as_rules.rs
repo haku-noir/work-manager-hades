@@ -5,8 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::collection::vec as many;
 use wmh_rules::change::{Change, Event, EventKind, State, Value};
-use wmh_rules::ids::{GoalId, QuestionId, Rev, RunId, TaskId, TextId, Ulid, Ver};
-use wmh_rules::refs::{Obj, Ref};
+use wmh_rules::ids::{
+    ArtifactId, GoalId, QuestionId, ReportId, Rev, RunId, TaskId, TextId, Ulid, Ver,
+};
+use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::rows::{
     AnswerKind, Assessed, Availability, End, Fixed, Handed, Node, Object, QuestionKind,
     ReportState, Right, Role, Row, RunState, TaskState,
@@ -17,6 +19,9 @@ use wmh_rules::{
     Power, ProjectAdd, Reader, Reported, Request, RunReport, RunSettle, Settled, TaskAccept,
     TaskAdd, TaskCancel, TaskCorrect, TaskDepend, TaskEdit, TaskFields, TaskReopen, TaskReturn,
     TaskStep, TaskWait, View, Visibility, WaitKind, WaitStep, audience_of,
+};
+use wmh_rules::{
+    ArtifactAdd, ArtifactContent, ArtifactIntegrated, ArtifactVersionAdd, ReportedArtifact,
 };
 use wmh_rules::{
     ConcludeItem, ConclusionInput, OptionInput, QuestionAnswer, QuestionAsk, QuestionConclude,
@@ -30,7 +35,7 @@ use both::Both;
 use both::desk::{Desk, accept, hand_in_result};
 use both::world::{
     add_project, by, close_only, deny, dice, fixed, from, provider, proxy, read, read_all,
-    read_only_goals, read_only_questions, read_only_visibility,
+    read_only_artifacts, read_only_goals, read_only_questions, read_only_visibility,
 };
 
 /// 権利と許可を渡し、それぞれを取り消す
@@ -415,7 +420,7 @@ fn wmh_2_19_runs_are_the_same_in_the_database() {
             body: "架空の本文".into(),
             checked: Some("確かめたこと".into()),
             unchecked: Some(" ".into()),
-            artifacts: vec![(artifact, Ver::new(1).unwrap())],
+            artifacts: vec![(artifact, Ver::new(1).unwrap()).into()],
             ai: Some(deny("other")),
             external: None,
             derived_from: vec![Origin { to, audience: None }],
@@ -495,7 +500,7 @@ fn wmh_2_19_runs_are_the_same_in_the_database() {
     };
     let one = Ver::new(1).unwrap();
     let (a, b) = ((artifact, one), (second, one));
-    let correct = |both: &Both, at: usize, artifacts: &[_]| {
+    let correct = |both: &Both, at: usize, artifacts: &[(ArtifactId, Ver)]| {
         let old = &reports(both)[at];
         let result = match old.result {
             RunState::Succeeded => Succeeded,
@@ -506,7 +511,7 @@ fn wmh_2_19_runs_are_the_same_in_the_database() {
         };
         Op::RunReport(RunReport {
             corrects: Some(old.id),
-            artifacts: artifacts.to_vec(),
+            artifacts: artifacts.iter().copied().map(Into::into).collect(),
             ..own
         })
     };
@@ -622,7 +627,7 @@ fn wmh_1_3_judgements_are_the_same_in_the_database() {
         body: "架空の本文".into(),
         checked: None,
         unchecked: None,
-        artifacts: vec![(artifact, Ver::new(1).unwrap())],
+        artifacts: vec![(artifact, Ver::new(1).unwrap()).into()],
         corrects: None,
         executor: None,
         ai: None,
@@ -869,6 +874,194 @@ fn pass_question_steps(both: &mut Both) {
     }
     step(both, &by(lead), Op::QuestionWithdraw(turn(pair[1])), None);
     step(both, &by(lead), Op::QuestionReopen(turn(pair[1])), None);
+}
+
+/// 無作為の列ではまれにしか起きない、成果物の操作
+fn pass_artifact_steps(both: &mut Both) {
+    let [person, lead, worker] = [0, 2, 4].map(|at| both.world.actors[at]);
+    let content = |place: &str, from: Option<Ref>| ArtifactContent {
+        place: Some(place.into()),
+        digest: from.is_some().then(|| "架空の照合値".into()),
+        made_from: from.map(|to| vec![to]),
+        availability: None,
+    };
+    let step = |both: &mut Both, who, op: Op, refused: Option<&str>| {
+        let mut request = by(who);
+        request.given.reader_arg = Some(Reader::Ai(provider("claude")));
+        let got = both.step(&request, &op);
+        assert_eq!(got, refused.map_or(Ok(()), |own| Err(own.into())), "{op:?}");
+        both.compare();
+    };
+    let last = |both: &Both| {
+        let mut all = both.world.records.iter().copied();
+        let own = all.rfind(|own| own.kind == Kind::Artifact);
+        ArtifactId(own.unwrap().id)
+    };
+    let version = |artifact, content| {
+        Op::ArtifactVersion(ArtifactVersionAdd {
+            artifact,
+            expect: None,
+            content,
+        })
+    };
+    let outside = Ref::parse("git:9f1c2d3@1111aaaa:docs/list.md#sec=a").unwrap();
+    let add = ArtifactAdd {
+        title: "架空の成果物".into(),
+        summary: Some("架空の要点".into()),
+        kind: "video".into(),
+        content: content("file:a.mp4", Some(outside)),
+        ai: None,
+        external: None,
+        derived_from: vec![],
+    };
+    step(both, worker, Op::ArtifactAdd(add), None);
+    let first = last(both);
+    // 同じ内容、状態だけ、新しい版、失われた版
+    for (place, availability) in [
+        ("file:a.mp4", None),
+        ("file:a.mp4", Some(Availability::Lost)),
+        ("file:a.mp4", Some(Availability::Unverified)),
+        ("file:b.mp4", None),
+        ("file:c.mp4", Some(Availability::Lost)),
+        ("file:d.mp4", Some(Availability::Lost)),
+    ] {
+        let content = ArtifactContent {
+            availability,
+            ..content(place, None)
+        };
+        step(both, worker, version(first, content), None);
+    }
+    let own = Ref::Wmh(first.into(), Ver::new(1), None);
+    step(
+        both,
+        lead,
+        version(first, content("file:e.mp4", Some(own))),
+        None,
+    );
+
+    let integrate = |artifact, no| {
+        Op::ArtifactIntegrated(ArtifactIntegrated {
+            artifact,
+            version: Ver::new(no).unwrap(),
+            expect: None,
+            into: "架空の取り込み先".into(),
+            integrated_as: Ref::parse("git:9f1c2d3@2222bbbb").unwrap(),
+        })
+    };
+    // Taskのない成果物の取り込みは、登録した人だけが記録できる
+    step(both, worker, integrate(first, 1), None);
+    step(both, lead, integrate(first, 1), Some("NotRegistrant"));
+
+    // 報告と一緒に登録し、版を足し、前からの版も挙げる。訂正でも足す
+    let task =
+        both.place(|world| world.put_fixed_task(person, Some(worker), TaskState::InProgress));
+    let report = |corrects, artifacts| {
+        Op::RunReport(RunReport {
+            on: Reported::Task(task),
+            expect: None,
+            result: Ending::Succeeded,
+            summary: "架空の要点".into(),
+            body: "架空の本文".into(),
+            checked: None,
+            unchecked: None,
+            artifacts,
+            corrects,
+            executor: None,
+            ai: Some(deny("codex")),
+            external: None,
+            derived_from: vec![],
+        })
+    };
+    let new = |place: &str| ReportedArtifact::New {
+        title: "架空の成果物".into(),
+        kind: "code".into(),
+        content: content(place, None),
+    };
+    let artifacts = vec![
+        ReportedArtifact::Listed(first, Ver::new(2).unwrap()),
+        ReportedArtifact::Version {
+            artifact: first,
+            content: content("file:f.mp4", None),
+        },
+        new("file:g.mp4"),
+    ];
+    step(both, worker, report(None, artifacts), None);
+    let made = last(both);
+    let mut all = both.world.records.iter().copied();
+    let old = all.rfind(|own| own.kind == Kind::Report).unwrap();
+    let again = ReportedArtifact::Version {
+        artifact: made,
+        content: content("file:h.mp4", None),
+    };
+    let corrects = Some(ReportId(old.id));
+    step(
+        both,
+        worker,
+        report(corrects, vec![again, new("file:i.mp4")]),
+        None,
+    );
+    step(both, worker, integrate(made, 1), None);
+    step(both, lead, integrate(made, 2), Some("NotEntrusted"));
+    step(both, worker, integrate(made, 9), Some("NotFound"));
+    let Object::Task(own) = &both.world.objects[&task.into()] else {
+        panic!()
+    };
+    let accept = TaskAccept {
+        task,
+        expect: Some(own.now.held.rev),
+        report: own.now.in_review.unwrap(),
+        meets_current: false,
+        note: None,
+    };
+    step(both, person, Op::TaskAccept(accept), None);
+    step(both, worker, integrate(made, 2), None);
+}
+
+/// 成果物を登録し、版を足し、報告に挙げ、取り込みを記録する無作為の列でも、答えと状態が同じになる
+#[test]
+fn artifacts_are_the_same_in_the_database() {
+    let all = fixed(many(dice(), 30), 16);
+    let seen: Vec<BTreeSet<String>> = std::thread::scope(|scope| {
+        let parts = all.chunks(2).enumerate().map(|(part, sequences)| {
+            scope.spawn(move || {
+                let mut seen = BTreeSet::new();
+                for (at, steps) in sequences.iter().enumerate() {
+                    let mut both = Both::with_nodes(&format!("same-artifacts-{part}-{at}"));
+                    pass_artifact_steps(&mut both);
+                    for (at, dice) in steps.iter().enumerate() {
+                        // 4回に2回は成果物、1回はTaskと実行の操作にする
+                        let mut other = dice.clone();
+                        *other.last_mut().unwrap() = 3;
+                        let (request, op) = match at % 4 {
+                            0 => read_all(dice, &both.world),
+                            1 => read_all(&other, &both.world),
+                            _ => read_only_artifacts(dice, &both.world),
+                        };
+                        let name = match both.step(&request, &op) {
+                            Ok(()) => format!("{op:?}").split('(').next().unwrap().into(),
+                            Err(reason) => reason,
+                        };
+                        seen.insert(name);
+                    }
+                    both.compare();
+                }
+                seen
+            })
+        });
+        let parts: Vec<_> = parts.collect();
+        parts.into_iter().map(|own| own.join().unwrap()).collect()
+    });
+    let seen: BTreeSet<String> = seen.into_iter().flatten().collect();
+    for name in [
+        "ArtifactAdd",
+        "ArtifactVersion",
+        "ArtifactIntegrated",
+        "NotEntrusted",
+        "Withheld",
+        "Missing(Place)",
+    ] {
+        assert!(seen.contains(name), "{name} {seen:?}");
+    }
 }
 
 /// 問いを尋ね、直し、答え、確定し、保留し、取り下げ、再開する無作為の列でも、答えと状態が同じになる

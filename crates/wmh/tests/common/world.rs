@@ -337,6 +337,7 @@ impl World {
                     Some(Ref::Wmh(obj, Some(version), None)) => (ArtifactId(obj.id), version),
                     other => panic!("{other:?}"),
                 })
+                .map(Into::into)
                 .collect(),
             corrects: None,
             executor: None,

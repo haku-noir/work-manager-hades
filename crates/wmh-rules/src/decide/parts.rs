@@ -99,17 +99,23 @@ impl<V: View> Desk<'_, V> {
             let (to, mut texts) = (self.reference(*id)?, Vec::new());
             let _ = to.map(|id| texts.push(id));
             for id in texts {
-                let withheld = match self.now.text_audience(id)? {
-                    TextAudience::Missing => return Err(Stop::Broken("参照の文章がない")),
-                    TextAudience::Follows => false,
-                    TextAudience::Own(value) => !value.readable(&self.reader),
-                };
-                if withheld {
-                    return Err(Reason::Withheld.about([(of, None)].into()));
-                }
+                self.reads_text(of, id)?;
             }
         }
         Ok(())
+    }
+
+    /// 前の文章を、読む相手に送れるか。
+    pub(super) fn reads_text(&self, of: Obj, id: TextId) -> Result<(), Stop<V::Error>> {
+        let withheld = match self.now.text_audience(id)? {
+            TextAudience::Missing => return Err(Stop::Broken("参照の文章がない")),
+            TextAudience::Follows => false,
+            TextAudience::Own(value) => !value.readable(&self.reader),
+        };
+        match withheld {
+            true => Err(Reason::Withheld.about([(of, None)].into())),
+            false => Ok(()),
+        }
     }
 
     /// `given` を指す参照。前と同じものは、前のまま使う。

@@ -14,7 +14,7 @@ use wmh_rules::refs::{Obj, Ref};
 use wmh_rules::reject::Stop;
 use wmh_rules::rows::{Act, ActorKind, Channel, Edge, End, Fixed, Node, Object, Role, Row};
 use wmh_rules::{
-    Ids, Op, ProjectAdd, Reader, Request, Source, View, criteria_standing, decide, init,
+    Audience, Ids, Op, ProjectAdd, Reader, Request, Source, View, criteria_standing, decide, init,
     shows_group_title,
 };
 use wmh_store::{
@@ -401,6 +401,12 @@ impl Both {
                     own.sort();
                     own
                 };
+                let values = |mut all: Vec<Audience>| {
+                    all.sort_by_key(|own| format!("{own:?}"));
+                    all
+                };
+                let expected = world.own_values(*obj).unwrap();
+                assert_eq!(values(view.own_values(*obj)?), values(expected));
                 let expected = world.sources(*obj).unwrap();
                 assert_eq!(sources(view.sources(*obj)?), sources(expected));
                 if let Object::Artifact(own) = object {
@@ -419,6 +425,13 @@ impl Both {
                 assert!(view.has_version(artifact.into(), version)?);
                 let expected = world.integrated_into(artifact, version).unwrap();
                 assert_eq!(view.integrated_into(artifact, version)?, expected);
+                let expected = world.is_accepted(artifact, version).unwrap();
+                assert_eq!(view.is_accepted(artifact, version)?, expected);
+                let expected = world.is_lost(artifact.into(), Some(version)).unwrap();
+                assert_eq!(
+                    View::is_lost(view, artifact.into(), Some(version))?,
+                    expected
+                );
             }
             for (id, (own, live)) in &world.acceptances {
                 let sorted = |mut all: Vec<_>| {

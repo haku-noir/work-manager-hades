@@ -20,6 +20,7 @@ use crate::{
 mod accept;
 mod achieve;
 mod actors;
+mod artifacts;
 mod cancel;
 mod conclude;
 mod goals;
@@ -37,6 +38,9 @@ mod visibility;
 pub use accept::{TaskAccept, TaskCorrect, TaskReturn};
 pub use achieve::{
     CriterionStanding, GoalAchieve, GoalAssess, GoalTurn, Recheck, criteria_standing,
+};
+pub use artifacts::{
+    ArtifactAdd, ArtifactContent, ArtifactIntegrated, ArtifactVersionAdd, ReportedArtifact,
 };
 pub use cancel::{TaskCancel, TaskReopen};
 pub use conclude::{ConcludeItem, ConclusionInput, QuestionConclude, QuestionDefer};
@@ -114,6 +118,9 @@ pub enum Op {
     QuestionDefer(QuestionDefer),
     QuestionWithdraw(QuestionTurn),
     QuestionReopen(QuestionTurn),
+    ArtifactAdd(ArtifactAdd),
+    ArtifactVersion(ArtifactVersionAdd),
+    ArtifactIntegrated(ArtifactIntegrated),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -210,6 +217,9 @@ pub fn decide<V: View>(
         Op::QuestionEdit(edit) => edit.check()?,
         Op::QuestionAnswer(answer) => answer.check()?,
         Op::QuestionConclude(conclude) => conclude.check()?,
+        Op::ArtifactAdd(add) => add.check()?,
+        Op::ArtifactVersion(add) => add.check()?,
+        Op::ArtifactIntegrated(step) => step.check()?,
         Op::QuestionDefer(defer) => filled(Some(&defer.condition), Input::Condition)?,
         Op::QuestionWithdraw(turn) | Op::QuestionReopen(turn) => {
             filled(Some(&turn.reason), Input::Reason)?;
@@ -256,6 +266,9 @@ pub fn decide<V: View>(
         Op::QuestionDefer(defer) => desk.defer_question(defer),
         Op::QuestionWithdraw(turn) => desk.withdraw_question(turn),
         Op::QuestionReopen(turn) => desk.reopen_question(turn),
+        Op::ArtifactAdd(add) => desk.add_artifact(add),
+        Op::ArtifactVersion(add) => desk.add_version(add),
+        Op::ArtifactIntegrated(step) => desk.integrate(step),
     })
 }
 

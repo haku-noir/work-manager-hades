@@ -128,6 +128,14 @@ impl<V: View> Desk<'_, V> {
         for origin in basis.derived_from {
             values.extend(origin.audience.clone());
             values.extend(self.source(&origin.to)?);
+            // 会話の値がなければ、元を読んだときに一緒に読んだ文章の値が、どこにも残っていない
+            let unknown = matches!(self.request.conversation, Conversation::NotGiven);
+            if let Ref::Wmh(obj, ..) = origin.to
+                && unknown
+                && self.by.kind == ActorKind::Agent
+            {
+                values.extend(self.now.own_values(obj)?);
+            }
         }
         for made_from in basis.made_from {
             values.extend(self.source(made_from)?);
@@ -137,6 +145,13 @@ impl<V: View> Desk<'_, V> {
             values.extend(value.filter(|_| hands_down(tie.kind, kind)));
         }
         Ok(values)
+    }
+
+    /// 元として挙げられる形で、あって、読む相手に送れるか。版があれば、その版も。
+    pub(super) fn traced(&self, to: &Ref) -> Result<(), Stop<V::Error>> {
+        traceable(to)?;
+        self.source(to)?;
+        self.cited(core::slice::from_ref(to))
     }
 
     fn source(&self, to: &Ref) -> Result<Option<Audience>, Stop<V::Error>> {

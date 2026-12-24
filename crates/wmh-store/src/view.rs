@@ -7,7 +7,7 @@ use wmh_rules::change::{Field, NewText};
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj, Ref, Spot, Unit};
 use wmh_rules::rows::*;
-use wmh_rules::{Source, TextAudience, View};
+use wmh_rules::{Audience, Source, TextAudience, View};
 
 use crate::StoreError;
 use crate::codec::{audience, broken, named, optional_ulid, ulid};
@@ -781,6 +781,29 @@ impl View for DbView<'_> {
         let sql = "SELECT EXISTS (SELECT 1 FROM texts WHERE id = ?1 AND erasures > 0)";
         let own = [id.0.to_string()];
         Ok(self.0.query_row(sql, own, |row| row.get(0))?)
+    }
+
+    fn artifact_version(
+        &self,
+        artifact: ArtifactId,
+        version: Ver,
+    ) -> Result<Option<ArtifactVersion>, StoreError> {
+        DbView::artifact_version(self, artifact, version)
+    }
+
+    fn is_accepted(&self, artifact: ArtifactId, version: Ver) -> Result<bool, StoreError> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM run_artifacts
+                                  JOIN acceptances USING (report)
+                                  WHERE artifact = ?1 AND version = ?2 AND ended_op IS NULL)";
+        let own = (artifact.0.to_string(), version.number());
+        Ok(self.0.query_row(sql, own, |row| row.get(0))?)
+    }
+
+    fn own_values(&self, of: Obj) -> Result<Vec<Audience>, StoreError> {
+        let sql = "SELECT ai, external FROM texts
+                   WHERE of_kind = ?1 AND of_id = ?2 AND ai IS NOT NULL";
+        let all = self.all(sql, (of.kind.name(), of.id.to_string()), audience)?;
+        Ok(all.into_iter().flatten().collect())
     }
 
     fn has_version(&self, of: Obj, version: Ver) -> Result<bool, StoreError> {

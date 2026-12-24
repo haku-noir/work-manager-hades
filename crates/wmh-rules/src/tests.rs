@@ -10,6 +10,7 @@ use world::*;
 
 mod accept;
 mod achieve;
+mod artifacts;
 mod broken;
 mod cancel;
 mod conclude;

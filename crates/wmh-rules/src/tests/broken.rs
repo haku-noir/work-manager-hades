@@ -27,6 +27,7 @@ struct Broken {
     question_versions: BTreeMap<(QuestionId, Ver), QuestionDef>,
     asked: Vec<(QuestionId, Node)>,
     conclusions: Vec<Conclusion>,
+    artifact_versions: Vec<ArtifactVersion>,
     groups: BTreeMap<GroupId, (TextId, Vec<QuestionId>)>,
     criteria: BTreeMap<(CriterionId, u32), (TextId, Vec<GoalId>)>,
     refs: BTreeMap<RefId, (Obj, Role, Ref<TextId>)>,
@@ -117,6 +118,26 @@ impl View for Broken {
         version: Ver,
     ) -> Result<Option<QuestionDef>, Self::Error> {
         self.read(self.question_versions.get(&(question, version)).cloned())
+    }
+
+    fn artifact_version(
+        &self,
+        artifact: ArtifactId,
+        version: Ver,
+    ) -> Result<Option<ArtifactVersion>, Self::Error> {
+        let mut all = self.artifact_versions.iter();
+        self.read(
+            all.find(|own| (own.artifact, own.version) == (artifact, version))
+                .cloned(),
+        )
+    }
+
+    fn is_accepted(&self, artifact: ArtifactId, _: Ver) -> Result<bool, Self::Error> {
+        self.read(artifact.0.bits().is_multiple_of(2))
+    }
+
+    fn own_values(&self, _: Obj) -> Result<Vec<Audience>, Self::Error> {
+        self.read([closed()].into())
     }
 
     fn asked_on(&self, question: QuestionId) -> Result<Vec<Node>, Self::Error> {
@@ -293,6 +314,7 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
         question_versions: world.question_versions.clone(),
         asked: world.question_links.clone(),
         conclusions: world.conclusions.clone(),
+        artifact_versions: world.artifact_versions.clone(),
         groups: world
             .groups
             .keys()
@@ -315,13 +337,14 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
         let node = |die: usize| world.nodes[usize::from(fault[die]) % world.nodes.len()];
         let person = |die: usize| world.actors[usize::from(fault[die]) % world.actors.len()];
         let project = |die: usize| world.projects[usize::from(fault[die]) % world.projects.len()];
-        match fault[0] % 36 {
+        match fault[0] % 37 {
             28 if fault[1].is_multiple_of(2) => broken.criteria.clear(),
             28 => broken.achieved.clear(),
             29 => broken.goal_versions.clear(),
             31 => broken.question_versions.clear(),
             32 => broken.conclusions.clear(),
             33 => broken.groups.clear(),
+            36 => broken.artifact_versions.clear(),
             // 組に、ない問いがある。題の文章がない
             34 => {
                 for (title, all) in broken.groups.values_mut() {
@@ -583,7 +606,8 @@ fn judge_goal_known(dice: &[u8], world: &World) -> (Request, Op) {
 
 /// 起きたことの名前を返す。
 fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'static str> {
-    let mut world = match last[2] % 4 {
+    let mut world = match last[2] % 5 {
+        3 => World::with_artifacts(),
         0 => World::with_tasks(),
         1 => World::with_records(),
         2 => World::with_questions(),
@@ -595,7 +619,7 @@ fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'stat
             world.apply(&outcome);
         }
     }
-    let (request, op) = match last[4] % 14 {
+    let (request, op) = match last[4] % 15 {
         0 | 1 => leaks::replace_inputs(last, &world),
         2 => turn_known(last, &world),
         3 | 5 => cancel_known(last, &world),
@@ -604,6 +628,7 @@ fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'stat
         8 => read_only_goals(last, &world),
         10 | 12 => read_only_questions(last, &world),
         11 => settle_known(last, &world),
+        13 => read_only_artifacts(last, &world),
         7 | 9 => judge_goal_known(last, &world),
         _ => read_all(last, &world),
     };
@@ -668,10 +693,10 @@ proptest! {
 #[test]
 fn every_way_to_stop_happens() {
     let cases = (many(dice(), 12), many(dice(), 3), dice(), any::<bool>());
-    let cases = fixed(cases, 20_000);
+    let cases = fixed(cases, 32_000);
     // 互いに関わらないので、分けて並べて流す
     let seen: Vec<BTreeSet<_>> = std::thread::scope(|scope| {
-        let parts = cases.chunks(2_500).map(|part| {
+        let parts = cases.chunks(4_000).map(|part| {
             let run = |(steps, faults, last, repeat): &(Vec<_>, Vec<_>, _, _)| {
                 run(steps, faults, last, *repeat)
             };
@@ -704,6 +729,7 @@ fn every_way_to_stop_happens() {
         "Goalの定義がない",
         "問いの定義がない",
         "問いの版がない",
+        "成果物の版がない",
         "決める問いに宛先がない",
         "終結した問いに答えがない",
         "組がない",

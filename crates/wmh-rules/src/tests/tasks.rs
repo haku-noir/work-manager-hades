@@ -7,7 +7,7 @@ use std::{array, collections::BTreeSet, format, string::ToString, vec};
 use super::{
     examples::*,
     flow::{is_admin, sends},
-    visibility::{Bits, bits, check_values, open},
+    visibility::{Bits, bits, check_values, from_origin, open},
     *,
 };
 
@@ -899,10 +899,10 @@ pub fn check(
     };
     let mut value = first;
     for origin in origins {
-        value = both(value, origin.audience.as_ref().map_or([true; 6], bits));
-        if let Ref::Wmh(obj, ..) = origin.to {
-            value = both(value, own(obj));
-        }
+        value = both(
+            value,
+            from_origin(old, request, by.kind == ActorKind::Agent, origin),
+        );
     }
     let new_text = |old: &Option<String>, new: &Option<String>| new.is_some() && old != new;
     let wrote = retitled

@@ -299,6 +299,19 @@ fn a_failed_read_is_passed_on() {
         fn asked_on(&self, _: QuestionId) -> Result<Vec<Node>, Self::Error> {
             Err("asked_on")
         }
+        fn artifact_version(
+            &self,
+            _: ArtifactId,
+            _: Ver,
+        ) -> Result<Option<ArtifactVersion>, Self::Error> {
+            Err("artifact_version")
+        }
+        fn is_accepted(&self, _: ArtifactId, _: Ver) -> Result<bool, Self::Error> {
+            Err("is_accepted")
+        }
+        fn own_values(&self, _: Obj) -> Result<Vec<Audience>, Self::Error> {
+            Err("own_values")
+        }
         fn conclusion(&self, _: QuestionId, _: Ver) -> Result<Option<Conclusion>, Self::Error> {
             Err("conclusion")
         }
@@ -409,6 +422,10 @@ fn a_failed_read_is_passed_on() {
     let asked = QuestionId(id(1));
     assert_eq!(over.question_def(asked, first), Err("question_def"));
     assert_eq!(over.asked_on(asked), Err("asked_on"));
+    let thing = ArtifactId(id(1));
+    assert_eq!(over.artifact_version(thing, first), Err("artifact_version"));
+    assert_eq!(over.is_accepted(thing, first), Err("is_accepted"));
+    assert_eq!(over.own_values(thing.into()), Err("own_values"));
     assert_eq!(over.conclusion(asked, first), Err("conclusion"));
     assert_eq!(over.group(GroupId(id(1))), Err("group"));
     assert_eq!(over.assessment(CriterionId(id(1)), 1), Err("assessment"));

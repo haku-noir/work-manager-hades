@@ -110,12 +110,8 @@ fn closer(world: &World, old: &World, request: &Request, op: &Op, by: ActorKind)
             });
             let mut value = both(asked, told);
             for origin in &add.derived_from {
-                let Ref::Wmh(obj, ..) = origin.to else {
-                    unreachable!()
-                };
-                let given = origin.audience.as_ref().map_or([true; 6], bits);
-                let own = bits(&old.project(ProjectId(obj.id)).now.audience);
-                value = both(value, both(given, own));
+                let agent = by == ActorKind::Agent;
+                value = both(value, visibility::from_origin(old, request, agent, origin));
             }
             (*world.projects.last().unwrap(), asked, value)
         }
@@ -181,6 +177,9 @@ pub fn check_source(world: &World, request: &Request, op: &Op, outcome: &Outcome
         Op::QuestionEdit(own) => own.question.into(),
         Op::QuestionAnswer(own) => own.question.into(),
         Op::QuestionConclude(own) => own.items[0].question.into(),
+        Op::ArtifactAdd(_) => made(Kind::Artifact),
+        Op::ArtifactVersion(own) => own.artifact.into(),
+        Op::ArtifactIntegrated(own) => own.artifact.into(),
         Op::QuestionDefer(own) => own.question.into(),
         Op::QuestionWithdraw(own) | Op::QuestionReopen(own) => own.question.into(),
     };
@@ -272,7 +271,7 @@ pub fn check_words(outcome: &Outcome) {
 }
 
 /// 操作に挙げた、内容の元。
-fn origins_of(op: &Op) -> Vec<&[Origin]> {
+pub fn origins_of(op: &Op) -> Vec<&[Origin]> {
     match op {
         Op::ProjectAdd(own) => vec![&own.derived_from],
         Op::GoalAdd(own) => vec![&own.derived_from],
@@ -285,6 +284,7 @@ fn origins_of(op: &Op) -> Vec<&[Origin]> {
             all.map(|own| &own.derived_from[..]).collect()
         }
         Op::QuestionEdit(own) => vec![&own.derived_from],
+        Op::ArtifactAdd(own) => vec![&own.derived_from],
         _ => vec![],
     }
 }
@@ -764,7 +764,7 @@ fn lose(world: &mut World, dice: &[u8]) {
 
 /// 一つの列を最後まで行い、起きたことの名前を集める。
 fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
-    let mut loosened = visibility::Loosened::new();
+    let mut loosened = visibility::loosened(&world);
     for dice in steps {
         lose(&mut world, dice);
         let (request, op) = read_all(dice, &world);
@@ -795,6 +795,10 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
             op,
             Op::GoalAssess(_) | Op::GoalAchieve(_) | Op::GoalAbandon(_) | Op::GoalReopen(_)
         );
+        let is_artifact = matches!(
+            op,
+            Op::ArtifactAdd(_) | Op::ArtifactVersion(_) | Op::ArtifactIntegrated(_)
+        );
         let asks = matches!(
             op,
             Op::QuestionAsk(_)
@@ -805,8 +809,10 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                 | Op::QuestionDefer(_)
                 | Op::QuestionReopen(_)
         );
-        if is_task || is_run || judges || is_goal || judges_goal || asks {
+        if is_task || is_run || judges || is_goal || judges_goal || asks || is_artifact {
             let allowed = match is_run {
+                _ if is_artifact => tasks::people(&old, &request)
+                    .is_some_and(|own| artifacts::allowed(&old, &request, &op, own.0.id)),
                 _ if asks => tasks::people(&old, &request)
                     .is_some_and(|own| questions::allowed(&old, &request, &op, &own)),
                 _ if judges_goal => tasks::people(&old, &request)
@@ -833,6 +839,9 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                     }
                     Op::TaskCancel(_) | Op::TaskReopen(_) => {
                         cancel::check(&world, &old, &request, &op, &outcome, seen);
+                    }
+                    _ if is_artifact => {
+                        artifacts::check(&world, &old, &request, &op, &outcome, seen);
                     }
                     _ if asks => {
                         questions::check(&world, &old, &request, &op, &outcome, seen);
@@ -882,13 +891,14 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
 }
 
 /// 列を始める世界。
-const STARTS: [fn() -> World; 6] = [
+const STARTS: [fn() -> World; 7] = [
     World::team,
     World::with_nodes,
     World::with_records,
     World::with_tasks,
     World::with_goals,
     World::with_questions,
+    World::with_artifacts,
 ];
 
 /// 出発の世界ごとに分けて、並べて流す。
@@ -912,19 +922,20 @@ every_step_keeps_the_rules! {
     every_step_on_tasks_keeps_the_rules: 3,
     every_step_on_goals_keeps_the_rules: 4,
     every_step_on_questions_keeps_the_rules: 5,
+    every_step_on_artifacts_keeps_the_rules: 6,
 }
 
 /// 上の試験が空振りでないこと。どの操作も通り、どの断る理由も起きる。
 #[test]
 fn every_outcome_happens() {
     // 列は互いに関わらないので、分けて並べて流す
-    let all = fixed(many(dice(), 40), 7_200);
+    let all = fixed(many(dice(), 40), 14_000);
     let seen: Vec<BTreeSet<String>> = std::thread::scope(|scope| {
-        let parts = all.chunks(900).map(|part| {
+        let parts = all.chunks(1_750).map(|part| {
             scope.spawn(move || {
                 let mut seen = BTreeSet::new();
                 for (at, steps) in part.iter().enumerate() {
-                    run(STARTS[at % 6](), steps, &mut seen);
+                    run(STARTS[at % 7](), steps, &mut seen);
                 }
                 seen
             })
@@ -1186,6 +1197,31 @@ fn every_outcome_happens() {
         "Missing(Choice)",
         "Unfit(Choice)",
         "Missing(Condition)",
+        "ArtifactAdd",
+        "ArtifactVersion",
+        "ArtifactIntegrated",
+        "成果物を登録する",
+        "成果物の版を足す",
+        "成果物の状態だけを変える",
+        "同じ内容で版を足す",
+        "足した版で状態が変わる",
+        "成果物を厳しくする",
+        "失われた成果物が戻る",
+        "取り込みを記録する",
+        "受け入れていない版を取り込む",
+        "読めないTaskの版を取り込む",
+        "Taskのない版を取り込む",
+        "報告で版を足す",
+        "報告で同じ版を挙げる",
+        "報告と一緒に登録する",
+        "報告に、版の元の値も合わせる",
+        "NotRegistrant",
+        "Missing(Kind)",
+        "Missing(Place)",
+        "Missing(Into)",
+        "Unfit(Artifacts)",
+        "MalformedOrigin",
+        "OriginNotAllowed",
     ];
     let expected: BTreeSet<_> = expected.map(String::from).into();
     let missing: Vec<_> = expected.difference(&seen).collect();

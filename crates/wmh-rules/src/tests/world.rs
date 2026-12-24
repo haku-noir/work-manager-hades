@@ -21,6 +21,9 @@ use proptest::{
 };
 use wmh_rules::{change::*, ids::*, refs::*, reject::*, rows::*, *};
 
+/// まだ決めていない操作ID。
+const UNNAMED: OpId = OpId(Ulid::from_bits(7));
+
 /// 1から順に数えるID。
 #[derive(Clone)]
 pub struct Counter(pub u128);
@@ -259,6 +262,27 @@ impl View for World {
 
     fn is_erased(&self, id: TextId) -> Result<bool, Infallible> {
         Ok(self.erased.contains(&id))
+    }
+
+    fn artifact_version(
+        &self,
+        artifact: ArtifactId,
+        version: Ver,
+    ) -> Result<Option<ArtifactVersion>, Infallible> {
+        let mut all = self.artifact_versions.iter();
+        Ok(all
+            .find(|own| (own.artifact, own.version) == (artifact, version))
+            .cloned())
+    }
+
+    fn is_accepted(&self, artifact: ArtifactId, version: Ver) -> Result<bool, Infallible> {
+        let mut all = self.acceptances.values();
+        Ok(all.any(|(own, live)| *live && own.artifacts.contains(&(artifact, version))))
+    }
+
+    fn own_values(&self, of: Obj) -> Result<Vec<Audience>, Infallible> {
+        let all = self.texts.values().filter(|own| own.of == of);
+        Ok(all.filter_map(|own| own.audience.clone()).collect())
     }
 
     fn has_version(&self, of: Obj, version: Ver) -> Result<bool, Infallible> {
@@ -524,7 +548,12 @@ impl World {
 
     pub fn decide(&mut self, request: &Request, op: &Op) -> Decided {
         let mut ids = Counter(self.ids.0);
-        let decided = decide(self, &mut ids, request, op);
+        // 操作IDを決めずに渡されたら、操作ごとに違うものにする。同じ操作で足した行かを見分けるため
+        let mut request = request.clone();
+        if request.op == UNNAMED {
+            request.op = OpId(Ulid::from_bits(self.ids.0));
+        }
+        let decided = decide(self, &mut ids, &request, op);
         self.ids = ids;
         decided
     }
@@ -1680,6 +1709,92 @@ impl World {
         .clone()
     }
 
+    /// `with_nodes` に、受け入れた成果物、Taskを送れない成果物、成果物を元にした成果物とTaskを足す。
+    pub fn with_artifacts() -> Self {
+        static MADE: OnceLock<World> = OnceLock::new();
+        MADE.get_or_init(|| {
+            let mut world = Self::with_nodes();
+            let [person, lead, worker] = [0, 2, 4].map(|at| world.actors[at]);
+            let content = |place: &str, from: Option<Obj>| ArtifactContent {
+                place: Some(place.into()),
+                made_from: from.map(|to| [Ref::Wmh(to, None, None)].into()),
+                ..ArtifactContent::default()
+            };
+            let register = |world: &mut World, content| {
+                let add = ArtifactAdd {
+                    title: "題".into(),
+                    summary: None,
+                    kind: "code".into(),
+                    content,
+                    ai: None,
+                    external: None,
+                    derived_from: Vec::new(),
+                };
+                world.run(&by(worker), &Op::ArtifactAdd(add)).items[0].obj
+            };
+            let first = register(&mut world, content("a", None));
+            register(&mut world, content("b", Some(first)));
+            for (owner, accepts) in [(person, true), (person, false), (lead, false)] {
+                let task = world.put_fixed_task(owner, Some(worker), TaskState::InProgress);
+                world.put_running(task, worker);
+                let report = RunReport {
+                    on: Reported::Task(task),
+                    expect: None,
+                    result: Ending::Succeeded,
+                    summary: "要点".into(),
+                    body: "本文".into(),
+                    checked: None,
+                    unchecked: None,
+                    artifacts: [ReportedArtifact::New {
+                        title: "題".into(),
+                        kind: "code".into(),
+                        content: content("a", None),
+                    }]
+                    .into(),
+                    corrects: None,
+                    executor: None,
+                    ai: None,
+                    external: None,
+                    derived_from: Vec::new(),
+                };
+                let made = world.run(&by(worker), &Op::RunReport(report)).items[2].obj;
+                let Object::Task(own) = &world.objects[&task.into()] else {
+                    panic!()
+                };
+                if accepts {
+                    let accept = TaskAccept {
+                        task,
+                        expect: Some(own.now.held.rev),
+                        report: own.now.in_review.unwrap(),
+                        meets_current: false,
+                        note: None,
+                    };
+                    world.run(&by(owner), &Op::TaskAccept(accept));
+                } else if owner == person {
+                    // Taskは送れないが、成果物だけは送れるようにする
+                    world.run(&by(person), &close_only(task.into(), "codex"));
+                    let mut human = by(person);
+                    human.given.reader_arg = Some(Reader::Human);
+                    let open = Visibility {
+                        targets: [(made, None)].into(),
+                        ai: Some(Ai::new(Permission::Allow, BTreeMap::new())),
+                        external: None,
+                        linked: None,
+                        reason: None,
+                    };
+                    world.run(&human, &Op::Visibility(open));
+                }
+            }
+            for _ in 0..2 {
+                let task = world.put_fixed_task(lead, Some(worker), TaskState::InProgress);
+                world.put_ref(task.into(), Role::DerivedFrom, first);
+                world.put_running(task, worker);
+            }
+            world
+        })
+        .clone()
+    }
+
     /// `with_records` に、組、確かめる問い、「本人が答える」問い、保留と終結の問いを足す。
     pub fn with_questions() -> Self {
         static MADE: OnceLock<World> = OnceLock::new();
@@ -1883,7 +1998,7 @@ pub fn by(actor: ActorId) -> Request {
         channel: Channel::Cli,
         source: None,
         at: Time(1),
-        op: OpId(Ulid::from_bits(7)),
+        op: UNNAMED,
         conversation: Conversation::NotGiven,
     }
 }
@@ -2208,7 +2323,7 @@ pub fn read(dice: &[u8], world: &World) -> (Request, Op) {
         channel: Channel::Cli,
         source: source.filter(|_| roll(5) > 0),
         at: Time(1),
-        op: OpId(Ulid::from_bits(7)),
+        op: UNNAMED,
         conversation: match roll(8) {
             0..2 => Conversation::NotGiven,
             2..4 => Conversation::Value(deny("codex")),
@@ -2363,14 +2478,7 @@ fn read_task(roll: Roll, world: &World, request: &mut Request) -> Op {
         if roll(6) == 0 {
             let to = match roll(4) {
                 0 => Ref::parse("kbp:source/01QAP30VM0P3WHJWZ8S2GTZJ0Y@1").unwrap(),
-                1 if !world.nodes.is_empty() => {
-                    Ref::Wmh(world.nodes[roll(world.nodes.len())].into(), None, None)
-                }
-                _ => Ref::Wmh(
-                    world.projects[roll(world.projects.len())].into(),
-                    None,
-                    None,
-                ),
+                _ => Ref::Wmh(read_origin(roll, world), None, None),
             };
             let audience = (roll(4) > 0).then(|| Audience {
                 ai: deny(["codex", "other"][roll(2)]),
@@ -2841,18 +2949,174 @@ fn read_judgement(roll: Roll, world: &World, request: &mut Request, expect: Opti
 }
 
 /// 報告に挙げる成果物の版。たまに、ない版や、同じものを挙げる。
-fn listed_artifacts(roll: Roll, world: &World) -> Vec<(ArtifactId, Ver)> {
+fn listed_artifacts(roll: Roll, world: &World) -> Vec<ReportedArtifact> {
     let all = world
         .records
         .iter()
         .filter(|own| own.kind == Kind::Artifact);
     let all: Vec<_> = all.map(|own| ArtifactId(own.id)).collect();
-    let count = if all.is_empty() { 0 } else { roll(3) };
-    let listed = (0..count).map(|_| {
-        let version = if roll(8) == 0 { 2 } else { 1 };
-        (all[roll(all.len())], Ver::new(version).unwrap())
+    let mut listed = Vec::new();
+    for _ in 0..roll(3) {
+        listed.push(match roll(4) {
+            0 | 1 if !all.is_empty() => {
+                let version = if roll(8) == 0 { 2 } else { 1 };
+                let artifact = all[roll(all.len())];
+                ReportedArtifact::Listed(artifact, Ver::new(version).unwrap())
+            }
+            2 if !all.is_empty() => {
+                let artifact = all[roll(all.len())];
+                let content = read_content(roll, world, Some(artifact));
+                ReportedArtifact::Version { artifact, content }
+            }
+            _ => ReportedArtifact::New {
+                title: if roll(24) == 0 { " " } else { "題" }.into(),
+                kind: if roll(24) == 0 { " " } else { "code" }.into(),
+                content: read_content(roll, world, None),
+            },
+        });
+    }
+    listed
+}
+
+/// 成果物の版の内容。`like` があれば、多くは、その今の版と同じ場所にする。
+fn read_content(roll: Roll, world: &World, like: Option<ArtifactId>) -> ArtifactContent {
+    let rows = world.artifact_versions.iter().rev();
+    let mut rows = rows.filter(|own| Some(own.artifact) == like);
+    let row = rows.next();
+    let text = |id: Option<TextId>| id.map(|id| world.texts[&id].body.clone());
+    let (place, digest) = row.map_or((None, None), |own| (text(own.place), text(own.digest)));
+    let some = |own: Option<String>, roll: Roll| match roll(8) {
+        0..4 if own.is_some() => own,
+        6 => Some(" ".into()),
+        7 => None,
+        at => Some(["a", "b", "c"][at % 3].into()),
+    };
+    let mut sources = world.records.clone();
+    sources.extend(world.actors.first().map(|id| Obj::from(*id)));
+    let mut made_from = Vec::new();
+    for _ in 0..roll(3) {
+        made_from.push(match roll(10) {
+            0 => Ref::parse("wmh:bad").unwrap(),
+            1 => Ref::parse("kbp:source/01QAP30VM0P3WHJWZ8S2GTZJ0Y@1").unwrap(),
+            2..5 => Ref::parse("git:9f1c2d3@1111aaaa:docs/list.md").unwrap(),
+            5 | 6 if !world.versions.is_empty() => {
+                let (obj, version) = world.versions[roll(world.versions.len())];
+                Ref::Wmh(obj, Some(version), None)
+            }
+            _ => {
+                let version = Ver::new(1).filter(|_| roll(4) == 0);
+                Ref::Wmh(sources[roll(sources.len())], version, None)
+            }
+        });
+    }
+    ArtifactContent {
+        place: some(place, roll),
+        digest: (roll(3) == 0).then(|| some(digest, roll)).flatten(),
+        made_from: (roll(3) == 0).then_some(made_from),
+        availability: (roll(2) == 0).then(|| Availability::ALL[roll(3)]),
+    }
+}
+
+/// 内容の元に挙げる対象。書いた文章のあるものを多くする。
+fn read_origin(roll: Roll, world: &World) -> Obj {
+    let nodes = world.nodes.iter().map(|on| Obj::from(*on));
+    let records = world.records.iter().copied();
+    let records = records.filter(|own| own.kind != Kind::Run);
+    let all: Vec<Obj> = nodes.chain(records).collect();
+    let words = world.texts.values().filter(|own| own.audience.is_some());
+    let words: Vec<Obj> = words
+        .map(|own| own.of)
+        .filter(|own| all.contains(own))
+        .collect();
+    match roll(4) {
+        0 | 1 if !words.is_empty() => words[roll(words.len())],
+        2 if !all.is_empty() => all[roll(all.len())],
+        _ => world.projects[roll(world.projects.len())].into(),
+    }
+}
+
+/// 成果物を登録し、版を足し、取り込みを記録する。多くは、できる人が行う。
+fn read_artifact(roll: Roll, world: &World, request: &mut Request) -> Op {
+    let nobody = ArtifactId(Ulid::from_bits(5));
+    let all = world.objects.values().filter_map(|own| match own {
+        Object::Artifact(own) => Some(own),
+        _ => None,
     });
-    listed.collect()
+    let all: Vec<&Artifact> = all.collect();
+    let own = (!all.is_empty() && roll(16) > 0).then(|| all[roll(all.len())]);
+    let artifact = own.map_or(nobody, |own| own.id);
+    if roll(8) > 0 {
+        let tasks = world.tasks_of(artifact).unwrap();
+        let on = tasks.first().map(|id| &world.objects[&(*id).into()]);
+        let who = match (on, own) {
+            (Some(Object::Task(on)), _) => {
+                let owner = on.now.held.owner;
+                [on.now.assignee.unwrap_or(owner), owner][roll(2)]
+            }
+            (_, Some(own)) if roll(4) > 0 => own.made.by,
+            _ => world.actors[roll(world.actors.len())],
+        };
+        (request.given.actor_env, request.given.actor_arg) = (None, Some(who));
+        for reader in [&mut request.given.reader_env, &mut request.given.reader_arg] {
+            if matches!(reader, Some(Reader::Human | Reader::Index)) {
+                *reader = None;
+            }
+        }
+        if roll(8) > 0 {
+            request.decided_by = None;
+        }
+    }
+    let expect = (roll(10) == 0).then(|| Rev(roll(3) as u32 + 1));
+    let kind = roll(8);
+    match kind {
+        0 | 1 => Op::ArtifactAdd(ArtifactAdd {
+            title: if roll(16) == 0 { " " } else { "題" }.into(),
+            summary: [None, Some("a".into()), Some(" ".into())][roll(3)].clone(),
+            kind: if roll(16) == 0 { " " } else { "code" }.into(),
+            content: read_content(roll, world, None),
+            ai: (roll(4) == 0).then(|| deny("codex")),
+            external: (roll(4) == 0).then_some(External::Public),
+            derived_from: match roll(3) {
+                0 => {
+                    let to = Ref::Wmh(read_origin(roll, world), None, None);
+                    let audience = None;
+                    [Origin { to, audience }].into()
+                }
+                _ => Vec::new(),
+            },
+        }),
+        2..5 => Op::ArtifactVersion(ArtifactVersionAdd {
+            artifact,
+            expect,
+            content: read_content(roll, world, Some(artifact)),
+        }),
+        _ => {
+            let versions = world.versions.iter();
+            let versions = versions.filter(|own| own.0 == artifact.into());
+            let versions: Vec<Ver> = versions.map(|own| own.1).collect();
+            let version = match versions.get(roll(versions.len() + 1)) {
+                Some(version) => *version,
+                None => Ver::new(if roll(3) == 0 { 9 } else { 1 }).unwrap(),
+            };
+            let made = read_content(roll, world, None).made_from;
+            let made = made.and_then(|own| own.into_iter().next());
+            let commit = Ref::parse("git:9f1c2d3@1111aaaa").unwrap();
+            Op::ArtifactIntegrated(ArtifactIntegrated {
+                artifact,
+                version,
+                expect,
+                into: ["題", "a", "b", " "][roll(16) / 5].into(),
+                integrated_as: made.unwrap_or(commit),
+            })
+        }
+    }
+}
+
+/// 今の世界に合わせて、成果物の操作だけを組み立てる。
+pub fn read_only_artifacts(dice: &[u8], world: &World) -> (Request, Op) {
+    let mut dice = dice.to_vec();
+    dice.extend([17]);
+    read_all(&dice, world)
 }
 
 /// `ran` の分を、最後のエージェントが記録することにして、実行した人として示す相手を返す。
@@ -3036,9 +3300,8 @@ fn read_goal(roll: Roll, world: &World, request: &mut Request) -> Op {
         all.filter(|_| roll(3) == 0).collect::<Vec<_>>()
     };
     let origins = |roll: Roll| {
-        let to = world.projects[roll(world.projects.len())];
         let origin = Origin {
-            to: Ref::Wmh(to.into(), None, None),
+            to: Ref::Wmh(read_origin(roll, world), None, None),
             audience: (roll(2) == 0).then(|| Audience {
                 ai: deny("codex"),
                 external: External::Public,
@@ -3357,9 +3620,8 @@ fn read_question(roll: Roll, world: &World, request: &mut Request) -> Op {
         nodes.copied().collect::<Vec<_>>()
     };
     let origins = |roll: Roll| {
-        let to = world.projects[roll(world.projects.len())];
         let origin = Origin {
-            to: Ref::Wmh(to.into(), None, None),
+            to: Ref::Wmh(read_origin(roll, world), None, None),
             audience: (roll(2) == 0).then(|| Audience {
                 ai: deny("codex"),
                 external: External::Public,
@@ -3518,7 +3780,7 @@ fn read_question(roll: Roll, world: &World, request: &mut Request) -> Op {
     }
 }
 
-/// [`read`] に、Task、Goal、問いの操作を混ぜる。
+/// [`read`] に、Task、Goal、問い、成果物の操作を混ぜる。
 pub fn read_all(dice: &[u8], world: &World) -> (Request, Op) {
     let (mut request, op) = read(dice, world);
     let last = dice.last().copied().unwrap_or(0);
@@ -3533,6 +3795,7 @@ pub fn read_all(dice: &[u8], world: &World) -> (Request, Op) {
         (die ^ (at * 13)) % sides
     };
     let op = match last % 10 {
+        7 if last % 20 == 17 => read_artifact(&mut roll, world, &mut request),
         4 | 9 => read_goal(&mut roll, world, &mut request),
         8 => read_question(&mut roll, world, &mut request),
         _ => read_task(&mut roll, world, &mut request),

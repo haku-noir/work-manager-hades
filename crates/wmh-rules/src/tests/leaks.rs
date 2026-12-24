@@ -547,7 +547,22 @@ pub fn replace_targets(dice: &[u8], world: &World) -> (Request, Op) {
 /// 厳しくする `visibility` は、読めない記録が途中にあっても断らない。結んだ記録ごとに、新しく
 /// 送れなくなった分を先へ伝えるので、その先の変わり方に、読めない記録の値が表れることがある。
 /// `docs/detail.md` の7章で認めたことなので、比べない。
-fn is_compared(world: &World, op: &Op) -> bool {
+///
+/// 会話の値がないとき、元に挙げた対象に、読む相手に送れない文章があれば、その値も引き継ぐ。その対象の値から、
+/// 送れない文章があることを推し量れるので、これも7章で認めたこととして比べない。
+fn is_compared(world: &World, request: &Request, op: &Op) -> bool {
+    let reader = tasks::reader_of(request);
+    let hides = |own: &Origin| match own.to {
+        Ref::Wmh(obj, ..) => world.texts.values().any(|text| {
+            let value = text.audience.as_ref().filter(|_| text.of == obj);
+            value.is_some_and(|own| !sends(own, reader))
+        }),
+        _ => false,
+    };
+    let given = request.conversation != Conversation::NotGiven;
+    if !given && flow::origins_of(op).into_iter().flatten().any(hides) {
+        return false;
+    }
     let Op::Visibility(change) = op else {
         return true;
     };
@@ -588,13 +603,13 @@ proptest! {
     #[test]
     fn wmh_17_no_answer_depends_on_a_withheld_value(
         steps in many(dice(), 1..20),
-        start in 0..3usize,
+        start in 0..4usize,
     ) {
-        let starts = [World::with_records, World::with_tasks, World::with_questions];
+        let starts = [World::with_records, World::with_tasks, World::with_questions, World::with_artifacts];
         let mut world = starts[start]();
         for dice in &steps {
             let (request, op) = read_all(dice, &world);
-            let decided = match is_compared(&world, &op) {
+            let decided = match is_compared(&world, &request, &op) {
                 true => same_for_any_withheld(&mut world, &request, &op),
                 false => world.decide(&request, &op),
             };
@@ -626,7 +641,7 @@ proptest! {
                 _ if questions => replace_targets(dice, &world),
                 _ => replace_inputs(dice, &world),
             };
-            if is_compared(&world, &op)
+            if is_compared(&world, &request, &op)
                 && let Ok(outcome) = same_for_any_withheld(&mut world, &request, &op)
             {
                 world.apply(&outcome);

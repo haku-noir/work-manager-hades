@@ -57,6 +57,10 @@ names! {
         Items = "items",
         Choice = "choice",
         Condition = "condition",
+        Kind = "kind",
+        Place = "place",
+        Into = "into",
+        Artifacts = "artifacts",
     }
     /// 次にできること。
     Next {
@@ -221,6 +225,8 @@ pub enum Reason {
     ChildNotAchieved,
     /// 「満たした」と確かめていない条件か、確かめ直す条件がある。どれかは [`Reject::criteria`] に示す。
     CriteriaUnmet,
+    /// Taskのない成果物を、登録した人ではない。
+    NotRegistrant,
     /// 質問した側ではない。
     NotAsker,
     /// 決める問いの答えを、質問した側が確定しようとした。
@@ -315,6 +321,7 @@ impl Reason {
                 (Blocked, Some(6), &[])
             }
             Self::CriteriaUnmet => (Blocked, Some(6), &[Next::GoalAssess]),
+            Self::NotRegistrant => (NotPermitted, Some(8), &[]),
             Self::NotAsker => (NotPermitted, Some(8), &[]),
             Self::AskerCannotConclude => (NotPermitted, Some(21), &[Next::QuestionWithdraw]),
             Self::NotConcluder | Self::ConcludedByAsked => (NotPermitted, Some(21), &[]),
