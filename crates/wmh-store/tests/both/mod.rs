@@ -345,8 +345,8 @@ impl Both {
         }
         let top = lines.iter().filter_map(|own| own.1["top"].as_u64()).max();
         let revs = "SELECT max(rev) FROM (SELECT rev FROM tasks UNION SELECT rev FROM goals)";
-        let used: u32 = self.raw().query_row(revs, [], |row| row.get(0)).unwrap();
-        assert!(top.unwrap() >= used.into());
+        let used: u64 = self.raw().query_row(revs, [], |row| row.get(0)).unwrap();
+        assert!(top.unwrap() >= used);
         shut
     }
 

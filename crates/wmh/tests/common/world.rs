@@ -81,7 +81,7 @@ fn keys(value: &'static Value) -> Vec<&'static str> {
 fn cited(value: &Value) -> Vec<Ref> {
     let all = value.as_array().into_iter().flatten();
     let cite = |own: &Value| {
-        let version = own[1].as_u64().and_then(|own| Ver::new(own as u32));
+        let version = own[1].as_u64().and_then(Ver::new);
         Ref::Wmh(obj(own[0].as_str().unwrap()), version, None)
     };
     all.map(cite).collect()
@@ -369,12 +369,12 @@ impl World {
             // 問いは、まだ置かない
             if own["kind"] != "question" {
                 let rev = self.rev(key);
-                assert_eq!(u64::from(rev), own["rev"].as_u64().unwrap(), "{key}");
+                assert_eq!(rev, own["rev"].as_u64().unwrap(), "{key}");
             }
         }
     }
 
-    fn rev(&self, key: &str) -> u32 {
+    fn rev(&self, key: &str) -> u64 {
         let own = self.store.read(|view| view.object(obj(key))).unwrap();
         match own.unwrap() {
             Object::Project(own) => own.now.rev,
@@ -391,9 +391,9 @@ impl World {
     }
 
     /// 題を直して、更新番号を、例の番号の `before` 手前にする。最後に、例の題にする
-    fn retitle(&mut self, key: &str, before: u32) {
+    fn retitle(&mut self, key: &str, before: u64) {
         let own = own(key);
-        let last = own["rev"].as_u64().unwrap() as u32 - before;
+        let last = own["rev"].as_u64().unwrap() - before;
         let minute = own["updated"].as_u64().unwrap();
         for now in self.rev(key) + 1..=last {
             let title = match now == last {
@@ -852,8 +852,8 @@ impl World {
     }
 
     /// [`World::retitle`] と同じ。時刻を選ぶ
-    fn retitle_at(&mut self, key: &str, before: u32, minute: u64) {
-        let last = own(key)["rev"].as_u64().unwrap() as u32 - before;
+    fn retitle_at(&mut self, key: &str, before: u64, minute: u64) {
+        let last = own(key)["rev"].as_u64().unwrap() - before;
         for now in self.rev(key) + 1..=last {
             let title = match now == last {
                 true => words(key, "title").unwrap(),

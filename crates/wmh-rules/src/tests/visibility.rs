@@ -460,7 +460,7 @@ pub fn check(
         // WMH-13：変わるのは、公開範囲と更新番号だけ
         let mut expected = before.clone();
         *expected.audience_mut().unwrap() = to.clone();
-        expected.rev_mut().0 += u32::from(from != to);
+        expected.rev_mut().0 += u64::from(from != to);
         assert_eq!(expected, *after);
         if (from != to || direct) && sends(from, reader) {
             items.push((*obj, after.rev()));

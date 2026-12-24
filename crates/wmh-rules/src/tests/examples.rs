@@ -331,7 +331,7 @@ fn projects_keep_a_tree_and_their_numbers() {
     );
     world.run(&by(admin), &child(Some(middle)));
     let low = world.projects[3];
-    let edit = |project, expect: Option<u32>, parent| {
+    let edit = |project, expect: Option<u64>, parent| {
         let (expect, parent) = (expect.map(Rev), Some(parent));
         Op::ProjectEdit(ProjectEdit {
             expect,

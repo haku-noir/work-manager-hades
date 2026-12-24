@@ -174,14 +174,13 @@ pub(crate) fn reply_text(reply: &Reply) -> String {
 }
 
 pub(crate) fn read_reply(text: &str) -> Option<Reply> {
-    let small = |value: &Json| u32::try_from(value.as_u64()?).ok();
     let item = |own: &Json| {
         let (obj, version) = read_about(&own["ref"])?;
         Some(Item {
             obj,
             state: read_state(obj.kind, own["state"].as_str()?)?,
             version,
-            rev: Rev(small(&own["rev"])?),
+            rev: Rev::new(own["rev"].as_u64()?)?,
             made: own["made"].as_bool()?,
         })
     };

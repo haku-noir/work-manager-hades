@@ -163,7 +163,7 @@ pub(crate) fn event(row: &Row) -> Result<Event, StoreError> {
         kind: named(row, "obj_kind", Kind::from_name)?,
         id: ulid(row, "obj_id")?,
     };
-    let version: Option<u32> = row.get("version")?;
+    let version: Option<u64> = row.get("version")?;
     let field: Option<String> = row.get("field")?;
     Ok(Event {
         kind: named(row, "kind", EventKind::from_name)?,

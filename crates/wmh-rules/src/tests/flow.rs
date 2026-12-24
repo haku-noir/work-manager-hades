@@ -714,7 +714,7 @@ fn check(
 
     for (obj, old, new, changed, shown) in numbers {
         assert!(expect.is_none_or(|rev| target != obj || rev == old));
-        assert_eq!(new.0, old.0 + u32::from(changed), "{obj}");
+        assert_eq!(new.0, old.0 + u64::from(changed), "{obj}");
         // WMH-17：変わったものか、操作の相手だけを、前に読めたときにだけ返す
         let item = outcome.items.iter().find(|item| item.obj == obj);
         assert_eq!(item.is_some(), shown && (changed || target == obj), "{obj}");

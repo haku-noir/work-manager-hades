@@ -845,7 +845,7 @@ pub fn check(
     now.held.audience = new.now.held.audience.clone();
     now.held.rev = Rev(before
         .as_ref()
-        .map_or(1, |own| own.now.held.rev.0 + u32::from(changed)));
+        .map_or(1, |own| own.now.held.rev.0 + u64::from(changed)));
     assert_eq!(new.now, now, "{op:?}");
     assert_eq!(new.made, before.as_ref().map_or(act, |own| own.made));
     let quiet = before.is_some() && expected.is_empty();
@@ -1014,7 +1014,7 @@ pub fn check(
             others.push((*other, from, to));
         }
         let bumped = moved || parents.contains(&Some(*other));
-        expected.rev_mut().0 += u32::from(bumped);
+        expected.rev_mut().0 += u64::from(bumped);
         assert_eq!(*is, expected, "{op:?}");
         if bumped && shown(old, *other, reader) {
             items.push((*other, is.rev(), false));
