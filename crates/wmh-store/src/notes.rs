@@ -90,13 +90,8 @@ pub(crate) fn note(
         .prepare("SELECT body FROM unsaid ORDER BY no")?
         .query_map([], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
-    let new = effect.shut.iter().map(|(obj, own)| {
-        let external = own.external.name();
-        json!({"kind": "shut", "obj": obj.to_string(), "ai": ai_value(&own.ai),
-               "external": external, "at": time})
-    });
     let known = told.len();
-    told.extend(new.map(|own| own.to_string()));
+    told.extend(effect.shut.iter().map(|(obj, own)| shut(*obj, own, time)));
     if write(tx, folder, at, effect.top, &told)? {
         tx.execute("DELETE FROM unsaid", [])?;
         return Ok(false);
@@ -105,6 +100,13 @@ pub(crate) fn note(
         tx.execute("INSERT INTO unsaid(body) VALUES (?1)", [body])?;
     }
     Ok(!told.is_empty())
+}
+
+/// 新しく送れなくなった分の行
+pub(crate) fn shut(obj: Obj, own: &Audience, at: i64) -> String {
+    json!({"kind": "shut", "obj": obj.to_string(), "ai": ai_value(&own.ai),
+           "external": own.external.name(), "at": at})
+    .to_string()
 }
 
 /// `told` を書き足し、書けたら真を返す。`top` が上限を超えるか、続きにする行がないか、場所が変わって
@@ -175,13 +177,9 @@ pub(crate) fn read(folder: &Path) -> io::Result<Record> {
     fs::read(folder.join(FOLDER).join(FILE)).map(Record)
 }
 
-/// 今のDBが読めずに戻すとき、控えが覚えていた行の続きにする。`limit` は、使ったかもしれない番号の上限で、
-/// `unsaid` は、読めないDBから拾えた分
-pub(crate) fn adopt(tx: &Transaction, limit: u32, unsaid: &[Value]) -> Result<(), StoreError> {
+/// 今のDBが読めずに戻すとき、控えが覚えていた行の続きにする。`limit` は、使ったかもしれない番号の上限
+pub(crate) fn adopt(tx: &Transaction, limit: u32) -> Result<(), StoreError> {
     tx.execute("UPDATE notes SET top = max(top, ?1)", [limit])?;
-    for own in unsaid {
-        tx.execute("INSERT INTO unsaid(body) VALUES (?1)", [own.to_string()])?;
-    }
     Ok(())
 }
 
@@ -206,9 +204,7 @@ impl Record {
 
     /// 照合値が `seen` の行より後に、ほかの場所へ写したことを示す行があるか
     pub fn is_carried_after(&self, seen: &str) -> bool {
-        let all = lines(&self.0, 0).into_iter();
-        let mut after = all.skip_while(|own| own.sum != seen);
-        after.any(|own| own.body.contains("\"carried\""))
+        self.rest(seen).iter().any(|own| own["kind"] == "carried")
     }
 
     /// 読める行の中身
@@ -220,26 +216,27 @@ impl Record {
 
     /// 照合値が `seen` の行より後の中身。途切れていれば `None`
     pub fn after(&self, seen: &str) -> Option<Vec<Value>> {
-        if !self.whole_since(seen) {
-            return None;
-        }
+        self.whole_since(seen).then(|| self.rest(seen))
+    }
+
+    /// 照合値が `seen` の行より後の、読める行の中身。その行がなければ空
+    fn rest(&self, seen: &str) -> Vec<Value> {
         let all = lines(&self.0, 0).into_iter();
         let after = all.skip_while(|own| own.sum != seen).skip(1);
         after
-            .map(|own| serde_json::from_str(own.body).ok())
+            .filter_map(|own| serde_json::from_str(own.body).ok())
             .collect()
     }
 
-    /// 今のDBが覚えている最後の行より後の、番号か、公開範囲か、消した文章の行
-    pub fn ahead(&self, tx: &Transaction) -> Result<Vec<Value>, StoreError> {
+    /// 今のDBが覚えている最後の行より後の行と、途切れていないか。どの種類の行でも、DBが古い印になる。覚えて
+    /// いる行がなければ、DBの方が新しいので、何もない
+    pub fn ahead(&self, tx: &Transaction) -> Result<(Vec<Value>, bool), StoreError> {
         let memory = Memory::read(tx)?.ok_or_else(broken)?;
-        let mut all = self.after(&memory.sum).unwrap_or_default();
-        all.retain(|own| {
-            ["limit", "shut", "gone"]
-                .iter()
-                .any(|kind| own["kind"] == *kind)
-        });
-        Ok(all)
+        if !self.holds(&memory.sum) {
+            return Ok((Vec::new(), true));
+        }
+        let all = self.rest(&memory.sum);
+        Ok((all, self.whole_since(&memory.sum)))
     }
 
     /// 記録と、今のDBが覚えている、番号の上限の大きい方
@@ -295,8 +292,17 @@ pub(crate) fn copy(folder: &Path, at: Time, to: &Path) -> Result<(), StoreError>
 
 /// 控えに、今の記録の最後の行を覚えさせる。写した後に始め直した記録でも、その後をたどれる。まだ書けて
 /// いない分も、今と同じにする。残っていれば、その控えの当て直しには欠けがある
-pub(crate) fn remember(tx: &Transaction, copy: &Connection) -> Result<(), StoreError> {
-    Memory::read(tx)?.ok_or_else(broken)?.keep(copy)?;
+///
+/// `origin` が偽なら、覚えている行は、写した内容のままにする。その行より後に、写した内容にまだ当てていない
+/// 行があるとき
+pub(crate) fn remember(
+    tx: &Transaction,
+    copy: &Connection,
+    origin: bool,
+) -> Result<(), StoreError> {
+    if origin {
+        Memory::read(tx)?.ok_or_else(broken)?.keep(copy)?;
+    }
     if !tx.prepare("SELECT 1 FROM unsaid")?.exists([])? {
         copy.execute("DELETE FROM unsaid", [])?;
     }

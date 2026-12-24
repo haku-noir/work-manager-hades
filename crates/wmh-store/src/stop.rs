@@ -34,12 +34,11 @@ pub const CHANGE: [&str; 7] = [
 /// 控えの後の記録を書くとき。`change:applied` と `init:written` より前に着く
 pub const NOTE: [&str; 3] = ["note:opened", "note:written", "note:synced"];
 /// 決まった場所に控えを作るとき
-pub const BACKUP: [&str; 5] = [
+pub const BACKUP: [&str; 4] = [
     "backup:created",
     "backup:copied",
     "backup:checked",
     "backup:placed",
-    "backup:pruned",
 ];
 /// 控えをほかの場所へ書くとき
 pub const COPY: [&str; 5] = [
@@ -59,8 +58,9 @@ pub const RESTORE: [&str; 6] = [
     "restore:written",
 ];
 /// 今のDBが読めずに、移して作り直すとき。[`RESTORE`] の `restore:noted` の後に着く
-pub const REBUILD: [&str; 4] = [
+pub const REBUILD: [&str; 5] = [
     "rebuild:built",
+    "rebuild:marked",
     "rebuild:saved",
     "rebuild:moved",
     "rebuild:cleared",

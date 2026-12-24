@@ -25,6 +25,7 @@ use crate::codec::{ai_text, broken, event_value, named, number, read_ai_value, u
 use crate::lock::Lock;
 use crate::notes::{self, FOLDER};
 use crate::request::{Key, Record};
+use crate::store::Replacing;
 use crate::{ChangeError, DbView, Input, Position, Store, StoreError};
 
 /// 対象の種類と表、使った版の番号の列があるか
@@ -43,8 +44,12 @@ const TABLES: [(Kind, &str, bool); 9] = [
 const ERASED: &str = "［消去］";
 /// 書き戻すときに、一度に写すページの数。鍵は、終わるまで放さない
 const PAGES: i32 = 50;
-/// 写した控えだけから戻すときに、1日あたりに飛ばす番号
-const PER_DAY: u64 = 100_000;
+/// 使った番号の分からない控えから戻すときに、番号を数え始める時刻（2026年1月1日0時、UTC）と、番号を一つ進める
+/// ごとの時間（ミリ秒）
+const START: u64 = 1_767_225_600_000;
+const EACH: u64 = 100;
+/// 控えを作ってから、1日ごとに飛ばす番号
+const DAILY: u64 = 100_000;
 const DAY: u64 = 86_400_000;
 /// 読めなかったDBを、もう一度見るまでの間
 const RETRY: Duration = Duration::from_millis(200);
@@ -81,12 +86,14 @@ struct Known<'a> {
     now: Option<DbView<'a>>,
     /// 記録がDBより先に進んでいる分。DBが古い写しに替わったか、確定する前に止まった操作の残り
     ahead: Vec<Value>,
+    /// `ahead` が、途切れずにそろっているか
+    sure: bool,
     /// 控えより後の記録
     after: Vec<Value>,
     /// `after` が、途切れずにそろっているか
     whole: bool,
-    /// 使ったかもしれない番号の上限
-    limit: u32,
+    /// 使ったかもしれない番号の上限。決められなければ、そのわけ
+    limit: Result<u32, StoreError>,
 }
 
 /// 直した結果
@@ -99,6 +106,8 @@ struct Fixed {
     top: u32,
     /// 当て直すのに要る記録が、そろっていたか
     complete: bool,
+    /// 元にした記録から伝えて、新しく送れなくした分。ほかの控えから戻すときのために、記録に書く
+    shut: Vec<(Obj, Audience)>,
 }
 
 /// 今のDBの様子
@@ -114,7 +123,6 @@ struct Linked {
     /// 控えより後の行。つながらなければ、あるだけの行
     after: Vec<Value>,
     whole: bool,
-    limit: u32,
 }
 
 impl Store {
@@ -191,23 +199,31 @@ impl Store {
         crate::stop::at("restore:copied");
 
         let local = Local::of(&own, request.at)?;
-        let (mut ahead, mut unsaid, mut previous) = (Vec::new(), Vec::new(), None);
+        let (mut ahead, mut sure, mut top) = (Vec::new(), true, 0);
+        let (mut unsaid, mut previous) = (Vec::new(), None);
         match (&mut live, now) {
             // 今の内容の控えを作る。まだ記録に書けていない分も、ここで書く
             (Some(conn), _) => {
                 let tx = conn
                     .transaction_with_behavior(TransactionBehavior::Immediate)
                     .map_err(StoreError::from)?;
-                ahead = notes::read(&self.folder).unwrap_or_default().ahead(&tx)?;
+                (ahead, sure) = notes::read(&self.folder).unwrap_or_default().ahead(&tx)?;
                 let making = Making {
                     tx: &tx,
                     at: request.at,
                     by: Some(by),
                     deadline,
+                    behind: !ahead.is_empty(),
                 };
                 previous = Some(self.make_here(&making, &local)?.place);
-                tx.commit().map_err(StoreError::from)?;
+                // まだ当てていない行があるのに、覚えている行を進めて確定すると、ここで止まったときに、次に戻す
+                // ときには見落とす
+                match ahead.is_empty() {
+                    true => tx.commit().map_err(StoreError::from)?,
+                    false => drop(tx),
+                }
                 unsaid = notes::unsaid(conn)?;
+                top = notes::Record::default().limit(conn)?;
                 #[cfg(test)]
                 crate::stop::at("restore:backed_up");
             }
@@ -215,15 +231,22 @@ impl Store {
             (None, _) => {}
         }
 
-        let linked = self.link(&own, seen, (request.at, &backup))?;
+        let linked = self.link(seen)?;
+        let record = notes::read(&self.folder).unwrap_or_default();
+        let limit = record.limit(&own)?.max(top);
+        let limit = match linked.whole && sure {
+            true => Ok(limit),
+            false => skipped(limit, request.at, backup.at),
+        };
         let mut after = linked.after;
         after.extend(unsaid.iter().cloned());
         let known = Known {
             now: live.as_ref().map(DbView),
             ahead,
+            sure,
             after,
             whole: linked.whole,
-            limit: linked.limit,
+            limit,
         };
         let tx = own
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -237,7 +260,7 @@ impl Store {
         let fixed = known.fix(&tx, &act, accept_loss)?;
         match &live {
             Some(conn) => carry(conn, &tx)?,
-            None => notes::adopt(&tx, linked.limit, &unsaid)?,
+            None => notes::adopt(&tx, known.limit.clone()?)?,
         }
         let generation = new_id(request.at)?.to_string();
         tx.execute("DELETE FROM backup_info", [])
@@ -245,22 +268,29 @@ impl Store {
             .map_err(StoreError::from)?;
         #[cfg(test)]
         crate::stop::at("restore:fixed");
-        // 読めないファイルを移す先。後で消せるよう、先に記録する
-        let mut lines = Vec::new();
-        let mut aside = None;
-        if live.is_none() && self.has_files()? {
-            let (path, name) = self.broken_folder(&local)?;
-            let line = json!({"kind": "broken", "folder": name, "at": number(request.at.0)?});
-            lines.push(line.to_string());
-            previous = Some(format!("{FOLDER}/{name}"));
-            aside = Some(path);
+        // まだ記録に書けていなかった分と、元にした記録から伝えた分は、書き戻す前に記録する。読めないファイルを
+        // 移すと、もう拾えない。移す先も、後で消せるよう、先に記録する
+        let time = number(request.at.0)?;
+        let mut lines: Vec<String> = unsaid.iter().map(Value::to_string).collect();
+        lines.extend(
+            fixed
+                .shut
+                .iter()
+                .map(|(obj, own)| notes::shut(*obj, own, time)),
+        );
+        let mut folder = None;
+        if live.is_none() {
+            folder = self.aside(&local)?;
+            previous = folder.as_ref().map(|own| format!("{FOLDER}/{own}"));
+            let line = |own| json!({"kind": "broken", "folder": own, "at": time}).to_string();
+            lines.extend(folder.iter().map(line));
         }
         // 上限の次から始める番号があれば、書き戻す前に、先の上限を書く
-        let written = notes::write(&tx, &self.folder, request.at, fixed.top, &lines);
-        if let (Err(_), Some(path)) = (&written, &aside) {
-            let _ = fs::remove_dir(path);
+        if !notes::write(&tx, &self.folder, request.at, fixed.top, &lines)? {
+            return Err(unavailable("戻す前に要ることを、控えの場所に記録できない").into());
         }
-        written?;
+        tx.execute("DELETE FROM unsaid", [])
+            .map_err(StoreError::from)?;
         let done = Restored {
             backup,
             position: DbView(&tx).position()?,
@@ -290,12 +320,18 @@ impl Store {
                 write_back(&own, &mut conn)?;
                 #[cfg(test)]
                 crate::stop::at("restore:written");
+                // 戻す前に消すと、途中で止まったときに、戻す控えがなくなることがある。消せなくても、次に
+                // 控えを作るときに消す
+                if let Ok(tx) = conn.transaction()
+                    && self.prune(&tx, &local, request.at).is_ok()
+                {
+                    let _ = tx.commit();
+                }
             }
             None => {
-                // 写しが残っている間は、`init` が断る
-                made.0.clear();
-                self.rebuild(&own, &generation, aside.as_deref(), deadline)?;
-                made.0.push(part);
+                let generation = generation.clone();
+                let replacing = Replacing { folder, generation };
+                self.rebuild(&own, &replacing, deadline)?;
             }
         }
         drop(own);
@@ -333,41 +369,20 @@ impl Store {
         }
     }
 
-    /// 控えより後の記録と、使ったかもしれない番号の上限。
-    ///
-    /// この場所で使い続けた記録に、控えが覚えている行があれば、その後を使う。なければ、写したものとみなし、
-    /// 控えが覚えている上限から、控えを作ってからの日数に1を足した数の10万倍を飛ばす。控えと組の記録は、控え
-    /// が覚えている分より後のことを持たないので、読まない
-    fn link(
-        &self,
-        own: &Connection,
-        seen: Option<String>,
-        (at, backup): (Time, &Backup),
-    ) -> Result<Linked, StoreError> {
+    /// 控えより後の記録。そろっているのは、この場所で使い続けた記録に、控えが覚えている行があり、その後に途切れ
+    /// がないときだけ。控えと組の記録は、控えが覚えている分より後のことを持たないので、読まない
+    fn link(&self, seen: Option<String>) -> Result<Linked, StoreError> {
         let home = notes::read(&self.folder).unwrap_or_default();
-        let here = home.is_kept_at(&self.folder)?;
+        let here = home.is_kept_at(&self.folder)? && home.ends_whole();
         let seen = seen.unwrap_or_default();
-        let after = home.after(&seen).filter(|_| here && home.ends_whole());
         // 写したものを置いて使い続けた記録には、写した後の、元の場所の分がない
-        let carried = home.is_carried_after(&seen);
-        let after = after.filter(|_| !carried);
+        let after = home
+            .after(&seen)
+            .filter(|_| here && !home.is_carried_after(&seen));
         let whole = after.is_some();
-        if home.holds(&seen) && here && !carried {
-            return Ok(Linked {
-                after: after.unwrap_or_else(|| home.bodies()),
-                whole,
-                limit: home.limit(own)?,
-            });
-        }
-        let days = at.0.saturating_sub(backup.at.0) / DAY + 1;
-        let skipped = u32::try_from(days.saturating_mul(PER_DAY)).ok();
-        let limit = home.limit(own)?;
-        let limit = skipped.and_then(|own| limit.checked_add(own));
-        Ok(Linked {
-            after: home.bodies(),
-            whole: false,
-            limit: limit.ok_or_else(|| unavailable("飛ばす番号が、大きすぎる"))?,
-        })
+        // つながらなければ、あるだけの行を当てる。緩むより、厳しすぎる方を選ぶ
+        let after = after.unwrap_or_else(|| home.bodies());
+        Ok(Linked { after, whole })
     }
 
     /// 控えのファイルと、返事に示す場所
@@ -411,12 +426,14 @@ impl Known<'_> {
             }
         }
         let lacking = missing.len() + texts.iter().filter(|own| own.now.is_none()).count();
-        if lacking > 0 && !self.whole && !accept_loss {
+        let complete = self.sure && (lacking == 0 || self.whole);
+        if !complete && !accept_loss {
             return Err(StoreError::CannotReapply);
         }
-        let turned = self.audiences(&view, &objects, &missing)?;
+        let (turned, shut) = self.audiences(&view, &objects)?;
         let mut fixed = Fixed {
-            complete: lacking == 0 || self.whole,
+            complete,
+            shut,
             ..Fixed::default()
         };
         for obj in objects {
@@ -428,13 +445,8 @@ impl Known<'_> {
         Ok(fixed)
     }
 
-    /// 対象ごとの、控えの値と、当て直した値。変わるものだけ
-    fn audiences(
-        &self,
-        view: &DbView,
-        objects: &[Obj],
-        missing: &BTreeSet<Obj>,
-    ) -> Result<BTreeMap<Obj, (Audience, Audience)>, StoreError> {
+    /// 対象ごとの、控えの値と、当て直した値。変わるものだけ。後の方は、そのうち、元にした記録から伝えた分
+    fn audiences(&self, view: &DbView, objects: &[Obj]) -> Result<(Turned, Shut), StoreError> {
         let mut turned = BTreeMap::new();
         for obj in objects {
             let Some(old) = view.object(*obj)?.as_ref().and_then(own_audience).cloned() else {
@@ -453,35 +465,41 @@ impl Known<'_> {
                 turned.insert(*obj, (old, new));
             }
         }
-        // 今のDBにない記録は、元にした記録が、その後で厳しくなったことを知らない（WMH-26、32）
+        // 控えの後に厳しくなった記録を元にした、控えの中の記録のうち、今のDBでは元の関係のないものは、厳しく
+        // なったことを知らない。対象がなかったときも、関係だけがなかったときも同じ（WMH-26、32）
         let mut spread = Vec::new();
         for (obj, (old, new)) in &turned {
-            spread.push((*obj, Audience::newly_closed(old, new)));
-        }
-        for (from, closed) in spread {
-            let (mut todo, mut seen) = (vec![from], BTreeSet::new());
-            while let Some(at) = todo.pop() {
-                for user in view.derived(at)? {
-                    if seen.insert(user) {
-                        todo.push(user);
-                    }
+            let mut users = users(view, *obj)?;
+            // 記録がDBより先に進んでいれば、今のDBの関係は、厳しくなった時のものと限らない
+            if let Some(now) = self.now.as_ref().filter(|_| self.ahead.is_empty()) {
+                for known in self::users(now, *obj)? {
+                    users.remove(&known);
                 }
             }
-            for user in seen.intersection(missing) {
-                let object = view.object(*user)?;
-                let Some(old) = object.as_ref().and_then(own_audience) else {
+            spread.push((Audience::newly_closed(old, new), users));
+        }
+        let mut told: BTreeMap<Obj, Audience> = BTreeMap::new();
+        for (closed, users) in spread {
+            for user in users {
+                let object = view.object(user)?;
+                let Some(own) = object.as_ref().and_then(own_audience) else {
                     continue;
                 };
-                let (old, new) = turned
-                    .remove(user)
-                    .unwrap_or_else(|| (old.clone(), old.clone()));
-                let new = new.strictest(&closed);
+                let (old, now) = turned.remove(&user).unwrap_or((own.clone(), own.clone()));
+                let new = now.strictest(&closed);
+                if new != now {
+                    let more = Audience::newly_closed(&now, &new);
+                    let more = told
+                        .get(&user)
+                        .map_or(more.clone(), |own| own.strictest(&more));
+                    told.insert(user, more);
+                }
                 if new != old {
-                    turned.insert(*user, (old, new));
+                    turned.insert(user, (old, new));
                 }
             }
         }
-        Ok(turned)
+        Ok((turned, told.into_iter().collect()))
     }
 
     /// 番号と公開範囲を書く。内容が今と違う対象の更新番号は、使ったことのない番号にする（WMH-36）
@@ -503,7 +521,7 @@ impl Known<'_> {
         let (now_rev, now_used) = read(now.as_ref());
         let known = now.is_some() && self.ahead.is_empty();
         // 上限までの番号は、どれも使ったかもしれない
-        let least = if known { 0 } else { self.limit };
+        let least = if known { 0 } else { self.limit.clone()? };
         let kept = known && now_rev == rev && turned.is_none();
         let next = rev.max(now_rev).max(least).checked_add(1);
         let next = next.ok_or_else(|| unavailable("更新番号が尽きた"))?;
@@ -583,23 +601,29 @@ impl Known<'_> {
         } else {
             &self.after
         };
-        // 行の `erasures` は、その消去で何回目になったか
-        let had = own.erasures.max(own.now.unwrap_or_default());
-        let mut gone = lines
+        // 行の `erasures` は、その消去で何回目になったか。回数も引き継がないと、次に戻すときに、もう消してある
+        // かを取り違える
+        let gone = lines
             .iter()
             .filter(|line| line["kind"] == "gone" && line["text"] == *id);
-        let body = if gone.any(|line| line["erasures"].as_i64() > Some(had)) {
-            ERASED.to_owned()
-        } else if own.now > Some(own.erasures) {
-            let sql = "SELECT body FROM texts WHERE id = ?1";
-            let now = self.now.as_ref().ok_or_else(broken)?;
-            now.0.query_row(sql, [&id], |row| row.get(0))?
-        } else {
-            return Ok(());
+        let gone = gone.filter_map(|line| line["erasures"].as_i64()).max();
+        let now = own.now.filter(|now| *now > own.erasures);
+        let (body, count) = match (gone, now) {
+            (Some(gone), now) if gone > own.erasures.max(now.unwrap_or_default()) => {
+                (ERASED.to_owned(), gone)
+            }
+            (_, Some(count)) => {
+                let sql = "SELECT body FROM texts WHERE id = ?1";
+                let now = self.now.as_ref().ok_or_else(broken)?;
+                (now.0.query_row(sql, [&id], |row| row.get(0))?, count)
+            }
+            _ => return Ok(()),
         };
-        let sql =
-            "UPDATE texts SET body = ?2, erasures = erasures + 1 WHERE id = ?1 AND body <> ?2";
-        if tx.execute(sql, (&id, body))? == 0 {
+        let sql = "SELECT body FROM texts WHERE id = ?1";
+        let old: String = tx.query_row(sql, [&id], |row| row.get(0))?;
+        let sql = "UPDATE texts SET body = ?2, erasures = ?3 WHERE id = ?1";
+        tx.execute(sql, (&id, &body, count))?;
+        if body == old {
             return Ok(());
         }
         tx.execute(
@@ -645,6 +669,44 @@ fn version_with(conn: &Connection, own: &Text) -> Result<Option<Ver>, StoreError
     let found: Option<u32> = conn.query_row(sql, [own.id.0.to_string()], |row| row.get(0))?;
     let now = version_of(DbView(conn).object(own.of)?.as_ref()).now;
     Ok(found.and_then(Ver::new).or(now))
+}
+
+/// 対象ごとの、控えの値と、当て直した値
+type Turned = BTreeMap<Obj, (Audience, Audience)>;
+/// 新しく送れなくなった分
+type Shut = Vec<(Obj, Audience)>;
+
+/// 直接か間接に、`from` を元にした記録
+fn users(view: &DbView, from: Obj) -> Result<BTreeSet<Obj>, StoreError> {
+    let (mut todo, mut seen) = (vec![from], BTreeSet::new());
+    while let Some(at) = todo.pop() {
+        for user in view.derived(at)? {
+            if seen.insert(user) {
+                todo.push(user);
+            }
+        }
+    }
+    Ok(seen)
+}
+
+/// 使った番号が分からないときの上限。引き継いだ `limit` から、控えを作ってからの日数に1を足した数の10万倍を
+/// 飛ばしたものと、決まった時刻からの経過秒の10倍の、大きい方。
+///
+/// 控えを作った時刻から数えるだけだと、古い控えで大きく飛んだ後に、新しい控えから戻したとき、番号が戻る。
+/// 決まった時刻から数えれば、どの控えから戻しても、後の方が先へ進む
+fn skipped(limit: u32, now: Time, made: Time) -> Result<u32, StoreError> {
+    let since = |from: u64, what: &str| {
+        let past = now.0.checked_sub(from);
+        past.ok_or_else(|| {
+            unavailable(&format!(
+                "PCの時計が、{what}より前になっている。番号を決められない"
+            ))
+        })
+    };
+    let days = since(made.0, "控えを作ったとき")? / DAY;
+    let common = since(START, "2026年")?.div_ceil(EACH);
+    let promised = u64::from(limit) + (days + 1) * DAILY;
+    u32::try_from(common.max(promised)).map_err(|_| unavailable("飛ばす番号が、大きすぎる"))
 }
 
 /// 記録の行のうち、その対象が新しく送れなくなった分
@@ -710,18 +772,25 @@ impl Acting {
     }
 }
 
-/// 控えの後の記録についてDBが覚えていることは、戻さずに引き継ぐ
+/// 控えの後の記録についてDBが覚えていることと、戻す操作の成功の記録は、戻さずに引き継ぐ。成功の記録まで
+/// 戻すと、送り直しで、もう一度戻してしまう
 fn carry(now: &Connection, tx: &Transaction) -> Result<(), StoreError> {
-    for table in ["notes", "unsaid", "troubles"] {
-        tx.execute(&format!("DELETE FROM {table}"), [])?;
-        let mut rows = now.prepare(&format!("SELECT * FROM {table}"))?;
-        let marks = vec!["?"; rows.column_count()].join(", ");
+    tx.execute_batch("DELETE FROM notes; DELETE FROM troubles;")?;
+    for all in [
+        "notes",
+        "troubles",
+        "requests WHERE json_extract(reply, '$.restored') IS NOT NULL",
+    ] {
+        let table = all.split(' ').next().unwrap_or_default();
+        let mut rows = now.prepare(&format!("SELECT * FROM {all}"))?;
         let count = rows.column_count();
+        let marks = vec!["?"; count].join(", ");
         let mut rows = rows.query([])?;
         while let Some(row) = rows.next()? {
             let cells = (0..count).map(|at| row.get::<_, rusqlite::types::Value>(at));
             let cells = cells.collect::<Result<Vec<_>, _>>()?;
-            let sql = format!("INSERT INTO {table} VALUES ({marks})");
+            // 同じ操作の記録が、控えの中にもあることがある
+            let sql = format!("INSERT OR IGNORE INTO {table} VALUES ({marks})");
             tx.execute(&sql, rusqlite::params_from_iter(cells))?;
         }
     }

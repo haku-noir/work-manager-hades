@@ -310,6 +310,8 @@ pub(crate) struct Making<'a> {
     pub at: Time,
     pub by: Option<ActorId>,
     pub deadline: Instant,
+    /// 戻す前の控えで、記録がDBより先に進んでいるか。まだ当てていない行があるので、控えの起点を進めない
+    pub behind: bool,
 }
 
 impl Store {
@@ -346,9 +348,13 @@ impl Store {
                 at,
                 by,
                 deadline,
+                behind: false,
             };
             self.remove_unfinished_backups()?;
-            self.make_here(&making, &now).map(drop)
+            self.make_here(&making, &now)?;
+            // 消せなくても、控えはできている。次に作るときに、また消す
+            let _ = self.prune(tx, &now, at);
+            Ok(())
         });
         match made {
             Ok(()) => Ok(()),
@@ -392,13 +398,18 @@ impl Store {
             at: request.at,
             by: Some(by.id),
             deadline,
+            behind: false,
         };
         let now = Local::of(&tx, request.at)?;
         self.remove_unfinished_copies();
         self.remove_unfinished_backups()?;
         let own = match to {
             Some(to) => self.make_elsewhere(&making, &now, Path::new(to))?,
-            None => self.make_here(&making, &now)?,
+            None => {
+                let own = self.make_here(&making, &now)?;
+                let _ = self.prune(&tx, &now, request.at);
+                own
+            }
         };
         let reply = json!({"backup": to_note(&own)}).to_string();
         tx.execute(
@@ -410,7 +421,7 @@ impl Store {
         Ok(placed(own, to))
     }
 
-    /// 決まった場所に作り、確かめた後で、古いものを消す
+    /// 決まった場所に作り、確かめる。古いものは、呼んだ側が、後で消す
     pub(crate) fn make_here(&self, making: &Making, now: &Local) -> Result<Backup, StoreError> {
         let folder = self.backups_folder();
         fs::create_dir_all(&folder)?;
@@ -430,7 +441,7 @@ impl Store {
         notes::note(making.tx, &self.folder, making.at, &Effect::default())?;
         let line = to_note(&own).to_string();
         if notes::write(making.tx, &self.folder, making.at, 0, &[line])? {
-            notes::remember(making.tx, &conn)?;
+            notes::remember(making.tx, &conn, !making.behind)?;
         }
         finish(conn, &part, &own)?;
         #[cfg(test)]
@@ -442,10 +453,6 @@ impl Store {
         #[cfg(test)]
         crate::stop::at("backup:placed");
         Trouble::BackupFailed.solved(making.tx)?;
-        // 消せなくても、控えはできている。次に作るときに、また消す
-        let _ = self.prune(making.tx, now);
-        #[cfg(test)]
-        crate::stop::at("backup:pruned");
         Ok(own)
     }
 
@@ -487,7 +494,7 @@ impl Store {
         crate::stop::at("copy:created");
         let conn = self.copy(&self.db, &part, making.deadline)?;
         let own = mark(&conn, id, making, &name)?;
-        notes::remember(making.tx, &conn)?;
+        notes::remember(making.tx, &conn, true)?;
         finish(conn, &part, &own)?;
         notes::copy(&self.folder, making.at, &record_part)?;
         #[cfg(test)]
@@ -566,51 +573,58 @@ impl Store {
         }
     }
 
-    /// 控えから戻している途中で止まったままか。戻せば消える
-    pub(crate) fn is_restoring(&self) -> Result<bool, StoreError> {
-        let all = match fs::read_dir(self.backups_folder()) {
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
-            all => all?,
-        };
-        for entry in all {
-            let name = entry?.file_name().into_string().unwrap_or_default();
-            if name.starts_with(RESTORING) && name.ends_with(TAIL) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// 読めないDBを移すフォルダを作る。場所と名前を返す
-    pub(crate) fn broken_folder(&self, now: &Local) -> Result<(PathBuf, String), StoreError> {
+    /// 読めないDBを移すフォルダを作り、名前を返す
+    pub(crate) fn broken_folder(&self, now: &Local) -> Result<String, StoreError> {
         let mut number = 1;
         loop {
             let name = match number {
                 1 => format!("{BROKEN}{}", now.stamp),
                 _ => format!("{BROKEN}{}-{number}", now.stamp),
             };
-            let path = self.backups_folder().join(&name);
-            match fs::create_dir(&path) {
+            match fs::create_dir(self.backups_folder().join(&name)) {
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => number += 1,
-                made => {
-                    return Ok((path, name)).and_then(|own| made.map(|()| own).map_err(Into::into));
-                }
+                made => return Ok(made.map(|()| name)?),
             }
         }
     }
 
-    /// 移してから30日を過ぎた、読めないDBを消す。消すのは、記録にあるフォルダの、DBのファイルだけ
-    fn prune_broken(&self, conn: &Connection, now: &Local, lines: &[Value]) {
-        for own in lines.iter().filter(|own| own["kind"] == "broken") {
-            let (Some(name), Some(at)) = (own["folder"].as_str(), own["at"].as_u64()) else {
-                continue;
-            };
-            if Local::of(conn, Time(at)).is_ok_and(|own| now.day - own.day > DAYS) {
-                let folder = self.backups_folder().join(name);
-                remove_whole(&folder.join(DB));
-                let _ = fs::remove_dir(folder);
+    /// 移してから30日を過ぎた、読めないDBを消す。消すのは、記録にあるフォルダの、DBのファイルだけ。消したことも
+    /// 記録し、同じ名前の場所に、二度は触れない
+    fn prune_broken(
+        &self,
+        tx: &Transaction,
+        now: &Local,
+        at: Time,
+        lines: &[Value],
+    ) -> Result<(), StoreError> {
+        // フォルダごとの、最後の行
+        let mut last = BTreeMap::new();
+        for own in lines {
+            if let ("broken" | "broken_gone", Some(name)) = (
+                own["kind"].as_str().unwrap_or_default(),
+                own["folder"].as_str(),
+            ) {
+                last.insert(name, own);
             }
         }
+        for (name, own) in last {
+            let moved = own["at"].as_u64().filter(|_| own["kind"] == "broken");
+            let Some(moved) = moved else { continue };
+            if now.day - Local::of(tx, Time(moved))?.day <= DAYS {
+                continue;
+            }
+            let folder = self.backups_folder().join(name);
+            remove_whole(&folder.join(DB));
+            let _ = fs::remove_dir(&folder);
+            if !ENDS
+                .iter()
+                .any(|end| folder.join(format!("{DB}{end}")).exists())
+            {
+                let line = json!({"kind": "broken_gone", "folder": name}).to_string();
+                notes::write(tx, &self.folder, at, 0, &[line])?;
+            }
+        }
+        Ok(())
     }
 
     /// 途中で落ちた、作りかけの控えと、戻しかけの写しを消す。自分の写しを消さないよう、操作の初めにだけ呼ぶ
@@ -668,14 +682,14 @@ impl Store {
     }
 
     /// 古い控えを消す。自分が作ったと確かめられないものには、触れない
-    fn prune(&self, conn: &Connection, now: &Local) -> Result<(), StoreError> {
+    pub(crate) fn prune(&self, tx: &Transaction, now: &Local, at: Time) -> Result<(), StoreError> {
         let lines = notes::read(&self.folder).unwrap_or_default();
-        self.prune_broken(conn, now, &lines.bodies());
+        self.prune_broken(tx, now, at, &lines.bodies())?;
         let mut all = self.found(&lines.bodies())?;
         all.retain(|own| own.ours);
         let mut kept = Vec::new();
         for own in &all {
-            let local = Local::of(conn, own.backup.at)?;
+            let local = Local::of(tx, own.backup.at)?;
             kept.push(Kept {
                 by: own.backup.by,
                 at: own.backup.at,
@@ -740,9 +754,15 @@ impl Found {
 /// 頼まれた場所の書き方で、場所を示す
 fn placed(own: Backup, to: Option<&str>) -> Backup {
     let Some(to) = to else { return own };
-    let name = own.place.rsplit('/').next().unwrap_or_default();
+    let name = file_name(&own.place);
     let place = format!("{}/{name}", to.trim_end_matches(['/', '\\']));
     Backup { place, ..own }
+}
+
+/// 場所の、フォルダを除いた名前。区切りは、OSの決まりで読む
+fn file_name(place: &str) -> String {
+    let own = Path::new(place).file_name();
+    own.unwrap_or_default().to_string_lossy().into_owned()
 }
 
 /// ほかの場所に書く控え、組にする記録、それぞれの書きかけの名前
@@ -807,7 +827,7 @@ fn finish(conn: Connection, path: &Path, own: &Backup) -> Result<(), StoreError>
 pub(crate) fn to_note(own: &Backup) -> Value {
     json!({
         "kind": "backup", "id": own.id.to_string(), "at": own.at.0,
-        "by": own.by.map(|own| own.0.to_string()), "file": own.place.rsplit('/').next(),
+        "by": own.by.map(|own| own.0.to_string()), "file": file_name(&own.place),
         "schema": own.schema, "position": own.position.to_string(), "objects": own.objects,
     })
 }

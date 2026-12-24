@@ -307,7 +307,7 @@ fn a_backup_stopped_midway_can_be_made_again() {
                 child.kill();
 
                 assert!(dump(&store) == before, "{point}");
-                let made = ["backup:placed", "backup:pruned"].contains(&point);
+                let made = point == "backup:placed";
                 let all = items(&store);
                 assert_eq!(all.len(), usize::from(made), "{point}");
                 assert!(all.iter().all(|own| own.1), "{point}");
