@@ -30,6 +30,7 @@ struct Broken {
     artifact_versions: Vec<ArtifactVersion>,
     doc_versions: BTreeMap<(DocId, Ver), (TextId, Option<TextId>)>,
     turned: BTreeMap<Obj, Vec<Turned>>,
+    told: BTreeMap<(Obj, OpId), Vec<Event>>,
     proxies: BTreeMap<ProxyId, (Proxy, Option<Reviewed>)>,
     /// 結んだ参照の行、結ぶ側、役割。
     related: Vec<(RefId, Obj, Role)>,
@@ -155,8 +156,15 @@ impl View for Broken {
         self.read(own.map(|own| own.0).collect())
     }
 
-    fn own_values(&self, _: Obj) -> Result<Vec<Audience>, Self::Error> {
-        self.read([closed()].into())
+    fn beside(&self, of: Obj) -> Result<Vec<Beside>, Self::Error> {
+        // 半分は、ない対象に書いた文章とする
+        let gone = Obj::from(TaskId(Ulid::from_bits(9)));
+        let own = Beside {
+            text: TextId(Ulid::from_bits(9)),
+            of: [of, gone][usize::from(of.id.bits() % 2 == 1)],
+            audience: Some(closed()),
+        };
+        self.read([own].into())
     }
 
     fn asked_on(&self, question: QuestionId) -> Result<Vec<Node>, Self::Error> {
@@ -256,6 +264,10 @@ impl View for Broken {
         self.read(self.turned.get(&of).cloned().unwrap_or_default())
     }
 
+    fn told(&self, of: Obj, op: OpId) -> Result<Vec<Event>, Self::Error> {
+        self.read(self.told.get(&(of, op)).cloned().unwrap_or_default())
+    }
+
     fn proxy(&self, id: ProxyId) -> Result<Option<(Proxy, Option<Reviewed>)>, Self::Error> {
         self.read(self.proxies.get(&id).cloned())
     }
@@ -352,6 +364,7 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
         artifact_versions: world.artifact_versions.clone(),
         doc_versions: world.doc_versions.clone(),
         turned: world.turned.clone(),
+        told: world.told.clone(),
         proxies: world.proxies.clone(),
         related: related.collect(),
         groups: world
@@ -740,6 +753,12 @@ fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'stat
             _ => None,
         });
     }
+    for (own, _) in world.proxies.values() {
+        seen.extend(match remedy(&broken, own) {
+            Err(Stop::Read(error) | Stop::Broken(error)) => Some(error),
+            _ => None,
+        });
+    }
     seen.push(match result {
         Ok(outcome) => {
             // 取り違えた行の対象では、通らない
@@ -788,6 +807,7 @@ fn every_way_to_stop_happens() {
     let seen: BTreeSet<_> = seen.into_iter().flatten().collect();
     let expected = [
         "通った",
+        "文章を書いた対象がない",
         "断った",
         "読めない",
         "名前の文章がない",

@@ -32,13 +32,13 @@ use wmh_store::{Position, StoreError};
 
 mod both;
 
-use both::Both;
 use both::desk::{Desk, accept, hand_in_result};
 use both::world::{
     add_project, by, close_only, deny, dice, fixed, from, provider, proxy, read, read_all,
     read_only_artifacts, read_only_docs, read_only_goals, read_only_questions, read_only_reviews,
     read_only_visibility, read_whole,
 };
+use both::{Both, scenes};
 
 /// 権利と許可を渡し、それぞれを取り消す
 fn hand_and_end(both: &mut Both) {
@@ -1368,23 +1368,32 @@ fn wmh_25_reviews_are_the_same_in_the_database() {
     let person = both.world.actors[0];
     let mut request = by(person);
     request.given.reader_arg = Some(Reader::Human);
-    let items = both.world.proxies.values().map(|(own, _)| {
-        // 動いている実行のあるTaskの依頼は、取り消せない
-        let running =
-            own.obj.kind == Kind::Task && both.world.running(TaskId(own.obj.id)).unwrap().is_some();
-        ReviewItem {
-            record: own.id,
-            action: match running {
-                true => ReviewAction::Confirm,
-                false => ReviewAction::Cancel,
-            },
-            reason: Some("架空の理由".into()),
-        }
-    });
+    let items = both
+        .world
+        .proxies
+        .values()
+        .enumerate()
+        .map(|(at, (own, _))| {
+            // 動いている実行のあるTaskの依頼は、取り消せない
+            let running = own.obj.kind == Kind::Task
+                && both.world.running(TaskId(own.obj.id)).unwrap().is_some();
+            ReviewItem {
+                record: own.id,
+                action: match running {
+                    true => ReviewAction::Confirm,
+                    false => ReviewAction::Cancel,
+                },
+                // 取り違えに気付けるように、記録ごとに変える
+                reason: Some(format!("架空の理由{at}")),
+            }
+        });
+    let items: Vec<ReviewItem> = items.collect();
     let op = Op::Review(ProxyReview {
-        items: items.collect(),
+        items: items.clone(),
     });
-    assert_eq!(both.step(&request, &op), Ok(()));
+    let old = both.world.clone();
+    let outcome = scenes::Stage::see(&mut both, &request, &op);
+    scenes::check_reasons(&old, &items, &outcome);
     both.compare();
     assert_eq!(both.world.unreviewed(person), Ok(vec![]));
     assert_eq!(both.step(&request, &op), Err("AlreadyReviewed".into()));
@@ -2559,4 +2568,79 @@ fn positions_are_written_and_read_back() {
         let wrong = format!("{}:{end}", &text[..26]);
         assert_eq!(Position::parse(&wrong), None, "{wrong}");
     }
+}
+
+/// 規則の側と同じ場面を、DBを通して演じる。並べて流せるように、場面ごとに分ける
+fn play(name: &str, scene: fn(&mut dyn scenes::Stage)) {
+    let mut both = Both::team(name);
+    scene(&mut both);
+    both.compare();
+}
+
+#[test]
+fn wmh_26_33_made_from_carries_words_in_the_database() {
+    play("made-from", scenes::made_from_carries_words);
+}
+
+#[test]
+fn wmh_26_33_shared_reasons_are_carried_in_the_database() {
+    play("shared-reasons", scenes::shared_reasons_are_carried);
+}
+
+#[test]
+fn wmh_26_33_shared_sources_are_carried_in_the_database() {
+    play("shared-sources", scenes::shared_sources_are_carried);
+}
+
+#[test]
+fn wmh_17_26_group_titles_are_carried_in_the_database() {
+    play("group-titles", scenes::group_titles_are_carried_when_shown);
+}
+
+#[test]
+fn wmh_26_33_notes_and_titles_are_carried_in_the_database() {
+    play("notes-and-titles", scenes::notes_and_titles_are_carried);
+}
+
+#[test]
+fn wmh_16_integrations_name_their_version_in_the_database() {
+    play("integrations", scenes::integrations_name_their_version);
+}
+
+#[test]
+fn wmh_11_link_events_name_the_row_in_the_database() {
+    play("link-events", scenes::link_events_name_the_row);
+}
+
+#[test]
+fn wmh_17_unseen_parents_do_not_change_the_order_in_the_database() {
+    play(
+        "unseen-parents",
+        scenes::unseen_parents_do_not_change_the_order,
+    );
+}
+
+#[test]
+fn any_order_is_refused_alike_in_the_database() {
+    play("any-order", scenes::any_order_is_refused_alike);
+}
+
+#[test]
+fn remedies_restore_links_in_the_database() {
+    play("restore-links", scenes::links_are_restored);
+}
+
+#[test]
+fn remedies_restore_waiting_in_the_database() {
+    play("restore-waiting", scenes::waiting_is_restored);
+}
+
+#[test]
+fn remedies_restore_edits_in_the_database() {
+    play("restore-edits", scenes::edits_are_restored);
+}
+
+#[test]
+fn remedies_restore_turns_in_the_database() {
+    play("restore-turns", scenes::turns_are_restored);
 }

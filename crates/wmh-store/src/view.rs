@@ -3,13 +3,14 @@
 use std::collections::BTreeSet;
 
 use rusqlite::{Connection, OptionalExtension, Row};
-use wmh_rules::change::{Field, NewText, Value};
+use wmh_rules::change::{Event, Field, NewText, Value};
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj, Ref, Spot, Unit};
 use wmh_rules::rows::*;
-use wmh_rules::{Audience, Source, TextAudience, Turned, View};
+use wmh_rules::{Beside, Source, TextAudience, Turned, View};
 
 use crate::StoreError;
+use crate::changes::event;
 use crate::codec::{audience, broken, named, optional_ulid, read_event_value, ulid};
 
 /// 一つの時点の、DBの内容
@@ -864,11 +865,28 @@ impl View for DbView<'_> {
         self.all(sql, own, |row| Ok(RefId(ulid(row, "id")?)))
     }
 
-    fn own_values(&self, of: Obj) -> Result<Vec<Audience>, StoreError> {
-        let sql = "SELECT ai, external FROM texts
-                   WHERE of_kind = ?1 AND of_id = ?2 AND ai IS NOT NULL";
-        let all = self.all(sql, (of.kind.name(), of.id.to_string()), audience)?;
-        Ok(all.into_iter().flatten().collect())
+    fn beside(&self, of: Obj) -> Result<Vec<Beside>, StoreError> {
+        let sql = "WITH told AS (
+                     SELECT reason, source FROM events LEFT JOIN acts USING (op_id)
+                     WHERE obj_kind = ?1 AND obj_id = ?2
+                   ), origin AS (SELECT * FROM refs WHERE id IN (SELECT source FROM told))
+                   SELECT id, of_kind, of_id, ai, external FROM texts WHERE id IN (
+                     SELECT id FROM texts WHERE of_kind = ?1 AND of_id = ?2 AND ai IS NOT NULL
+                     UNION SELECT reason FROM told
+                     UNION SELECT path_text FROM origin
+                     UNION SELECT spot_text FROM origin
+                     UNION SELECT whole_text FROM origin
+                   ) ORDER BY id";
+        self.all(sql, (of.kind.name(), of.id.to_string()), |row| {
+            Ok(Beside {
+                text: TextId(ulid(row, "id")?),
+                of: Obj {
+                    kind: named(row, "of_kind", Kind::from_name)?,
+                    id: ulid(row, "of_id")?,
+                },
+                audience: audience(row)?,
+            })
+        })
     }
 
     fn has_version(&self, of: Obj, version: Ver) -> Result<bool, StoreError> {
@@ -1017,6 +1035,13 @@ impl View for DbView<'_> {
                 to: state(row, "to_value")?.ok_or_else(broken)?,
             })
         })
+    }
+
+    fn told(&self, of: Obj, op: OpId) -> Result<Vec<Event>, StoreError> {
+        let sql = "SELECT * FROM events WHERE obj_kind = ?1 AND obj_id = ?2 AND op_id = ?3
+                   ORDER BY seq";
+        let own = (of.kind.name(), of.id.to_string(), op.0.to_string());
+        self.all(sql, own, event)
     }
 
     fn proxy(&self, id: ProxyId) -> Result<Option<(Proxy, Option<Reviewed>)>, StoreError> {

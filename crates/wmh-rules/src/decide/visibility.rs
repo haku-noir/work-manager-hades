@@ -2,8 +2,11 @@
 
 use alloc::collections::{BTreeMap, BTreeSet};
 
-use super::*;
-use crate::rights::{may_narrow, reach};
+use super::{questions::group_title, *};
+use crate::{
+    rights::{may_narrow, reach},
+    view::{TextAudience, audience_of},
+};
 
 /// `visibility`。省いた `ai` と `external` は変えない。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,26 +130,83 @@ impl<V: View> Desk<'_, V> {
         let mut values = Vec::new();
         for origin in basis.derived_from {
             values.extend(origin.audience.clone());
-            values.extend(self.source(&origin.to)?);
-            // 会話の値がなければ、元を読んだときに一緒に読んだ文章の値が、どこにも残っていない。読んだ
-            // はずのないものは引き継がない。値から、あることを推し量れるのも防ぐ（WMH-17）
-            let unknown = matches!(self.request.conversation, Conversation::NotGiven);
-            if let Ref::Wmh(obj, ..) = origin.to
-                && unknown
-                && self.by.kind == ActorKind::Agent
-            {
-                let read = self.now.own_values(obj)?.into_iter();
-                values.extend(read.filter(|own| self.may_have_read(own)));
-            }
+            values.extend(self.contents(&origin.to)?);
         }
         for made_from in basis.made_from {
-            values.extend(self.source(made_from)?);
+            values.extend(self.contents(made_from)?);
         }
         for tie in basis.ties {
             let value = self.source(&Ref::Wmh(*tie, None, None))?;
             values.extend(value.filter(|_| hands_down(tie.kind, kind)));
         }
         Ok(values)
+    }
+
+    /// 元に挙げたものの値と、それを読んだときに、一緒に読んだかもしれない文章の値。ほかの製品のものは、数えない。
+    ///
+    /// 会話の値があれば、読んだ文章の値は、そこに残っている。読んだはずのないものは引き継がない。値から、
+    /// あることを推し量れるのも防ぐ（WMH-17）。
+    fn contents(&self, to: &Ref) -> Result<Vec<Audience>, Stop<V::Error>> {
+        let mut values = Vec::from_iter(self.source(to)?);
+        let unknown = matches!(self.request.conversation, Conversation::NotGiven);
+        if let Ref::Wmh(obj, ..) = *to
+            && unknown
+            && self.by.kind == ActorKind::Agent
+        {
+            let shown = self.shown_with(obj)?.into_iter();
+            values.extend(shown.filter(|own| self.may_have_read(own)));
+        }
+        Ok(values)
+    }
+
+    /// 対象と一緒に示すことのある文章の、それぞれを示してよい相手の値。文章だけの値と、書いた対象の値の
+    /// 両方を合わせる。
+    ///
+    /// - 対象に書いた文章と、対象の履歴が指す文章
+    /// - 問い：組の題。組の問いを、すべて送れる相手にだけ示す
+    /// - Task：有効な受入の注記。報告に書いてある
+    /// - 報告：Taskの題。報告の題は、それから作る
+    fn shown_with(&self, obj: Obj) -> Result<Vec<Audience>, Stop<V::Error>> {
+        let now = &self.now;
+        let object = find(now, obj)?.ok_or(Stop::Broken("元の対象がない"))?;
+        let mut values = Vec::new();
+        let mut title = None;
+        match &object {
+            Object::Question(own) => {
+                if let Some(group) = own.group {
+                    let (id, value) = group_title(now, group)?;
+                    title = Some(id);
+                    values.push(value);
+                }
+            }
+            Object::Task(own) => {
+                if let Some(accepted) = now.accepted(own.id)?
+                    && let Some(note) = accepted.note
+                {
+                    let own = match now.text_audience(note)? {
+                        TextAudience::Missing => return Err(Stop::Broken("受入の注記がない")),
+                        TextAudience::Follows => None,
+                        TextAudience::Own(own) => Some(own),
+                    };
+                    values.push(self.shown_to(accepted.report.into(), own.as_ref())?);
+                }
+            }
+            Object::Report(own) => values.push(self.shown_to(own.task.into(), None)?),
+            _ => {}
+        }
+        for beside in now.beside(obj)? {
+            if title != Some(beside.text) {
+                values.push(self.shown_to(beside.of, beside.audience.as_ref())?);
+            }
+        }
+        Ok(values)
+    }
+
+    /// `of` に書いた文章を、示してよい相手の値。
+    fn shown_to(&self, of: Obj, own: Option<&Audience>) -> Result<Audience, Stop<V::Error>> {
+        let object = find(&self.now, of)?.ok_or(Stop::Broken("文章を書いた対象がない"))?;
+        let value = audience_of(&self.now, &object)?;
+        Ok(own.map_or(value.clone(), |own| own.strictest(&value)))
     }
 
     /// 書いた人が、その値の文章を読んだことがあり得るか。どのAIか分からなければ、どれかのAIに送れるものは、

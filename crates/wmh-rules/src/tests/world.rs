@@ -84,8 +84,14 @@ pub struct World {
     pub proxies: BTreeMap<ProxyId, (Proxy, Option<Reviewed>)>,
     /// 対象ごとの、状態が移った履歴。直接置いた分の操作は [`UNNAMED`] とする。
     pub turned: BTreeMap<Obj, Vec<Turned>>,
-    /// 当てている操作。
+    /// 対象と操作ごとの履歴。
+    pub told: BTreeMap<(Obj, OpId), Vec<Event>>,
+    /// 対象の履歴が指す、理由と、操作の発端。
+    pub reasons: BTreeSet<(Obj, TextId)>,
+    pub origins: BTreeSet<(Obj, RefId)>,
+    /// 当てている操作と、その発端。
     op: OpId,
+    source: Option<RefId>,
     /// どの種類も合わせた、実際にある版。
     pub versions: Vec<(Obj, Ver)>,
     /// 作った順の、Actor、Project、権利を任せられる対象。
@@ -330,9 +336,17 @@ impl View for World {
         Ok(own.map(|own| *own.0).collect())
     }
 
-    fn own_values(&self, of: Obj) -> Result<Vec<Audience>, Infallible> {
-        let all = self.texts.values().filter(|own| own.of == of);
-        Ok(all.filter_map(|own| own.audience.clone()).collect())
+    fn beside(&self, of: Obj) -> Result<Vec<Beside>, Infallible> {
+        let written = self.texts.values();
+        let written = written.filter(|own| own.of == of && own.audience.is_some());
+        let mut all: BTreeSet<TextId> = written.map(|own| own.id).collect();
+        all.extend(self.told_words(of));
+        let all = all.into_iter().map(|id| Beside {
+            text: id,
+            of: self.texts[&id].of,
+            audience: self.texts[&id].audience.clone(),
+        });
+        Ok(all.collect())
     }
 
     fn has_version(&self, of: Obj, version: Ver) -> Result<bool, Infallible> {
@@ -441,6 +455,10 @@ impl View for World {
 
     fn turns(&self, of: Obj) -> Result<Vec<Turned>, Infallible> {
         Ok(self.turned.get(&of).cloned().unwrap_or_default())
+    }
+
+    fn told(&self, of: Obj, op: OpId) -> Result<Vec<Event>, Infallible> {
+        Ok(self.told.get(&(of, op)).cloned().unwrap_or_default())
     }
 
     fn proxy(&self, id: ProxyId) -> Result<Option<(Proxy, Option<Reviewed>)>, Infallible> {
@@ -570,7 +588,11 @@ impl World {
             versions: Vec::new(),
             proxies: BTreeMap::new(),
             turned: BTreeMap::new(),
+            told: BTreeMap::new(),
+            reasons: BTreeSet::new(),
+            origins: BTreeSet::new(),
             op: UNNAMED,
+            source: None,
             dependencies: Vec::new(),
             waits: BTreeMap::new(),
             acceptances: BTreeMap::new(),
@@ -626,7 +648,8 @@ impl World {
         // 操作IDを決めずに渡されたら、操作ごとに違うものにする。同じ操作で足した行かを見分けるため
         let mut request = request.clone();
         if request.op == UNNAMED {
-            request.op = OpId(Ulid::from_bits(self.ids.0));
+            // 新しいIDを使わない操作もあるので、当てた変更の数から作る
+            request.op = OpId(Ulid::from_bits((1 << 96) + self.changes.len() as u128));
         }
         let decided = decide(self, &mut ids, &request, op);
         self.ids = ids;
@@ -635,9 +658,9 @@ impl World {
 
     /// 変更を順に当てる。当てられないものがあれば、試験を落とす。
     pub fn apply(&mut self, outcome: &Outcome) {
-        self.op = outcome.act.op;
+        (self.op, self.source) = (outcome.act.op, outcome.act.source);
         self.apply_all(&outcome.changes);
-        self.op = UNNAMED;
+        (self.op, self.source) = (UNNAMED, None);
     }
 
     fn apply_all(&mut self, changes: &[Change]) {
@@ -655,6 +678,12 @@ impl World {
                 let op = self.op;
                 let turns = self.turned.entry(own.obj).or_default();
                 turns.push(Turned { op, from, to });
+            }
+            if let Change::Event(own) = change {
+                let told = self.told.entry((own.obj, self.op)).or_default();
+                told.push(own.clone());
+                self.reasons.extend(own.reason.map(|id| (own.obj, id)));
+                self.origins.extend(self.source.map(|id| (own.obj, id)));
             }
             match change.clone() {
                 Change::Text(text) => assert!(self.texts.insert(text.id, text).is_none()),
@@ -843,6 +872,16 @@ impl World {
         let outcome = outcome.unwrap_or_else(|stop| panic!("{stop:?} {op:?}"));
         self.apply(&outcome);
         outcome
+    }
+
+    /// 対象の履歴が指す文章。
+    pub fn told_words(&self, of: Obj) -> Vec<TextId> {
+        let reasons = self.reasons.iter().filter(|own| own.0 == of);
+        let mut all: Vec<TextId> = reasons.map(|own| own.1).collect();
+        for (_, id) in self.origins.iter().filter(|own| own.0 == of) {
+            let _ = self.refs[id].2.clone().map(|text| all.push(text));
+        }
+        all
     }
 
     /// 取り消していない権利と許可。
@@ -3886,15 +3925,12 @@ fn read_review(roll: Roll, world: &World, request: &mut Request) -> Op {
                 0 => ReviewAction::Confirm,
                 _ => ReviewAction::Cancel,
             },
-            reason: [
-                Some("理由".into()),
-                Some("理由".into()),
-                Some("理由".into()),
-                Some("理由".into()),
-                None,
-                Some(" ".into()),
-            ][roll(6)]
-            .clone(),
+            // 取り違えに気付けるように、記録ごとに変える
+            reason: match roll(6) {
+                4 => None,
+                5 => Some(" ".into()),
+                _ => Some(std::format!("理由{}", record.0)),
+            },
         });
     }
     Op::Review(ProxyReview { items })

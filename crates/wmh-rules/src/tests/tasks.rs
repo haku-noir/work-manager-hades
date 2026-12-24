@@ -772,7 +772,7 @@ pub fn check(
                     Ref::Wmh(to, ..) => Some(Value::Obj(to)),
                     _ => None,
                 };
-                expected.push((EventKind::Link, None, None, to));
+                expected.push((EventKind::Link, Some(Field::DerivedFrom), None, to));
             }
         }
         Op::TaskDepend(own) => {
@@ -781,7 +781,7 @@ pub fn check(
                 true => (other, None),
                 false => (None, other),
             };
-            expected.push((EventKind::Link, None, from, to));
+            expected.push((EventKind::Link, Some(Field::Dependency), from, to));
             seen.extend(own.remove.then(|| "依存を外す".into()));
         }
         Op::TaskWait(own) => {

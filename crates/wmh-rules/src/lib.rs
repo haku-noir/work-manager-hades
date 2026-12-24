@@ -43,7 +43,7 @@ pub use decide::{
     init, remedy, shows_group_title, standing, unreviewed,
 };
 pub use rights::in_force;
-pub use view::{Source, TextAudience, Turned, View, audience_of, readable};
+pub use view::{Beside, Source, TextAudience, Turned, View, audience_of, readable};
 
 #[cfg(test)]
 mod tests;

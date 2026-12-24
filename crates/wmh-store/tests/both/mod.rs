@@ -15,7 +15,7 @@ use wmh_rules::reject::{Reason, Stop};
 use wmh_rules::rows::{Act, ActorKind, Channel, Edge, End, Fixed, Life, Node, Object, Role, Row};
 use wmh_rules::{
     Audience, External, Ids, Op, ProjectAdd, Reader, Request, Source, View, audience_of,
-    criteria_standing, decide, init, shows_group_title,
+    criteria_standing, decide, init, remedy, shows_group_title,
 };
 use wmh_store::{
     ChangeError, CosmosFile, DataRoot, Done, Input, Position, Settings, Store, StoreError,
@@ -24,6 +24,8 @@ use wmh_store::{
 #[path = "../common/mod.rs"]
 mod common;
 pub mod desk;
+#[path = "../../../wmh-rules/src/tests/scenes.rs"]
+pub mod scenes;
 #[path = "../../../wmh-rules/src/tests/world.rs"]
 pub mod world;
 
@@ -80,6 +82,16 @@ pub struct Both {
     /// 終わりの欄を埋めた権利、許可、受入、代理の記録、待つ理由と、その操作、理由
     ended: BTreeMap<(&'static str, Ulid), (OpId, Option<TextId>)>,
     dir: TempDir,
+}
+
+impl scenes::Stage for Both {
+    fn world(&self) -> &World {
+        &self.world
+    }
+
+    fn act(&mut self, request: &Request, op: &Op) -> Result<(), String> {
+        self.step(request, op)
+    }
 }
 
 impl Both {
@@ -467,12 +479,7 @@ impl Both {
                     own.sort();
                     own
                 };
-                let values = |mut all: Vec<Audience>| {
-                    all.sort_by_key(|own| format!("{own:?}"));
-                    all
-                };
-                let expected = world.own_values(*obj).unwrap();
-                assert_eq!(values(view.own_values(*obj)?), values(expected));
+                assert_eq!(view.beside(*obj)?, world.beside(*obj).unwrap());
                 for role in Role::ALL {
                     // 同じものを外すときの順にもなるので、並びも比べる
                     let expected = world.related(*obj, *role).unwrap();
@@ -505,6 +512,10 @@ impl Both {
             }
             for (id, own) in &world.proxies {
                 assert_eq!(View::proxy(view, *id)?.as_ref(), Some(own));
+                let (obj, op) = (own.0.obj, own.0.act.op);
+                assert_eq!(view.told(obj, op)?, world.told(obj, op).unwrap());
+                let fix = remedy(view, &own.0);
+                assert_eq!(fix, Ok(remedy(world, &own.0).unwrap()));
             }
             for id in &world.actors {
                 let expected = world.unreviewed(*id).unwrap();

@@ -318,8 +318,8 @@ fn a_failed_read_is_passed_on() {
         fn related(&self, _: Obj, _: Role) -> Result<Vec<RefId>, Self::Error> {
             Err("related")
         }
-        fn own_values(&self, _: Obj) -> Result<Vec<Audience>, Self::Error> {
-            Err("own_values")
+        fn beside(&self, _: Obj) -> Result<Vec<Beside>, Self::Error> {
+            Err("beside")
         }
         fn conclusion(&self, _: QuestionId, _: Ver) -> Result<Option<Conclusion>, Self::Error> {
             Err("conclusion")
@@ -378,6 +378,9 @@ fn a_failed_read_is_passed_on() {
         }
         fn turns(&self, _: Obj) -> Result<Vec<Turned>, Self::Error> {
             Err("turns")
+        }
+        fn told(&self, _: Obj, _: OpId) -> Result<Vec<Event>, Self::Error> {
+            Err("told")
         }
         fn proxy(&self, _: ProxyId) -> Result<Option<(Proxy, Option<Reviewed>)>, Self::Error> {
             Err("proxy")
@@ -443,10 +446,14 @@ fn a_failed_read_is_passed_on() {
     let thing = ArtifactId(id(1));
     assert_eq!(over.artifact_version(thing, first), Err("artifact_version"));
     assert_eq!(over.is_accepted(thing, first), Err("is_accepted"));
-    assert_eq!(over.own_values(thing.into()), Err("own_values"));
+    assert_eq!(over.beside(thing.into()), Err("beside"));
     assert_eq!(over.doc_body(DocId(id(1)), first), Err("doc_body"));
     assert_eq!(over.citing(DocId(id(1))), Err("citing"));
     assert_eq!(over.turns(thing.into()), Err("turns"));
+    assert_eq!(
+        over.told(thing.into(), OpId(Ulid::from_bits(1))),
+        Err("told")
+    );
     assert_eq!(over.proxy(ProxyId(id(1))), Err("proxy"));
     assert_eq!(over.unreviewed(ActorId(id(1))), Err("unreviewed"));
     let related = over.related(thing.into(), Role::Related);

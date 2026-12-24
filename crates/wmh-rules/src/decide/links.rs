@@ -216,7 +216,11 @@ impl<V: View> Desk<'_, V> {
         self.open(id.into())?;
         let reason = self.write_reason(id.into(), depend.reason.as_ref())?;
         let edge = Edge::Dependency { task: id, on, into };
-        let event = self.retie(id.into(), edge, on.into(), !depend.remove)?;
+        // 親の変更と見分けられるように、項目を付ける
+        let event = Event {
+            field: Some(Field::Dependency),
+            ..self.retie(id.into(), edge, on.into(), !depend.remove)?
+        };
         self.put(Object::Task(own.clone()))?;
         self.tell(&own, [event].into(), reason)?;
         Ok(([id.into()].into(), Decision::Edit))

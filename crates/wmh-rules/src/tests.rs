@@ -25,6 +25,7 @@ mod questions;
 mod review;
 mod rights;
 pub(crate) mod runs;
+mod scenes;
 mod tasks;
 mod visibility;
 

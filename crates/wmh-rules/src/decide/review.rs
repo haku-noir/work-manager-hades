@@ -80,32 +80,149 @@ pub fn unreviewed<V: View>(
     Ok(all)
 }
 
-/// 状態を変えずに「認めない」と印を付けた判断の、直し方。どの操作で直すかを示す。もう今の状態でないだけの
-/// 判断には、ない。
-pub fn remedy(own: &Proxy) -> Option<&'static str> {
-    Some(match (own.decision, own.obj.kind) {
-        (Decision::Audience, _) => "visibility",
-        (Decision::Return | Decision::Correct, _) => "run report",
-        (Decision::Assess, _) => "goal assess",
-        (Decision::Answer, _) => "question answer",
-        (Decision::Defer | Decision::Withdraw, _) => "question reopen",
-        (Decision::Revoke, _) => "grant give",
-        (Decision::Register | Decision::Reopen, Kind::Goal) => "goal abandon",
-        (Decision::Register | Decision::Reopen, Kind::Question) => "question withdraw",
-        (Decision::Register | Decision::Reopen, Kind::Task) => "task cancel",
-        (Decision::Register | Decision::Edit | Decision::Assign, kind) => match kind {
-            Kind::Project => "project edit",
-            Kind::Actor => "actor edit",
-            Kind::Goal => "goal edit",
-            Kind::Question => "question edit",
-            Kind::Task => "task edit",
-            Kind::Doc => "doc revise",
-            // 報告と成果物を代理で変えるのは、結び付きだけ
-            Kind::Report | Kind::Artifact => "link remove",
-            Kind::Run => return None,
+/// 状態を変えずに「認めない」と印を付けた判断を、直す操作。もう今の状態でないだけの判断と、直す操作のない
+/// 変更（依頼者を決めた、内容の元を足した）には、ない。
+///
+/// 終わった対象では、先に元へ戻す操作を示す。
+pub fn remedy<V: View>(view: &V, own: &Proxy) -> Result<Option<&'static str>, Stop<V::Error>> {
+    let object = find(view, own.obj)?.ok_or(Stop::Broken("代理の記録の対象がない"))?;
+    let reopen = reopening(&object);
+    let unless_over = |then| Some(reopen.unwrap_or(then));
+    Ok(match (own.decision, &object) {
+        (Decision::Audience, _) => Some("visibility"),
+        (Decision::Return | Decision::Correct, Object::Task(own)) => {
+            (own.now.state == TaskState::InProgress).then_some("run report")
+        }
+        (Decision::Assess, _) => unless_over("goal assess"),
+        (Decision::Answer, _) => unless_over("question answer"),
+        (Decision::Defer, Object::Question(own)) => {
+            (own.now.state == QuestionState::Deferred).then_some("question reopen")
+        }
+        (Decision::Withdraw, Object::Question(own)) => {
+            (own.now.state == QuestionState::Withdrawn).then_some("question reopen")
+        }
+        (Decision::Revoke, _) => Some("grant give"),
+        (Decision::Register | Decision::Reopen, object) => match object {
+            Object::Goal(own) if own.now.state == GoalState::Abandoned => None,
+            Object::Task(own) if own.now.state == TaskState::Cancelled => None,
+            Object::Question(own) if own.now.state == QuestionState::Withdrawn => None,
+            Object::Goal(_) => unless_over("goal abandon"),
+            Object::Task(_) => unless_over("task cancel"),
+            Object::Question(_) => unless_over("question withdraw"),
+            _ => editing(own.obj.kind),
         },
-        _ => return None,
+        (Decision::Edit | Decision::Assign, _) => {
+            let events = view.told(own.obj, own.act.op)?;
+            match retied(view, own.obj, &events)? {
+                Some((_, false)) => None,
+                Some((then @ ("link add" | "link remove"), _)) => Some(then),
+                Some((then, true)) => unless_over(then),
+                None => reworked(own.obj.kind, &events, reopen),
+            }
+        }
+        _ => None,
     })
+}
+
+/// 終わった対象を、元へ戻す操作。終わっていなければ、ない。
+fn reopening(object: &Object) -> Option<&'static str> {
+    match object {
+        Object::Task(own) => match own.now.state {
+            TaskState::Done => Some("task correct"),
+            TaskState::Cancelled => Some("task reopen"),
+            _ => None,
+        },
+        Object::Question(own) => {
+            let over = matches!(
+                own.now.state,
+                QuestionState::Resolved | QuestionState::Withdrawn
+            );
+            over.then_some("question reopen")
+        }
+        own => is_over(own).then_some("goal reopen"),
+    }
+}
+
+/// 対象そのものを直す操作。
+fn editing(kind: Kind) -> Option<&'static str> {
+    Some(match kind {
+        Kind::Project => "project edit",
+        Kind::Actor => "actor edit",
+        Kind::Goal => "goal edit",
+        Kind::Question => "question edit",
+        Kind::Task => "task edit",
+        Kind::Doc => "doc revise",
+        Kind::Run | Kind::Report | Kind::Artifact => return None,
+    })
+}
+
+/// 足すか外す専用の操作が残した履歴なら、逆にする操作と、まだ逆にできるか。もう逆にしてあれば、できない。
+fn retied<V: View>(
+    view: &V,
+    obj: Obj,
+    events: &[Event],
+) -> Result<Option<(&'static str, bool)>, Stop<V::Error>> {
+    let mut links = events.iter().filter(|own| own.kind == EventKind::Link);
+    let own = links.find_map(|own| match own.field {
+        Some(field @ (Field::Reference | Field::Dependency | Field::Wait)) => Some((field, own)),
+        _ => None,
+    });
+    let Some((field, own)) = own else {
+        return Ok(None);
+    };
+    let task = TaskId(obj.id);
+    Ok(Some(match (field, &own.from, &own.to) {
+        (Field::Reference, _, Some(Value::Record(id))) => {
+            let mut left = view.related(obj, Role::ReflectedIn)?;
+            left.extend(view.related(obj, Role::Related)?);
+            ("link remove", left.contains(&RefId(*id)))
+        }
+        (Field::Reference, ..) => ("link add", true),
+        (Field::Dependency, from, to) => {
+            let known = view.dependencies(task)?;
+            let is = |own: &Option<Value>| {
+                let mut known = known.iter();
+                known.any(|(on, _)| *own == Some(Value::Obj((*on).into())))
+            };
+            ("task depend", if to.is_some() { is(to) } else { !is(from) })
+        }
+        (_, from, to) => {
+            let known = view.waits(task)?;
+            let is = |own: &Option<Value>| {
+                known.iter().any(|wait| match own {
+                    Some(Value::Obj(on)) => wait.on.map(Obj::from) == Some(*on),
+                    Some(Value::Text(id)) => wait.text == Some(*id),
+                    _ => false,
+                })
+            };
+            ("task wait", if to.is_some() { is(to) } else { !is(from) })
+        }
+    }))
+}
+
+/// 対象を直した操作を、直し返す操作。
+fn reworked(kind: Kind, events: &[Event], reopen: Option<&'static str>) -> Option<&'static str> {
+    // 依頼者は一度だけ決まり、内容の元は外せない。それに伴って厳しくなった値だけは、緩められる
+    let stays = |own: &Event| match own.kind {
+        EventKind::Visibility => true,
+        EventKind::Rights => matches!(own.to, Some(Value::Obj(_))),
+        EventKind::Link => own.field == Some(Field::DerivedFrom),
+        _ => false,
+    };
+    if !events.is_empty() && events.iter().all(stays) {
+        let narrowed = events.iter().any(|own| own.kind == EventKind::Visibility);
+        return narrowed.then_some("visibility");
+    }
+    // 終わった後も直せるのは、題、要点、結び付きだけ
+    let settled = |own: &Event| match own.kind {
+        EventKind::Version | EventKind::Assignment => true,
+        EventKind::Edited => !matches!(own.field, Some(Field::Title | Field::Summary)),
+        _ => false,
+    };
+    match reopen.filter(|_| events.iter().any(settled)) {
+        Some(reopen) => Some(reopen),
+        None => editing(kind),
+    }
 }
 
 impl ProxyReview {
@@ -121,24 +238,24 @@ impl ProxyReview {
 
 impl<V: View> Desk<'_, V> {
     pub(super) fn review(&mut self, review: &ProxyReview) -> Done<V> {
-        let mut all = Vec::new();
-        for item in &review.items {
-            all.push(self.reviewable(item)?);
+        // 渡した順で結果も断る理由も変わらないように、記録IDの順に見る
+        let items: BTreeMap<ProxyId, &ReviewItem> =
+            review.items.iter().map(|own| (own.record, own)).collect();
+        let mut all = BTreeMap::new();
+        for (id, item) in items {
+            all.insert(id, self.reviewable(item)?);
         }
+        // 対象は、渡した順に返す
         let mut targets: Vec<Obj> = Vec::new();
-        for own in &all {
+        for own in review.items.iter().filter_map(|own| all.get(&own.record)) {
             if !targets.contains(&own.proxy.obj) {
                 targets.push(own.proxy.obj);
             }
         }
-        let first = targets.first().ok_or(Stop::Broken("確かめる記録がない"))?;
-        self.open(*first)?;
-        // 渡した順で結果が変わらないように、上のTaskから順に行う。取り消しは、下のTaskにだけ及ぶ
-        let mut order = BTreeMap::new();
-        for own in all {
-            order.insert((self.depth(own.proxy.obj)?, own.proxy.id), own);
-        }
-        for own in order.into_values() {
+        let first = all.first_key_value();
+        let (_, first) = first.ok_or(Stop::Broken("確かめる記録がない"))?;
+        self.open(first.proxy.obj)?;
+        for own in self.top_first(all)? {
             let about = |stop| match stop {
                 // どの記録で断ったかを、先頭に示す
                 Stop::Reject(mut reject) if review.items.len() > 1 => {
@@ -324,16 +441,42 @@ impl<V: View> Desk<'_, V> {
         }
     }
 
-    /// 上にあるTaskの数。
-    fn depth(&self, obj: Obj) -> Result<usize, Stop<V::Error>> {
-        if obj.kind != Kind::Task {
-            return Ok(0);
+    /// 上のTaskを先にし、ほかは記録IDの順にする。取り消しは、下のTaskにだけ及ぶ。
+    ///
+    /// 見るのは、一緒に確かめる対象どうしの上下だけ。間や上に送れないTaskがいくつあるかが、どの記録で
+    /// 断るかに表れてはならない（WMH-17）。
+    fn top_first<'i>(
+        &self,
+        mut all: BTreeMap<ProxyId, Planned<'i>>,
+    ) -> Result<Vec<Planned<'i>>, Stop<V::Error>> {
+        let mut above = BTreeMap::new();
+        for (id, own) in &all {
+            above.insert(*id, self.tasks_above(own.proxy.obj)?);
         }
+        let mut order = Vec::new();
+        while !all.is_empty() {
+            let left: BTreeSet<Obj> = all.values().map(|own| own.proxy.obj).collect();
+            let next = all.keys().find(|id| above[*id].is_disjoint(&left));
+            let next = *next.ok_or(Stop::Broken("上のTaskが循環している"))?;
+            order.extend(all.remove(&next));
+        }
+        Ok(order)
+    }
+
+    /// 上にあるTask。自分は含まない。
+    fn tasks_above(&self, obj: Obj) -> Result<BTreeSet<Obj>, Stop<V::Error>> {
         let above = |id| {
             let own = task(&self.now, id)?.ok_or(Stop::Broken("上のTaskがない"))?;
             Ok::<_, Stop<V::Error>>(Vec::from_iter(own.now.parent))
         };
-        Ok(reach(&[TaskId(obj.id)], above)?.len())
+        let mut all = BTreeSet::new();
+        if obj.kind == Kind::Task {
+            for id in above(TaskId(obj.id))? {
+                let found = reach(&[id], above)?;
+                all.extend(found.into_iter().map(Obj::from));
+            }
+        }
+        Ok(all)
     }
 }
 

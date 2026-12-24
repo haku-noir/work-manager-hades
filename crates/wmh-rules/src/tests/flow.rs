@@ -183,7 +183,11 @@ pub fn check_source(world: &World, request: &Request, op: &Op, outcome: &Outcome
         Op::DocAdd(_) => made(Kind::Doc),
         Op::DocRevise(own) => own.doc.into(),
         Op::LinkAdd(own) | Op::LinkRemove(own) => own.from,
-        Op::Review(own) => world.proxies[&own.items[0].record].0.obj,
+        // 渡した順で変わらないように、最も前に残した記録の対象とする
+        Op::Review(own) => {
+            let records = own.items.iter().map(|own| own.record);
+            world.proxies[&records.min().unwrap()].0.obj
+        }
         Op::QuestionDefer(own) => own.question.into(),
         Op::QuestionWithdraw(own) | Op::QuestionReopen(own) => own.question.into(),
     };

@@ -365,7 +365,7 @@ fn revised(
             Ref::Wmh(obj, ..) => Some(Value::Obj(obj)),
             _ => None,
         };
-        told.push((EventKind::Link, None, None, to));
+        told.push((EventKind::Link, Some(Field::DerivedFrom), None, to));
     }
     let reason = note.clone().filter(|_| grown.is_none() && !told.is_empty());
     texts.extend(reason.clone().map(|text| (Field::Reason, text)));

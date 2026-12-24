@@ -1033,42 +1033,90 @@ fn unfit_reviews_are_refused() {
     assert_eq!(world.proxies[&first].1, None);
 }
 
-/// 状態を変えずに印を付けた判断には、直し方がある。取り消せる判断にはない。
+/// 6章：認めない印だけを付けた結び付きは、案内した操作で戻せる。
 #[test]
-fn every_marked_judgement_has_a_remedy() {
+fn remedies_restore_links() {
+    scenes::links_are_restored(&mut World::team());
+}
+
+/// 6章：依存と待つ理由は、案内した操作で戻せる。
+#[test]
+fn remedies_restore_waiting() {
+    scenes::waiting_is_restored(&mut World::team());
+}
+
+/// 6章：直した内容、担当、公開範囲、権利は、案内した操作で戻せる。
+#[test]
+fn remedies_restore_edits() {
+    scenes::edits_are_restored(&mut World::team());
+}
+
+/// 6章：状態を移した判断は、案内した操作で直せる。
+#[test]
+fn remedies_restore_turns() {
+    scenes::turns_are_restored(&mut World::team());
+}
+
+/// WMH-17：どの記録で断るかから、送れないTaskが上にいくつあるかは分からない。
+#[test]
+fn wmh_17_unseen_parents_do_not_change_the_order() {
+    scenes::unseen_parents_do_not_change_the_order(&mut World::team());
+}
+
+/// 誤りが二つ以上あっても、渡した順をどう変えても、断る理由、記号、参照は同じ。
+#[test]
+fn any_order_is_refused_alike() {
+    scenes::any_order_is_refused_alike(&mut World::team());
+}
+
+/// WMH-25：まとめて確かめても、結果と理由は、記録ごとのものが残る。
+#[test]
+fn wmh_25_each_record_keeps_its_own_reason() {
     let world = World::with_proxies();
-    let own = world.proxies.values().next().unwrap().0.clone();
-    let undone = [
-        Decision::Ready,
-        Decision::Cancel,
-        Decision::Accept,
-        Decision::Achieve,
-        Decision::Conclude,
-        Decision::Grant,
-        Decision::Permit,
+    let mut request = by(world.actors[0]);
+    request.given.reader_arg = Some(Reader::Human);
+    let items = |keep: &dyn Fn(&Proxy) -> bool| {
+        let own = world.proxies.values().map(|own| &own.0);
+        let own = own.enumerate().map(|(at, own)| ReviewItem {
+            record: own.id,
+            action: match keep(own) {
+                true => ReviewAction::Cancel,
+                false => ReviewAction::Confirm,
+            },
+            reason: Some(std::format!("理由{at}")),
+        });
+        own.collect::<Vec<_>>()
+    };
+    // 上の依頼を取り消すと、下の受入は取り消せないので、依頼は認める
+    let all = [
+        items(&|own| own.decision != Decision::Ready),
+        items(&|own| own.decision == Decision::Accept),
     ];
-    for decision in Decision::ALL {
-        for kind in [
-            Kind::Project,
-            Kind::Goal,
-            Kind::Question,
-            Kind::Task,
-            Kind::Doc,
-        ] {
-            let own = Proxy {
-                decision: *decision,
-                obj: Obj { kind, ..own.obj },
-                ..own.clone()
-            };
-            // 再開は、GoalとTaskと問いだけ
-            let fits = *decision != Decision::Reopen || ![Kind::Project, Kind::Doc].contains(&kind);
-            let expected = !undone.contains(decision) && fits;
-            assert_eq!(remedy(&own).is_some(), expected, "{decision:?} {kind:?}");
+    for all in all {
+        for reversed in [false, true] {
+            let mut all = all.clone();
+            if reversed {
+                all.reverse();
+            }
+            let outcome = world.clone().run(&request, &reviewing(&all));
+            scenes::check_reasons(&world, &all, &outcome);
         }
     }
-    let audience = Proxy {
-        decision: Decision::Audience,
-        ..own
-    };
-    assert_eq!(remedy(&audience), Some("visibility"));
+}
+
+/// 壊れた保存で、親子が循環していても、止まるだけで終わる。
+#[test]
+fn a_circle_of_parents_stops_the_review() {
+    let mut world = World::with_nodes();
+    let person = world.actors[0];
+    let records = [0, 1].map(|_| told(&mut world, &Op::TaskAdd(ask_ready(None, person))));
+    let [one, other] = records.map(|id| world.proxies[&id].0.obj);
+    for (obj, parent) in [(one, other), (other, one)] {
+        let Some(Object::Task(own)) = world.objects.get_mut(&obj) else {
+            panic!()
+        };
+        own.now.parent = Some(TaskId(parent.id));
+    }
+    let got = world.decide(&by(person), &reviewing(&records.map(confirm)));
+    assert_eq!(got, Err(Stop::Broken("上のTaskが循環している")));
 }

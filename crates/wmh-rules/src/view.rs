@@ -7,7 +7,7 @@ use alloc::{
 
 use crate::{
     audience::{Audience, Reader},
-    change::{Change, NewText, State},
+    change::{Change, Event, NewText, State},
     ids::*,
     refs::*,
     reject::Stop,
@@ -84,8 +84,9 @@ pub trait View {
     /// `of` から、役割 `role` で結んだ参照。外したものは除く。
     fn related(&self, of: Obj, role: Role) -> Result<Vec<RefId>, Self::Error>;
 
-    /// 対象に書いた文章のうち、対象の値とは別に持つ値。
-    fn own_values(&self, of: Obj) -> Result<Vec<Audience>, Self::Error>;
+    /// 対象に添えた文章。対象に書いたもののうち、対象の値とは別に値を持つものと、対象の履歴が指すもの
+    /// （理由と、操作の発端の中の文字）。重ねては返さない。
+    fn beside(&self, of: Obj) -> Result<Vec<Beside>, Self::Error>;
 
     /// 決まった版の定義。まだ版になっていないものは、[`TaskNow::draft`] にある。
     fn task_def(&self, task: TaskId, version: Ver) -> Result<Option<TaskDef>, Self::Error>;
@@ -177,6 +178,9 @@ pub trait View {
     /// 対象の状態が移った履歴。古い順で、作ったことも含む。
     fn turns(&self, of: Obj) -> Result<Vec<Turned>, Self::Error>;
 
+    /// 操作 `op` が、その対象に残した履歴。残した順。
+    fn told(&self, of: Obj, op: OpId) -> Result<Vec<Event>, Self::Error>;
+
     /// 代理の記録と、判断した人が確かめた結果。
     fn proxy(&self, id: ProxyId) -> Result<Option<(Proxy, Option<Reviewed>)>, Self::Error>;
 
@@ -210,6 +214,16 @@ pub struct Turned {
     /// 作ったときは、ない。
     pub from: Option<State>,
     pub to: State,
+}
+
+/// 対象に添えた文章。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Beside {
+    pub text: TextId,
+    /// 書いた対象。履歴が指すものは、ほかの対象のことがある。
+    pub of: Obj,
+    /// 文章だけの値。なければ、書いた対象の値に従う。
+    pub audience: Option<Audience>,
 }
 
 /// 内容の元。
@@ -338,8 +352,8 @@ pub fn readable<V: View>(
 /// [`View::integrated_into`]、[`View::used_corrected`]、[`View::users`]、
 /// [`View::assessment`]、[`View::achievement`]、[`View::is_lost`]、[`View::is_erased`]、
 /// [`View::artifact_version`]、[`View::is_accepted`]、[`View::doc_body`]、[`View::citing`]、[`View::related`]、
-/// [`View::turns`]、[`View::proxy`]、[`View::unreviewed`]、
-/// [`View::own_values`]、[`View::asked_on`]、[`View::conclusion`]、[`View::group`] は、重ねる前の答えを返す。
+/// [`View::turns`]、[`View::told`]、[`View::proxy`]、[`View::unreviewed`]、
+/// [`View::beside`]、[`View::asked_on`]、[`View::conclusion`]、[`View::group`] は、重ねる前の答えを返す。
 pub(crate) struct Overlay<'a, V> {
     base: &'a V,
     objects: BTreeMap<Obj, Object>,
@@ -578,8 +592,8 @@ impl<V: View> View for Overlay<'_, V> {
         self.base.related(of, role)
     }
 
-    fn own_values(&self, of: Obj) -> Result<Vec<Audience>, V::Error> {
-        self.base.own_values(of)
+    fn beside(&self, of: Obj) -> Result<Vec<Beside>, V::Error> {
+        self.base.beside(of)
     }
 
     fn task_def(&self, of: TaskId, at: Ver) -> Result<Option<TaskDef>, V::Error> {
@@ -728,6 +742,10 @@ impl<V: View> View for Overlay<'_, V> {
 
     fn turns(&self, of: Obj) -> Result<Vec<Turned>, V::Error> {
         self.base.turns(of)
+    }
+
+    fn told(&self, of: Obj, op: OpId) -> Result<Vec<Event>, V::Error> {
+        self.base.told(of, op)
     }
 
     fn proxy(&self, id: ProxyId) -> Result<Option<(Proxy, Option<Reviewed>)>, V::Error> {

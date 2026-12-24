@@ -583,19 +583,20 @@ fn relink(dice: &[u8], world: &World) -> (Request, Op) {
 /// 送れなくなった分を先へ伝えるので、その先の変わり方に、読めない記録の値が表れることがある。
 /// `docs/detail.md` の7章で認めたことなので、比べない。
 ///
-/// どのAIか分からない相手向けに、会話の値なしで書くと、元に挙げた対象の、どれかのAIに送れる文章の値も
-/// 引き継ぐ。これも、7章で認めたこととして比べない。
+/// どのAIか分からない相手向けに、会話の値なしで書くと、元に挙げた対象と一緒に示す、どれかのAIに送れる
+/// 文章の値も引き継ぐ。これも、7章で認めたこととして比べない。
 fn is_compared(world: &World, request: &Request, op: &Op) -> bool {
     let reader = tasks::reader_of(request);
-    let hides = |own: &Origin| match own.to {
-        Ref::Wmh(obj, ..) => world.texts.values().any(|text| {
-            let value = text.audience.as_ref().filter(|_| text.of == obj);
-            value.is_some_and(|own| !sends(own, reader))
-        }),
+    let hides = |to: &Ref| match *to {
+        Ref::Wmh(obj, ..) => {
+            world.objects.contains_key(&obj) && visibility::hides_words(world, obj)
+        }
         _ => false,
     };
     let guesses = *reader == Reader::AnyAi && request.conversation == Conversation::NotGiven;
-    if guesses && flow::origins_of(op).into_iter().flatten().any(hides) {
+    let origins = flow::origins_of(op).into_iter().flatten();
+    let mut sources = origins.map(|own| &own.to).chain(made_from(op));
+    if guesses && sources.any(hides) {
         return false;
     }
     let Op::Visibility(change) = op else {
@@ -615,6 +616,27 @@ fn is_compared(world: &World, request: &Request, op: &Op) -> bool {
     let whole = change.ai.as_ref().is_none_or(|ai| *ai == Ai::open())
         && change.external.is_none_or(|own| own == External::Public);
     opens && (change.linked != Some(true) || whole)
+}
+
+/// 成果物を作った元に挙げたもの。
+fn made_from(op: &Op) -> Vec<&Ref> {
+    let contents = match op {
+        Op::ArtifactAdd(own) => vec![&own.content],
+        Op::ArtifactVersion(own) => vec![&own.content],
+        Op::RunReport(own) => {
+            let own = own.artifacts.iter().filter_map(|own| match own {
+                ReportedArtifact::Listed(..) => None,
+                ReportedArtifact::Version { content, .. }
+                | ReportedArtifact::New { content, .. } => Some(content),
+            });
+            own.collect()
+        }
+        _ => vec![],
+    };
+    let made_from = contents
+        .into_iter()
+        .filter_map(|own| own.made_from.as_ref());
+    made_from.flatten().collect()
 }
 
 /// 読めない対象の値を変えても、答えが変わらないことを確かめ、答えの元を返す。

@@ -7,7 +7,7 @@ use super::{
     flow::sends,
     goals::active,
     tasks::*,
-    visibility::{Bits, bits, check_values, from_origin, open},
+    visibility::{Bits, bits, check_values, from_origin, from_source, open},
     *,
 };
 
@@ -233,9 +233,8 @@ impl Limits<'_> {
 
     fn made_from(&self, old: &World, own: &ArtifactContent) -> Bits {
         let all = own.made_from.iter().flatten();
-        all.fold(self.report, |now, to| match to {
-            Ref::Wmh(obj, ..) => both(now, bits(old.objects[obj].audience().unwrap())),
-            _ => now,
+        all.fold(self.report, |now, to| {
+            both(now, from_source(old, self.request, self.agent, to))
         })
     }
 }
@@ -1499,4 +1498,16 @@ fn wmh_26_33_an_origin_brings_its_stricter_words() {
     let reject =
         refused(world.decide(&by(user), &version(ArtifactId(Ulid::from_bits(5)), at("a"))));
     assert_eq!(reject.reason, Reason::NotFound);
+}
+
+/// WMH-16：取り込みの行と `not_accepted` は、取り込んだ版のもの。
+#[test]
+fn wmh_16_integrations_name_their_version() {
+    scenes::integrations_name_their_version(&mut World::team());
+}
+
+/// WMH-11：結び付きの履歴は、今の版と、足したか外した行を持つ。
+#[test]
+fn wmh_11_link_events_name_the_row() {
+    scenes::link_events_name_the_row(&mut World::team());
 }
