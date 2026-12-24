@@ -1,0 +1,1542 @@
+//! 照会の返事から、読む相手に送れない内容を推し量れないことを確かめる（WMH-17）。
+//!
+//! 読めるもののID・時刻・中身が一字も違わず、送れないものだけが違う世界を作り、同じ相手から同じ指定で
+//! 呼んで比べる。コマンドではIDと時刻を選べないので、規則と保存の部品に直に流して作る。分かってしまうと
+//! `docs/detail.md` の7章に書いたことは、それだけが違うことを確かめる。
+
+mod common;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use common::Place;
+use common::world::World;
+use serde_json::{Value, json};
+use wmh_rules::ids::*;
+use wmh_rules::refs::{Kind, Obj, Ref};
+use wmh_rules::reject::Stop;
+use wmh_rules::rows::*;
+use wmh_rules::*;
+use wmh_store::{DbView, Done, Input, StoreError};
+
+const START: u64 = 1_901_264_400_000;
+const CODEX: [(&str, &str); 1] = [("WMH_FOR", "ai:codex")];
+const THREAD: &str = "acz:thread/01QAP30VM0NM418HTA2QJPQM4A";
+const GIT: &str = "git:abcdef0@abcdef1:docs/a.md";
+const MISSING: &str = "01QAP8QZ00YYPN7BZNJT28ZW04";
+const U: usize = 0;
+const D: usize = 1;
+const L: usize = 2;
+const K: usize = 3;
+
+struct Slots(u128);
+
+impl Ids for Slots {
+    fn next(&mut self) -> Ulid {
+        self.0 += 1;
+        Ulid::from_bits(self.0)
+    }
+}
+
+fn codex_no() -> Ai {
+    let deny = (Provider::parse("codex").unwrap(), Permission::Deny);
+    Ai::new(Permission::Allow, [deny].into_iter().collect())
+}
+
+fn everyone() -> Ai {
+    Ai::new(Permission::Allow, Default::default())
+}
+
+/// 名前を付けた対象のある世界
+struct Twin {
+    place: Place,
+    world: World,
+    names: BTreeMap<&'static str, Obj>,
+    seen: u128,
+    hidden: u128,
+    minute: u64,
+    flags: Vec<&'static str>,
+    source: Option<String>,
+    judge: Option<usize>,
+    talk: Conversation,
+}
+
+impl Twin {
+    fn new(flags: &[&'static str]) -> Self {
+        let place = Place::new();
+        let world = World::new(&place);
+        Self {
+            place,
+            world,
+            names: BTreeMap::new(),
+            seen: 0,
+            hidden: 1 << 20,
+            minute: 200,
+            flags: flags.to_vec(),
+            source: None,
+            judge: None,
+            talk: Conversation::NotGiven,
+        }
+    }
+
+    fn has(&self, flag: &str) -> bool {
+        self.flags.contains(&flag)
+    }
+
+    fn actor(&self, at: usize) -> ActorId {
+        self.world.actors[at]
+    }
+
+    fn try_act(&mut self, by: usize, hidden: bool, op: Op) -> Result<wmh_store::Reply, String> {
+        let slot = if hidden {
+            &mut self.hidden
+        } else {
+            &mut self.seen
+        };
+        *slot += 1;
+        let at = START + self.minute * 60_000;
+        let base = u128::from(at) << 80 | *slot << 32;
+        let request = Request {
+            given: Given {
+                actor_arg: Some(self.actor(by)),
+                reader_arg: Some(match by {
+                    U => Reader::Human,
+                    _ => Reader::Ai(Provider::parse("claude").unwrap()),
+                }),
+                ..Given::default()
+            },
+            decided_by: self.judge.take().map(|own| self.actor(own)),
+            channel: Channel::Cli,
+            source: self.source.take().and_then(|own| Ref::parse(&own)),
+            at: Time(at),
+            op: OpId(Ulid::from_bits(base | 0xffff_ffff)),
+            conversation: std::mem::replace(&mut self.talk, Conversation::NotGiven),
+        };
+        let work = |view: &DbView| -> Result<_, Stop<StoreError>> {
+            decide(view, &mut Slots(base), &request, &op)
+        };
+        let input = Input::new("test", &Value::Null);
+        match self.world.store.change(&request, &input, work) {
+            Ok(Done::Applied(own)) => Ok(own),
+            Ok(_) => panic!(),
+            Err(own) => Err(format!("{own:?} {op:?}")),
+        }
+    }
+
+    fn act(&mut self, by: usize, hidden: bool, op: Op) -> wmh_store::Reply {
+        self.try_act(by, hidden, op)
+            .unwrap_or_else(|own| panic!("{own}"))
+    }
+
+    fn make(&mut self, name: &'static str, by: usize, hidden: bool, op: Op) -> Obj {
+        let done = self.act(by, hidden, op);
+        let made = done.items.iter().find(|own| own.made).unwrap().obj;
+        self.names.insert(name, made);
+        made
+    }
+
+    fn obj(&self, name: &str) -> Obj {
+        self.names[name]
+    }
+
+    fn task(&self, name: &str) -> TaskId {
+        TaskId(self.obj(name).id)
+    }
+
+    fn goal(&self, name: &str) -> GoalId {
+        GoalId(self.obj(name).id)
+    }
+
+    fn at(&self, name: &str, version: u64) -> Ref {
+        Ref::Wmh(self.obj(name), Ver::new(version), None)
+    }
+
+    fn text(&self, name: &str) -> String {
+        self.obj(name).to_string()
+    }
+
+    fn rev(&self, name: &str) -> Rev {
+        let obj = self.obj(name);
+        let rev = self.world.store.read(|view| {
+            Ok::<_, StoreError>(match view.object(obj)?.unwrap() {
+                Object::Goal(own) => own.now.held.rev,
+                Object::Task(own) => own.now.held.rev,
+                Object::Question(own) => own.now.held.rev,
+                Object::Doc(own) => own.now.held.rev,
+                other => panic!("{other:?}"),
+            })
+        });
+        rev.unwrap()
+    }
+
+    // ---- 作る ----
+
+    fn add_task(&mut self, name: &'static str, own: TaskAdd, hidden: bool) -> TaskId {
+        let add = TaskAdd {
+            title: if hidden {
+                format!("秘密の作業 {name}")
+            } else {
+                format!("見える作業 {name}")
+            },
+            fields: TaskFields {
+                purpose: Some("目的".into()),
+                conditions: Some(vec!["条件".into()]),
+                ..own.fields
+            },
+            requester: Some(self.actor(U)),
+            ready: true,
+            ai: Some(if hidden { codex_no() } else { everyone() }),
+            ..own
+        };
+        TaskId(self.make(name, U, hidden, Op::TaskAdd(add)).id)
+    }
+
+    fn take(&mut self, name: &str, by: usize, hidden: bool) {
+        let task = self.task(name);
+        self.act(by, hidden, Op::TaskTake(TaskStep { task, expect: None }));
+    }
+
+    fn start(&mut self, name: &str, by: usize, hidden: bool) {
+        let task = self.task(name);
+        self.act(by, hidden, Op::RunStart(TaskStep { task, expect: None }));
+    }
+
+    fn report(&mut self, name: &'static str, task: &str, by: usize, result: Ending, hidden: bool) {
+        let op = Op::RunReport(RunReport {
+            on: Reported::Task(self.task(task), None),
+            expect: None,
+            result,
+            summary: format!("要点 {name}"),
+            body: if hidden {
+                "本文 秘密語 共通語".into()
+            } else {
+                "本文 共通語".into()
+            },
+            checked: None,
+            unchecked: None,
+            artifacts: vec![],
+            corrects: None,
+            executor: None,
+            ai: None,
+            external: None,
+            derived_from: vec![],
+        });
+        let done = self.act(by, hidden, op);
+        let made = done.items.iter().find(|own| own.obj.kind == Kind::Report);
+        self.names.insert(name, made.unwrap().obj);
+    }
+
+    fn accept(&mut self, task: &str, report: &str, hidden: bool) {
+        let op = Op::TaskAccept(TaskAccept {
+            task: self.task(task),
+            expect: Some(self.rev(task)),
+            report: ReportId(self.obj(report).id),
+            meets_current: false,
+            note: None,
+        });
+        self.act(U, hidden, op);
+    }
+
+    fn add_goal(
+        &mut self,
+        name: &'static str,
+        criteria: Vec<(&str, Vec<GoalId>)>,
+        hidden: bool,
+        projects: Vec<ProjectId>,
+    ) {
+        let criteria = criteria.into_iter().map(|(text, all)| CriterionInput {
+            id: None,
+            text: text.into(),
+            requires: Some(all),
+        });
+        let op = Op::GoalAdd(GoalAdd {
+            title: if hidden {
+                format!("秘密の目標 {name}")
+            } else {
+                format!("見える目標 {name}")
+            },
+            summary: None,
+            fields: GoalFields {
+                outcome: Some("成果 共通語".into()),
+                criteria: Some(criteria.collect()),
+                ..GoalFields::default()
+            },
+            requester: Some(self.actor(U)),
+            assignee: Some(self.actor(L)),
+            projects,
+            ai: Some(if hidden { codex_no() } else { everyone() }),
+            external: None,
+            derived_from: vec![],
+        });
+        let goal = GoalId(self.make(name, U, hidden, op).id);
+        self.act(U, hidden, Op::GoalStart(GoalStep { goal, expect: None }));
+    }
+
+    fn assess(&mut self, name: &str, at: usize, evidence: Vec<Ref>, hidden: bool) {
+        let goal = self.goal(name);
+        let criterion = self.world.store.read(|view| {
+            let def = view.goal_definition(goal, Ver::new(1))?.unwrap();
+            Ok::<_, StoreError>(def.criteria[at].0)
+        });
+        let op = Op::GoalAssess(GoalAssess {
+            goal,
+            expect: None,
+            criterion: criterion.unwrap(),
+            result: Assessed::Met,
+            evidence,
+            note: None,
+        });
+        self.act(U, hidden, op);
+    }
+
+    fn add_doc(&mut self, name: &'static str, body: &str, hidden: bool, projects: Vec<ProjectId>) {
+        let op = Op::DocAdd(DocAdd {
+            title: if hidden {
+                format!("秘密の文書 {name} 共通語")
+            } else {
+                format!("見える文書 {name}")
+            },
+            summary: None,
+            body: body.into(),
+            state: Some(DocState::Current),
+            projects,
+            ai: Some(if hidden { codex_no() } else { everyone() }),
+            external: None,
+            derived_from: vec![],
+        });
+        self.make(name, U, hidden, op);
+    }
+
+    fn revise(&mut self, name: &str, body: Option<&str>, replaced_by: Option<DocId>, hidden: bool) {
+        let op = Op::DocRevise(DocRevise {
+            doc: DocId(self.obj(name).id),
+            expect: Some(self.rev(name)),
+            title: None,
+            body: body.map(Into::into),
+            summary: None,
+            projects: None,
+            state: None,
+            replaced_by,
+            note: None,
+            derived_from: vec![],
+        });
+        self.act(U, hidden, op);
+    }
+
+    fn link(&mut self, from: &str, to: &str, hidden: bool) {
+        let op = Op::LinkAdd(LinkStep {
+            from: self.obj(from),
+            expect: None,
+            to: Ref::parse(to).unwrap(),
+            role: LinkRole::Related,
+        });
+        self.act(U, hidden, op);
+    }
+
+    fn draft(
+        &self,
+        title: &str,
+        kind: QuestionKind,
+        to: usize,
+        targets: Vec<Ref>,
+        links: Vec<Node>,
+        hidden: bool,
+    ) -> QuestionDraft {
+        QuestionDraft {
+            kind,
+            to: Some(self.actor(to)),
+            title: if hidden {
+                format!("秘密の問い {title} 共通語")
+            } else {
+                format!("見える問い {title}")
+            },
+            summary: None,
+            text: "どうするか".into(),
+            options: vec![],
+            recommended: None,
+            recommended_reason: None,
+            targets,
+            links,
+            person_only: false,
+            requester: Some(self.actor(L)),
+            ai: Some(if hidden { codex_no() } else { everyone() }),
+            external: None,
+            derived_from: vec![],
+            conclusion: None,
+        }
+    }
+
+    fn ask(&mut self, name: &'static str, hidden: bool, draft: QuestionDraft) {
+        let op = Op::QuestionAsk(QuestionAsk {
+            group_title: None,
+            questions: vec![draft],
+        });
+        self.make(name, L, hidden, op);
+    }
+
+    fn conclude(&mut self, name: &str, hidden: bool) {
+        let op = Op::QuestionConclude(QuestionConclude {
+            items: vec![ConcludeItem {
+                question: QuestionId(self.obj(name).id),
+                expect: Some(self.rev(name)),
+                answer: ConclusionInput {
+                    text: Some("答え 共通語".into()),
+                    ..ConclusionInput::default()
+                },
+                for_old_target: false,
+            }],
+        });
+        self.act(U, hidden, op);
+    }
+
+    fn cancel(&mut self, name: &str, hidden: bool) {
+        let op = Op::TaskCancel(TaskCancel {
+            task: self.task(name),
+            expect: None,
+            reason: "理由".into(),
+            keep: vec![],
+            end_runs: true,
+        });
+        self.act(U, hidden, op);
+    }
+
+    fn turn(&self, name: &str) -> QuestionTurn {
+        QuestionTurn {
+            question: QuestionId(self.obj(name).id),
+            expect: None,
+            reason: "理由".into(),
+        }
+    }
+
+    /// 並びの途中に入る、送れないもの
+    fn middle(&mut self) {
+        let (p, g) = (ProjectId(self.obj("P").id), self.goal("G"));
+        let base = |own: &Self, assignee: usize| TaskAdd {
+            assignee: Some(own.actor(assignee)),
+            goals: vec![g],
+            projects: vec![p],
+            fields: TaskFields {
+                scope: Some("秘密語 共通語".into()),
+                inputs: Some(vec![own.at("N", 2)]),
+                ..TaskFields::default()
+            },
+            ..TaskAdd::default()
+        };
+        if self.has("mid_L") {
+            let own = base(self, L);
+            self.add_task("X1", own, true);
+        }
+        if [
+            "mid_ready",
+            "mid_run",
+            "mid_review",
+            "mid_done",
+            "mid_cancel",
+        ]
+        .iter()
+        .any(|own| self.has(own))
+        {
+            let own = base(self, K);
+            self.add_task("X1", own, true);
+        }
+        if ["mid_run", "mid_review", "mid_done"]
+            .iter()
+            .any(|own| self.has(own))
+        {
+            self.take("X1", K, true);
+            self.start("X1", K, true);
+        }
+        if self.has("mid_review") || self.has("mid_done") {
+            self.report("XR", "X1", K, Ending::Succeeded, true);
+        }
+        if self.has("mid_done") {
+            self.accept("X1", "XR", true);
+        }
+        if self.has("mid_cancel") {
+            self.cancel("X1", true);
+        }
+        if self.has("mid_low") {
+            // 送れない目標と、読める子の目標の下、読めないTaskの下
+            for (name, goal) in [("X2", "HG"), ("X3", "Gs")] {
+                let own = TaskAdd {
+                    goals: vec![self.goal(goal)],
+                    assignee: Some(self.actor(D)),
+                    ..TaskAdd::default()
+                };
+                self.add_task(name, own, true);
+            }
+        }
+        if self.has("mid_docs") {
+            self.source = Some(format!("{THREAD}#turn=13"));
+            self.add_doc("X4", "# 見出し\n秘密語 共通語\n", true, vec![p]);
+            let n = self.text("N");
+            let a = self.text("A");
+            for to in [
+                format!("{n}@2#line=4"),
+                format!("{n}@1#line=1-2"),
+                format!("{a}@2#t=505-510"),
+                GIT.into(),
+                "git:abcdef0@abcdef1".into(),
+            ] {
+                self.link("X4", &to, true);
+            }
+            self.add_doc("X5", "古い", true, vec![]);
+            let next = DocId(self.obj("N").id);
+            self.revise("X5", None, Some(next), true);
+            let targets = vec![self.at("N", 2), self.at("A", 2)];
+            let draft = self.draft(
+                "X6",
+                QuestionKind::Decide,
+                K,
+                targets,
+                vec![Node::Task(self.task("T3")), Node::Goal(g)],
+                true,
+            );
+            self.ask("X6", true, draft);
+            let op = Op::ArtifactAdd(ArtifactAdd {
+                title: "秘密の成果物".into(),
+                summary: None,
+                kind: "図".into(),
+                content: ArtifactContent {
+                    place: Some("x".into()),
+                    made_from: Some(vec![self.at("A", 1)]),
+                    ..ArtifactContent::default()
+                },
+                ai: Some(codex_no()),
+                external: None,
+                derived_from: vec![],
+            });
+            self.make("X7", U, true, op);
+        }
+        if self.has("mid_upper") {
+            self.add_goal("X8", vec![("条件", vec![g])], true, vec![p]);
+        }
+        if self.has("mid_proxy") {
+            self.judge = Some(U);
+            self.source = Some(format!("{THREAD}#turn=20"));
+            let add = TaskAdd {
+                title: "秘密の代理".into(),
+                requester: Some(self.actor(U)),
+                ai: Some(codex_no()),
+                ..TaskAdd::default()
+            };
+            self.make("X9", K, true, Op::TaskAdd(add));
+        }
+        if self.has("mid_child") {
+            let own = TaskAdd {
+                parent: Some(self.task("Tp")),
+                assignee: Some(self.actor(D)),
+                ..TaskAdd::default()
+            };
+            self.add_task("Xc", own, true);
+        }
+    }
+
+    /// 前からある、送れないものの変化
+    fn late(&mut self) {
+        if self.has("ht_done") {
+            self.report("HTr", "HT", K, Ending::Succeeded, true);
+            self.accept("HT", "HTr", true);
+        }
+        if self.has("ht_review") {
+            self.report("HTr", "HT", K, Ending::Succeeded, true);
+        }
+        if self.has("ht_cancel") {
+            self.cancel("HT", true);
+        }
+        if self.has("hq_done") {
+            self.conclude("HQ", true);
+        }
+        if self.has("hq_withdraw") {
+            let op = Op::QuestionWithdraw(self.turn("HQ"));
+            self.act(L, true, op);
+        }
+        if self.has("hq_defer") {
+            let op = Op::QuestionDefer(QuestionDefer {
+                question: QuestionId(self.obj("HQ").id),
+                expect: None,
+                condition: "後で".into(),
+                reason: None,
+            });
+            self.act(U, true, op);
+        }
+        if self.has("hg_end") {
+            let op = Op::GoalAbandon(GoalTurn {
+                goal: self.goal("HG"),
+                expect: None,
+                reason: "理由".into(),
+            });
+            self.act(U, true, op);
+        }
+        if self.has("hr_fallen") {
+            let op = Op::TaskCorrect(TaskCorrect {
+                task: self.task("HT2"),
+                expect: None,
+                reason: "理由".into(),
+            });
+            self.act(U, true, op);
+        }
+        if self.has("hn_new") {
+            self.revise("HN", Some("次の本文"), None, true);
+        }
+        if self.has("g2_task") {
+            // 読めるTaskのない目標に、送れないTaskを結ぶ
+            let own = TaskAdd {
+                goals: vec![self.goal("G2")],
+                assignee: Some(self.actor(D)),
+                ..TaskAdd::default()
+            };
+            self.add_task("Xg", own, true);
+        }
+        if self.has("qb_done") {
+            self.conclude("Qb", true);
+        }
+    }
+
+    fn build(flags: &[&'static str]) -> Self {
+        let mut own = Self::new(flags);
+        let step = |own: &mut Self| own.minute += 1;
+        let project = |title: &str, hidden: bool| {
+            Op::ProjectAdd(ProjectAdd {
+                title: title.into(),
+                ai: Some(if hidden { codex_no() } else { everyone() }),
+                ..ProjectAdd::default()
+            })
+        };
+        own.make("P", U, false, project("見えるProject", false));
+        step(&mut own);
+        own.make("HP", U, false, project("秘密のProject", true));
+        let p = ProjectId(own.obj("P").id);
+        step(&mut own);
+        own.add_doc("N", "一\n二\n三\n四\n五\n六\n", false, vec![p]);
+        step(&mut own);
+        own.revise("N", Some("一\n二\n参 共通語\n四\n五\n六\n"), None, false);
+        step(&mut own);
+        let add = Op::ArtifactAdd(ArtifactAdd {
+            title: "見える成果物".into(),
+            summary: None,
+            kind: "映像".into(),
+            content: ArtifactContent {
+                place: Some("a".into()),
+                ..ArtifactContent::default()
+            },
+            ai: Some(everyone()),
+            external: None,
+            derived_from: vec![],
+        });
+        let a = ArtifactId(own.make("A", U, false, add).id);
+        step(&mut own);
+        own.act(
+            U,
+            false,
+            Op::ArtifactVersion(ArtifactVersionAdd {
+                artifact: a,
+                expect: None,
+                content: ArtifactContent {
+                    place: Some("b".into()),
+                    ..ArtifactContent::default()
+                },
+            }),
+        );
+        step(&mut own);
+        own.add_goal("Gs", vec![("子の条件", vec![])], false, vec![p]);
+        own.add_goal("HG", vec![("秘密の条件", vec![])], true, vec![]);
+        step(&mut own);
+        let (gs, hg) = (own.goal("Gs"), own.goal("HG"));
+        own.add_goal(
+            "G",
+            vec![("一", vec![gs]), ("二", vec![hg]), ("三", vec![])],
+            false,
+            vec![p],
+        );
+        own.add_goal("G4", vec![("一", vec![])], false, vec![]);
+        let g = own.goal("G");
+        step(&mut own);
+        let task = |own: &Self, who: usize| TaskAdd {
+            assignee: Some(own.actor(who)),
+            ..TaskAdd::default()
+        };
+        let add = task(&own, K);
+        own.add_task("HT", add, true);
+        own.take("HT", K, true);
+        step(&mut own);
+        let draft = own.draft("HQ", QuestionKind::Decide, U, vec![], vec![], true);
+        own.ask("HQ", true, draft);
+        step(&mut own);
+        let (ht, hq) = (own.task("HT"), QuestionId(own.obj("HQ").id));
+        let depend = |task| {
+            Op::TaskDepend(TaskDepend {
+                task,
+                expect: None,
+                on: ht,
+                kind: DependKind::Done,
+                remove: false,
+                reason: None,
+            })
+        };
+        let wait = |task, blocks| {
+            Op::TaskWait(TaskWait {
+                task,
+                expect: None,
+                step: WaitStep::Add {
+                    kind: WaitKind::Question,
+                    on: Some(hq),
+                    text: Some("控え".into()),
+                    blocks,
+                },
+            })
+        };
+        // 引き受け前で、送れない先のTaskを待つ
+        let add = TaskAdd {
+            goals: vec![g],
+            projects: vec![p],
+            ..task(&own, K)
+        };
+        let t1 = own.add_task("T1", add, false);
+        own.act(U, false, depend(t1));
+        step(&mut own);
+        // 作業中で、送れない問いを、始めるのは止めずに待つ
+        let add = TaskAdd {
+            projects: vec![p],
+            ..task(&own, K)
+        };
+        let t2 = own.add_task("T2", add, false);
+        own.take("T2", K, false);
+        own.act(U, false, wait(t2, false));
+        step(&mut own);
+        let add = TaskAdd {
+            goals: vec![g],
+            ..task(&own, D)
+        };
+        let tp = own.add_task("Tp", add, false);
+        own.take("Tp", D, false);
+        step(&mut own);
+        let add = TaskAdd {
+            parent: Some(tp),
+            projects: vec![p],
+            ..task(&own, K)
+        };
+        let t3 = own.add_task("T3", add, false);
+        own.take("T3", K, false);
+        step(&mut own);
+        own.middle();
+        step(&mut own);
+        let add = TaskAdd {
+            goals: vec![gs, own.goal("G4")],
+            projects: vec![p],
+            ..task(&own, K)
+        };
+        own.add_task("T4", add, false);
+        own.take("T4", K, false);
+        step(&mut own);
+        own.report("R4", "T4", K, Ending::Succeeded, false);
+        step(&mut own);
+        own.accept("T4", "R4", false);
+        step(&mut own);
+        let add = TaskAdd {
+            projects: vec![p],
+            ..task(&own, K)
+        };
+        own.add_task("T5", add, false);
+        own.take("T5", K, false);
+        own.report("R5", "T5", K, Ending::Succeeded, false);
+        step(&mut own);
+        let targets = vec![own.at("N", 1)];
+        let draft = own.draft(
+            "Q1",
+            QuestionKind::Decide,
+            U,
+            targets,
+            vec![Node::Task(t3), Node::Goal(g)],
+            false,
+        );
+        own.ask("Q1", false, draft);
+        step(&mut own);
+        // 送れない問いと一つの組にした問い
+        let questions = vec![
+            own.draft("Qa", QuestionKind::Decide, U, vec![], vec![], false),
+            own.draft("Qb", QuestionKind::Decide, U, vec![], vec![], true),
+        ];
+        let done = own.act(
+            L,
+            false,
+            Op::QuestionAsk(QuestionAsk {
+                group_title: Some("組の題 共通語".into()),
+                questions,
+            }),
+        );
+        let made: Vec<Obj> = done
+            .items
+            .iter()
+            .filter(|own| own.made)
+            .map(|own| own.obj)
+            .collect();
+        own.names.insert("Qa", made[0]);
+        own.names.insert("Qb", made[1]);
+        step(&mut own);
+        own.add_doc("N3", "三つ目 共通語", false, vec![]);
+        let (n, art) = (own.text("N"), own.text("A"));
+        for to in [
+            format!("{n}@2#line=4-5"),
+            format!("{n}@1#line=3"),
+            format!("{art}@2#t=500-520"),
+            GIT.into(),
+        ] {
+            own.link("N3", &to, false);
+        }
+        step(&mut own);
+        let add = TaskAdd {
+            projects: vec![p],
+            ..task(&own, K)
+        };
+        own.add_task("T7", add, false);
+        own.cancel("T7", false);
+        step(&mut own);
+        // 引き受け前で、送れない問いを待つ
+        let t8 = own.add_task("T8", task(&own, K), false);
+        own.act(U, false, wait(t8, true));
+        step(&mut own);
+        // 送れない根拠のある目標
+        own.add_doc("HN", "秘密の根拠", true, vec![]);
+        let add = task(&own, K);
+        own.add_task("HT2", add, true);
+        own.take("HT2", K, true);
+        own.report("HR", "HT2", K, Ending::Succeeded, true);
+        own.accept("HT2", "HR", true);
+        step(&mut own);
+        own.add_goal("G3", vec![("一", vec![])], false, vec![]);
+        let evidence = vec![Ref::Wmh(own.obj("HR"), None, None), own.at("N", 2)];
+        own.assess("G3", 0, evidence, false);
+        step(&mut own);
+        own.add_goal("G2", vec![("一", vec![])], false, vec![]);
+        let evidence = vec![own.at("HN", 1), own.at("N", 2)];
+        own.assess("G2", 0, evidence, false);
+        step(&mut own);
+        if own.has("texts") {
+            own.words();
+        }
+        if own.has("limits") {
+            // 読めるが、gemini には送れないものを混ぜる
+            let deny = (Provider::parse("gemini").unwrap(), Permission::Deny);
+            let ai = Ai::new(Permission::Allow, [deny].into_iter().collect());
+            let targets = ["T5", "N3", "Q1"].map(|name| (own.obj(name), None)).into();
+            let op = Op::Visibility(Visibility {
+                targets,
+                ai: Some(ai),
+                external: None,
+                linked: Some(false),
+                reason: None,
+            });
+            own.act(U, false, op);
+        }
+        step(&mut own);
+        own.late();
+        own
+    }
+
+    /// 読めるものに付いた、送れない文章。`alt` では、中身だけが違う
+    fn words(&mut self) {
+        let alt = self.has("alt");
+        let word = if alt {
+            "別の言葉 ほかの長い文章"
+        } else {
+            "秘密語 共通語"
+        };
+        let path = if alt {
+            "git:abcdef0@abcdef1:docs/zz.md#line=9"
+        } else {
+            "git:abcdef0@abcdef1:docs/a.md#line=3"
+        };
+        let secret = || Conversation::Value(codex_no());
+        for (name, kind) in [("Q1", AnswerKind::Counter), ("Qa", AnswerKind::Answer)] {
+            self.talk = secret();
+            let op = Op::QuestionAnswer(QuestionAnswer {
+                question: QuestionId(self.obj(name).id),
+                expect: None,
+                kind,
+                text: word.into(),
+                evidence: vec![Ref::parse(path).unwrap()],
+            });
+            self.act(K, false, op);
+        }
+        self.talk = secret();
+        let wait = Op::TaskWait(TaskWait {
+            task: self.task("T3"),
+            expect: None,
+            step: WaitStep::Add {
+                kind: WaitKind::External,
+                on: None,
+                text: Some(word.into()),
+                blocks: true,
+            },
+        });
+        self.act(K, false, wait);
+        self.judge = Some(U);
+        self.source = Some(format!("{THREAD}#turn=30"));
+        self.talk = secret();
+        let link = Op::LinkAdd(LinkStep {
+            from: self.obj("N"),
+            expect: None,
+            to: Ref::parse(path).unwrap(),
+            role: LinkRole::Related,
+        });
+        self.act(K, false, link);
+        self.judge = Some(U);
+        self.source = Some(format!("memo:{word}"));
+        self.talk = secret();
+        let text = Some(word.to_string());
+        let conclude = Op::QuestionConclude(QuestionConclude {
+            items: vec![ConcludeItem {
+                question: QuestionId(self.obj("Qa").id),
+                expect: Some(self.rev("Qa")),
+                answer: ConclusionInput {
+                    text,
+                    ..ConclusionInput::default()
+                },
+                for_old_target: false,
+            }],
+        });
+        self.act(K, false, conclude);
+    }
+
+    /// `op` を、`ai:codex` として呼ぶ。`limits` では、呼ぶたびに新しい、会話の値のファイルを渡す
+    fn see(&self, op: &str, args: &[&str]) -> Value {
+        static FILES: AtomicUsize = AtomicUsize::new(0);
+        let caller = self.place.with(&CODEX);
+        if !self.has("limits") {
+            return caller.call(op, args, None);
+        }
+        let name = format!("ai-{}.jsonl", FILES.fetch_add(1, Ordering::Relaxed));
+        let first = "{\"ai\":{\"all\":\"allow\"}}\n";
+        std::fs::write(self.place.dir.join(&name), first).unwrap();
+        caller
+            .set("WMH_AI", &format!("@{name}"))
+            .call(op, args, None)
+    }
+
+    fn see_all(&self, calls: &[Call]) -> Vec<Value> {
+        many(calls, |(op, args)| {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            self.see(op, &args)
+        })
+    }
+
+    fn count(&self, op: &str, args: &[&str]) -> Value {
+        self.see(op, args)["more"]["withheld"].clone()
+    }
+
+    fn who(&self, at: usize) -> String {
+        Obj::from(self.actor(at)).to_string()
+    }
+}
+
+const SEEN: [&str; 21] = [
+    "P", "N", "A", "Gs", "G", "G4", "T1", "T2", "Tp", "T3", "T4", "R4", "T5", "R5", "Q1", "Qa",
+    "N3", "T7", "T8", "G3", "G2",
+];
+
+type Call = (&'static str, Vec<String>);
+
+/// 読めるものだけを知っている相手が、できる呼び方
+fn calls(own: &Twin) -> Vec<Call> {
+    let mut all: Vec<Call> = Vec::new();
+    let actors: Vec<String> = [U, D, L, K]
+        .iter()
+        .map(|at| Obj::from(own.actor(*at)).to_string())
+        .collect();
+    let mut add = |op: &'static str, args: &[&str]| {
+        all.push((op, args.iter().map(|own| String::from(*own)).collect()))
+    };
+    let states: [(&str, &[&str]); 9] = [
+        (
+            "task",
+            &[
+                "draft",
+                "ready",
+                "in_progress",
+                "in_review",
+                "done",
+                "cancelled",
+                "ready,in_progress",
+            ],
+        ),
+        ("goal", &["candidate", "active", "achieved", "abandoned"]),
+        ("question", &["open", "deferred", "resolved", "withdrawn"]),
+        ("run", &["running", "succeeded", "failed"]),
+        ("report", &["pending", "accepted", "returned", "recorded"]),
+        ("artifact", &["available", "lost"]),
+        ("doc", &["current", "replaced", "draft"]),
+        ("project", &["active"]),
+        ("actor", &["active"]),
+    ];
+    let (p, g, gs, g4) = (own.text("P"), own.text("G"), own.text("Gs"), own.text("G4"));
+    for (kind, states) in states {
+        for limit in ["1", "2", "3", "200"] {
+            add("list", &[kind, "--limit", limit]);
+        }
+        add("list", &[kind, "--show-restricted"]);
+        for state in states {
+            add("list", &[kind, "--state", state]);
+            add("list", &[kind, "--state", state, "--limit", "1"]);
+        }
+        for name in SEEN {
+            let obj = own.obj(name);
+            if obj.kind.name() == kind {
+                let id = obj.id.to_string();
+                add("list", &[kind, "--after", &id]);
+                add("list", &[kind, "--after", &id, "--limit", "1"]);
+            }
+        }
+        if ["goal", "question", "task", "artifact", "doc"].contains(&kind) {
+            add("list", &[kind, "--project", &p]);
+            add("list", &[kind, "--project", &p, "--limit", "1"]);
+        }
+    }
+    for who in &actors {
+        for kind in ["task", "goal"] {
+            add("list", &[kind, "--assignee", who]);
+            add("list", &[kind, "--assignee", who, "--project", &p]);
+        }
+        for state in ["ready", "in_progress", "in_review", "done"] {
+            add("list", &["task", "--assignee", who, "--state", state]);
+        }
+        add("next", &["--as", who]);
+        add("inbox", &["--as", who]);
+    }
+    for goal in [&g, &gs, &g4] {
+        for depth in ["direct", "children", "subgoals"] {
+            add("list", &["task", "--goal", goal, "--depth", depth]);
+            add(
+                "list",
+                &["task", "--goal", goal, "--depth", depth, "--limit", "1"],
+            );
+            for name in ["T1", "Tp", "T3", "T4"] {
+                let id = own.obj(name).id.to_string();
+                add(
+                    "list",
+                    &["task", "--goal", goal, "--depth", depth, "--after", &id],
+                );
+            }
+        }
+    }
+    for word in [
+        "共通語",
+        "秘密語",
+        "秘密",
+        "見える",
+        "本文 共通語",
+        "組の題",
+        "条件",
+    ] {
+        for kind in [
+            "decision",
+            "report",
+            "doc",
+            "goal",
+            "task",
+            "question",
+            "decision,report,doc,goal,task,question",
+        ] {
+            add("find", &[word, "--kind", kind]);
+            add("find", &[word, "--kind", kind, "--all", "--limit", "1"]);
+        }
+    }
+    for name in ["N3", "T4", "R4", "G"] {
+        let id = own.obj(name).id.to_string();
+        add(
+            "find",
+            &[
+                "共通語",
+                "--kind",
+                "doc,report,task,goal",
+                "--after",
+                &id,
+                "--limit",
+                "1",
+            ],
+        );
+    }
+    let (n, a) = (own.text("N"), own.text("A"));
+    let mut spots: Vec<String> = ["", "@1", "@2"]
+        .iter()
+        .map(|own| format!("{n}{own}"))
+        .collect();
+    for line in ["1", "2", "3", "4", "5", "6", "1-2", "4-6", "3-9"] {
+        spots.push(format!("{n}@2#line={line}"));
+        spots.push(format!("{n}@1#line={line}"));
+    }
+    spots.push(format!("{n}@2#sec=見出し"));
+    for time in ["499", "505", "507", "515", "530"] {
+        spots.push(format!("{a}@2#t={time}"));
+    }
+    spots.extend([a.clone(), format!("{a}@1")]);
+    spots.extend(
+        [
+            GIT,
+            "git:abcdef0@abcdef1",
+            "git:abcdef0@abcdef1:docs/b.md",
+            "git:abcdef0@abcdef1:docs/a.md#line=3",
+            THREAD,
+        ]
+        .map(String::from),
+    );
+    spots.extend([format!("{THREAD}#turn=13"), format!("{THREAD}#turn=14")]);
+    spots.extend(["G", "Gs", "T1", "T3", "T4", "R4", "Q1"].map(|name| own.text(name)));
+    for to in &spots {
+        add("links", &[to]);
+        add("links", &[to, "--limit", "1"]);
+        if to.contains('@') && to.starts_with("wmh:") {
+            add("links", &[to, "--same-version"]);
+        }
+    }
+    let id = own.obj("N3").id.to_string();
+    for place in [id.clone(), format!("{id}:2")] {
+        add("links", &[&n, "--after", &place]);
+        add(
+            "links",
+            &[&format!("{n}@2"), "--after", &place, "--limit", "1"],
+        );
+    }
+    for name in [
+        "G", "Gs", "G2", "G3", "G4", "T1", "T2", "Tp", "T3", "T4", "T5", "T7", "T8",
+    ] {
+        let on = own.text(name);
+        add("brief", &[&on]);
+        add("brief", &[&format!("{on}@1"), "--as", &actors[K]]);
+        add("diff", &[&format!("{on}@1"), &format!("{on}@1")]);
+    }
+    for on in [&n, &a] {
+        add("diff", &[&format!("{on}@1"), &format!("{on}@2")]);
+    }
+    for list in ["actor list", "project list"] {
+        add(list, &[]);
+        add(list, &["--limit", "1"]);
+    }
+    all
+}
+
+fn many<T: Sync, R: Send>(all: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let (next, out) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    std::thread::scope(|scope| {
+        for _ in 0..10 {
+            scope.spawn(|| {
+                loop {
+                    let at = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(own) = all.get(at) else { return };
+                    let got = work(own);
+                    out.lock().unwrap().push((at, got));
+                }
+            });
+        }
+    });
+    let mut out = out.into_inner().unwrap();
+    out.sort_by_key(|own| own.0);
+    out.into_iter().map(|own| own.1).collect()
+}
+
+/// 二つの返事の、違う所
+fn differ(at: &str, one: &Value, two: &Value, out: &mut BTreeSet<String>) {
+    match (one, two) {
+        (Value::Object(one), Value::Object(two)) => {
+            for key in one.keys().chain(two.keys()).collect::<BTreeSet<_>>() {
+                let none = Value::Null;
+                differ(
+                    &format!("{at}.{key}"),
+                    one.get(key).unwrap_or(&none),
+                    two.get(key).unwrap_or(&none),
+                    out,
+                );
+            }
+        }
+        (Value::Array(a), Value::Array(b)) if a.len() == b.len() => {
+            for (no, (one, two)) in a.iter().zip(b).enumerate() {
+                differ(&format!("{at}[{no}]"), one, two, out);
+            }
+        }
+        _ if one == two => {}
+        _ => _ = out.insert(format!("{at}: {} -> {}", cut(one), cut(two))),
+    }
+}
+
+fn cut(own: &Value) -> String {
+    let text = own.to_string();
+    text.chars().take(160).collect()
+}
+
+/// 送れないものの違い。`docs/detail.md` の7章に、分かってしまうと書いたものは含まない
+const VARIANTS: [&[&str]; 20] = [
+    &["mid_ready"],
+    &["mid_L"],
+    &["mid_run"],
+    &["mid_review"],
+    &["mid_done"],
+    &["mid_cancel"],
+    &["mid_low"],
+    &["mid_docs"],
+    &["mid_upper"],
+    &["mid_proxy"],
+    &["ht_done"],
+    &["ht_review"],
+    &["ht_cancel"],
+    &["hq_done"],
+    &["hq_withdraw"],
+    &["hq_defer"],
+    &["hg_end"],
+    &["hn_new"],
+    &["qb_done"],
+    &["g2_task"],
+];
+
+/// ふだんの試験で呼ぶ、代表の呼び方
+fn few(own: &Twin) -> Vec<Call> {
+    let [u, l, k] = [U, L, K].map(|at| own.who(at));
+    let [p, g, n, a] = ["P", "G", "N", "A"].map(|name| own.text(name));
+    let id = own.obj("T3").id.to_string();
+    let (line, time) = (format!("{n}@2#line=4"), format!("{a}@2#t=507"));
+    let (turn, all) = (
+        format!("{THREAD}#turn=13"),
+        "decision,report,doc,goal,task,question",
+    );
+    let briefs = ["G", "G2", "G3", "T1", "T2", "T3", "T8"].map(|name| own.text(name));
+    let (old, new) = (format!("{g}@1"), format!("{n}@2"));
+    let mut calls: Vec<(&'static str, Vec<&str>)> = vec![
+        ("list", vec!["task"]),
+        ("list", vec!["task", "--after", &id, "--limit", "2"]),
+        (
+            "list",
+            vec!["task", "--state", "ready,in_progress", "--assignee", &k],
+        ),
+        ("list", vec!["task", "--goal", &g, "--depth", "subgoals"]),
+        ("list", vec!["doc", "--project", &p]),
+        ("list", vec!["question"]),
+        ("list", vec!["goal", "--limit", "1"]),
+        ("list", vec!["report"]),
+        ("find", vec!["共通語", "--kind", all, "--all"]),
+        ("find", vec!["秘密語", "--kind", all, "--limit", "1"]),
+        ("links", vec![&n]),
+        ("links", vec![&line, "--limit", "1"]),
+        ("links", vec![&time]),
+        ("links", vec![GIT]),
+        ("links", vec![&turn]),
+        ("next", vec!["--as", &k]),
+        ("next", vec!["--as", &l]),
+        ("inbox", vec!["--as", &u]),
+        ("inbox", vec!["--as", &l]),
+        ("diff", vec![&old, &old]),
+        ("links", vec![&new, "--same-version"]),
+        ("project list", vec![]),
+        ("actor list", vec![]),
+        ("grant list", vec![]),
+    ];
+    calls.extend(briefs.iter().map(|on| ("brief", vec![on.as_str()])));
+    let own =
+        |(op, args): (&'static str, Vec<&str>)| (op, args.into_iter().map(String::from).collect());
+    calls.into_iter().map(own).collect()
+}
+
+/// `variants` のどれでも、件数のほかの返事が、`base` と一字も違わず、送れないもののIDも出ない
+fn compare(base: &[&'static str], variants: &[&[&'static str]], calls: fn(&Twin) -> Vec<Call>) {
+    let first = Twin::build(base);
+    let calls = calls(&first);
+    let before = first.see_all(&calls);
+    let next = AtomicUsize::new(0);
+    // 世界を作るのは重いので、少しずつ並べて作り、呼ぶのも並べる
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while let Some(own) = variants.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let twin = Twin::build(&[base, *own].concat());
+                    let after = twin.see_all(&calls);
+                    for (call, (one, two)) in calls.iter().zip(before.iter().zip(&after)) {
+                        let out = differences(one, two);
+                        assert!(out.is_empty(), "{own:?} {call:?}: {out:?}");
+                        twin.shows_no_secret(call, two);
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// 件数のほかの違い
+fn differences(one: &Value, two: &Value) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    differ("", one, two, &mut out);
+    out.retain(|own| !own.starts_with(".more.withheld:"));
+    out
+}
+
+impl Twin {
+    fn shows_no_secret(&self, call: &Call, reply: &Value) {
+        let text = reply.to_string();
+        for (name, obj) in &self.names {
+            let secret = !SEEN.contains(name);
+            assert!(
+                !secret || !text.contains(&obj.id.to_string()),
+                "{name} {call:?}"
+            );
+        }
+    }
+
+    /// 任せて、任せた記録のIDを返す
+    fn give(&mut self, on: &str, to: usize, hidden: bool) -> Ulid {
+        self.minute += 1;
+        let op = Op::GrantGive(GrantGive {
+            on: Node::Task(self.task(on)),
+            expect: None,
+            power: Power::Right(Right::Plan),
+            to: self.actor(to),
+            may_delegate: false,
+            on_behalf_of: None,
+        });
+        self.act(U, hidden, op).grant.unwrap()
+    }
+}
+
+// ---- 分からないこと ----
+
+/// WMH-17。送れないものが、ない、ある、状態が違う、結び方が違う、語を含む、並びの途中にある、のどれでも同じ
+#[test]
+fn wmh_17_replies_do_not_depend_on_what_is_withheld() {
+    compare(&[], &VARIANTS, few);
+}
+
+/// 呼び方のすべて。会話の値のファイルがあって、制限のあるものが `restricted` に分かれるときも確かめる
+#[test]
+#[ignore = "数分かかる"]
+fn wmh_17_no_reply_depends_on_what_is_withheld() {
+    compare(&[], &VARIANTS, calls);
+    compare(&["limits"], &VARIANTS, calls);
+}
+
+/// WMH-17。送れない先のTaskが終わっても、送れない問いに答えが出ても、待つ側を見ても分からない。どの操作でも、
+/// 伏せたことは、いつも示す
+#[test]
+fn wmh_17_hidden_partners_are_hidden_whether_they_ended_or_not() {
+    let calls = |own: &Twin| -> Vec<Call> {
+        let mut all: Vec<Call> = vec![("next", vec!["--as".into(), own.who(K)])];
+        for name in ["T1", "T2", "T8"] {
+            all.extend(["brief", "show", "task check"].map(|op| (op, vec![own.text(name)])));
+        }
+        all
+    };
+    let ends: [&[&str]; 3] = [&["ht_done", "hq_done"], &["ht_cancel"], &["hq_withdraw"]];
+    compare(&[], &ends, calls);
+    for flags in [&[][..], &["ht_done", "hq_done"]] {
+        let own = Twin::build(flags);
+        for name in ["T1", "T2", "T8"] {
+            let hidden = own.see("brief", &[&own.text(name)])["data"]["hidden"].clone();
+            assert!(
+                hidden.as_array().unwrap().contains(&json!("waits")),
+                "{name}"
+            );
+        }
+        let next = own.see("next", &["--as", &own.who(K)]);
+        for task in next["data"]["tasks"].as_array().unwrap() {
+            let waits = ["T1", "T2", "T8"].map(|name| own.text(name));
+            let waits = waits
+                .iter()
+                .any(|own| task["ref"].as_str().unwrap().starts_with(own));
+            let hidden = task["hidden"]
+                .as_array()
+                .is_some_and(|own| own.contains(&json!("reasons")));
+            assert_eq!(waits, hidden, "{task}");
+        }
+    }
+}
+
+/// WMH-17。読めるものに付いた、送れない文章の中身だけが違えば、どの返事も同じ
+#[test]
+fn wmh_17_words_that_cannot_be_sent_do_not_matter() {
+    compare(&["texts"], &[&["alt"], &["mid_docs"]], few);
+}
+
+#[test]
+#[ignore = "数分かかる"]
+fn wmh_17_no_reply_depends_on_words_that_cannot_be_sent() {
+    compare(&["texts"], &[&["alt"], &["mid_docs"], &["hq_done"]], calls);
+}
+
+/// WMH-17。送れないものの件数は、上限、続きの位置、箇所、版で変わらない
+#[test]
+fn wmh_17_counts_do_not_depend_on_pages_or_spots() {
+    let mut own = Twin::build(&["mid_run", "mid_docs"]);
+    let after = own.obj("T3").id.to_string();
+    let all = |own: &Twin, op: &str, first: &[&str], after: &str| {
+        let ways: [&[&str]; 4] = [
+            &[],
+            &["--limit", "1"],
+            &["--after", after],
+            &["--after", after, "--limit", "2"],
+        ];
+        let counts = ways.map(|more| own.count(op, &[first, more].concat()));
+        assert!(
+            counts.iter().all(|own| *own == counts[0]),
+            "{op} {counts:?}"
+        );
+        counts[0].clone()
+    };
+    assert_ne!(all(&own, "list", &["task"], &after), json!(0));
+
+    let n = own.text("N");
+    let spots = [
+        "",
+        "@1",
+        "@2",
+        "@2#line=1",
+        "@2#line=4",
+        "@1#line=2",
+        "@2#sec=x",
+    ];
+    let spots = spots.map(|spot| own.count("links", &[&format!("{n}{spot}")]));
+    assert!(
+        spots.iter().all(|own| *own == spots[0] && *own != json!(0)),
+        "{spots:?}"
+    );
+    let git = [GIT, "git:abcdef0@abcdef1:docs/none.md"].map(|to| own.count("links", &[to]));
+    assert_eq!(git[0], git[1]);
+
+    // 任せた記録は、送れない対象のものを、読めるものの間に置く
+    let first = own.give("T1", L, false);
+    let hidden = own.give("HT", D, true);
+    let last = own.give("T3", L, false);
+    assert_eq!(all(&own, "grant list", &[], &first.to_string()), json!(1));
+    let ids = |args: &[&str]| -> Vec<String> {
+        let got = own.see("grant list", args)["data"]["grants"].take();
+        let all = got.as_array().unwrap().iter();
+        all.map(|own| own["id"].as_str().unwrap().into()).collect()
+    };
+    assert_eq!(ids(&[]), [first, last].map(|own| own.to_string()));
+    assert_eq!(ids(&["--after", &first.to_string()]), [last.to_string()]);
+    // 送れないものの位置は、ないものと同じに断る。時刻を当てるために、間の番号も渡せない
+    let between = Ulid::from_bits(hidden.bits() - 1).to_string();
+    let told = [hidden.to_string(), between, MISSING.into()].map(|after| {
+        let got = own.see("grant list", &["--after", &after]);
+        assert_eq!(got["error"]["code"], "invalid_input", "{after}: {got}");
+        got["error"].clone()
+    });
+    assert!(told.iter().all(|own| *own == told[0]));
+}
+
+/// WMH-17。送れないもの、ないもの、別の種類のものを続きの位置に渡しても、同じに断る
+#[test]
+fn wmh_17_places_that_cannot_be_shown_are_unknown() {
+    let own = Twin::build(&["mid_run", "mid_docs"]);
+    let n = own.text("N");
+    let ways: [(&str, &[&str]); 5] = [
+        ("list", &["task"]),
+        ("list", &["doc", "--limit", "1"]),
+        ("find", &["共通語"]),
+        ("links", &[&n]),
+        ("project list", &[]),
+    ];
+    for (op, args) in ways {
+        let ids = ["X1", "X4", "HQ", "HP"].map(|name| own.obj(name).id.to_string());
+        let ids = ids.iter().map(String::as_str).chain([MISSING]);
+        let told: BTreeSet<String> = ids
+            .map(|id| own.see(op, &[args, &["--after", id]].concat())["error"].to_string())
+            .collect();
+        assert_eq!(told.len(), 1, "{op} {args:?} {told:?}");
+        assert!(told.first().unwrap().contains("invalid_input"));
+    }
+}
+
+/// WMH-17。件数を示さないときは、人向けの文にも出さない
+#[test]
+fn wmh_17_untold_counts_are_not_in_the_text() {
+    let own = Twin::build(&["texts", "mid_docs"]);
+    let text = |args: &[&str]| own.place.with(&CODEX).run(args, None).stdout;
+    assert_eq!(own.count("links", &["memo:秘密語 共通語"]), Value::Null);
+    assert!(!text(&["links", "memo:秘密語 共通語"]).contains("送れずに省いた件数"));
+    assert!(text(&["links", GIT]).contains("送れずに省いた件数"));
+}
+
+// ---- 分かってしまうこと（`docs/detail.md` の7章） ----
+
+/// 送れない子が増えると、読める親の更新番号、更新時刻、並びだけが変わる
+#[test]
+fn a_hidden_child_moves_only_the_place_of_its_parent() {
+    let (one, two) = (Twin::build(&[]), Twin::build(&["mid_child"]));
+    let calls = few(&one);
+    for (call, (one, two)) in calls
+        .iter()
+        .zip(one.see_all(&calls).iter().zip(&two.see_all(&calls)))
+    {
+        let still = |own: &Value| {
+            let mut own = own.clone();
+            place_of_all(&mut own);
+            own
+        };
+        // 並びが動くと、上限で切る所も変わる
+        if !call
+            .1
+            .iter()
+            .any(|own| own == "--limit" || own == "--after")
+        {
+            let out = differences(&still(one), &still(two));
+            assert!(out.is_empty(), "{call:?}: {out:?}");
+        }
+    }
+    let tp = two.text("Tp");
+    let revs = [&one, &two].map(|own| own.see("show", &[&tp])["data"]["items"][0]["rev"].clone());
+    assert_eq!(revs, [json!(3), json!(4)]);
+}
+
+/// 更新番号と時刻を除き、参照の順に並べる
+fn place_of_all(own: &mut Value) {
+    match own {
+        Value::Object(all) => {
+            for (name, value) in all {
+                match name.as_str() {
+                    "rev" | "updated_at" => *value = Value::Null,
+                    _ => place_of_all(value),
+                }
+            }
+        }
+        Value::Array(all) => {
+            all.iter_mut().for_each(place_of_all);
+            all.sort_by_key(|own| own.to_string());
+        }
+        _ => {}
+    }
+}
+
+/// 送れない根拠が崩れると、目標が番から消える。確定できる人には、`goal achieve` でも分かる
+#[test]
+fn a_fallen_hidden_ground_ends_the_turn() {
+    let (one, two) = (Twin::build(&[]), Twin::build(&["hr_fallen"]));
+    let calls = few(&one);
+    let without = |own: &Value| {
+        let mut own = own.clone();
+        if let Some(items) = own["data"]["items"].as_array_mut() {
+            items.retain(|own| own["kind"] != "goal_judge");
+        }
+        own
+    };
+    for (call, (one, two)) in calls
+        .iter()
+        .zip(one.see_all(&calls).iter().zip(&two.see_all(&calls)))
+    {
+        let out = differences(&without(one), &without(two));
+        assert!(out.is_empty(), "{call:?}: {out:?}");
+    }
+    for (own, turns, code) in [(&one, 2, Value::Null), (&two, 1, json!("blocked"))] {
+        let inbox = own.see("inbox", &["--as", &own.who(U)])["data"]["items"].take();
+        let goals = inbox.as_array().unwrap().iter();
+        assert_eq!(
+            goals.filter(|own| own["kind"] == "goal_judge").count(),
+            turns
+        );
+        let rev = own.rev("G3").0.to_string();
+        let args = [
+            &own.text("G3"),
+            "--as",
+            &own.who(U),
+            "--expect",
+            &rev,
+            "--dry-run",
+        ];
+        assert_eq!(own.see("goal achieve", &args)["error"]["code"], code);
+    }
+}
