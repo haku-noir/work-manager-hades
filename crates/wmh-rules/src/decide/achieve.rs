@@ -302,14 +302,25 @@ impl<V: View> Desk<'_, V> {
             _ => self.may_manage_goal(&own)?,
         }
         self.expect(turn.expect, Object::Goal(own.clone()).item(false))?;
+        self.open(obj)?;
+        self.revive_goal(own, &turn.reason)?;
+        Ok(([obj].into(), Decision::Reopen))
+    }
+
+    // ---- 部品 ----
+
+    /// 達成か中止の前に戻し、書いた理由を返す。
+    pub(super) fn revive_goal(
+        &mut self,
+        own: Goal,
+        reason: &String,
+    ) -> Result<Option<TextId>, Stop<V::Error>> {
         let to = match (own.now.state, own.now.version.now) {
             (GoalState::Achieved, _) | (GoalState::Abandoned, Some(_)) => GoalState::Active,
             (GoalState::Abandoned, None) => GoalState::Candidate,
             _ => return Err(Reason::WrongState.stop()),
         };
-
-        self.open(obj)?;
-        let reason = self.write_reason(obj, Some(&turn.reason))?;
+        let reason = self.write_reason(own.id.into(), Some(reason))?;
         if own.now.state == GoalState::Achieved {
             let id = self.now.achievement(own.id)?;
             let id = id.ok_or(Stop::Broken("達成したGoalに達成の記録がない"))?;
@@ -317,10 +328,8 @@ impl<V: View> Desk<'_, V> {
             self.end_achievement(own.id, id, reason)?;
         }
         self.move_goal(own, to, reason)?;
-        Ok(([obj].into(), Decision::Reopen))
+        Ok(reason)
     }
-
-    // ---- 部品 ----
 
     fn may_achieve(&self, own: &Goal) -> Result<(), Stop<V::Error>> {
         self.needs_judgement()?;
@@ -402,7 +411,7 @@ impl<V: View> Desk<'_, V> {
             .push(Change::End(End::Achievement { id, reason, act }))
     }
 
-    fn move_goal(
+    pub(super) fn move_goal(
         &mut self,
         mut own: Goal,
         to: GoalState,

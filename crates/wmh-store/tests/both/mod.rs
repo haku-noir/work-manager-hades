@@ -482,6 +482,24 @@ impl Both {
                 let own = view.doc_text(*doc, *version)?.unwrap();
                 assert_eq!((own.body, own.note), (*body, *note));
             }
+            for obj in world.objects.keys() {
+                // 直接置いた分の操作は、世界には残していない
+                let (own, expected) = (view.turns(*obj)?, world.turns(*obj).unwrap());
+                assert_eq!(own.len(), expected.len(), "{obj}");
+                for (own, mut expected) in own.into_iter().zip(expected) {
+                    if expected.op == UNNAMED {
+                        expected.op = own.op;
+                    }
+                    assert_eq!(own, expected, "{obj}");
+                }
+            }
+            for (id, own) in &world.proxies {
+                assert_eq!(View::proxy(view, *id)?.as_ref(), Some(own));
+            }
+            for id in &world.actors {
+                let expected = world.unreviewed(*id).unwrap();
+                assert_eq!(View::unreviewed(view, *id)?, expected);
+            }
             for on in &world.nodes {
                 let Node::Doc(id) = on else { continue };
                 let sorted = |mut all: Vec<_>| {

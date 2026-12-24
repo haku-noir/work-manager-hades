@@ -52,9 +52,24 @@ impl<V: View> Desk<'_, V> {
             return Err(Reason::WrongState.stop());
         }
 
-        let [below, kept] = self.divide(id, &cancel.keep.iter().copied().collect())?;
-        if let Some(id) = cancel.keep.iter().find(|id| !kept.contains_key(id)) {
-            return Err(Reason::Unfit(Input::Keep).about(about(*id)));
+        self.open(id.into())?;
+        self.halt_task(own, &cancel.keep, cancel.end_runs, &cancel.reason)?;
+        Ok(([id.into()].into(), Decision::Cancel))
+    }
+
+    /// 下の終わっていないTaskと一緒に中止し、書いた理由を返す。
+    pub(super) fn halt_task(
+        &mut self,
+        own: Task,
+        keep: &[TaskId],
+        end_runs: bool,
+        reason: &String,
+    ) -> Result<Option<TextId>, Stop<V::Error>> {
+        let id = own.id;
+        let [below, kept] = self.divide(id, &keep.iter().copied().collect())?;
+        if let Some(id) = keep.iter().find(|id| !kept.contains_key(id)) {
+            let about = [((*id).into(), None)];
+            return Err(Reason::Unfit(Input::Keep).about(about.into()));
         }
         let mut gone = Vec::from([own]);
         gone.extend(below.into_values());
@@ -62,7 +77,7 @@ impl<V: View> Desk<'_, V> {
         for own in &gone {
             runs.extend(self.now.running(own.id)?);
         }
-        if !runs.is_empty() && !cancel.end_runs {
+        if !runs.is_empty() && !end_runs {
             // 読めないTaskの実行で止まるときは、どれかを示さない（WMH-17）
             let mut refs = Vec::new();
             for run in runs {
@@ -71,9 +86,8 @@ impl<V: View> Desk<'_, V> {
             return Err(Reason::RunsLeft.about(refs));
         }
 
-        self.open(id.into())?;
         // 理由は、指定したTaskにだけ残す。下のTaskは公開範囲が違うことがあるので、写さない
-        let reason = self.write_reason(id.into(), Some(&cancel.reason))?;
+        let reason = self.write_reason(id.into(), Some(reason))?;
         let ended: BTreeSet<TaskId> = gone.iter().map(|own| own.id).collect();
         for mut own in gone {
             let event = turn(&mut own, TaskState::Cancelled);
@@ -93,7 +107,7 @@ impl<V: View> Desk<'_, V> {
                 self.leave(&mut own, parent)?;
             }
         }
-        Ok(([id.into()].into(), Decision::Cancel))
+        Ok(reason)
     }
 
     /// 下の終わっていないTaskを、中止するものと残すものに分ける。残すのは、`keep` に挙げたものと、残す
@@ -119,7 +133,7 @@ impl<V: View> Desk<'_, V> {
     }
 
     pub(super) fn reopen_task(&mut self, reopen: &TaskReopen) -> Done<V> {
-        let mut own = self.task(reopen.task)?;
+        let own = self.task(reopen.task)?;
         let (id, who) = (own.id, self.judge.id);
         let parent = own.now.parent;
         // 戻せるかどうかに親の状態が表れるので、外さないときも、先に親を読めるか確かめる（WMH-17）
@@ -154,16 +168,26 @@ impl<V: View> Desk<'_, V> {
         }
 
         self.open(id.into())?;
-        let reason = self.write_reason(id.into(), Some(&reopen.reason))?;
-        // 定義と版は、中止した時のまま。変えずに `ready` にすれば、版は増えない
-        let event = turn(&mut own, TaskState::Draft);
-        self.put(Object::Task(own.clone()))?;
-        self.tell(&own, [event].into(), reason)?;
+        self.revive_task(own.clone(), &reopen.reason)?;
         if let Some(left) = left {
-            self.leave(&mut own, left)?;
+            self.leave(&mut own.clone(), left)?;
             self.bump(left.into())?;
         }
         Ok(([id.into()].into(), Decision::Reopen))
+    }
+
+    /// 中止したTaskを下書きに戻し、書いた理由を返す。定義と版は、中止した時のまま。変えずに `ready` に
+    /// すれば、版は増えない。
+    pub(super) fn revive_task(
+        &mut self,
+        mut own: Task,
+        reason: &String,
+    ) -> Result<Option<TextId>, Stop<V::Error>> {
+        let reason = self.write_reason(own.id.into(), Some(reason))?;
+        let event = turn(&mut own, TaskState::Draft);
+        self.put(Object::Task(own.clone()))?;
+        self.tell(&own, [event].into(), reason)?;
+        Ok(reason)
     }
 
     /// 親から外す。

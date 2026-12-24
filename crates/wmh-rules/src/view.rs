@@ -7,7 +7,7 @@ use alloc::{
 
 use crate::{
     audience::{Audience, Reader},
-    change::{Change, NewText},
+    change::{Change, NewText, State},
     ids::*,
     refs::*,
     reject::Stop,
@@ -174,6 +174,15 @@ pub trait View {
     /// 動いている実行。
     fn running(&self, task: TaskId) -> Result<Option<RunId>, Self::Error>;
 
+    /// 対象の状態が移った履歴。古い順で、作ったことも含む。
+    fn turns(&self, of: Obj) -> Result<Vec<Turned>, Self::Error>;
+
+    /// 代理の記録と、判断した人が確かめた結果。
+    fn proxy(&self, id: ProxyId) -> Result<Option<(Proxy, Option<Reviewed>)>, Self::Error>;
+
+    /// `judge` の判断として残した代理の記録のうち、まだ確かめていないもの。残した順。
+    fn unreviewed(&self, judge: ActorId) -> Result<Vec<Proxy>, Self::Error>;
+
     /// `on` について任せた権利。取り消したものは除く。
     fn grants(&self, on: Node) -> Result<Vec<Grant>, Self::Error>;
 
@@ -192,6 +201,15 @@ pub trait View {
 
     /// すぐ下にある対象。[`View::above`] の逆。
     fn below(&self, of: Node) -> Result<Vec<Node>, Self::Error>;
+}
+
+/// 状態が移ったこと。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Turned {
+    pub op: OpId,
+    /// 作ったときは、ない。
+    pub from: Option<State>,
+    pub to: State,
 }
 
 /// 内容の元。
@@ -320,6 +338,7 @@ pub fn readable<V: View>(
 /// [`View::integrated_into`]、[`View::used_corrected`]、[`View::users`]、
 /// [`View::assessment`]、[`View::achievement`]、[`View::is_lost`]、[`View::is_erased`]、
 /// [`View::artifact_version`]、[`View::is_accepted`]、[`View::doc_body`]、[`View::citing`]、[`View::related`]、
+/// [`View::turns`]、[`View::proxy`]、[`View::unreviewed`]、
 /// [`View::own_values`]、[`View::asked_on`]、[`View::conclusion`]、[`View::group`] は、重ねる前の答えを返す。
 pub(crate) struct Overlay<'a, V> {
     base: &'a V,
@@ -705,6 +724,18 @@ impl<V: View> View for Overlay<'_, V> {
 
     fn running(&self, task: TaskId) -> Result<Option<RunId>, V::Error> {
         self.base.running(task)
+    }
+
+    fn turns(&self, of: Obj) -> Result<Vec<Turned>, V::Error> {
+        self.base.turns(of)
+    }
+
+    fn proxy(&self, id: ProxyId) -> Result<Option<(Proxy, Option<Reviewed>)>, V::Error> {
+        self.base.proxy(id)
+    }
+
+    fn unreviewed(&self, judge: ActorId) -> Result<Vec<Proxy>, V::Error> {
+        self.base.unreviewed(judge)
     }
 
     fn grants(&self, on: Node) -> Result<Vec<Grant>, V::Error> {

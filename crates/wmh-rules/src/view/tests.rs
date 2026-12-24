@@ -376,6 +376,15 @@ fn a_failed_read_is_passed_on() {
         fn running(&self, _: TaskId) -> Result<Option<RunId>, Self::Error> {
             Err("running")
         }
+        fn turns(&self, _: Obj) -> Result<Vec<Turned>, Self::Error> {
+            Err("turns")
+        }
+        fn proxy(&self, _: ProxyId) -> Result<Option<(Proxy, Option<Reviewed>)>, Self::Error> {
+            Err("proxy")
+        }
+        fn unreviewed(&self, _: ActorId) -> Result<Vec<Proxy>, Self::Error> {
+            Err("unreviewed")
+        }
         fn grants(&self, _: Node) -> Result<Vec<Grant>, Self::Error> {
             Err("grants")
         }
@@ -437,6 +446,9 @@ fn a_failed_read_is_passed_on() {
     assert_eq!(over.own_values(thing.into()), Err("own_values"));
     assert_eq!(over.doc_body(DocId(id(1)), first), Err("doc_body"));
     assert_eq!(over.citing(DocId(id(1))), Err("citing"));
+    assert_eq!(over.turns(thing.into()), Err("turns"));
+    assert_eq!(over.proxy(ProxyId(id(1))), Err("proxy"));
+    assert_eq!(over.unreviewed(ActorId(id(1))), Err("unreviewed"));
     let related = over.related(thing.into(), Role::Related);
     assert_eq!(related, Err("related"));
     assert_eq!(over.conclusion(asked, first), Err("conclusion"));

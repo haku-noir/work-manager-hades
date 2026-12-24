@@ -183,6 +183,7 @@ pub fn check_source(world: &World, request: &Request, op: &Op, outcome: &Outcome
         Op::DocAdd(_) => made(Kind::Doc),
         Op::DocRevise(own) => own.doc.into(),
         Op::LinkAdd(own) | Op::LinkRemove(own) => own.from,
+        Op::Review(own) => world.proxies[&own.items[0].record].0.obj,
         Op::QuestionDefer(own) => own.question.into(),
         Op::QuestionWithdraw(own) | Op::QuestionReopen(own) => own.question.into(),
     };
@@ -780,13 +781,29 @@ fn lose(world: &mut World, dice: &[u8]) {
 }
 
 /// 一つの列を最後まで行い、起きたことの名前を集める。
-fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
+fn run(world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
+    walk(world, steps, read_all, &mut |_, _| {}, seen);
+}
+
+/// `read` で組み立てた列を最後まで行い、通った操作を、何番目かと一緒に `passed` に渡す。
+pub fn run_with(world: World, steps: &[Dice], read: Read, passed: &mut dyn FnMut(usize, &Op)) {
+    walk(world, steps, read, passed, &mut BTreeSet::new());
+}
+
+/// 目から、今の世界に合わせた操作を組み立てるもの。
+type Read = fn(&[u8], &World) -> (Request, Op);
+
+fn walk(
+    mut world: World,
+    steps: &[Dice],
+    read: Read,
+    passed: &mut dyn FnMut(usize, &Op),
+    seen: &mut BTreeSet<String>,
+) {
     let mut loosened = visibility::loosened(&world);
-    for dice in steps {
+    for (at, dice) in steps.iter().enumerate() {
         lose(&mut world, dice);
-        let (request, op) = read_all(dice, &world);
-        let before = Before::new(&world);
-        let old = world.clone();
+        let (request, op) = read(dice, &world);
         let decided = world.decide(&request, &op);
         let is_task = matches!(
             op,
@@ -820,6 +837,7 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
             op,
             Op::DocAdd(_) | Op::DocRevise(_) | Op::LinkAdd(_) | Op::LinkRemove(_)
         );
+        let reviews = matches!(op, Op::Review(_));
         let asks = matches!(
             op,
             Op::QuestionAsk(_)
@@ -830,28 +848,46 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                 | Op::QuestionDefer(_)
                 | Op::QuestionReopen(_)
         );
-        if is_task || is_run || judges || is_goal || judges_goal || asks || is_artifact || is_doc {
+        if is_task
+            || is_run
+            || judges
+            || is_goal
+            || judges_goal
+            || asks
+            || is_artifact
+            || is_doc
+            || reviews
+        {
             let allowed = match is_run {
-                _ if is_doc => tasks::people(&old, &request)
-                    .is_some_and(|own| docs::allowed(&old, &request, &op, &own.1)),
-                _ if is_artifact => tasks::people(&old, &request)
-                    .is_some_and(|own| artifacts::allowed(&old, &request, &op, own.0.id)),
-                _ if asks => tasks::people(&old, &request)
-                    .is_some_and(|own| questions::allowed(&old, &request, &op, &own)),
-                _ if judges_goal => tasks::people(&old, &request)
-                    .is_some_and(|own| achieve::allowed(&old, &request, &op, &own.1)),
-                _ if is_goal => tasks::people(&old, &request)
-                    .is_some_and(|own| goals::allowed(&old, &request, &op, &own.1)),
-                _ if judges => tasks::people(&old, &request)
-                    .is_some_and(|own| accept::allowed(&old, &request, &op, &own.1)),
-                true => tasks::people(&old, &request)
-                    .is_some_and(|own| runs::allowed(&old, &request, &op, own.0.id)),
-                false => tasks::allowed(&old, &request, &op),
+                _ if reviews => {
+                    let Op::Review(review) = &op else { panic!() };
+                    let people = tasks::people(&world, &request);
+                    people.is_some_and(|(by, judge)| {
+                        by.id == judge.id && review::allowed(&world, &request, review, &by)
+                    })
+                }
+                _ if is_doc => tasks::people(&world, &request)
+                    .is_some_and(|own| docs::allowed(&world, &request, &op, &own.1)),
+                _ if is_artifact => tasks::people(&world, &request)
+                    .is_some_and(|own| artifacts::allowed(&world, &request, &op, own.0.id)),
+                _ if asks => tasks::people(&world, &request)
+                    .is_some_and(|own| questions::allowed(&world, &request, &op, &own)),
+                _ if judges_goal => tasks::people(&world, &request)
+                    .is_some_and(|own| achieve::allowed(&world, &request, &op, &own.1)),
+                _ if is_goal => tasks::people(&world, &request)
+                    .is_some_and(|own| goals::allowed(&world, &request, &op, &own.1)),
+                _ if judges => tasks::people(&world, &request)
+                    .is_some_and(|own| accept::allowed(&world, &request, &op, &own.1)),
+                true => tasks::people(&world, &request)
+                    .is_some_and(|own| runs::allowed(&world, &request, &op, own.0.id)),
+                false => tasks::allowed(&world, &request, &op),
             };
             assert_eq!(decided.is_ok(), allowed, "{decided:?} {request:?} {op:?}");
         }
         match decided {
             Ok(outcome) => {
+                let before = Before::new(&world);
+                let old = world.clone();
                 world.apply(&outcome);
                 check_source(&world, &request, &op, &outcome);
                 check_words(&outcome);
@@ -865,6 +901,9 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                     }
                     _ if is_artifact => {
                         artifacts::check(&world, &old, &request, &op, &outcome, seen);
+                    }
+                    Op::Review(review) => {
+                        review::check(&world, &old, &request, review, &outcome, seen);
                     }
                     _ if is_doc => docs::check(&world, &old, &request, &op, &outcome, seen),
                     _ if asks => {
@@ -890,8 +929,11 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                 goals::check_circles(&world);
                 questions::check_settled(&world);
                 docs::check_successors(&world);
+                review::check_kept(&world, &old, &outcome);
                 achieve::check_standing(&world);
                 visibility::check_sources(&world, &old, &op, &mut loosened);
+                always::check(&world, &old, &request, &op, &outcome);
+                passed(at, &op);
                 let name = format!("{op:?}");
                 seen.insert(name.split('(').next().unwrap().into());
                 seen.extend(outcome.warnings.first().map(|_| "Warning".into()));
@@ -916,7 +958,7 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
 }
 
 /// 列を始める世界。
-const STARTS: [fn() -> World; 8] = [
+pub const STARTS: [fn() -> World; 9] = [
     World::team,
     World::with_nodes,
     World::with_records,
@@ -925,6 +967,7 @@ const STARTS: [fn() -> World; 8] = [
     World::with_questions,
     World::with_artifacts,
     World::with_docs,
+    World::with_proxies,
 ];
 
 /// 出発の世界ごとに分けて、並べて流す。
@@ -950,19 +993,20 @@ every_step_keeps_the_rules! {
     every_step_on_questions_keeps_the_rules: 5,
     every_step_on_artifacts_keeps_the_rules: 6,
     every_step_on_docs_keeps_the_rules: 7,
+    every_step_on_proxies_keeps_the_rules: 8,
 }
 
 /// 上の試験が空振りでないこと。どの操作も通り、どの断る理由も起きる。
 #[test]
 fn every_outcome_happens() {
     // 列は互いに関わらないので、分けて並べて流す
-    let all = fixed(many(dice(), 40), 16_000);
+    let all = fixed(many(dice(), 40), 18_000);
     let seen: Vec<BTreeSet<String>> = std::thread::scope(|scope| {
-        let parts = all.chunks(2_000).map(|part| {
+        let parts = all.chunks(2_250).map(|part| {
             scope.spawn(move || {
                 let mut seen = BTreeSet::new();
                 for (at, steps) in part.iter().enumerate() {
-                    run(STARTS[at % 8](), steps, &mut seen);
+                    run(STARTS[at % 9](), steps, &mut seen);
                 }
                 seen
             })
@@ -1288,6 +1332,23 @@ fn every_outcome_happens() {
         "前の版を挙げているtaskを知らせる",
         "前の版を挙げているgoalを知らせる",
         "送れない相手が前の版を挙げている",
+        "Review",
+        "代理の記録を認める",
+        "代理の記録に認めない印だけを付ける",
+        "taskのreadyを取り消す",
+        "taskのcancelを取り消す",
+        "taskのacceptを取り消す",
+        "taskのgrantを取り消す",
+        "taskのpermitを取り消す",
+        "goalのreadyを取り消す",
+        "goalのcancelを取り消す",
+        "goalのachieveを取り消す",
+        "goalのgrantを取り消す",
+        "questionのconcludeを取り消す",
+        "取り消した判断を使っている相手がいる",
+        "依頼と一緒に下も中止する",
+        "NotJudge",
+        "AlreadyReviewed",
     ];
     let expected: BTreeSet<_> = expected.map(String::from).into();
     let missing: Vec<_> = expected.difference(&seen).collect();

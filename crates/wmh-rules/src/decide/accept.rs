@@ -167,6 +167,20 @@ impl<V: View> Desk<'_, V> {
 
     // ---- 部品 ----
 
+    /// 代理の受入を取り消し、受入待ちに戻す。書いた理由を返す。
+    pub(super) fn unaccept(
+        &mut self,
+        mut own: Task,
+        accepted: &Acceptance,
+        reason: &String,
+    ) -> Result<Option<TextId>, Stop<V::Error>> {
+        let report = self.judged(accepted.report)?.id;
+        let reason = self.write_reason(report.into(), Some(reason))?;
+        self.end_acceptance(accepted, reason)?;
+        self.move_judged(&mut own, TaskState::InReview, report, reason)?;
+        Ok(reason)
+    }
+
     /// 判断する報告。
     fn judged(&self, id: ReportId) -> Result<Report, Stop<V::Error>> {
         self.seen(id.into(), || [(id.into(), None)].into())?;

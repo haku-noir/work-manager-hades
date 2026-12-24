@@ -3,14 +3,14 @@
 use std::collections::BTreeSet;
 
 use rusqlite::{Connection, OptionalExtension, Row};
-use wmh_rules::change::{Field, NewText};
+use wmh_rules::change::{Field, NewText, Value};
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj, Ref, Spot, Unit};
 use wmh_rules::rows::*;
-use wmh_rules::{Audience, Source, TextAudience, View};
+use wmh_rules::{Audience, Source, TextAudience, Turned, View};
 
 use crate::StoreError;
-use crate::codec::{audience, broken, named, optional_ulid, ulid};
+use crate::codec::{audience, broken, named, optional_ulid, read_event_value, ulid};
 
 /// 一つの時点の、DBの内容
 ///
@@ -478,6 +478,22 @@ pub(crate) fn permit(row: &Row) -> Result<Permit, StoreError> {
         id: PermitId(ulid(row, "id")?),
         task: TaskId(ulid(row, "task")?),
         to: ActorId(ulid(row, "to_actor")?),
+        act: act(row)?,
+    })
+}
+
+fn proxy(row: &Row) -> Result<Proxy, StoreError> {
+    let version: Option<u32> = row.get("version")?;
+    Ok(Proxy {
+        id: ProxyId(ulid(row, "id")?),
+        decision: named(row, "decision", Decision::from_name)?,
+        obj: Obj {
+            kind: named(row, "obj_kind", Kind::from_name)?,
+            id: ulid(row, "obj_id")?,
+        },
+        version: version.and_then(Ver::new),
+        record: optional_ulid(row, "record")?,
+        own_result: row.get("own_result")?,
         act: act(row)?,
     })
 }
@@ -984,6 +1000,38 @@ impl View for DbView<'_> {
     fn running(&self, task: TaskId) -> Result<Option<RunId>, StoreError> {
         let sql = "SELECT id FROM runs WHERE task = ?1 AND state = 'running'";
         self.one(sql, task.0.to_string(), |row| Ok(RunId(ulid(row, "id")?)))
+    }
+
+    fn turns(&self, of: Obj) -> Result<Vec<Turned>, StoreError> {
+        let sql = "SELECT * FROM events WHERE obj_kind = ?1 AND obj_id = ?2
+                   AND to_value GLOB 'state:*' ORDER BY seq";
+        let state = |row: &Row, value| match read_event_value(row, of.kind, value, "to_text")? {
+            Some(Value::State(own)) => Ok(Some(own)),
+            None => Ok(None),
+            Some(_) => Err(broken()),
+        };
+        self.all(sql, (of.kind.name(), of.id.to_string()), |row| {
+            Ok(Turned {
+                op: OpId(ulid(row, "op_id")?),
+                from: state(row, "from_value")?,
+                to: state(row, "to_value")?.ok_or_else(broken)?,
+            })
+        })
+    }
+
+    fn proxy(&self, id: ProxyId) -> Result<Option<(Proxy, Option<Reviewed>)>, StoreError> {
+        let sql = "SELECT * FROM proxy_reviews LEFT JOIN acts USING (op_id) WHERE id = ?1";
+        self.one(sql, id.0.to_string(), |row| {
+            let result: Option<String> = row.get("result")?;
+            let read = |own: String| Reviewed::from_name(&own).ok_or_else(broken);
+            Ok((proxy(row)?, result.map(read).transpose()?))
+        })
+    }
+
+    fn unreviewed(&self, judge: ActorId) -> Result<Vec<Proxy>, StoreError> {
+        let sql = "SELECT * FROM proxy_reviews LEFT JOIN acts USING (op_id)
+                   WHERE decided_by = ?1 AND ended_op IS NULL ORDER BY seq, id";
+        self.all(sql, [judge.0.to_string()], proxy)
     }
 
     fn grants(&self, on: Node) -> Result<Vec<Grant>, StoreError> {

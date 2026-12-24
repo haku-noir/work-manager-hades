@@ -638,9 +638,9 @@ proptest! {
     #[test]
     fn wmh_17_no_answer_depends_on_a_withheld_value(
         steps in many(dice(), 1..20),
-        start in 0..5usize,
+        start in 0..6usize,
     ) {
-        let starts = [World::with_records, World::with_tasks, World::with_questions, World::with_artifacts, World::with_docs];
+        let starts = [World::with_records, World::with_tasks, World::with_questions, World::with_artifacts, World::with_docs, World::with_proxies];
         let mut world = starts[start]();
         for dice in &steps {
             let (request, op) = read_all(dice, &world);

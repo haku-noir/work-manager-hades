@@ -29,6 +29,8 @@ struct Broken {
     conclusions: Vec<Conclusion>,
     artifact_versions: Vec<ArtifactVersion>,
     doc_versions: BTreeMap<(DocId, Ver), (TextId, Option<TextId>)>,
+    turned: BTreeMap<Obj, Vec<Turned>>,
+    proxies: BTreeMap<ProxyId, (Proxy, Option<Reviewed>)>,
     /// 結んだ参照の行、結ぶ側、役割。
     related: Vec<(RefId, Obj, Role)>,
     groups: BTreeMap<GroupId, (TextId, Vec<QuestionId>)>,
@@ -250,6 +252,20 @@ impl View for Broken {
         self.read(self.running.filter(|_| task.0.bits().is_multiple_of(2)))
     }
 
+    fn turns(&self, of: Obj) -> Result<Vec<Turned>, Self::Error> {
+        self.read(self.turned.get(&of).cloned().unwrap_or_default())
+    }
+
+    fn proxy(&self, id: ProxyId) -> Result<Option<(Proxy, Option<Reviewed>)>, Self::Error> {
+        self.read(self.proxies.get(&id).cloned())
+    }
+
+    fn unreviewed(&self, judge: ActorId) -> Result<Vec<Proxy>, Self::Error> {
+        let own = self.proxies.values();
+        let own = own.filter(|own| own.0.act.decided_by == judge && own.1.is_none());
+        self.read(own.map(|own| own.0.clone()).collect())
+    }
+
     fn grants(&self, on: Node) -> Result<Vec<Grant>, Self::Error> {
         let grants = self.handed.values().filter_map(|(own, _)| match own {
             Handed::Grant(own) if own.on == on => Some(own.clone()),
@@ -335,6 +351,8 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
         conclusions: world.conclusions.clone(),
         artifact_versions: world.artifact_versions.clone(),
         doc_versions: world.doc_versions.clone(),
+        turned: world.turned.clone(),
+        proxies: world.proxies.clone(),
         related: related.collect(),
         groups: world
             .groups
@@ -358,7 +376,7 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
         let node = |die: usize| world.nodes[usize::from(fault[die]) % world.nodes.len()];
         let person = |die: usize| world.actors[usize::from(fault[die]) % world.actors.len()];
         let project = |die: usize| world.projects[usize::from(fault[die]) % world.projects.len()];
-        match fault[0] % 39 {
+        match fault[0] % 42 {
             28 if fault[1].is_multiple_of(2) => broken.criteria.clear(),
             28 => broken.achieved.clear(),
             29 => broken.goal_versions.clear(),
@@ -367,6 +385,23 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
             33 => broken.groups.clear(),
             36 => broken.artifact_versions.clear(),
             37 => broken.doc_versions.clear(),
+            // 違う代理の記録が返るか、記録の対象がない
+            39 => {
+                for own in broken.proxies.values_mut() {
+                    match fault[1].is_multiple_of(2) {
+                        true => own.0.id = ProxyId(Ulid::from_bits(5)),
+                        false => own.0.obj = TaskId(Ulid::from_bits(5)).into(),
+                    }
+                }
+            }
+            40 => broken.turned.clear(),
+            41 => {
+                for own in broken.objects.values_mut() {
+                    if let Object::Task(own) = own {
+                        own.now.parent = Some(TaskId(Ulid::from_bits(5)));
+                    }
+                }
+            }
             // 後の文書が、ないか、自分に戻る
             38 => {
                 for own in broken.objects.values_mut() {
@@ -640,8 +675,9 @@ fn judge_goal_known(dice: &[u8], world: &World) -> (Request, Op) {
 
 /// 起きたことの名前を返す。
 fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'static str> {
-    let mut world = match last[2] % 6 {
+    let mut world = match last[2] % 7 {
         5 => World::with_docs(),
+        6 => World::with_proxies(),
         3 => World::with_artifacts(),
         0 => World::with_tasks(),
         1 => World::with_records(),
@@ -654,7 +690,7 @@ fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'stat
             world.apply(&outcome);
         }
     }
-    let (request, op) = match last[4] % 17 {
+    let (request, op) = match last[4] % 20 {
         0 | 1 => leaks::replace_inputs(last, &world),
         2 => turn_known(last, &world),
         3 | 5 => cancel_known(last, &world),
@@ -665,6 +701,7 @@ fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'stat
         11 => settle_known(last, &world),
         13 => read_only_artifacts(last, &world),
         15 | 16 => read_only_docs(last, &world),
+        17..20 => read_only_reviews(last, &world),
         7 | 9 => judge_goal_known(last, &world),
         _ => read_all(last, &world),
     };
@@ -691,6 +728,13 @@ fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'stat
     let reader = Reader::Ai(provider("claude"));
     for group in world.groups.keys() {
         let got = shows_group_title(&broken, &reader, *group);
+        seen.extend(match got {
+            Err(Stop::Read(error) | Stop::Broken(error)) => Some(error),
+            _ => None,
+        });
+    }
+    for judge in &world.actors {
+        let got = unreviewed(&broken, &reader, *judge);
         seen.extend(match got {
             Err(Stop::Read(error) | Stop::Broken(error)) => Some(error),
             _ => None,
@@ -729,10 +773,10 @@ proptest! {
 #[test]
 fn every_way_to_stop_happens() {
     let cases = (many(dice(), 12), many(dice(), 3), dice(), any::<bool>());
-    let cases = fixed(cases, 32_000);
+    let cases = fixed(cases, 48_000);
     // 互いに関わらないので、分けて並べて流す
     let seen: Vec<BTreeSet<_>> = std::thread::scope(|scope| {
-        let parts = cases.chunks(4_000).map(|part| {
+        let parts = cases.chunks(6_000).map(|part| {
             let run = |(steps, faults, last, repeat): &(Vec<_>, Vec<_>, _, _)| {
                 run(steps, faults, last, *repeat)
             };
@@ -768,6 +812,9 @@ fn every_way_to_stop_happens() {
         "成果物の版がない",
         "文書の版がない",
         "後の文書がない",
+        "違う代理の記録が返った",
+        "代理の記録の対象がない",
+        "上のTaskがない",
         "決める問いに宛先がない",
         "終結した問いに答えがない",
         "組がない",

@@ -18,7 +18,7 @@ fn mine(report: &Report, who: ActorId) -> bool {
 }
 
 /// 今も効く許可があるか。許した人の条件は、さかのぼる判定で見る。
-fn permitted(world: &World, who: ActorId, task: TaskId) -> bool {
+pub fn permitted(world: &World, who: ActorId, task: TaskId) -> bool {
     world.live().any(|own| match own {
         Handed::Permit(own) => {
             let giver = own.act.decided_by;
