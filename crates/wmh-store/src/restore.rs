@@ -213,12 +213,12 @@ impl Store {
                     at: request.at,
                     by: Some(by),
                     deadline,
-                    behind: !ahead.is_empty(),
+                    behind: !(sure && ahead.is_empty()),
                 };
                 previous = Some(self.make_here(&making, &local)?.place);
                 // まだ当てていない行があるのに、覚えている行を進めて確定すると、ここで止まったときに、次に戻す
                 // ときには見落とす
-                match ahead.is_empty() {
+                match sure && ahead.is_empty() {
                     true => tx.commit().map_err(StoreError::from)?,
                     false => drop(tx),
                 }
@@ -403,6 +403,11 @@ impl Store {
 }
 
 impl Known<'_> {
+    /// 今のDBが、記録より古くないと言えるか
+    fn is_current(&self) -> bool {
+        self.sure && self.ahead.is_empty()
+    }
+
     /// 今のDBにある対象
     fn present(&self, obj: Obj) -> Result<Option<Object>, StoreError> {
         let found = self.now.as_ref().map(|now| now.object(obj));
@@ -471,7 +476,7 @@ impl Known<'_> {
         for (obj, (old, new)) in &turned {
             let mut users = users(view, *obj)?;
             // 記録がDBより先に進んでいれば、今のDBの関係は、厳しくなった時のものと限らない
-            if let Some(now) = self.now.as_ref().filter(|_| self.ahead.is_empty()) {
+            if let Some(now) = self.now.as_ref().filter(|_| self.is_current()) {
                 for known in self::users(now, *obj)? {
                     users.remove(&known);
                 }
@@ -519,7 +524,7 @@ impl Known<'_> {
         let ((_, version, _), (rev, used)) = (facts(&old).ok_or_else(broken)?, read(Some(&old)));
         let now = self.present(obj)?;
         let (now_rev, now_used) = read(now.as_ref());
-        let known = now.is_some() && self.ahead.is_empty();
+        let known = now.is_some() && self.is_current();
         // 上限までの番号は、どれも使ったかもしれない
         let least = if known { 0 } else { self.limit.clone()? };
         let kept = known && now_rev == rev && turned.is_none();

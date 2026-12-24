@@ -1592,6 +1592,179 @@ fn a_provider_named_like_a_line_is_no_line() {
     assert!(restore(&store, backup.id, NOON).complete);
 }
 
+/// WMH-36、37。今のDBが古い写しに替わり、記録も欠けている。DBが覚えている行そのものがなくても、その先があったと
+/// 分かれば、番号も値も今のDBのものを信じず、承知した印を求める
+#[test]
+fn wmh_36_37_an_old_database_with_a_torn_record_needs_consent() {
+    let all = [
+        "seen",
+        "middle",
+        "ends",
+        "seen and after",
+        "after",
+        "all",
+        "anew",
+        "taken out",
+    ];
+    std::thread::scope(|scope| {
+        for how in all {
+            for refused_first in [true, false] {
+                scope.spawn(move || old_and_torn(how, refused_first));
+            }
+        }
+    });
+}
+
+fn old_and_torn(how: &str, refused_first: bool) {
+    let dir = TempDir::new("old-and-torn");
+    let root = made(&dir, "root");
+    let store = patient(&root);
+    let project = new_project(&store, NOON);
+    let backup = now(&store, NOON);
+    for _ in 0..6 {
+        now(&store, NOON);
+    }
+    let old = fs::read(db(&root)).unwrap();
+    let seen = notes::read(&folder(&root)).unwrap().bodies().len() - 1;
+    let record = backups(&root).join("notes.jsonl");
+    if how == "anew" {
+        fs::remove_file(&record).unwrap();
+    }
+    // 行が抜けて、後の行が前へずれ、時刻も同じなら、途切れだけで見分ける
+    let time = NOON + u64::from(how != "taken out");
+    for own in [Permission::Deny, Permission::Allow, Permission::Deny] {
+        turn(&store, project, own, time);
+    }
+    applied(edit(&store, project, time));
+    let used = rev(&store, project);
+    let _ = fs::remove_file(wal(&root));
+    fs::write(db(&root), old).unwrap();
+    // 行の初めの一文字だけを変える
+    let mut bytes = fs::read(&record).unwrap();
+    let starts = bytes
+        .split_inclusive(|own| *own == b'\n')
+        .scan(0, |at, own| {
+            *at += own.len();
+            Some(*at - own.len())
+        });
+    let starts: Vec<usize> = starts.collect();
+    let last = starts.len() - 1;
+    let gone: Vec<usize> = match how {
+        "seen" => vec![seen],
+        "middle" => vec![seen + 1],
+        "ends" => vec![last],
+        "seen and after" => vec![seen, seen + 1],
+        "after" => (seen + 1..=last).collect(),
+        "all" => (seen..=last).collect(),
+        _ => Vec::new(),
+    };
+    assert!(how == "anew" || last > seen + 1, "{how}");
+    for at in gone {
+        bytes[starts[at]] = b'x';
+    }
+    if how == "taken out" {
+        bytes.drain(starts[1]..starts[seen + 1]);
+    }
+    fs::write(&record, bytes).unwrap();
+    let request = by_person(&store, NOON + 2);
+    let from = Source::Id(backup.id);
+    // 断られると、記録に一行増える。初めから承知して戻す場合も見る
+    if refused_first {
+        let refused = restore_by(&store, &request, from, false);
+        let expected = Err(ChangeError::Store(StoreError::CannotReapply));
+        assert_eq!(refused, expected, "{how}");
+    }
+    let done = restore_by(&store, &request, from, true).unwrap().unwrap();
+    assert!(done.skipped && !done.complete, "{how}");
+    assert!(rev(&store, project) > used, "{how}");
+    let lost = how == "after" || how == "all";
+    assert_eq!(open(&store, project), lost, "{how}");
+}
+
+/// WMH-36。今のDBが記録より新しければ、記録の終わりが欠けていても、番号も値も、今のDBのものを引き継ぐ
+#[test]
+fn wmh_36_a_current_database_is_believed_without_its_record() {
+    for how in ["none", "cut", "broken"] {
+        let dir = TempDir::new("current");
+        let root = made(&dir, "root");
+        let store = patient(&root);
+        let project = new_project(&store, NOON);
+        let backup = now(&store, NOON);
+        turn(&store, project, Permission::Deny, NOON);
+        turn(&store, project, Permission::Allow, NOON);
+        let used = rev(&store, project);
+        let record = backups(&root).join("notes.jsonl");
+        let mut bytes = fs::read(&record).unwrap();
+        let last = notes::lines(&bytes, 0).pop().unwrap().at as usize;
+        match how {
+            "cut" => bytes.truncate(last),
+            "broken" => bytes[last] = b'x',
+            _ => bytes.clear(),
+        }
+        fs::write(&record, bytes).unwrap();
+        let done = restore(&store, backup.id, NOON + 1);
+        assert!(done.complete && !done.skipped, "{how}");
+        assert_eq!(
+            (open(&store, project), rev(&store, project)),
+            (true, used + 1)
+        );
+    }
+}
+
+/// WMH-26、32、37。記録に書けなかった不可がDBにだけ残り、記録も失われたとき、控えから戻ってくる対象と、戻って
+/// くる元の関係にも、その不可が伝わる
+#[test]
+fn wmh_32_37_an_unsaid_closing_reaches_what_comes_back() {
+    for (how, broken) in [
+        ("kept", false),
+        ("lost", false),
+        ("lost", true),
+        ("lost and old", false),
+    ] {
+        let dir = TempDir::new("unsaid-reaches");
+        let root = made(&dir, "root");
+        let store = patient(&root);
+        let [source, joined] = [0; 2].map(|_| new_task(&store, NOON, &[]));
+        let before = now(&store, NOON);
+        let op = edit_task(joined, "元を足す", &[source.into()]);
+        applied(run(&store, &by_person(&store, NOON), &op));
+        let away = new_task(&store, NOON, &[source.into()]);
+        let backup = now(&store, NOON);
+        restore(&store, before.id, NOON);
+        let record = backups(&root).join("notes.jsonl");
+        super::backup::read_only(&record, true);
+        turn_task(&store, source, Permission::Deny, NOON);
+        super::backup::read_only(&record, false);
+        assert!(open_task(&store, joined));
+        let unsaid = view(&store, |view| notes::unsaid(view.0).unwrap());
+        assert_eq!(unsaid.len(), 1, "{how}");
+        let request = by_person(&store, NOON + 1);
+        if how != "kept" {
+            fs::remove_file(&record).unwrap();
+        }
+        if how == "lost and old" {
+            // DBの知らない所で、記録が始め直されている
+            let other = made(&dir, "other");
+            now(&patient(&other), NOON);
+            fs::copy(backups(&other).join("notes.jsonl"), &record).unwrap();
+        }
+        if broken {
+            // `unsaid` は読めるまま、ほかの所だけを壊す
+            let conn = raw(&root);
+            conn.execute_batch("PRAGMA foreign_keys = OFF; DROP TABLE texts;")
+                .unwrap();
+        }
+        let done = restore_by(&store, &request, Source::Id(backup.id), true);
+        let done = done.unwrap().unwrap();
+        assert_eq!(done.complete, how == "kept", "{how}");
+        assert_eq!(
+            [source, joined, away].map(|own| open_task(&store, own)),
+            [false; 3],
+            "{how} {broken}"
+        );
+    }
+}
+
 /// 無作為の数
 struct Dice(u64);
 
@@ -1703,8 +1876,8 @@ struct Walk {
     erased: BTreeSet<(String, String)>,
     /// 最後に戻した控え
     last: Option<Ulid>,
-    /// 前のDBの本体の写しと、その時からの `truth`
-    old: Option<(Vec<u8>, Truth)>,
+    /// 前のDBの本体の写しと、その時からの `truth`、写した時刻
+    old: Option<(Vec<u8>, Truth, u64)>,
     /// ほかの場所へ写した控え
     away: Vec<Backup>,
     /// 番号を飛ばす次の復旧まで、空ける時刻（12章の残る穴）
@@ -1811,7 +1984,22 @@ impl Walk {
                 ];
                 all.into()
             }
-            // 上限を失った後に、また同じ控えから戻す
+            // 記録が欠けたまま今のDBが古い写しに替わるか、上限を失った後に、また同じ控えから戻す
+            2 if self.lossy && self.dice.roll(2) == 0 => {
+                let task = self.dice.roll(self.tasks.len());
+                let all = [
+                    Act::Backup(0),
+                    Act::Snapshot,
+                    Act::Edit(task, None),
+                    Act::Edit(task, None),
+                    Act::Judge(root, true),
+                    Act::Judge(root, false),
+                    Act::Lose,
+                    Act::Restore(0, 1),
+                    Act::Edit(task, None),
+                ];
+                all.into()
+            }
             2 if self.lossy => {
                 let task = self.dice.roll(self.tasks.len());
                 let all = [
@@ -1865,7 +2053,10 @@ impl Walk {
                 self.marks[slot] = Some(own);
             }
             Act::Snapshot => self.snapshot(),
-            Act::Lose => self.lose(1),
+            Act::Lose => {
+                let how = 1 + self.dice.roll(3);
+                self.lose(how);
+            }
             Act::Restore(slot, harm) => self.restore(self.marks[slot], Some(harm)),
             Act::Undo(harm) => self.restore(self.previous, Some(harm)),
             _ => {}
@@ -1892,8 +2083,9 @@ impl Walk {
 
     /// 今のDBの本体を写しておく。記録に書けていない分があれば、写さない
     fn snapshot(&mut self) {
-        if !self.unsaid && !self.lossy {
-            self.old = Some((fs::read(db(&self.root)).unwrap(), self.truth.clone()));
+        if !self.unsaid {
+            let bytes = fs::read(db(&self.root)).unwrap();
+            self.old = Some((bytes, self.truth.clone(), self.time));
         }
     }
 
@@ -2114,7 +2306,7 @@ impl Walk {
                 self.done.clear();
                 self.count("broken");
             }
-            1 if !self.lossy => {
+            1 => {
                 // 記録が進んでいなければ、古いことに気づけない（12章）
                 let last = |bytes: &[u8]| {
                     let path = self.root.join("old.sqlite3");
@@ -2125,12 +2317,16 @@ impl Walk {
                     sum
                 };
                 let record = notes::read(&folder(&self.root)).unwrap();
+                let old = self.old.as_ref().map_or(0, |own| own.2);
+                let late = record.bodies().into_iter().any(|own| {
+                    (own["kind"] == "limit" || own["kind"] == "shut")
+                        && own["at"].as_u64().is_some_and(|own| own > old)
+                });
                 let grown = |bytes: &[u8]| {
-                    record
-                        .after(&last(bytes))
-                        .is_some_and(|own| !own.is_empty())
+                    let after = record.after(&last(bytes));
+                    late || after.is_some_and(|own| !own.is_empty())
                 };
-                if let Some((bytes, truth)) = self.old.as_ref().filter(|own| grown(&own.0)) {
+                if let Some((bytes, truth, _)) = self.old.as_ref().filter(|own| grown(&own.0)) {
                     let _ = fs::remove_file(wal(&self.root));
                     fs::write(db(&self.root), bytes).unwrap();
                     before = truth.clone();

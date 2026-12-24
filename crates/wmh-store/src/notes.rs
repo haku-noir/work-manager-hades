@@ -194,8 +194,7 @@ impl Record {
 
     /// 最後の行が、壊れていないか。書いている途中で切れた行は、確定していないので、壊れているとは見ない
     pub fn ends_whole(&self) -> bool {
-        let last = self.0.split_inclusive(|own| *own == b'\n').next_back();
-        last.is_none_or(|own| !own.ends_with(b"\n") || !lines(own, 0).is_empty())
+        ends_whole(&self.0)
     }
 
     pub fn holds(&self, seen: &str) -> bool {
@@ -228,15 +227,53 @@ impl Record {
             .collect()
     }
 
-    /// 今のDBが覚えている最後の行より後の行と、途切れていないか。どの種類の行でも、DBが古い印になる。覚えて
-    /// いる行がなければ、DBの方が新しいので、何もない
+    /// 今のDBが覚えている最後の行より後の行と、それで全部だと言えるか。どの種類の行でも、DBが古い印になる。
+    ///
+    /// 覚えている行がなければ、DBの方が新しいと言えるときだけ、何もないとする。言えなければ、読める行のすべてを
+    /// 後の行とみなす
     pub fn ahead(&self, tx: &Transaction) -> Result<(Vec<Value>, bool), StoreError> {
         let memory = Memory::read(tx)?.ok_or_else(broken)?;
-        if !self.holds(&memory.sum) {
-            return Ok((Vec::new(), true));
+        if self.holds(&memory.sum) {
+            let whole = self.whole_since(&memory.sum) && self.ends_whole();
+            return Ok((self.rest(&memory.sum), whole));
         }
-        let all = self.rest(&memory.sum);
-        Ok((all, self.whole_since(&memory.sum)))
+        let sql = "SELECT coalesce(max(at), 0) FROM acts";
+        let last: i64 = tx.query_row(sql, [], |row| row.get(0))?;
+        let behind = self.goes_beyond(memory.at) || !self.is_whole() || self.is_later_than(last);
+        match behind {
+            true => Ok((self.bodies(), false)),
+            false => Ok((Vec::new(), true)),
+        }
+    }
+
+    /// `seen` の位置から始まる、読める行か、その後から始まる、壊れた行があるか
+    fn goes_beyond(&self, seen: u64) -> bool {
+        let readable = lines(&self.0, 0).iter().any(|own| own.at >= seen);
+        let mut at = 0;
+        let mut starts = self.0.split_inclusive(|own| *own == b'\n').map(|own| {
+            at += own.len() as u64;
+            (at - own.len() as u64, own.ends_with(b"\n"))
+        });
+        readable || starts.any(|(at, closed)| closed && at > seen)
+    }
+
+    /// 初めの行から、途切れていないか
+    fn is_whole(&self) -> bool {
+        let mut known = BTreeSet::from([none()]);
+        lines(&self.0, 0).iter().enumerate().all(|(no, own)| {
+            let whole = known.contains(own.prev) && (no == 0) == (own.prev == none());
+            known.insert(own.sum.to_owned());
+            whole
+        })
+    }
+
+    /// 始め直した記録には、DBが覚えている行がない。`time` より後の操作で書いた行があるかで見分ける。控えを作る
+    /// 操作は、DBの操作の時刻に残らないので、その行は見ない
+    fn is_later_than(&self, time: i64) -> bool {
+        self.bodies().iter().any(|own| {
+            let kind = own["kind"].as_str().unwrap_or_default();
+            ["limit", "shut"].contains(&kind) && own["at"].as_i64().is_some_and(|own| own > time)
+        })
     }
 
     /// 記録と、今のDBが覚えている、番号の上限の大きい方
@@ -366,11 +403,18 @@ fn find(path: &Path, memory: Option<&Memory>) -> io::Result<End> {
         all.first()
             .is_none_or(|first| (own.at, &*own.sum) == (first.at, first.sum))
     });
+    // 壊れた行の後を、その前の行の続きにすると、欠けたことが分からなくなる
+    let known = known && ends_whole(&bytes);
     Ok(End {
         sum: all.last().filter(|_| known).map(|own| own.sum.to_owned()),
         len: start + bytes.len() as u64,
         closed: bytes.last().is_none_or(|own| *own == b'\n'),
     })
+}
+
+fn ends_whole(bytes: &[u8]) -> bool {
+    let last = bytes.split_inclusive(|own| *own == b'\n').next_back();
+    last.is_none_or(|own| !own.ends_with(b"\n") || !lines(own, 0).is_empty())
 }
 
 /// 読める行のすべて。途中で切れた行と、照合値の合わない行は除く。`from` は、`bytes` の初めの位置
