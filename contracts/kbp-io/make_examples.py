@@ -269,12 +269,13 @@ ex("show.superseded", "show", "置き換えられた知識。当時の本文と�
     "kind": "method", "applies_when": K["K4"]["applies_when"], "not_when": K["K4"]["not_when"], "env_note": "", "exceptions": [], "checked_scope": K["K4"]["checked_scope"],
     "body": K["K4"]["body"], "works": K["K4"]["works"], "topics": K["K4"]["topics"], "cues": [], "support": "confirmed", "impact": "normal", "marks": [],
     "relations": [], "evidence_counts": {}, "created_by": wmh("K"), "created_at": K["K4"]["created"]})]}, who="K", session=START)
-ex("show.value-file-failed", "show", "会話の値のファイルに書き足せない。制限のないものだけを返す", [eref("E1"), kref("K5")], {"items": [item(eref("E1"), "回転した写真で、日付が読めないことがある", None,
-   "unhandled", None, None, 1, at(91)), {"ref": kref("K5"), "status": "unavailable"}]}, who="K", session=START, failed=True,
-   warnings=[("value_file_failed", "会話の値のファイルに書き足せない。制限のあるものは返さない")])
 e1 = E["E1"]
+e1_detail = {"body": e1["body"], "refs": e1["refs"], "source": e1["source"], "created_by": wmh("K"), "created_at": at(91), "used_in": None, "dropped_reason": None}
+ex("show.value-file-failed", "show", "会話の値のファイルに書き足せない。制限のないものだけを返す", [eref("E1"), kref("K5")], {"items": [item(eref("E1"), "回転した写真で、日付が読めないことがある", None,
+   "unhandled", None, None, 1, at(91), detail=e1_detail), {"ref": kref("K5"), "status": "unavailable"}]}, who="K", session=START, failed=True,
+   warnings=[("value_file_failed", "会話の値のファイルに書き足せない。制限のあるものは返さない")])
 ex("show.entry", "show", "投入の全体。まだ変更案に使われていない", [eref("E1")], {"items": [item(eref("E1"), "回転した写真で、日付が読めないことがある", None, "unhandled", None, None, 1,
-   at(91), detail={"body": e1["body"], "refs": e1["refs"], "created_by": wmh("K"), "created_at": at(91), "used_in": None, "dropped_reason": None})]}, who="L", session=START)
+   at(91), detail=e1_detail)]}, who="L", session=START)
 ex("show.tool", "show", "道具の台帳", [sref("S2")], {"items": [item(sref("S2"), s2["title"], s2["summary"], s2["state"], 2, 2, None, at(6), detail={
     "class": "tool", "place": s2["place"], "caution": s2["caution"], "terms": s2["terms"], "own": False, "version_check": s2["version_check"], "toc": [], "files": []})]},
    who="K", session=START)
@@ -612,9 +613,10 @@ ex("backup-list.ok", "backup list", "控えの一覧", [], {"backups": [kept]}, 
 ex("backup-verify.ok", "backup verify", "控えが壊れていないかを確かめる", [BACKUP["id"]], {"backup": kept, "good": True, "problems": []}, who="X", reader="index")
 again = {"backup": BACKUP["id"]}
 ex("backup-restore.ok", "backup restore", "控えから戻す。今のDBが読めたので、番号を引き継ぎ、厳しくした公開範囲と消した本文を当て直した", [], {"backup": kept, "position": ulid("kbp-generation-2", NOW) + ":34", "numbers": "carried",
-   "reapplied": {"visibility": 2, "redacted": 1}, "previous_place": "backups/before-restore-20300401-1040.sqlite3"}, who="U", reader="human", given=again)
+   "reapplied": {"visibility": 2, "redacted": 1}, "previous_place": "backups/kbp-20300401-1040.sqlite3"}, who="U", reader="human", given=again)
 ex("backup-restore.database-broken", "backup restore", "今のDBが読めない。番号は飛ばし、控えの後の記録から当て直した。壊れたファイルは移して残した", [], {"backup": kept, "position": ulid("kbp-generation-2", NOW) + ":34", "numbers": "skipped",
-   "reapplied": {"visibility": 2, "redacted": 1}, "previous_place": "backups/broken-20300401-1040"}, who="U", reader="human", given=again)
+   "reapplied": {"visibility": 2, "redacted": 1}, "previous_place": "backups/broken-20300401-1040"}, who="U", reader="human", given=again,
+   warnings=[("restore_may_miss", "今のDBが読めないまま戻した。控えの場所の記録に書けなかったことがあれば、当て直せていない")])
 ex("backup-restore.cannot-reapply", "backup restore", "控えの後に厳しくした公開範囲と、消した本文を、当て直せない", [], error=err("blocked",
    "今のDBも、控えの場所の記録も読めない。控えの後に厳しくした公開範囲と消した本文が、元に戻る。承知の上なら続けられる", rule="KBP-34", next=["backup restore --accept-loss"]), who="U", reader="human",
    given={"place": "外付けの保存場所/kbp-0325.sqlite3"})

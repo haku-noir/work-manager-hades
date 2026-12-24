@@ -126,9 +126,10 @@ def run(key, minute, tkey, tver, who, state, end, report):
         source=turn("K" if who == "K" else "L", minute // 5))
 
 
-def report(key, minute, rkey, state, summary, body, artifacts=(), checked=None, unchecked=None, returned=None):
-    r = W[rkey]
-    add(key, "report", minute, W[rkey]["title"], state, None, 1, minute, summary, run=rkey, body=body,
+def report(key, minute, rkey, state, summary, body, artifacts=(), checked=None, unchecked=None, returned=None, judged=None):
+    r = W[rkey]                              # judged は、差し戻しか受入の分。報告も変わる
+    judged = returned["at"] if returned else judged
+    add(key, "report", minute, W[rkey]["title"], state, None, 2 if judged else 1, judged or minute, summary, run=rkey, body=body,
         artifacts=list(artifacts), checked=checked, unchecked=unchecked, returned=returned, by=r["executor"], owner=W[r["task"]]["owner"],
         source=r["source"])
 
@@ -146,7 +147,7 @@ report("R2", 90, "E2", "pending", "撮影日のない写真も、日付なしと
 run("E3", 80, "T5", 1, "K", "running", None, None)
 run("E4", 50, "T6", 1, "K", "succeeded", 70, "R4")
 report("R4", 70, "E4", "accepted", "取り込みの途中でも、一覧が2秒で開く", "1000枚の取り込み中に一覧を3回開き、どれも2秒以内だった。",
-       [("A2", 1)], checked="1000枚で3回")
+       [("A2", 1)], checked="1000枚で3回", judged=75)
 run("E5", 78, "T7", 1, "L", "succeeded", 85, "R5")
 report("R5", 85, "E5", "pending", "並べ替えの手順を足した", "使い方の文書に、並べ替えの手順を足した。", checked="手順どおりに操作できること")
 run("E6", 82, "T8", 1, "L", "succeeded", 88, "R6")
@@ -211,4 +212,5 @@ doc("N6", 17, "並べ替えの手引き", "current", 4, 9, 19, "並べ替えの�
 # ---- 任せた権利 ----
 GRANTS = [("g1", "T1", "plan", "U", "L", False, 21), ("g2", "G1", "plan", "U", "L", False, 14),
           ("g3", "G2", "plan", "U", "L", False, 14), ("g4", "G1", "answer", "U", "L", False, 15),
-          ("g5", "T13", "accept", "U", "L", False, 39), ("g6", "T8", "accept", "U", "D", True, 40)]
+          ("g5", "T13", "accept", "U", "L", False, 39), ("g6", "T8", "accept", "U", "D", True, 40),
+          ("g7", "T2", "plan", "L", "U", False, 26), ("g8", "T2", "manage", "L", "U", False, 26)]

@@ -86,7 +86,7 @@ defs.update({
                              "works": arr(enum(*WORKS)), "topics": arr(S), "cues": arr(S), "support": SUPPORT, "impact": IMPACT, "marks": arr(MARK),
                              "relations": arr(obj({"kind": enum("premise", "general", "exception", "conflict", "supersedes"), "ref": kref("knowledge")})),
                              "evidence_counts": {"type": "object", "additionalProperties": N}, "created_by": ref("actor_ref"), "created_at": ref("time")}),
-    "detail_entry": obj({"body": S, "refs": arr(ref("any_ref")), "created_by": ref("actor_ref"), "created_at": ref("time"), "used_in": null(kref("proposal")),
+    "detail_entry": obj({"body": S, "refs": arr(ref("any_ref")), "source": null(ref("any_ref")), "created_by": ref("actor_ref"), "created_at": ref("time"), "used_in": null(kref("proposal")),
                          "dropped_reason": null(S)}),
     "detail_source": obj({"class": CLASS, "place": S, "caution": null(S), "terms": null(S), "own": B, "version_check": null(S),
                           "toc": arr(obj({"heading": S, "place": S})), "files": arr(obj({"name": S, "sha256": S, "bytes": N}))}),

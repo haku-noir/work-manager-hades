@@ -1,7 +1,7 @@
 {
  "name": "history.ok",
  "op": "history",
- "about": "いつ、誰が、何をしたか",
+ "about": "いつ、誰が、何をしたか。版が決まったことと、状態が変わったことは、別に残る。差し戻しの理由は、報告の履歴にある",
  "env": {
   "WMH_FOR": "ai:claude"
  },
@@ -30,8 +30,22 @@
      "actor": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
      "op": "01QAP4EMF06C8JXRAEWHMW7TTJ",
      "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=4",
+     "decided_by": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
      "from": null,
-     "to": "draft"
+     "to": "draft",
+     "reason": null
+    },
+    {
+     "at": "2030-04-01T09:25:00.000Z",
+     "type": "assignment",
+     "ref": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q",
+     "actor": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+     "op": "01QAP4EMF06C8JXRAEWHMW7TTJ",
+     "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=4",
+     "decided_by": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+     "from": null,
+     "to": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+     "reason": null
     },
     {
      "at": "2030-04-01T09:43:00.000Z",
@@ -40,20 +54,58 @@
      "actor": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
      "op": "01QAP5FK50Z6CFW1NFM37VWWZ0",
      "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=8",
+     "decided_by": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+     "from": null,
+     "to": "1",
+     "reason": null
+    },
+    {
+     "at": "2030-04-01T09:43:00.000Z",
+     "type": "state",
+     "ref": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@1",
+     "actor": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+     "op": "01QAP5FK50Z6CFW1NFM37VWWZ0",
+     "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=8",
+     "decided_by": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
      "from": "draft",
-     "to": "ready"
+     "to": "ready",
+     "reason": null
+    },
+    {
+     "at": "2030-04-01T09:45:00.000Z",
+     "type": "state",
+     "ref": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@1",
+     "actor": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+     "op": "01QAP5K8B0KW4NXKV0ZQYAH73W",
+     "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=9",
+     "decided_by": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+     "from": "ready",
+     "to": "in_progress",
+     "reason": null
+    },
+    {
+     "at": "2030-04-01T09:55:00.000Z",
+     "type": "state",
+     "ref": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@1",
+     "actor": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+     "op": "01QAP65J907A8F64BP0PZH9NS6",
+     "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=11",
+     "decided_by": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+     "from": "in_progress",
+     "to": "in_review",
+     "reason": null
     },
     {
      "at": "2030-04-01T09:58:00.000Z",
-     "type": "acceptance",
+     "type": "state",
      "ref": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@1",
      "actor": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
      "op": "01QAP6B220JZXNZ19RQ2FPR6PC",
      "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=11",
+     "decided_by": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
      "from": "in_review",
      "to": "in_progress",
-     "reason": "撮影日のない写真の扱いが確かめられていない",
-     "decided_by": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y"
+     "reason": null
     },
     {
      "at": "2030-04-01T10:00:00.000Z",
@@ -62,8 +114,10 @@
      "actor": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
      "op": "01QAP6EQ80X5CGR16EMN5YPXMT",
      "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=12",
+     "decided_by": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
      "from": "1",
-     "to": "2"
+     "to": "2",
+     "reason": null
     },
     {
      "at": "2030-04-01T10:30:00.000Z",
@@ -72,8 +126,10 @@
      "actor": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
      "op": "01QAP85N20NKN7FZC9RZXNGV4C",
      "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=18",
+     "decided_by": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
      "from": "in_progress",
-     "to": "in_review"
+     "to": "in_review",
+     "reason": null
     }
    ]
   },
