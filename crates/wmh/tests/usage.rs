@@ -3984,6 +3984,34 @@ fn wmh_17_a_question_shows_only_what_the_reader_may_know() {
         ),
         (1, &json!("開いた答え"), None)
     );
+    // 保留の条件も同じ
+    let proxied = [
+        "--as",
+        &agent,
+        "--decided-by",
+        &person,
+        "--source",
+        "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=3",
+    ];
+    let args = [
+        &[question.as_str(), "--condition", "預かった条件"][..],
+        &proxied,
+    ]
+    .concat();
+    talk.ok("question defer", &args, None);
+    let shown = codex();
+    assert_eq!(
+        (&shown["state"], &shown["detail"]["deferred_until"]),
+        (&json!("deferred"), &Value::Null)
+    );
+    assert!(
+        shown["hidden"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("deferred_until"))
+    );
+    let own = show(&place, &CLAUDE, &[&question])[0]["detail"].take();
+    assert_eq!(own["deferred_until"], "預かった条件");
     let rev = shown["rev"].to_string();
     let args = [
         &question,
