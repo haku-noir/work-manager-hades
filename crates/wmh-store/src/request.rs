@@ -114,6 +114,10 @@ pub enum ChangeError {
     Unconfirmed {
         count: u64,
     },
+    /// 本文を消す操作で、読む相手が人ではない。一覧には、公開範囲によらず、すべての所が出る
+    ReaderNotHuman,
+    /// 消した理由に、消す本文が入っている
+    ReasonHoldsIt,
     Store(StoreError),
 }
 

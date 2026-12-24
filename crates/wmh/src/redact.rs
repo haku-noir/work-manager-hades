@@ -55,11 +55,6 @@ pub fn run(call: &Call) -> Result<Reply, Refusal> {
             What::Target(obj, version)
         }
     };
-    if let (Some(words), Some(reason)) = (&words, &reason)
-        && words.is_in(reason)
-    {
-        return Err(Refusal::invalid("理由に、消す文字列が入っている"));
-    }
     let (request, store) = (call.request()?, call.store()?);
     let (source, conversation) = (request.source.as_ref(), &request.conversation);
     if let Some(refusal) = call.secret(&content["fields"], source, conversation) {

@@ -116,7 +116,7 @@ impl Store {
         #[cfg(test)]
         crate::stop::at("change:locked");
         let mut conn = self.open_to_write(deadline)?;
-        self.finish_erasing(&mut conn, request.at, deadline)?;
+        self.finish_erasing(&mut conn, deadline)?;
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(StoreError::from)?;
@@ -570,6 +570,8 @@ pub(crate) fn connect(
 ) -> Result<Connection, StoreError> {
     let conn = Connection::open_with_flags(path, access | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     conn.busy_timeout(deadline.saturating_duration_since(Instant::now()))?;
+    // 読むだけの接続でも、一時ファイルに本文を書かない
+    conn.pragma_update(None, "temp_store", 2)?;
     Ok(conn)
 }
 
@@ -582,6 +584,7 @@ pub(crate) fn configure(conn: &Connection) -> Result<(), StoreError> {
         ("synchronous", 2),        // FULL。確定した変更を、停電でも失わない
         ("fullfsync", 1),          // macOSで、記憶装置まで届いたことを確かめる
         ("checkpoint_fullfsync", 1),
+        ("temp_store", 2), // 並べ替えや詰め直しの途中の本文を、一時ファイルに書かない
     ] {
         conn.pragma_update(None, name, value)?;
         let now: i64 = conn.pragma_query_value(None, name, |r| r.get(0))?;

@@ -464,3 +464,121 @@ fn wmh_41_only_a_person_erases() {
         assert_eq!(own, ask("どこにもない文字列", more));
     }
 }
+
+/// 文章だけの値で送れない文章を消しても、送れない相手の `history` に、その項目と、消した理由を出さない
+#[test]
+fn wmh_17_a_protected_text_is_not_told_in_history() {
+    let place = Place::new();
+    let person = place.init();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let agent = human.make(
+        "actor add",
+        &me,
+        json!({"name": "実装担当", "kind": "agent"}),
+    );
+    let own = place
+        .with(&[("WMH_FOR", "ai:claude")])
+        .set("WMH_AI", "@ai.jsonl");
+    let ai = place.with(&[("WMH_FOR", "ai:claude")]);
+    let task = ai.make("task add", &["--as", &agent], json!({"title": "架空の題"}));
+    fs::write(
+        place.dir.join("ai.jsonl"),
+        "{\"ai\":{\"all\":\"allow\",\"except\":{\"codex\":\"deny\"}}}\n",
+    )
+    .unwrap();
+    own.ok(
+        "task cancel",
+        &[&task, "--as", &agent, "--reason", &format!("理由 {SECRET}")],
+        None,
+    );
+    let codex = place.with(&[("WMH_FOR", "ai:codex")]);
+    done(
+        &place,
+        SECRET,
+        &["--as", &person, "--reason", "codexに見せない事情"],
+    );
+    let past = codex.ok("history", &[&task], None).to_string();
+    assert!(!past.contains("codexに見せない事情"));
+}
+
+/// 控えを写した場所の名前に同じ文字列があっても、返事に、その文字列を出さない
+#[test]
+fn wmh_27_the_reply_does_not_repeat_the_words_in_a_path() {
+    let place = Place::new();
+    let person = place.init();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    human.make("task add", &me, json!({"title": format!("題 {SECRET}")}));
+    let to = place.path(&format!("保存 {SECRET}"));
+    fs::create_dir(&to).unwrap();
+    human.ok(
+        "backup create",
+        &["--as", &person, "--to", &to, "--secret-checked"],
+        None,
+    );
+    let own = redact(
+        &place,
+        SECRET,
+        &["--as", &person, "--reason", "誤って書いた"],
+    );
+    assert!(!own.to_string().contains(SECRET));
+}
+
+/// 一覧には、公開範囲によらず、すべての所が出る。読む相手が人のときだけにする
+#[test]
+fn wmh_17_only_for_a_human_reader() {
+    let place = Place::new();
+    let person = place.init();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    human.make("task add", &me, json!({"title": SECRET}));
+    let told: Vec<Value> = [SECRET, "どこにもない文字列"]
+        .map(|words| {
+            let args = [
+                "redact",
+                "--match",
+                "-",
+                "--dry-run",
+                "--json",
+                "--as",
+                &person,
+                "--op",
+                "01QAP8QZ00YYPN7BZNJT28ZW04",
+            ];
+            place
+                .with(&[("WMH_FOR", "ai:claude")])
+                .reply("redact", &args, Some(words))
+        })
+        .into();
+    assert_eq!(told[0]["error"]["code"], "not_permitted");
+    assert_eq!(told[0]["error"]["rule"], "WMH-17");
+    assert_eq!(told[0], told[1]);
+}
+
+/// 消した対象の更新番号が進む。消す前に読んだ番号では、消した本文を書き戻せない（WMH-11）
+#[test]
+fn wmh_11_27_the_revision_moves_on() {
+    let place = Place::new();
+    let person = place.init();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let doc = human.make(
+        "doc add",
+        &me,
+        json!({"title": "題", "body": format!("一 {SECRET}")}),
+    );
+    let rev =
+        || human.ok("resolve", &[&doc, "--as", &person], None)["data"]["items"][0]["rev"].take();
+    let before = rev().as_u64().unwrap();
+    done(
+        &place,
+        SECRET,
+        &["--as", &person, "--reason", "誤って書いた"],
+    );
+    assert_eq!(rev(), before + 1);
+    let old = json!({"body": format!("一 {SECRET} 直した")}).to_string();
+    let args = [&doc, "--as", &person, "--expect", &before.to_string()];
+    human.refused("doc revise", &args, Some(&old), "conflict");
+    assert_eq!(holding(&place), 0);
+}

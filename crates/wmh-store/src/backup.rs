@@ -394,7 +394,7 @@ impl Store {
         }
         let _lock = Lock::acquire(&self.folder.join("lock"), deadline)?;
         let mut conn = self.open_to_write(deadline)?;
-        self.finish_erasing(&mut conn, request.at, deadline)?;
+        self.finish_erasing(&mut conn, deadline)?;
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(StoreError::from)?;
@@ -583,20 +583,18 @@ impl Store {
     pub(crate) fn rewrite_backup(
         &self,
         name: &str,
-        at: Time,
         deadline: Instant,
         write: impl FnOnce(&Connection) -> Result<(), StoreError>,
     ) -> Result<(), StoreError> {
         let folder = self.backups_folder();
         let path = folder.join(name);
-        let part = folder.join(format!("{MAKING}{}{TAIL}", new_id(at)?));
+        let part = folder.join(format!("{MAKING}{}{TAIL}", notes::random_id()?));
         let mut made = Made::default();
         made.create(&part)?;
         let conn = self.copy(&path, &part, deadline)?;
         let (own, _) = describe(&conn, format!("{FOLDER}/{name}"))?;
         // 書き換える前のページを、ファイルに書き出さない
         set_journal_mode(&conn, "memory")?;
-        conn.pragma_update(None, "temp_store", "memory")?;
         #[cfg(test)]
         crate::stop::at("redact:copied");
         write(&conn)?;
@@ -880,6 +878,8 @@ fn free_name(folder: &Path, stamp: &str) -> Result<String, StoreError> {
 
 /// 写した内容に、控えの印を付ける
 fn mark(conn: &Connection, id: Ulid, making: &Making, name: &str) -> Result<Backup, StoreError> {
+    // 片付けは、今のDBが行う。控えには要らない
+    conn.execute_batch("DELETE FROM erasing; DELETE FROM unpacked;")?;
     conn.execute(
         "INSERT OR REPLACE INTO backup_info(one, id, at, by_actor, objects)
          VALUES (1, ?1, ?2, ?3, ?4)",

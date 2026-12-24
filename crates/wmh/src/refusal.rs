@@ -178,6 +178,14 @@ impl From<ChangeError> for Refusal {
                     ),
                 )
             },
+            ChangeError::ReaderNotHuman => Self {
+                rule: Some(17),
+                ..Self::new(
+                    "not_permitted",
+                    "本文を消すときは、読む相手を人にする（--for human）。一覧に、どの所も出るため",
+                )
+            },
+            ChangeError::ReasonHoldsIt => Self::invalid("理由に、消す本文が入っている"),
             ChangeError::OpMismatch => Self {
                 rule: Some(10),
                 ..Self::new("op_mismatch", "この操作IDは、別の内容で使われている")

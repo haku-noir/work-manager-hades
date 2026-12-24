@@ -2001,7 +2001,7 @@ type Truth = BTreeMap<TaskId, bool>;
 fn wmh_36_37_numbers_and_closings_survive_any_order() {
     let all = walks(0, false);
     let most = [
-        "restored", "stopped", "broken", "aged", "erased", "wiped", "resent",
+        "restored", "stopped", "broken", "aged", "erased", "wiped", "left", "resent",
     ];
     assert!(most.iter().all(|own| all.contains_key(own)), "{all:?}");
 }
@@ -2466,15 +2466,40 @@ impl Walk {
             let new = body.replace(&part, "［消去］");
             erase_text(&self.root, &text.to_string(), &new, self.time);
         } else {
-            let request = next(&self.by, self.time);
-            let done = super::redact::redact_as(&self.store, &request, &part, None).unwrap();
-            assert!(done.erased && !done.pending, "{}", self.seed);
+            self.redact(&part);
             self.unsaid = false;
             self.wiped.insert(part.clone());
             self.count("wiped");
         }
         self.erased.insert((text.to_string(), part));
         self.count("erased");
+    }
+
+    /// 消す操作。途中で止まるか、控えの一つが使用中で、片付けが残ることがある。続きは、次の手の操作が行う
+    fn redact(&mut self, part: &str) {
+        let request = next(&self.by, self.time);
+        let all = items(&self.store);
+        match self.dice.roll(4) {
+            0 => {
+                // 控えごとの所には、直す控えがなければ着かない
+                let points = ["redact:committed", "redact:packed", "redact:truncated"];
+                let point = points[self.dice.roll(points.len())];
+                super::redact::stop_redacting_words(&self.root, point, &request, part);
+                self.count("left");
+            }
+            1 if !all.is_empty() => {
+                let own = &all[self.dice.roll(all.len().min(4))].0;
+                let held = Connection::open(folder(&self.root).join(&own.place)).unwrap();
+                held.execute_batch("BEGIN EXCLUSIVE").unwrap();
+                let done = super::redact::redact_as(&self.store, &request, part, None).unwrap();
+                assert!(done.erased && done.pending, "{}", self.seed);
+                self.count("left");
+            }
+            _ => {
+                let done = super::redact::redact_as(&self.store, &request, part, None).unwrap();
+                assert!(done.erased && !done.pending, "{}", self.seed);
+            }
+        }
     }
 
     /// 済んだ戻す操作を送り直しても、返事が返るだけ

@@ -44,13 +44,20 @@ pub fn child(store: &Store, task: &str) {
         op: OpId(Ulid::parse(all[0]).unwrap()),
         ..by_person(store, all[1].parse().unwrap())
     };
-    let done = redact_as(store, &request, SECRET, None).unwrap();
+    let done = redact_as(store, &request, all[2], None).unwrap();
     println!("result={}", done.erased);
 }
 
+fn task_of(request: &Request, words: &str) -> String {
+    format!("redact {} {} {words}", request.op.0, request.at.0)
+}
+
 fn stop_redacting(root: &Path, point: &str, request: &Request) {
-    let task = format!("redact {} {}", request.op.0, request.at.0);
-    let mut child = Process::start(root, Some(point), &task);
+    stop_redacting_words(root, point, request, SECRET);
+}
+
+pub fn stop_redacting_words(root: &Path, point: &str, request: &Request, words: &str) {
+    let mut child = Process::start(root, Some(point), &task_of(request, words));
     child.wait_for(REACHED);
     child.kill();
 }
@@ -114,7 +121,7 @@ fn holding(root: &Path) -> Vec<String> {
 
 fn erasing(root: &Path) -> bool {
     raw(root)
-        .prepare("SELECT 1 FROM erasing")
+        .prepare("SELECT 1 FROM erasing UNION ALL SELECT one FROM unpacked")
         .unwrap()
         .exists([])
         .unwrap()
@@ -690,3 +697,5 @@ fn wmh_27_a_missing_target_is_not_found() {
         assert_eq!(own.reason, Reason::NotFound);
     }
 }
+
+mod again;

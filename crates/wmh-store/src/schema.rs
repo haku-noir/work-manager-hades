@@ -162,6 +162,12 @@ CREATE TABLE unsaid(
 ) STRICT;
 
 CREATE TABLE erasing(
+  text     TEXT PRIMARY KEY CHECK (length(text) = 26),
+  erasures INTEGER NOT NULL CHECK (erasures >= 1),
+  body     TEXT
+) STRICT;
+
+CREATE TABLE unpacked(
   one INTEGER PRIMARY KEY CHECK (one = 1)
 ) STRICT;
 
