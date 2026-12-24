@@ -48,8 +48,8 @@ def rights(persons, agents, uppers, grants, leave, parts=FULL, weak=(), answers=
             "parts": list(parts), "weak": weak, "sym": "Sym", "inv": inv, "prop": prop, "only": "Unfinished"}
 
 
-def restore(rule="ahead", now=2, backups=2, restores=3, gap=2, made=5, per_day=False, stale=False, weak=(), inv=("WMH36_NeverOtherContent", "WMH36_LostIsKnown")):
-    return {"spec": "WmhRestore", "consts": {"MaxNow": now, "MaxBackups": backups, "MaxRestores": restores, "MaxMade": made, "Gap": gap, "PerDay": "TRUE" if per_day else "FALSE", "Rule": '"%s"' % rule,
+def restore(rule="ahead", now=2, backups=2, restores=3, gap=2, day=2, made=5, per_day=False, stale=False, weak=(), inv=("WMH36_NeverOtherContent", "WMH36_LostIsKnown")):
+    return {"spec": "WmhRestore", "consts": {"MaxNow": now, "MaxBackups": backups, "MaxRestores": restores, "MaxMade": made, "Gap": gap, "Day": day, "PerDay": "TRUE" if per_day else "FALSE", "Rule": '"%s"' % rule,
                                              "Stale": "TRUE" if stale else "FALSE"}, "weak": weak, "inv": list(inv), "prop": []}
 
 
@@ -118,7 +118,7 @@ CONFIGS = {
     "Weak_rights_admin_agent": (rights(1, 1, 0, 0, 0, ["admins"], weak=["persons-only"]), broken("WMH24_AdminsArePersons")),
     # ---- 控えから戻したときの番号 ----
     "Restore_ahead": (restore(), dict(HOLDS)),
-    "Restore_carried": (restore(now=2, restores=1, per_day=True, stale=True), dict(HOLDS)),
+    "Restore_carried": (restore(now=2, restores=1, gap=10, per_day=True, stale=True), dict(HOLDS)),
     "Weak_restore_days": (restore("days", inv=["WMH36_NeverOtherContent"]), broken("WMH36_NeverOtherContent")),
     "Weak_restore_limit_first": (restore(weak=["limit-first"], inv=["WMH36_NeverOtherContent"]), broken("WMH36_NeverOtherContent")),
     "Weak_restore_none": (restore("none", inv=["WMH36_NeverOtherContent"]), broken("WMH36_NeverOtherContent")),
@@ -126,7 +126,9 @@ CONFIGS = {
     "Weak_restore_record": (restore(weak=["each-record"], inv=["WMH36_NeverOtherContent"]), broken("WMH36_NeverOtherContent")),
     "Weak_restore_others": (restore(weak=["others-wait"], inv=["WMH36_NeverOtherContent"]), broken("WMH36_NeverOtherContent")),
     "Weak_restore_two": (restore(weak=["one-restore"], inv=["WMH36_NeverOtherContent"]), broken("WMH36_NeverOtherContent")),
-    "Known_restore_old_mark": (restore(per_day=True, stale=True, inv=["WMH36_NeverOtherContent"]), broken("WMH36_NeverOtherContent")),
+    "Restore_carried_twice": (restore(now=3, gap=10, made=4, per_day=True, stale=True), dict(HOLDS)),
+    "Weak_restore_since_backup": (restore(now=3, gap=10, per_day=True, stale=True, weak=["since-backup"], inv=["WMH36_NeverOtherContent"]), broken("WMH36_NeverOtherContent")),
+    "Weak_restore_same_time": (restore(gap=10, per_day=True, stale=True, weak=["same-time"], inv=["WMH36_NeverOtherContent"]), broken("WMH36_NeverOtherContent")),
     "Can_restore_lose": (restore(inv=["Never_LostThenRevised"]), broken("Never_LostThenRevised")),
     "Can_restore_bring_back": (restore(inv=["Never_BroughtBack"]), broken("Never_BroughtBack")),
     # ---- 控えの後に厳しくした値と、消した本文 ----

@@ -120,7 +120,7 @@ pub enum Value {
     Obj(Obj),
     Audience(Audience),
     Flag(bool),
-    /// 権利か許可の行。
+    /// 権利か許可の行。`link` で足したか外した、参照の行。
     Record(Ulid),
 }
 

@@ -10,7 +10,7 @@ use std::{
 use super::{
     examples::refused,
     tasks::*,
-    visibility::{Bits, bits, check_values, open},
+    visibility::{Bits, bits, check_values, from_origin, open},
     *,
 };
 
@@ -487,10 +487,7 @@ pub fn check(
         .iter()
         .fold(first, |now, id| both(now, value((*id).into())));
     for origin in origins {
-        closed = both(closed, origin.audience.as_ref().map_or([true; 6], bits));
-        if let Ref::Wmh(obj, ..) = origin.to {
-            closed = both(closed, value(obj));
-        }
+        closed = both(closed, from_origin(old, request, agent, origin));
     }
     let wrote = outcome.changes.iter().any(|change| match change {
         Change::Text(own) => {

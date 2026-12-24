@@ -96,20 +96,39 @@ impl<V: View> Desk<'_, V> {
     /// 版と更新番号の違いに表れるため（WMH-17）。
     pub(super) fn reads(&self, of: Obj, refs: &[RefId]) -> Result<(), Stop<V::Error>> {
         for id in refs {
-            let (to, mut texts) = (self.reference(*id)?, Vec::new());
-            let _ = to.map(|id| texts.push(id));
-            for id in texts {
-                let withheld = match self.now.text_audience(id)? {
-                    TextAudience::Missing => return Err(Stop::Broken("参照の文章がない")),
-                    TextAudience::Follows => false,
-                    TextAudience::Own(value) => !value.readable(&self.reader),
-                };
-                if withheld {
-                    return Err(Reason::Withheld.about([(of, None)].into()));
-                }
+            if !self.sends_ref(*id)? {
+                return Err(Reason::Withheld.about([(of, None)].into()));
             }
         }
         Ok(())
+    }
+
+    /// 参照の中の文章を、読む相手に送れるか。
+    pub(super) fn sends_ref(&self, id: RefId) -> Result<bool, Stop<V::Error>> {
+        let (to, mut texts) = (self.reference(id)?, Vec::new());
+        let _ = to.map(|id| texts.push(id));
+        for id in texts {
+            if !self.sends_text(id)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// 前の文章を、読む相手に送れるか。
+    pub(super) fn reads_text(&self, of: Obj, id: TextId) -> Result<(), Stop<V::Error>> {
+        match self.sends_text(id)? {
+            true => Ok(()),
+            false => Err(Reason::Withheld.about([(of, None)].into())),
+        }
+    }
+
+    fn sends_text(&self, id: TextId) -> Result<bool, Stop<V::Error>> {
+        match self.now.text_audience(id)? {
+            TextAudience::Missing => Err(Stop::Broken("参照の文章がない")),
+            TextAudience::Follows => Ok(true),
+            TextAudience::Own(value) => Ok(value.readable(&self.reader)),
+        }
     }
 
     /// `given` を指す参照。前と同じものは、前のまま使う。

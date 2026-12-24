@@ -867,10 +867,10 @@ BEFORE UPDATE OF id, from_kind, from_id, role, target, version, unit, range_from
                  path_text, spot_text, whole_text, op_id ON refs
 BEGIN SELECT RAISE(ABORT, '書き換えられない列'); END;
 CREATE TRIGGER refs_input BEFORE UPDATE OF ended_op ON refs
-WHEN NEW.ended_op IS NOT NULL
+WHEN NEW.ended_op IS NOT NULL AND OLD.role NOT IN ('related', 'reflected_in')
  AND ((OLD.from_kind, OLD.role) <> ('task', 'input')
       OR EXISTS (SELECT 1 FROM task_inputs WHERE ref = OLD.id AND version > 0))
-BEGIN SELECT RAISE(ABORT, '外せるのは、決まった版が使っていない資料だけ'); END;
+BEGIN SELECT RAISE(ABORT, '外せるのは、結び付きと、決まった版が使っていない資料だけ'); END;
 CREATE TRIGGER task_inputs_ended BEFORE INSERT ON task_inputs
 WHEN EXISTS (SELECT 1 FROM refs WHERE id = NEW.ref AND ended_op IS NOT NULL)
 BEGIN SELECT RAISE(ABORT, '外した資料は、もう使えない'); END;

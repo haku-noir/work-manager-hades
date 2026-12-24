@@ -1,7 +1,7 @@
 {
  "name": "changes.redacted",
  "op": "changes",
- "about": "人が文章を消した。写しを持つ側は、そのTurnから写したものを消す",
+ "about": "人が文章を消した。写しを持つ側は、first_turn 以降のTurnから写したものを見直す",
  "env": {
   "ACZ_FOR": "index"
  },

@@ -1,7 +1,7 @@
 {
  "name": "doc-revise.ok",
  "op": "doc revise",
- "about": "文書の新しい版。元にした版の更新番号を渡す",
+ "about": "文書の新しい版。元にした版の更新番号を渡す。前の版を挙げている、終わっていない対象を知らせる",
  "env": {
   "WMH_FOR": "ai:claude"
  },
@@ -43,7 +43,23 @@
     }
    ]
   },
-  "warnings": [],
+  "warnings": [
+   {
+    "code": "used_by",
+    "message": "これを使っている対象がある。見直してください",
+    "ref": "wmh:question/01QAP6CWN0M2694QZDHZYHE46K@1"
+   },
+   {
+    "code": "used_by",
+    "message": "これを使っている対象がある。見直してください",
+    "ref": "wmh:question/01QAP6SPT06BC37WT8SRVQS363@1"
+   },
+   {
+    "code": "used_by",
+    "message": "これを使っている対象がある。見直してください",
+    "ref": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@2"
+   }
+  ],
   "more": {
    "limited": 0,
    "withheld": 0,

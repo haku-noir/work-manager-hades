@@ -4892,6 +4892,12 @@
   "input_doc_revise": {
    "type": "object",
    "properties": {
+    "title": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 120,
+     "pattern": "^[^\\n\\r]*$"
+    },
     "body": {
      "type": "string"
     },
@@ -4899,6 +4905,13 @@
      "type": "string",
      "maxLength": 240,
      "pattern": "^[^\\n\\r]*$"
+    },
+    "projects": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^wmh:project/[0-9A-HJKMNP-TV-Z]{26}$"
+     }
     },
     "state": {
      "enum": [

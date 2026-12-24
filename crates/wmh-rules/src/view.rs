@@ -61,6 +61,32 @@ pub trait View {
     /// 成果物の版を作った実行の、Task。
     fn tasks_of(&self, artifact: ArtifactId) -> Result<Vec<TaskId>, Self::Error>;
 
+    /// 成果物の、その版の行。
+    fn artifact_version(
+        &self,
+        artifact: ArtifactId,
+        version: Ver,
+    ) -> Result<Option<ArtifactVersion>, Self::Error>;
+
+    /// 取り消していない受入が、成果物のその版を挙げているか。
+    fn is_accepted(&self, artifact: ArtifactId, version: Ver) -> Result<bool, Self::Error>;
+
+    /// 文書の、その版の本文。
+    fn doc_body(&self, doc: DocId, version: Ver) -> Result<Option<TextId>, Self::Error>;
+
+    /// 文書のどれかの版を挙げている、まだ生きている相手と、その今の版。
+    ///
+    /// - 未解決か保留の問いの、今の版の対象
+    /// - 終わっていないTaskの、今の定義の資料。まだ版になっていないものがあれば、それ
+    /// - 取り組み中のGoalの、今の条件の、最後の評価が「満たした」で、その根拠
+    fn citing(&self, doc: DocId) -> Result<Vec<(Obj, Option<Ver>)>, Self::Error>;
+
+    /// `of` から、役割 `role` で結んだ参照。外したものは除く。
+    fn related(&self, of: Obj, role: Role) -> Result<Vec<RefId>, Self::Error>;
+
+    /// 対象に書いた文章のうち、対象の値とは別に持つ値。
+    fn own_values(&self, of: Obj) -> Result<Vec<Audience>, Self::Error>;
+
     /// 決まった版の定義。まだ版になっていないものは、[`TaskNow::draft`] にある。
     fn task_def(&self, task: TaskId, version: Ver) -> Result<Option<TaskDef>, Self::Error>;
 
@@ -218,7 +244,9 @@ macro_rules! typed {
 }
 
 typed! {
+    artifact: ArtifactId => Artifact,
     actor: ActorId => Actor,
+    doc: DocId => Doc,
     project: ProjectId => Project,
     task: TaskId => Task,
     question: QuestionId => Question,
@@ -291,7 +319,8 @@ pub fn readable<V: View>(
 /// [`View::tasks_of`]、[`View::running`]、[`View::dependencies`]、[`View::waits`]、[`View::accepted`]、
 /// [`View::integrated_into`]、[`View::used_corrected`]、[`View::users`]、
 /// [`View::assessment`]、[`View::achievement`]、[`View::is_lost`]、[`View::is_erased`]、
-/// [`View::asked_on`]、[`View::conclusion`]、[`View::group`] は、重ねる前の答えを返す。
+/// [`View::artifact_version`]、[`View::is_accepted`]、[`View::doc_body`]、[`View::citing`]、[`View::related`]、
+/// [`View::own_values`]、[`View::asked_on`]、[`View::conclusion`]、[`View::group`] は、重ねる前の答えを返す。
 pub(crate) struct Overlay<'a, V> {
     base: &'a V,
     objects: BTreeMap<Obj, Object>,
@@ -504,6 +533,34 @@ impl<V: View> View for Overlay<'_, V> {
 
     fn tasks_of(&self, artifact: ArtifactId) -> Result<Vec<TaskId>, V::Error> {
         self.base.tasks_of(artifact)
+    }
+
+    fn artifact_version(
+        &self,
+        of: ArtifactId,
+        at: Ver,
+    ) -> Result<Option<ArtifactVersion>, V::Error> {
+        self.base.artifact_version(of, at)
+    }
+
+    fn is_accepted(&self, of: ArtifactId, at: Ver) -> Result<bool, V::Error> {
+        self.base.is_accepted(of, at)
+    }
+
+    fn doc_body(&self, of: DocId, at: Ver) -> Result<Option<TextId>, V::Error> {
+        self.base.doc_body(of, at)
+    }
+
+    fn citing(&self, doc: DocId) -> Result<Vec<(Obj, Option<Ver>)>, V::Error> {
+        self.base.citing(doc)
+    }
+
+    fn related(&self, of: Obj, role: Role) -> Result<Vec<RefId>, V::Error> {
+        self.base.related(of, role)
+    }
+
+    fn own_values(&self, of: Obj) -> Result<Vec<Audience>, V::Error> {
+        self.base.own_values(of)
     }
 
     fn task_def(&self, of: TaskId, at: Ver) -> Result<Option<TaskDef>, V::Error> {

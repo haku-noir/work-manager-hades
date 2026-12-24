@@ -54,7 +54,7 @@ DEFS = {
     "data_changes": obj({"position": R("position"), "items": {"type": "array", "items": obj(
         {"ref": R("thread_ref"), "type": {"enum": ["visibility", "redacted", "lost"]}, "first_turn": MAYBE({"type": "integer", "minimum": 1}),
          "source": N, "actor": MAYBE(R("actor_ref")), "op": R("ulid"), "at": R("time")})}}),
-    "data_redact": obj({"found": {"type": "array", "items": obj({"ref": R("acz_ref"), "field": {"enum": ["title", "input", "utterance", "tool_result", "note", "message", "handover", "attachment"]}, "count": I}, None, False)},
+    "data_redact": obj({"found": {"type": "array", "items": obj({"ref": MAYBE(R("acz_ref")), "field": {"enum": ["title", "input", "utterance", "tool_result", "note", "message", "handover", "attachment", "approval", "outside", "notice", "instructions", "setting", "reason"]}, "count": I}, None, False)},
                         "erased": B, "pending": B, "backups_erased": I,
                         "outside": {"type": "array", "items": obj({"kind": {"enum": ["provider_history", "workspace_file", "backup_copy", "export", "broken"]}, "place": S, "at": MAYBE(R("time"))}, None, False)}}, None, False),
 }
@@ -180,8 +180,11 @@ ex("redact.ok", "redact", "消す。控えの中も消す。プロバイダ側�
    {"found": FOUND, "erased": True, "pending": False, "backups_erased": 9, "outside": [
        {"kind": "provider_history", "place": "claude", "at": at(9, 41)}, {"kind": "workspace_file", "place": "写真整理アプリ: .env", "at": None}]},
    env="human", opid="01QAP8QZ00M6V3H9Q2E7J5S0YD", warnings=[{"code": "revoke_secret", "message": "AIに送った分は消せない。鍵は、発行した側で無効にする"}])
+ex("redact.outside-threads", "redact", "会話のほかの所にもある。会話に属さないものは、ref が null になる", ["--match", "-", "--dry-run", "--as", USER, "--op", "01QAP8QZ00T5C8Y1V4X7J2M9QE"],
+   {"found": [{"ref": th(WORK, "14"), "field": "approval", "count": 1}, {"ref": None, "field": "setting", "count": 1}], "erased": False, "pending": False, "backups_erased": 0, "outside": []},
+   env="human", opid="01QAP8QZ00T5C8Y1V4X7J2M9QE")
 ex("redact.agent", "redact", "エージェントは消せない", ["--match", "-", "--op", "01QAP8QZ00F8B1Z6R4P0G3K7WN"], error=("needs_person", "消せるのは、利用者だけです。画面か、自分の端末から行ってください", []), opid="01QAP8QZ00F8B1Z6R4P0G3K7WN")
-ex("changes.redacted", "changes", "人が文章を消した。写しを持つ側は、そのTurnから写したものを消す", ["--after", GEN + ":57"],
+ex("changes.redacted", "changes", "人が文章を消した。写しを持つ側は、first_turn 以降のTurnから写したものを見直す", ["--after", GEN + ":57"],
    {"position": GEN + ":58", "items": [
        {"ref": th(LEAD), "type": "redacted", "first_turn": 7, "source": None, "actor": USER, "op": "01QAP8QZ00M6V3H9Q2E7J5S0YD", "at": at(10, 41)}]}, env="index")
 

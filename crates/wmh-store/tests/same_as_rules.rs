@@ -5,23 +5,29 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::collection::vec as many;
 use wmh_rules::change::{Change, Event, EventKind, State, Value};
-use wmh_rules::ids::{GoalId, QuestionId, Rev, RunId, TaskId, TextId, Ulid, Ver};
-use wmh_rules::refs::{Obj, Ref};
+use wmh_rules::ids::{
+    ArtifactId, DocId, GoalId, QuestionId, ReportId, Rev, RunId, TaskId, TextId, Ulid, Ver,
+};
+use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::rows::{
-    AnswerKind, Assessed, Availability, End, Fixed, Handed, Node, Object, QuestionKind,
+    AnswerKind, Assessed, Availability, DocState, End, Fixed, Handed, Node, Object, QuestionKind,
     ReportState, Right, Role, Row, RunState, TaskState,
 };
 use wmh_rules::{
-    Ai, CriterionInput, DependKind, Ending, GoalAchieve, GoalAdd, GoalAssess, GoalEdit, GoalFields,
-    GoalRequire, GoalStep, GoalTurn, GrantGive, GrantRevoke, GrantTakeOver, Op, Origin, Permission,
-    Power, ProjectAdd, Reader, Reported, Request, RunReport, RunSettle, Settled, TaskAccept,
-    TaskAdd, TaskCancel, TaskCorrect, TaskDepend, TaskEdit, TaskFields, TaskReopen, TaskReturn,
-    TaskStep, TaskWait, View, Visibility, WaitKind, WaitStep, audience_of,
+    Ai, Conversation, CriterionInput, DependKind, Ending, GoalAchieve, GoalAdd, GoalAssess,
+    GoalEdit, GoalFields, GoalRequire, GoalStep, GoalTurn, GrantGive, GrantRevoke, GrantTakeOver,
+    Op, Origin, Permission, Power, ProjectAdd, Reader, Reported, Request, RunReport, RunSettle,
+    Settled, TaskAccept, TaskAdd, TaskCancel, TaskCorrect, TaskDepend, TaskEdit, TaskFields,
+    TaskReopen, TaskReturn, TaskStep, TaskWait, View, Visibility, WaitKind, WaitStep, audience_of,
+};
+use wmh_rules::{
+    ArtifactAdd, ArtifactContent, ArtifactIntegrated, ArtifactVersionAdd, ReportedArtifact,
 };
 use wmh_rules::{
     ConcludeItem, ConclusionInput, OptionInput, QuestionAnswer, QuestionAsk, QuestionConclude,
     QuestionDefer, QuestionDraft, QuestionEdit, QuestionTurn,
 };
+use wmh_rules::{DocAdd, DocRevise, LinkRole, LinkStep};
 use wmh_store::{Position, StoreError};
 
 mod both;
@@ -30,7 +36,8 @@ use both::Both;
 use both::desk::{Desk, accept, hand_in_result};
 use both::world::{
     add_project, by, close_only, deny, dice, fixed, from, provider, proxy, read, read_all,
-    read_only_goals, read_only_questions, read_only_visibility,
+    read_only_artifacts, read_only_docs, read_only_goals, read_only_questions,
+    read_only_visibility,
 };
 
 /// 権利と許可を渡し、それぞれを取り消す
@@ -415,7 +422,7 @@ fn wmh_2_19_runs_are_the_same_in_the_database() {
             body: "架空の本文".into(),
             checked: Some("確かめたこと".into()),
             unchecked: Some(" ".into()),
-            artifacts: vec![(artifact, Ver::new(1).unwrap())],
+            artifacts: vec![(artifact, Ver::new(1).unwrap()).into()],
             ai: Some(deny("other")),
             external: None,
             derived_from: vec![Origin { to, audience: None }],
@@ -495,7 +502,7 @@ fn wmh_2_19_runs_are_the_same_in_the_database() {
     };
     let one = Ver::new(1).unwrap();
     let (a, b) = ((artifact, one), (second, one));
-    let correct = |both: &Both, at: usize, artifacts: &[_]| {
+    let correct = |both: &Both, at: usize, artifacts: &[(ArtifactId, Ver)]| {
         let old = &reports(both)[at];
         let result = match old.result {
             RunState::Succeeded => Succeeded,
@@ -506,7 +513,7 @@ fn wmh_2_19_runs_are_the_same_in_the_database() {
         };
         Op::RunReport(RunReport {
             corrects: Some(old.id),
-            artifacts: artifacts.to_vec(),
+            artifacts: artifacts.iter().copied().map(Into::into).collect(),
             ..own
         })
     };
@@ -622,7 +629,7 @@ fn wmh_1_3_judgements_are_the_same_in_the_database() {
         body: "架空の本文".into(),
         checked: None,
         unchecked: None,
-        artifacts: vec![(artifact, Ver::new(1).unwrap())],
+        artifacts: vec![(artifact, Ver::new(1).unwrap()).into()],
         corrects: None,
         executor: None,
         ai: None,
@@ -869,6 +876,572 @@ fn pass_question_steps(both: &mut Both) {
     }
     step(both, &by(lead), Op::QuestionWithdraw(turn(pair[1])), None);
     step(both, &by(lead), Op::QuestionReopen(turn(pair[1])), None);
+}
+
+/// 無作為の列ではまれにしか起きない、成果物の操作
+fn pass_artifact_steps(both: &mut Both) {
+    let [person, lead, worker] = [0, 2, 4].map(|at| both.world.actors[at]);
+    let content = |place: &str, from: Option<Ref>| ArtifactContent {
+        place: Some(place.into()),
+        digest: from.is_some().then(|| "架空の照合値".into()),
+        made_from: from.map(|to| vec![to]),
+        availability: None,
+    };
+    let step = |both: &mut Both, who, op: Op, refused: Option<&str>| {
+        let mut request = by(who);
+        request.given.reader_arg = Some(Reader::Ai(provider("claude")));
+        let got = both.step(&request, &op);
+        assert_eq!(got, refused.map_or(Ok(()), |own| Err(own.into())), "{op:?}");
+        both.compare();
+    };
+    let last = |both: &Both| {
+        let mut all = both.world.records.iter().copied();
+        let own = all.rfind(|own| own.kind == Kind::Artifact);
+        ArtifactId(own.unwrap().id)
+    };
+    let version = |artifact, content| {
+        Op::ArtifactVersion(ArtifactVersionAdd {
+            artifact,
+            expect: None,
+            content,
+        })
+    };
+    let outside = Ref::parse("git:9f1c2d3@1111aaaa:docs/list.md#sec=a").unwrap();
+    let add = ArtifactAdd {
+        title: "架空の成果物".into(),
+        summary: Some("架空の要点".into()),
+        kind: "video".into(),
+        content: content("file:a.mp4", Some(outside)),
+        ai: None,
+        external: None,
+        derived_from: vec![],
+    };
+    step(both, worker, Op::ArtifactAdd(add), None);
+    let first = last(both);
+    // 同じ内容、状態だけ、新しい版、失われた版
+    for (place, availability) in [
+        ("file:a.mp4", None),
+        ("file:a.mp4", Some(Availability::Lost)),
+        ("file:a.mp4", Some(Availability::Unverified)),
+        ("file:b.mp4", None),
+        ("file:c.mp4", Some(Availability::Lost)),
+        ("file:d.mp4", Some(Availability::Lost)),
+    ] {
+        let content = ArtifactContent {
+            availability,
+            ..content(place, None)
+        };
+        step(both, worker, version(first, content), None);
+    }
+    let own = Ref::Wmh(first.into(), Ver::new(1), None);
+    step(
+        both,
+        lead,
+        version(first, content("file:e.mp4", Some(own))),
+        None,
+    );
+
+    let integrate = |artifact, no| {
+        Op::ArtifactIntegrated(ArtifactIntegrated {
+            artifact,
+            version: Ver::new(no).unwrap(),
+            expect: None,
+            into: "架空の取り込み先".into(),
+            integrated_as: Ref::parse("git:9f1c2d3@2222bbbb").unwrap(),
+        })
+    };
+    // Taskのない成果物の取り込みは、登録した人だけが記録できる
+    step(both, worker, integrate(first, 1), None);
+    step(both, lead, integrate(first, 1), Some("NotRegistrant"));
+
+    // 報告と一緒に登録し、版を足し、前からの版も挙げる。訂正でも足す
+    let task =
+        both.place(|world| world.put_fixed_task(person, Some(worker), TaskState::InProgress));
+    let report = |corrects, artifacts| {
+        Op::RunReport(RunReport {
+            on: Reported::Task(task),
+            expect: None,
+            result: Ending::Succeeded,
+            summary: "架空の要点".into(),
+            body: "架空の本文".into(),
+            checked: None,
+            unchecked: None,
+            artifacts,
+            corrects,
+            executor: None,
+            ai: Some(deny("codex")),
+            external: None,
+            derived_from: vec![],
+        })
+    };
+    let new = |place: &str| ReportedArtifact::New {
+        title: "架空の成果物".into(),
+        kind: "code".into(),
+        content: content(place, None),
+    };
+    let artifacts = vec![
+        ReportedArtifact::Listed(first, Ver::new(2).unwrap()),
+        ReportedArtifact::Version {
+            artifact: first,
+            content: content("file:f.mp4", None),
+        },
+        new("file:g.mp4"),
+    ];
+    step(both, worker, report(None, artifacts), None);
+    let made = last(both);
+    let mut all = both.world.records.iter().copied();
+    let old = all.rfind(|own| own.kind == Kind::Report).unwrap();
+    let again = ReportedArtifact::Version {
+        artifact: made,
+        content: content("file:h.mp4", None),
+    };
+    let corrects = Some(ReportId(old.id));
+    step(
+        both,
+        worker,
+        report(corrects, vec![again, new("file:i.mp4")]),
+        None,
+    );
+    step(both, worker, integrate(made, 1), None);
+    step(both, lead, integrate(made, 2), Some("NotEntrusted"));
+    step(both, worker, integrate(made, 9), Some("NotFound"));
+    let Object::Task(own) = &both.world.objects[&task.into()] else {
+        panic!()
+    };
+    let accept = TaskAccept {
+        task,
+        expect: Some(own.now.held.rev),
+        report: own.now.in_review.unwrap(),
+        meets_current: false,
+        note: None,
+    };
+    step(both, person, Op::TaskAccept(accept), None);
+    step(both, worker, integrate(made, 2), None);
+}
+
+/// 文書を足し、直し、置き換え、結び付きを足し、外す。無作為の列ではまれな順も、必ず通す
+fn pass_doc_steps(both: &mut Both) {
+    let [person, lead, worker] = [0, 2, 4].map(|at| both.world.actors[at]);
+    let reads = |who, name| {
+        let mut request = by(who);
+        request.given.reader_arg = Some(Reader::Ai(provider(name)));
+        request
+    };
+    let step = |both: &mut Both, request: &Request, op: Op, refused: Option<&str>| {
+        let got = both.step(request, &op);
+        assert_eq!(got, refused.map_or(Ok(()), |own| Err(own.into())), "{op:?}");
+        both.compare();
+    };
+    let project = both.world.projects[0];
+    let mut docs = Vec::new();
+    for state in [Some(DocState::Draft), Some(DocState::Current), None] {
+        let add = DocAdd {
+            title: "架空の文書".into(),
+            summary: Some("架空の要点".into()),
+            body: "架空の本文".into(),
+            state,
+            projects: vec![project],
+            ..DocAdd::default()
+        };
+        step(both, &reads(lead, "claude"), Op::DocAdd(add), None);
+        let Some(Node::Doc(id)) = both.world.nodes.last().copied() else {
+            panic!("文書ではない")
+        };
+        docs.push(id);
+    }
+    let [first, second, third] = docs[..] else {
+        panic!()
+    };
+    let revise = |both: &Both, doc: DocId, edit: &dyn Fn(&mut DocRevise)| {
+        let Object::Doc(own) = &both.world.objects[&doc.into()] else {
+            panic!()
+        };
+        let mut own = DocRevise {
+            doc,
+            expect: Some(own.now.held.rev),
+            body: None,
+            summary: None,
+            state: None,
+            replaced_by: None,
+            note: Some("架空の注記".into()),
+            derived_from: vec![],
+        };
+        edit(&mut own);
+        Op::DocRevise(own)
+    };
+    // 版を足す、同じ本文、要点だけ、状態だけ、置き換え、後の文書の替え、置き換えをやめる
+    type Edit<'a> = &'a dyn Fn(&mut DocRevise);
+    let origin = Origin {
+        to: Ref::Wmh(third.into(), None, None),
+        audience: None,
+    };
+    let steps: [(DocId, Edit, Option<&str>); 9] = [
+        (first, &|own| own.body = Some("直した本文".into()), None),
+        (first, &|own| own.body = Some("直した本文".into()), None),
+        (first, &|own| own.summary = Some(" ".into()), None),
+        (first, &|own| own.state = Some(DocState::Rejected), None),
+        (first, &|own| own.replaced_by = Some(second), None),
+        (second, &|own| own.replaced_by = Some(first), Some("Cycle")),
+        (first, &|own| own.replaced_by = Some(third), None),
+        (first, &|own| own.state = Some(DocState::Current), None),
+        (first, &|own| own.derived_from = vec![origin.clone()], None),
+    ];
+    for (doc, edit, refused) in steps {
+        let op = revise(both, doc, edit);
+        step(both, &reads(lead, "claude"), op, refused);
+    }
+    let mut told = reads(lead, "claude");
+    told.conversation = Conversation::Value(deny("codex"));
+    let op = revise(both, third, &|own| own.body = Some("制限のある本文".into()));
+    step(both, &told, op, None);
+    // 元にした文書にも伝わる
+    let Object::Doc(own) = &both.world.objects[&first.into()] else {
+        panic!()
+    };
+    assert_eq!(own.now.held.audience.ai, deny("codex"));
+    let op = revise(both, second, &|own| own.state = Some(DocState::Rejected));
+    step(both, &proxy(lead, person), op, Some("NotEntrusted"));
+    let give = GrantGive {
+        on: Node::Doc(second),
+        expect: None,
+        power: Power::Right(Right::Manage),
+        to: person,
+        may_delegate: false,
+        on_behalf_of: None,
+    };
+    step(both, &by(lead), Op::GrantGive(give), None);
+    let op = revise(both, second, &|own| own.state = Some(DocState::Rejected));
+    step(both, &proxy(lead, person), op, None);
+
+    // すべての種類の対象に結び、外す。文書には、パスだけが送れない結び付きもある
+    let task =
+        both.place(|world| world.put_fixed_task(person, Some(worker), TaskState::InProgress));
+    let artifact = both.place(|world| world.put_artifact(person, &[], None));
+    let report = RunReport {
+        on: Reported::Task(task),
+        expect: None,
+        result: Ending::Failed,
+        summary: "架空の要点".into(),
+        body: "架空の本文".into(),
+        checked: None,
+        unchecked: None,
+        artifacts: vec![],
+        corrects: None,
+        executor: None,
+        ai: None,
+        external: None,
+        derived_from: vec![],
+    };
+    step(both, &by(worker), Op::RunReport(report), None);
+    let mut all = both.world.records.iter().copied();
+    let report = all.rfind(|own| own.kind == Kind::Report).unwrap();
+    let nodes = both.world.nodes.clone();
+    let question = both.place(|world| world.put_question(lead, person, &[]));
+    let path = "git:9f1c2d3@1111aaaa:docs/list.md#sec=架空の見出し";
+    let link = |from: Obj, to: &str, role| LinkStep {
+        from,
+        expect: None,
+        to: Ref::parse(to).unwrap(),
+        role,
+    };
+    let (reflected, related) = (LinkRole::ReflectedIn, LinkRole::Related);
+    let inside = format!("{}@1", Obj::from(second));
+    for (from, who) in [
+        (project.into(), person),
+        (nodes[0].into(), lead),
+        (question.into(), person),
+        (task.into(), person),
+        (report, worker),
+        (artifact.into(), person),
+        (second.into(), lead),
+    ] {
+        for (to, role) in [(path, reflected), (&inside, related)] {
+            let own = link(from, to, role);
+            step(both, &by(who), Op::LinkAdd(own.clone()), None);
+            step(both, &by(who), Op::LinkAdd(own), Some("AlreadyTied"));
+        }
+        let own = link(from, path, reflected);
+        step(both, &by(who), Op::LinkRemove(own.clone()), None);
+        step(both, &by(who), Op::LinkRemove(own), Some("NotTied"));
+    }
+    let own = link(second.into(), path, reflected);
+    step(both, &told, Op::LinkAdd(own.clone()), None);
+    let codex = reads(lead, "codex");
+    step(both, &codex, Op::LinkRemove(own.clone()), Some("Withheld"));
+    step(both, &codex, Op::LinkAdd(own.clone()), None);
+    let before = both.world.refs.len();
+    step(both, &reads(lead, "claude"), Op::LinkRemove(own), None);
+    assert_eq!(both.world.refs.len(), before - 2);
+}
+
+/// 文書の版を、問い、Task、Goalから挙げ、挙げている相手が終わる前と後に、新しい版を足す
+fn pass_citing_steps(both: &mut Both) {
+    let person = both.world.actors[0];
+    let request = by(person);
+    let step = |both: &mut Both, op: Op| {
+        assert_eq!(both.step(&request, &op), Ok(()), "{op:?}");
+        both.compare();
+    };
+    let revise = |both: &mut Both, doc: DocId, text: &str, told: usize| {
+        let Object::Doc(own) = &both.world.objects[&doc.into()] else {
+            panic!()
+        };
+        assert_eq!(both.world.citing(doc).unwrap().len(), told);
+        let op = Op::DocRevise(DocRevise {
+            doc,
+            expect: Some(own.now.held.rev),
+            body: Some(text.into()),
+            summary: None,
+            state: None,
+            replaced_by: None,
+            note: None,
+            derived_from: vec![],
+        });
+        step(both, op);
+    };
+    let doc = both.place(|world| world.put_doc(person));
+    let first = Ref::Wmh(doc.into(), Ver::new(1), None);
+    let inputs = |all: &[&Ref]| TaskFields {
+        purpose: Some("架空の目的".into()),
+        conditions: Some(vec!["架空の条件".into()]),
+        inputs: Some(all.iter().map(|to| (*to).clone()).collect()),
+        ..TaskFields::default()
+    };
+    let add = TaskAdd {
+        title: "架空の作業".into(),
+        fields: inputs(&[&first]),
+        requester: Some(person),
+        ready: true,
+        ..TaskAdd::default()
+    };
+    step(both, Op::TaskAdd(add));
+    let Some(Node::Task(task)) = both.world.nodes.last().copied() else {
+        panic!()
+    };
+    let question = QuestionDraft {
+        kind: QuestionKind::Decide,
+        to: Some(person),
+        title: "架空の問い".into(),
+        summary: None,
+        text: "架空の文".into(),
+        options: vec![],
+        recommended: None,
+        recommended_reason: None,
+        targets: vec![first.clone(), first.clone()],
+        links: vec![],
+        person_only: false,
+        requester: None,
+        ai: None,
+        external: None,
+        derived_from: vec![],
+        conclusion: None,
+    };
+    step(
+        both,
+        Op::QuestionAsk(QuestionAsk {
+            group_title: None,
+            questions: vec![question],
+        }),
+    );
+    let asked = QuestionId(both.world.records.last().unwrap().id);
+    let add = GoalAdd {
+        title: "架空の目標".into(),
+        fields: GoalFields {
+            criteria: Some(vec![CriterionInput {
+                id: None,
+                text: "架空の条件".into(),
+                requires: None,
+            }]),
+            ..GoalFields::default()
+        },
+        assignee: Some(person),
+        ..GoalAdd::default()
+    };
+    step(both, Op::GoalAdd(add));
+    let Some(Node::Goal(goal)) = both.world.nodes.last().copied() else {
+        panic!()
+    };
+    step(both, Op::GoalStart(GoalStep { goal, expect: None }));
+    let Object::Goal(own) = &both.world.objects[&goal.into()] else {
+        panic!()
+    };
+    let criterion = both.world.goal_now(own).criteria[0].0;
+    let assess = |result| {
+        Op::GoalAssess(GoalAssess {
+            goal,
+            expect: None,
+            criterion,
+            result,
+            evidence: vec![first.clone()],
+            note: None,
+        })
+    };
+    step(both, assess(Assessed::Met));
+    revise(both, doc, "二つ目の本文", 3);
+    // 「満たした」でなくなった、下書きに戻って資料を替えた、終わった相手は、知らせない
+    step(both, assess(Assessed::Unknown));
+    revise(both, doc, "三つ目の本文", 2);
+    step(both, assess(Assessed::Met));
+    let cancel = TaskCancel {
+        task,
+        expect: None,
+        reason: "架空の理由".into(),
+        keep: vec![],
+        end_runs: false,
+    };
+    step(both, Op::TaskCancel(cancel));
+    revise(both, doc, "四つ目の本文", 2);
+    let reopen = TaskReopen {
+        task,
+        expect: None,
+        reason: "架空の理由".into(),
+        detach: false,
+    };
+    step(both, Op::TaskReopen(reopen));
+    revise(both, doc, "五つ目の本文", 3);
+    // 保留の問いは、まだ生きている。対象から外せば、前の版に残っていても、知らせない
+    let defer = QuestionDefer {
+        question: asked,
+        expect: None,
+        condition: "架空の条件".into(),
+        reason: None,
+    };
+    step(both, Op::QuestionDefer(defer));
+    revise(both, doc, "保留の間の本文", 3);
+    for (targets, told) in [(vec![], 2), (vec![first.clone()], 3)] {
+        let edit = QuestionEdit {
+            question: asked,
+            expect: None,
+            title: None,
+            summary: None,
+            text: None,
+            options: None,
+            recommended: None,
+            recommended_reason: None,
+            targets: Some(targets),
+            links: None,
+            person_only: None,
+            derived_from: vec![],
+        };
+        step(both, Op::QuestionEdit(edit));
+        revise(both, doc, &format!("{told}つに知らせる本文"), told);
+    }
+    let edit = TaskEdit {
+        fields: TaskFields {
+            inputs: Some(vec![]),
+            ..TaskFields::default()
+        },
+        ..no_edit(task)
+    };
+    step(both, Op::TaskEdit(edit));
+    revise(both, doc, "六つ目の本文", 2);
+    let turn = QuestionTurn {
+        question: asked,
+        expect: None,
+        reason: "架空の理由".into(),
+    };
+    step(both, Op::QuestionWithdraw(turn));
+    let turn = GoalTurn {
+        goal,
+        expect: None,
+        reason: "架空の理由".into(),
+    };
+    revise(both, doc, "七つ目の本文", 1);
+    step(both, Op::GoalAbandon(turn));
+    revise(both, doc, "八つ目の本文", 0);
+}
+
+/// 文書と結び付きの無作為の列でも、答えと状態が同じになる
+#[test]
+fn documents_and_links_are_the_same_in_the_database() {
+    let all = fixed(many(dice(), 30), 16);
+    let seen: Vec<BTreeSet<String>> = std::thread::scope(|scope| {
+        let parts = all.chunks(2).enumerate().map(|(part, sequences)| {
+            scope.spawn(move || {
+                let mut seen = BTreeSet::new();
+                for (at, steps) in sequences.iter().enumerate() {
+                    let mut both = Both::with_nodes(&format!("same-docs-{part}-{at}"));
+                    pass_doc_steps(&mut both);
+                    pass_citing_steps(&mut both);
+                    for (at, dice) in steps.iter().enumerate() {
+                        let (request, op) = match at % 4 {
+                            0 => read_all(dice, &both.world),
+                            _ => read_only_docs(dice, &both.world),
+                        };
+                        let name = match both.step(&request, &op) {
+                            Ok(()) => format!("{op:?}").split('(').next().unwrap().into(),
+                            Err(reason) => reason,
+                        };
+                        seen.insert(name);
+                    }
+                    both.compare();
+                }
+                seen
+            })
+        });
+        let parts: Vec<_> = parts.collect();
+        parts.into_iter().map(|own| own.join().unwrap()).collect()
+    });
+    let seen: BTreeSet<String> = seen.into_iter().flatten().collect();
+    for name in [
+        "DocAdd",
+        "DocRevise",
+        "LinkAdd",
+        "LinkRemove",
+        "NotEntrusted",
+        "Withheld",
+        "NotTied",
+        "Unfit(To)",
+    ] {
+        assert!(seen.contains(name), "{name} {seen:?}");
+    }
+}
+
+/// 成果物を登録し、版を足し、報告に挙げ、取り込みを記録する無作為の列でも、答えと状態が同じになる
+#[test]
+fn artifacts_are_the_same_in_the_database() {
+    let all = fixed(many(dice(), 30), 16);
+    let seen: Vec<BTreeSet<String>> = std::thread::scope(|scope| {
+        let parts = all.chunks(2).enumerate().map(|(part, sequences)| {
+            scope.spawn(move || {
+                let mut seen = BTreeSet::new();
+                for (at, steps) in sequences.iter().enumerate() {
+                    let mut both = Both::with_nodes(&format!("same-artifacts-{part}-{at}"));
+                    pass_artifact_steps(&mut both);
+                    for (at, dice) in steps.iter().enumerate() {
+                        // 4回に2回は成果物、1回はTaskと実行の操作にする
+                        let mut other = dice.clone();
+                        *other.last_mut().unwrap() = 3;
+                        let (request, op) = match at % 4 {
+                            0 => read_all(dice, &both.world),
+                            1 => read_all(&other, &both.world),
+                            _ => read_only_artifacts(dice, &both.world),
+                        };
+                        let name = match both.step(&request, &op) {
+                            Ok(()) => format!("{op:?}").split('(').next().unwrap().into(),
+                            Err(reason) => reason,
+                        };
+                        seen.insert(name);
+                    }
+                    both.compare();
+                }
+                seen
+            })
+        });
+        let parts: Vec<_> = parts.collect();
+        parts.into_iter().map(|own| own.join().unwrap()).collect()
+    });
+    let seen: BTreeSet<String> = seen.into_iter().flatten().collect();
+    for name in [
+        "ArtifactAdd",
+        "ArtifactVersion",
+        "ArtifactIntegrated",
+        "NotEntrusted",
+        "Withheld",
+        "Missing(Place)",
+    ] {
+        assert!(seen.contains(name), "{name} {seen:?}");
+    }
 }
 
 /// 問いを尋ね、直し、答え、確定し、保留し、取り下げ、再開する無作為の列でも、答えと状態が同じになる

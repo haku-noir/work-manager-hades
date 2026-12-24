@@ -13,7 +13,7 @@ RESULTS = json.load(open(os.path.join(HERE, "results.json"), encoding="utf-8"))
 NAMES = {"Tasks": "Task", "MaxRuns": "実行", "MaxReps": "報告", "MaxVer": "版", "Goals": "目標", "Crits": "条件", "Reports": "根拠の報告",
          "MaxRev": "条件の改訂", "MaxAch": "達成の回数", "Persons": "人", "Agents": "エージェント", "Nodes": "TaskとGoal",
          "MaxGrants": "任せた権利", "MaxAnswers": "任せた答え", "MaxLeave": "許可",
-         "MaxNow": "日数", "MaxBackups": "控え", "MaxRestores": "戻す回数", "Gap": "1日の版"}
+         "MaxNow": "日数", "MaxBackups": "控え", "MaxRestores": "戻す回数", "Day": "1日の版", "Gap": "1日に飛ばす幅"}
 print("| 設定 | 大きさ | 調べた状態の数 |\n|---|---|---|")
 for name, (c, expect) in CONFIGS.items():
     if expect["status"] != "holds":

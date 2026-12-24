@@ -128,6 +128,8 @@ fn write_all(
         criteria: BTreeSet::new(),
         ties: Vec::new(),
         told_ties: Vec::new(),
+        related: Vec::new(),
+        told_related: Vec::new(),
         waits: Vec::new(),
         told_waits: Vec::new(),
         about: BTreeSet::new(),
@@ -228,6 +230,11 @@ pub(crate) fn facts(object: &Object) -> Option<(State, Option<Ver>, Rev)> {
     })
 }
 
+/// `link` で結ぶ参照の役割か
+fn is_related(role: Role) -> bool {
+    matches!(role, Role::Related | Role::ReflectedIn)
+}
+
 /// 対象が持つ公開範囲。Actorは名前の文章が、実行は作業が持つ
 pub(crate) fn own_audience(object: &Object) -> Option<&Audience> {
     Some(match object {
@@ -310,6 +317,9 @@ struct Writer<'a> {
     /// 結んだか外した組と、履歴に残したもの
     ties: Vec<Tie>,
     told_ties: Vec<Tie>,
+    /// `link` で足したか外した参照と、履歴に残したもの。足したなら `true`
+    related: Vec<(Obj, RefId, bool)>,
+    told_related: Vec<(Obj, RefId, bool)>,
     /// 足したか外した待つ理由と、履歴に残したもの。外した理由、足した理由の順
     waits: Vec<(Obj, Option<Value>, Option<Value>)>,
     told_waits: Vec<(Obj, Option<Value>, Option<Value>)>,
@@ -410,7 +420,7 @@ impl Writer<'_> {
             }
             Change::Add(Fixed::Wait(wait)) => self.wait(wait),
             Change::End(End::Wait { id, act }) => self.end_wait(*id, act),
-            Change::End(End::Ref { id, act }) => self.drop_input(*id, act),
+            Change::End(End::Ref { id, act }) => self.end_ref(*id, act),
             Change::End(End::Report {
                 id,
                 kind,
@@ -513,6 +523,7 @@ impl Writer<'_> {
         self.check_versions()?;
         self.check_told_versions()?;
         self.check_ties()?;
+        self.check_related()?;
         self.check_waits()?;
         self.check_turns()?;
         self.check_dropped()?;
@@ -626,6 +637,17 @@ impl Writer<'_> {
         match self.told_ties.is_empty() {
             true => Ok(()),
             false => Err(internal("履歴の結び付きを、変えていない")),
+        }
+    }
+
+    /// 反映した場所と、関係するものの参照は、足したことも外したことも、履歴と、更新した対象に、一つずつ合う
+    fn check_related(&mut self) -> Result<(), StoreError> {
+        self.related.sort();
+        self.told_related.sort();
+        let updated = |own: &(Obj, _, _)| self.written.contains_key(&own.0);
+        match self.related == self.told_related && self.related.iter().all(updated) {
+            true => Ok(()),
+            false => Err(internal("結んだ参照の変更が、履歴か更新した対象に合わない")),
         }
     }
 
@@ -1361,14 +1383,15 @@ impl Writer<'_> {
         )
     }
 
-    /// 下書きから外した資料。ほかの役割の参照を外す操作は、まだない
-    fn drop_input(&mut self, id: RefId, act: &Act) -> Result<(), StoreError> {
+    /// 下書きから外した資料か、外した結び付き。ほかの役割の参照は外せない
+    fn end_ref(&mut self, id: RefId, act: &Act) -> Result<(), StoreError> {
         self.same_act(act)?;
         let found = DbView(self.tx).reference(id)?;
-        let Some((from, Role::Input, _)) = found else {
-            return Err(internal("外せる資料がない"));
-        };
-        self.dropped.insert((id, from));
+        match found {
+            Some((from, Role::Input, _)) => drop(self.dropped.insert((id, from))),
+            Some((from, role, _)) if is_related(role) => self.related.push((from, id, false)),
+            _ => return Err(internal("外せる参照がない")),
+        }
         self.write(
             "UPDATE refs SET ended_op = ?2 WHERE id = ?1 AND ended_op IS NULL",
             params![id.0.to_string(), self.op],
@@ -1491,6 +1514,9 @@ impl Writer<'_> {
                 added: true,
             });
         }
+        if is_related(role) {
+            self.related.push((from, id, true));
+        }
         let (mut path, mut whole) = (None, None);
         let (target, version, spot) = match to {
             Ref::Wmh(obj, version, spot) => (Some(obj.to_string()), *version, spot.as_ref()),
@@ -1567,6 +1593,17 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// `link` の履歴。足した参照の行を `to`、外した参照の行を `from` に持つ
+    fn tell_related(&mut self, event: &Event) -> Result<(), StoreError> {
+        let (id, added) = match (&event.from, &event.to) {
+            (None, Some(Value::Record(id))) => (id, true),
+            (Some(Value::Record(id)), None) => (id, false),
+            _ => return Err(internal("結び付きの履歴が、参照の行を指していない")),
+        };
+        self.told_related.push((event.obj, RefId(*id), added));
+        Ok(())
+    }
+
     /// 報告では、訂正された。状態が移ったなら、その組も持つ。文書では、置き換えられた状態の組か、前と
     /// 新しい置き換え先の組
     fn tell_replaced(&mut self, event: &Event) -> Result<(), StoreError> {
@@ -1595,6 +1632,9 @@ impl Writer<'_> {
             EventKind::Link if event.field == Some(Field::Wait) => {
                 let (from, to) = (event.from.clone(), event.to.clone());
                 self.told_waits.push((event.obj, from, to));
+            }
+            EventKind::Link if event.field == Some(Field::Reference) => {
+                self.tell_related(event)?;
             }
             EventKind::Link => self.tell_ties(event)?,
             EventKind::Edited if event.field == Some(Field::Reference) => {

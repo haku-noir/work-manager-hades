@@ -74,10 +74,24 @@ impl QuestionConclude {
         if all.len() < self.items.len() {
             return Err(Reason::Unfit(Input::Items).stop());
         }
-        self.items.iter().try_for_each(|own| match own.expect {
-            None => Err(Reason::Missing(Input::Expect).stop()),
-            Some(_) => own.answer.check(),
+        self.items.iter().try_for_each(|own| {
+            let fits = match own.expect {
+                None => Err(Reason::Missing(Input::Expect).stop()),
+                Some(_) => own.answer.check(),
+            };
+            fits.map_err(|stop| self.at(own, stop))
         })
+    }
+
+    /// まとめて確定するときは、どの問いで断ったかを、先頭に示す。
+    fn at<E>(&self, item: &ConcludeItem, stop: Stop<E>) -> Stop<E> {
+        match stop {
+            Stop::Reject(mut reject) if self.items.len() > 1 => {
+                reject.refs.insert(0, (item.question.into(), None));
+                Stop::Reject(reject)
+            }
+            stop => stop,
+        }
     }
 }
 
@@ -86,14 +100,7 @@ impl<V: View> Desk<'_, V> {
         let mut all = Vec::new();
         for item in &conclude.items {
             let own = self.concludable(item);
-            all.push(own.map_err(|stop| match (stop, conclude.items.len()) {
-                // まとめて確定するときは、どの問いで断ったかを示す
-                (Stop::Reject(mut reject), 2..) => {
-                    reject.refs.insert(0, (item.question.into(), None));
-                    Stop::Reject(reject)
-                }
-                (stop, _) => stop,
-            })?);
+            all.push(own.map_err(|stop| conclude.at(item, stop))?);
         }
         let targets: Vec<Obj> = all.iter().map(|own| own.id.into()).collect();
         let first = targets.first().ok_or(Stop::Broken("確定する問いがない"))?;
@@ -159,12 +166,13 @@ impl<V: View> Desk<'_, V> {
     fn targets_unchanged<T>(&self, targets: &[Ref<T>]) -> Result<(), Stop<V::Error>> {
         let mut changed = Vec::new();
         for to in targets {
-            let Ref::Wmh(obj, Some(asked), _) = to else {
+            let Ref::Wmh(obj, asked, _) = to else {
                 continue;
             };
-            let object = self.seen(*obj, || [(*obj, Some(*asked))].into())?;
+            let object = self.seen(*obj, || [(*obj, *asked)].into())?;
+            // 報告には版がない
             let now = object.item(false).version;
-            changed.extend((now > Some(*asked)).then_some((*obj, now)));
+            changed.extend((asked.is_some() && now > *asked).then_some((*obj, now)));
         }
         match changed.is_empty() {
             true => Ok(()),
@@ -173,7 +181,7 @@ impl<V: View> Desk<'_, V> {
     }
 
     /// 確定できる人か。決める問いでは、宛先と、宛先が認めた相手。確かめる問いでは、質問した側（WMH-21）。
-    fn may_conclude(&self, own: &Question) -> Result<(), Stop<V::Error>> {
+    pub(super) fn may_conclude(&self, own: &Question) -> Result<(), Stop<V::Error>> {
         if own.kind == QuestionKind::Fact {
             return self.is_asker(own);
         }

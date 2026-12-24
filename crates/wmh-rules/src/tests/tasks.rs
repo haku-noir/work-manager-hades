@@ -7,7 +7,7 @@ use std::{array, collections::BTreeSet, format, string::ToString, vec};
 use super::{
     examples::*,
     flow::{is_admin, sends},
-    visibility::{Bits, bits, check_values, open},
+    visibility::{Bits, bits, check_values, from_origin, open},
     *,
 };
 
@@ -29,15 +29,12 @@ pub fn body(world: &World, id: TextId) -> String {
 struct Content {
     texts: [Option<String>; 4],
     conditions: Vec<String>,
-    inputs: Vec<String>,
+    inputs: Vec<Ref>,
 }
 
 fn content(world: &World, def: &TaskDef) -> Content {
     let text = |id: Option<TextId>| id.map(|id| body(world, id));
-    let input = |id: &RefId| {
-        let to = world.refs[id].2.clone();
-        to.map(|id| body(world, id)).to_string()
-    };
+    let input = |id: &RefId| written(world, &world.refs[id].2);
     Content {
         texts: [def.purpose, def.scope, def.out_of_scope, def.integrate_into].map(text),
         conditions: def
@@ -58,6 +55,12 @@ pub fn filled(text: &str) -> Option<String> {
     (!text.trim().is_empty()).then(|| text.into())
 }
 
+/// `new` に、`old` より多くあるものがあるか。
+fn fresh<T: PartialEq>(old: &[T], new: &[T]) -> bool {
+    let count = |all: &[T], one| all.iter().filter(|own| *own == one).count();
+    new.iter().any(|one| count(new, one) > count(old, one))
+}
+
 fn applied(old: &Content, fields: &TaskFields) -> Content {
     let given = [
         &fields.purpose,
@@ -75,7 +78,7 @@ fn applied(old: &Content, fields: &TaskFields) -> Content {
         new.conditions = conditions.clone();
     }
     if let Some(inputs) = &fields.inputs {
-        new.inputs = inputs.iter().map(|to| to.to_string()).collect();
+        new.inputs = inputs.clone();
     }
     new
 }
@@ -177,6 +180,31 @@ fn hides_input(world: &World, own: &Task, reader: &Reader) -> bool {
             value.is_some_and(|own| !sends(own, reader))
         })
     })
+}
+
+/// 参照の中の文章のIDを、書いた文章に戻す。形ごとに、直接組み立てる。
+pub fn written(world: &World, to: &Ref<TextId>) -> Ref {
+    let spot = |spot: &Option<Spot<TextId>>| match spot {
+        Some(Spot::Text(id)) => Some(Spot::Text(body(world, *id))),
+        Some(Spot::Range(unit, from, to)) => Some(Spot::Range(*unit, *from, *to)),
+        None => None,
+    };
+    match to {
+        Ref::Wmh(obj, version, at) => Ref::Wmh(*obj, *version, spot(at)),
+        Ref::Foreign(kind, id, version, at) => Ref::Foreign(*kind, *id, *version, spot(at)),
+        Ref::Git {
+            repo,
+            commit,
+            path,
+            spot: at,
+        } => Ref::Git {
+            repo: repo.clone(),
+            commit: commit.clone(),
+            path: path.map(|id| body(world, id)),
+            spot: spot(at),
+        },
+        Ref::Unknown(all) => Ref::Unknown(body(world, *all)),
+    }
 }
 
 /// 参照の中の文章。形ごとに、直接取り出す。
@@ -871,15 +899,11 @@ pub fn check(
     };
     let mut value = first;
     for origin in origins {
-        value = both(value, origin.audience.as_ref().map_or([true; 6], bits));
-        if let Ref::Wmh(obj, ..) = origin.to {
-            value = both(value, own(obj));
-        }
+        value = both(
+            value,
+            from_origin(old, request, by.kind == ActorKind::Agent, origin),
+        );
     }
-    let fresh = |old: &[String], new: &[String]| {
-        let count = |all: &[String], text| all.iter().filter(|own| *own == text).count();
-        new.iter().any(|text| count(new, text) > count(old, text))
-    };
     let new_text = |old: &Option<String>, new: &Option<String>| new.is_some() && old != new;
     let wrote = retitled
         || new_text(&old_summary, &new_summary)

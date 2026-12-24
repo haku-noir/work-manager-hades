@@ -280,7 +280,9 @@ pub fn run_report(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
     let mut artifacts = Vec::new();
     for own in fields.all("artifacts", listed)?.unwrap_or_default() {
         match own {
-            Listed::Known(id, version) => artifacts.push((id, version)),
+            Listed::Known(id, version) => {
+                artifacts.push(ReportedArtifact::Listed(id, version));
+            }
             Listed::New => return Err(Part::NewArtifact.into()),
         }
     }

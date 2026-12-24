@@ -21,7 +21,7 @@
 
 | 操作 | 引数と主な指定 | `data` |
 |---|---|---|
-| `resolve`、`show` | 参照を50件まで。旧い参照と裸のIDも受ける | `items`。`show` は `detail` に全体を入れる |
+| `resolve`、`show` | 参照を50件まで。旧い参照と裸のIDも受ける | `items`。`show` は `detail` に全体を入れる。投入の `detail.source` は発端で、なければ `null`。送れない会話でも、参照は伏せずに返す |
 | `search <語>` | `--in knowledge,documents,past` `--class` `--collection` `--all` `--show-restricted` `--limit` `--after` | `knowledge`、`documents`、`past` の三つの欄と、`restricted`、`words`、`partial`、`indexed_at` |
 | `match` | 入力：`title` `purpose` `scope` `text` `works` `topics` `env` `project`。どれか一つは要る。`--limit` | `picked`（拾った語）、`items` |
 | `open <参照>` | `--level 1..5`（省くと2） `--all` `--show-restricted` `--after` | `heading`、`parts`、`next`。段4では `restricted` も。原本がほかの製品にあれば `owner` |
@@ -127,6 +127,9 @@
 | `not_restored` | 代理の記録を取り消したが、後に改訂があり、戻していない |
 | `restore_proposed` | 影響が「大」の知識が伏せられ、元に戻すかを利用者に尋ねる変更案を作った |
 | `backup_note_failed` | 厳しくしたことか消したことを、控えの場所の記録に書けなかった。次の操作で足す |
+| `backup_failed` | その日の自動の控えを作れなかった。変更は保存した。次の変更でまた試す |
+| `backup_note_restarted` | 控えの後の記録が、消えたか壊れていたので、新しく始めた。これより前の控えから戻すとき、今のDBも読めなければ、当て直せないものがある |
+| `restore_may_miss` | 今のDBが読めないまま、控えから戻した。控えの場所の記録に書けなかったことがあれば、当て直せていない |
 | `revoke_secret` | 消した秘密は、AIに送った分までは消えない |
 
 ## 3　変更の操作

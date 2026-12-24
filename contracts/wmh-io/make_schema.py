@@ -295,7 +295,7 @@ inputs = {
     "artifact integrated": obj({"into": S, "as": ref("any_ref")}),
     "doc add": obj({"title": TITLE, "body": S},
                    dict({"summary": SUMMARY, "state": enum("draft", "current"), "projects": arr(wref("project"))}, **vis)),
-    "doc revise": obj({}, dict({"body": S, "summary": SUMMARY, "state": enum("draft", "current", "replaced", "rejected"),
+    "doc revise": obj({}, dict({"title": TITLE, "body": S, "summary": SUMMARY, "projects": arr(wref("project")), "state": enum("draft", "current", "replaced", "rejected"),
                                 "replaced_by": wref("doc"), "note": S}, **derived)),
     "grant give": obj({"right": enum("manage", "plan", "accept", "achieve", "answer", "own-results"),
                        "to": ref("actor_ref")}, {"may_delegate": B, "on_behalf_of": ref("actor_ref")}),

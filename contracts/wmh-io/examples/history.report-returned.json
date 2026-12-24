@@ -1,0 +1,59 @@
+{
+ "name": "history.report-returned",
+ "op": "history",
+ "about": "差し戻された報告の履歴。差し戻しと理由は、報告の側に残る",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "history",
+  "wmh:report/01QAP65J90MY8KCVVFC80JAKPW",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "ref": "wmh:report/01QAP65J90MY8KCVVFC80JAKPW",
+   "events": [
+    {
+     "at": "2030-04-01T09:55:00.000Z",
+     "type": "created",
+     "ref": "wmh:report/01QAP65J90MY8KCVVFC80JAKPW",
+     "actor": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+     "op": "01QAP65J907A8F64BP0PZH9NS6",
+     "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=11",
+     "decided_by": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+     "from": null,
+     "to": "pending",
+     "reason": null
+    },
+    {
+     "at": "2030-04-01T09:58:00.000Z",
+     "type": "acceptance",
+     "ref": "wmh:report/01QAP65J90MY8KCVVFC80JAKPW",
+     "actor": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+     "op": "01QAP6B220JZXNZ19RQ2FPR6PC",
+     "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=11",
+     "decided_by": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+     "from": "pending",
+     "to": "returned",
+     "reason": "撮影日のない写真の扱いが確かめられていない"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -71,9 +71,6 @@
  "Known_reapply_stricter": {
   "steps": 6
  },
- "Known_restore_old_mark": {
-  "steps": 16
- },
  "Known_rights_proxy": {
   "steps": 3
  },
@@ -84,7 +81,10 @@
   "distinct": 910934
  },
  "Restore_carried": {
-  "distinct": 72263
+  "distinct": 47657
+ },
+ "Restore_carried_twice": {
+  "distinct": 1881455
  },
  "Rights_admins": {
   "distinct": 201216
@@ -155,6 +155,12 @@
  },
  "Weak_restore_record": {
   "steps": 12
+ },
+ "Weak_restore_same_time": {
+  "steps": 16
+ },
+ "Weak_restore_since_backup": {
+  "steps": 17
  },
  "Weak_restore_two": {
   "steps": 13

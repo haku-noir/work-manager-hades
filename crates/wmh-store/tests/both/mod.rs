@@ -380,6 +380,7 @@ impl Both {
                     ("achievements", id.0, reason, act)
                 }
                 Change::End(End::Wait { id, act }) => ("task_waits", id.0, &None, act),
+                Change::End(End::Ref { id, act }) => ("refs", id.0, &None, act),
                 Change::End(End::Proxy {
                     id, reason, act, ..
                 }) => ("proxy_reviews", id.0, reason, act),
@@ -456,6 +457,17 @@ impl Both {
                     own.sort();
                     own
                 };
+                let values = |mut all: Vec<Audience>| {
+                    all.sort_by_key(|own| format!("{own:?}"));
+                    all
+                };
+                let expected = world.own_values(*obj).unwrap();
+                assert_eq!(values(view.own_values(*obj)?), values(expected));
+                for role in Role::ALL {
+                    // 同じものを外すときの順にもなるので、並びも比べる
+                    let expected = world.related(*obj, *role).unwrap();
+                    assert_eq!(view.related(*obj, *role)?, expected);
+                }
                 let expected = world.sources(*obj).unwrap();
                 assert_eq!(sources(view.sources(*obj)?), sources(expected));
                 if let Object::Artifact(own) = object {
@@ -464,6 +476,20 @@ impl Both {
                     expected.dedup();
                     assert_eq!(view.tasks_of(own.id)?, expected);
                 }
+            }
+            for ((doc, version), (body, note)) in &world.doc_versions {
+                assert_eq!(view.doc_body(*doc, *version)?, Some(*body));
+                let own = view.doc_text(*doc, *version)?.unwrap();
+                assert_eq!((own.body, own.note), (*body, *note));
+            }
+            for on in &world.nodes {
+                let Node::Doc(id) = on else { continue };
+                let sorted = |mut all: Vec<_>| {
+                    all.sort();
+                    all
+                };
+                let expected = sorted(world.citing(*id).unwrap());
+                assert_eq!(sorted(view.citing(*id)?), expected);
             }
             for own in &world.artifact_versions {
                 let (artifact, version) = (own.artifact, own.version);
@@ -474,6 +500,13 @@ impl Both {
                 assert!(view.has_version(artifact.into(), version)?);
                 let expected = world.integrated_into(artifact, version).unwrap();
                 assert_eq!(view.integrated_into(artifact, version)?, expected);
+                let expected = world.is_accepted(artifact, version).unwrap();
+                assert_eq!(view.is_accepted(artifact, version)?, expected);
+                let expected = world.is_lost(artifact.into(), Some(version)).unwrap();
+                assert_eq!(
+                    View::is_lost(view, artifact.into(), Some(version))?,
+                    expected
+                );
             }
             for (id, (own, live)) in &world.acceptances {
                 let sorted = |mut all: Vec<_>| {
@@ -625,6 +658,9 @@ impl Both {
                  WHERE ended_op IS NOT NULL
                  UNION ALL
                  SELECT 'task_waits' AS place, id, ended_op, NULL FROM task_waits
+                 WHERE ended_op IS NOT NULL
+                 UNION ALL
+                 SELECT 'refs' AS place, id, ended_op, NULL FROM refs
                  WHERE ended_op IS NOT NULL
                  ORDER BY place, id",
             )

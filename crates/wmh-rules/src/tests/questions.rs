@@ -1,12 +1,12 @@
 //! 問いを尋ねる、直す、答える、取り下げる試験。
 
-use std::{array, collections::BTreeSet, format, string::ToString, vec};
+use std::{array, collections::BTreeSet, format, vec};
 
 use super::{
     examples::refused,
     flow::sends,
     tasks::*,
-    visibility::{Bits, bits, check_values, open},
+    visibility::{Bits, bits, check_values, from_origin, open},
     *,
 };
 
@@ -31,7 +31,7 @@ struct Content {
     options: Vec<(String, Option<String>)>,
     recommended: Option<u32>,
     reason: Option<String>,
-    targets: Vec<String>,
+    targets: Vec<Ref>,
 }
 
 fn content(world: &World, def: &QuestionDef) -> Content {
@@ -40,8 +40,9 @@ fn content(world: &World, def: &QuestionDef) -> Content {
         (body(world, own.label), text)
     };
     let target = |id: &RefId| {
-        let (.., to) = world.refs[id].clone();
-        to.map(|id| body(world, id)).to_string()
+        let (from, role, to) = &world.refs[id];
+        assert_eq!((from.kind, *role), (Kind::Question, Role::Target));
+        written(world, to)
     };
     Content {
         text: body(world, def.text),
@@ -60,17 +61,13 @@ fn given_options(all: &[OptionInput]) -> Vec<(String, Option<String>)> {
     all.collect()
 }
 
-fn given_targets(all: &[Ref]) -> Vec<String> {
-    all.iter().map(ToString::to_string).collect()
-}
-
 fn drafted(own: &QuestionDraft) -> Content {
     Content {
         text: own.text.clone(),
         options: given_options(&own.options),
         recommended: own.recommended,
         reason: own.recommended_reason.as_deref().and_then(filled),
-        targets: given_targets(&own.targets),
+        targets: own.targets.clone(),
     }
 }
 
@@ -95,7 +92,7 @@ fn applied(old: &Content, edit: &QuestionEdit) -> Option<Content> {
         new.reason = filled(reason);
     }
     if let Some(targets) = &edit.targets {
-        new.targets = given_targets(targets);
+        new.targets = targets.clone();
     }
     suits(new.recommended, &new.options).then_some(new)
 }
@@ -137,7 +134,7 @@ fn askers(own: &Question) -> BTreeSet<ActorId> {
 }
 
 /// 5章「問いの答え」：確定できる人か。
-fn concludes(world: &World, own: &Question, who: ActorId) -> bool {
+pub fn concludes(world: &World, own: &Question, who: ActorId) -> bool {
     if own.kind == QuestionKind::Fact {
         return own.now.held.requester == Some(who);
     }
@@ -155,15 +152,20 @@ fn concludes(world: &World, own: &Question, who: ActorId) -> bool {
 
 /// 対象のうち、尋ねた後に新しい版が出たもの。送れない対象があれば `None`。
 fn outdated(world: &World, targets: &[Ref<TextId>], reader: &Reader) -> Option<usize> {
-    let mut all = targets.iter().filter_map(|to| match to {
-        Ref::Wmh(obj, Some(asked), _) => Some((*obj, *asked)),
-        _ => None,
-    });
-    all.try_fold(0, |count, (obj, asked)| {
-        let now = flow::version_of(&world.objects[&obj]);
-        let newer = now.is_some_and(|now| now.number() > asked.number());
-        shown(world, obj, reader).then_some(count + usize::from(newer))
-    })
+    let mut count = 0;
+    for to in targets {
+        let Ref::Wmh(obj, asked, _) = to else {
+            continue;
+        };
+        if !shown(world, *obj, reader) {
+            return None;
+        }
+        // 報告には版がない
+        let now = flow::version_of(&world.objects[obj]);
+        let newer = asked.is_some_and(|asked| now.unwrap().number() > asked.number());
+        count += usize::from(newer);
+    }
+    Some(count)
 }
 
 fn targets_of(world: &World, id: QuestionId) -> Vec<Ref<TextId>> {
@@ -353,16 +355,19 @@ fn both(a: Bits, b: Bits) -> Bits {
 }
 
 /// 結ぶ相手と元に合わせた値。
-fn joined(old: &World, first: Bits, links: &BTreeSet<Node>, origins: &[Origin]) -> Bits {
+fn joined(
+    old: &World,
+    (request, agent): (&Request, bool),
+    first: Bits,
+    links: &BTreeSet<Node>,
+    origins: &[Origin],
+) -> Bits {
     let value = |obj: Obj| bits(old.objects[&obj].audience().unwrap());
     let mut closed = links
         .iter()
         .fold(first, |now, on| both(now, value((*on).into())));
     for origin in origins {
-        closed = both(closed, origin.audience.as_ref().map_or([true; 6], bits));
-        if let Ref::Wmh(obj, ..) = origin.to {
-            closed = both(closed, value(obj));
-        }
+        closed = both(closed, from_origin(old, request, agent, origin));
     }
     closed
 }
@@ -373,7 +378,7 @@ fn check_grounds(world: &World, obj: Obj, refs: &[RefId], given: &[Ref]) {
     for (id, given) in refs.iter().zip(given) {
         let (from, role, to) = world.refs[id].clone();
         assert_eq!((from, role), (obj, Role::Evidence));
-        assert_eq!(to.map(|id| body(world, id)), *given);
+        assert_eq!(written(world, &to), *given);
     }
 }
 
@@ -494,7 +499,10 @@ pub fn check(
                     external: own.external.unwrap_or(External::None),
                 });
                 let ties: BTreeSet<Node> = own.links.iter().copied().collect();
-                let closed = both(joined(old, first, &ties, &own.derived_from), told);
+                let closed = both(
+                    joined(old, (request, agent), first, &ties, &own.derived_from),
+                    told,
+                );
                 assert_eq!(bits(&new.now.held.audience), closed);
                 closed_title = both(closed_title, closed);
                 warned.extend((closed != first).then_some(item.obj));
@@ -653,7 +661,7 @@ pub fn check(
                 );
             }
             let first = bits(&was.now.held.audience);
-            let mut closed = joined(old, first, &gained, &edit.derived_from);
+            let mut closed = joined(old, (request, agent), first, &gained, &edit.derived_from);
             let wrote = outcome.changes.iter().any(|change| match change {
                 Change::Text(own) => ![Field::Reference, Field::Reason].contains(&own.field),
                 _ => false,
@@ -1476,6 +1484,36 @@ fn wmh_15_a_withdrawn_question_needs_a_review() {
 
 fn task_of(world: &World, id: TaskId) -> Task {
     self::task(world, id)
+}
+
+/// WMH-13：対象の参照は、起票でも編集でも、その問いから、対象として、渡した相手と版を指す。
+#[test]
+fn wmh_13_targets_are_referred_to_as_targets() {
+    let (mut world, [user, _, _, worker, _]) = team_of_five();
+    let [first, second] = [0; 2].map(|_| world.put_doc(user));
+    let to = |doc: DocId| Ref::Wmh(doc.into(), Ver::new(1), None);
+    let own = QuestionDraft {
+        targets: vec![to(first)],
+        ..decide_by(user)
+    };
+    let id = asked(&mut world, worker, own);
+    let edit = QuestionEdit {
+        targets: Some(vec![to(second), to(first)]),
+        ..edit_question(id)
+    };
+    world.run(&by(worker), &Op::QuestionEdit(edit));
+    for (version, expected) in [(1, vec![first]), (2, vec![second, first])] {
+        let targets = &world.question_versions[&(id, Ver::new(version).unwrap())].targets;
+        assert_eq!(targets.len(), expected.len());
+        for (target, doc) in targets.iter().zip(expected) {
+            let row = (
+                id.into(),
+                Role::Target,
+                Ref::Wmh(doc.into(), Ver::new(1), None),
+            );
+            assert_eq!(world.refs[target], row);
+        }
+    }
 }
 
 /// WMH-26、33：値は、指定、結んだGoalとTask、元、会話の値の、最も厳しいもの。後から結んでも厳しくなる。

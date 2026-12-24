@@ -79,6 +79,7 @@ fn close(world: &mut World, obj: Obj, name: &str) {
     match world.objects.get_mut(&obj) {
         Some(Object::Doc(own)) => own.now.held.audience.ai = deny(name),
         Some(Object::Question(own)) => own.now.held.audience.ai = deny(name),
+        Some(Object::Report(own)) => own.now.audience.ai = deny(name),
         other => panic!("{other:?}"),
     }
 }
@@ -557,6 +558,120 @@ fn wmh_1_17_a_withheld_target_tells_nothing() {
         world.run(&by(lead), &conclude_all(vec![old]));
         assert!(world.conclusions.last().unwrap().for_old_target);
     }
+}
+
+/// WMH-1、17：対象の報告には版がないが、読めなければ、同じように断る。文書と混ぜても、まとめても同じ。
+#[test]
+fn wmh_1_17_a_withheld_report_stops_the_conclusion() {
+    let (mut world, [user, _, lead, worker, _]) = team_of_five();
+    let task = world.put_fixed_task(user, Some(worker), TaskState::Done);
+    let report = Obj::from(world.accepted(task).unwrap().unwrap().report);
+    let doc = Obj::from(world.put_doc(user));
+    let to_report = Ref::Wmh(report, None, None);
+    let to_doc = Ref::Wmh(doc, Ver::new(1), None);
+    let ask = |world: &mut World, targets: &[&Ref]| {
+        let own = QuestionDraft {
+            targets: targets.iter().map(|to| (*to).clone()).collect(),
+            ..decide_by(lead)
+        };
+        asked(world, worker, own)
+    };
+    let free = ask(&mut world, &[]);
+    let only = ask(&mut world, &[&to_report]);
+    let mixed = [
+        ask(&mut world, &[&to_doc, &to_report]),
+        ask(&mut world, &[&to_report, &to_doc]),
+    ];
+    let all = [only, mixed[0], mixed[1]];
+    let both = |world: &World, id| {
+        let items = [free, id].map(|id| item(world, id, say("答え")));
+        conclude_all(items.into())
+    };
+    for id in all {
+        assert!(
+            world
+                .decide(&by(lead), &conclude(&world.clone(), id))
+                .is_ok()
+        );
+        assert!(world.decide(&by(lead), &both(&world.clone(), id)).is_ok());
+    }
+    close(&mut world, report, "codex");
+    for id in all {
+        let got = world.decide(&by(lead), &conclude(&world.clone(), id));
+        assert_eq!(why(got), (Reason::Withheld, vec![report]));
+        let got = world.decide(&by(lead), &both(&world.clone(), id));
+        assert_eq!(why(got), (Reason::Withheld, vec![id.into(), report]));
+        let old = ConcludeItem {
+            for_old_target: true,
+            ..item(&world, id, say("答え"))
+        };
+        assert!(world.decide(&by(lead), &conclude_all(vec![old])).is_ok());
+    }
+}
+
+/// まとめての確定では、入力の不足で断るときも、どの問いかを示す。一つだけなら、示さない。
+#[test]
+fn wmh_11_a_batch_names_the_question_that_lacks_something() {
+    let (mut world, [user, _, _, worker, _]) = team_of_five();
+    let [one, two] = [0; 2].map(|_| asked(&mut world, worker, decide_by(user)));
+    let doc = world.put_doc(user);
+    let base = item(&world, two, say("答え"));
+    let loose = ConclusionInput {
+        evidence: vec![Ref::Wmh(doc.into(), None, None)],
+        ..say("答え")
+    };
+    let chosen = ConclusionInput {
+        choice: Some(1),
+        ..ConclusionInput::default()
+    };
+    let with = |answer| ConcludeItem {
+        answer,
+        ..base.clone()
+    };
+    let bare = ConcludeItem {
+        expect: None,
+        ..base.clone()
+    };
+    for (wrong, reason) in [
+        (bare, Reason::Missing(Input::Expect)),
+        (
+            with(ConclusionInput::default()),
+            Reason::Missing(Input::Choice),
+        ),
+        (with(loose), Reason::Unfit(Input::Evidence)),
+        (with(chosen), Reason::Unfit(Input::Choice)),
+    ] {
+        let good = item(&world, one, say("答え"));
+        let got = world.decide(&by(user), &conclude_all(vec![good, wrong.clone()]));
+        assert_eq!(why(got), (reason, vec![two.into()]));
+        let got = world.decide(&by(user), &conclude_all(vec![wrong]));
+        assert_eq!(why(got), (reason, vec![]));
+    }
+    // 一つに決められない誤りでは、示さない
+    for items in [vec![], vec![base.clone(), base.clone()]] {
+        assert_eq!(why(world.decide(&by(user), &conclude_all(items))).1, []);
+    }
+}
+
+/// WMH-21、25：宛先本人の答えは、代理で記録したエージェントにも、自分の判断では取り消せない。
+#[test]
+fn wmh_21_25_a_recorder_cannot_undo_the_asked_persons_answer() {
+    let (mut world, [user, _, lead, worker, _]) = team_of_five();
+    let goal = world.put_goal(user, &[]);
+    world.run(&by(user), &pass(Node::Goal(goal), Right::Answer, lead));
+    let own = QuestionDraft {
+        links: vec![Node::Goal(goal)],
+        ..decide_by(user)
+    };
+    let id = asked(&mut world, worker, own);
+    world.run(&proxy(lead, user), &conclude(&world.clone(), id));
+    let got = world.decide(&by(lead), &reopen(id));
+    assert_eq!(why(got), (Reason::ConcludedByAsked, vec![]));
+    world.run(&proxy(lead, user), &reopen(id));
+    assert_eq!(question(&world, id).now.state, QuestionState::Open);
+    // 自分の判断で答えたものなら、取り消せる
+    world.run(&by(lead), &conclude(&world.clone(), id));
+    assert!(world.decide(&by(lead), &reopen(id)).is_ok());
 }
 
 /// まとめての確定は、一つでも通らなければ全体を断り、どの問いかを示す。代理の記録は、問いごとに残る。

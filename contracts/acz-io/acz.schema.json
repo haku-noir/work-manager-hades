@@ -791,7 +791,14 @@
       "type": "object",
       "properties": {
        "ref": {
-        "$ref": "#/$defs/acz_ref"
+        "anyOf": [
+         {
+          "$ref": "#/$defs/acz_ref"
+         },
+         {
+          "type": "null"
+         }
+        ]
        },
        "field": {
         "enum": [
@@ -802,7 +809,13 @@
          "note",
          "message",
          "handover",
-         "attachment"
+         "attachment",
+         "approval",
+         "outside",
+         "notice",
+         "instructions",
+         "setting",
+         "reason"
         ]
        },
        "count": {
