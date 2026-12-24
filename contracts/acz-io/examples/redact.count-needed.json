@@ -1,0 +1,41 @@
+{
+ "name": "redact.count-needed",
+ "op": "redact",
+ "about": "短い文字列を、件数を確かめずに消そうとした。何も消さない",
+ "env": {
+  "ACZ_FOR": "human"
+ },
+ "argv": [
+  "acz",
+  "redact",
+  "--match",
+  "-",
+  "--reason",
+  "暗証の番号を書いていた",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--op",
+  "01QAP8QZ00K2S6X9D3G7N1W5TA",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00K2S6X9D3G7N1W5TA",
+  "error": {
+   "code": "blocked",
+   "message": "短い文字列なので、消す前に件数を確かめる。今は4件に当たる。--dry-run で見て、--count で渡す",
+   "rule": "ACZ-9",
+   "refs": [],
+   "missing": [],
+   "next": [
+    "redact --dry-run"
+   ]
+  }
+ }
+}

@@ -8,7 +8,7 @@
 |---|---|
 | `acz-io/acz.schema.json` | 形の定義（JSON Schema） |
 | `acz-io/ops.json` | 操作の一覧と、断る記号と終了コードの対応 |
-| `acz-io/examples/*.json` | 例32件。一つのファイルに一回の呼び出し |
+| `acz-io/examples/*.json` | 例33件。一つのファイルに一回の呼び出し |
 | `acz-io/check.py` | 例が形と約束に合うかを確かめる。標準のPythonだけで動く |
 | `acz-io/make.py` | 上の3つを作る |
 
@@ -23,7 +23,7 @@
 | `resolve` | 参照を50件まで | `items` |
 | `thread read <参照>` | `#turn=12`、`#turn=12-15`、箇所なし。`--limit`（Turnの数）、`--after` | `ref`、`status`、`title`、`turns` |
 | `changes` | `--after`、`--type`、`--wait`、`--limit`（初めは200件）。`--after` を省くと、今の位置だけを返す | `position`、`items` |
-| `redact` | `--match -`（文字列は標準入力から）、`--dry-run`、`--reason`、`--as` | `found`、`erased`、`pending`、`backups_erased`、`outside` |
+| `redact` | `--match -`（文字列は標準入力から）、`--dry-run`、`--count`、`--reason`、`--as` | `found`、`erased`、`pending`、`backups_erased`、`outside` |
 
 ### 決め足したこと
 
@@ -67,6 +67,7 @@ Threadには発端がないので、`source` はいつも `null`。
 - 形はWMHとそろえる。`outside` の種類に、プロバイダ側に残った会話（`provider_history`）と、作業フォルダのファイル（`workspace_file`）を加えた。
 - `found` の `field` は、見つけた所。会話の中は `title` `input` `utterance` `tool_result` `note` `message` `handover` `attachment`。ほかに、`approval`（許可で尋ねた内容と答え）、`outside`（WMHとKBPへ送った操作の内容と結果）、`notice`（知らせ）、`instructions`（Profileと共通の指示）、`setting`（設定）、`reason`（終わった理由、消した理由）。会話に属さないものは、`ref` が `null` になる。
 - 利用者本人だけが行える。エージェントからは `needs_person` で断る。
+- 短い文字列では、一覧で見た件数を `--count` で渡す（約束の3章）。渡さなければ `blocked` で断る。例は `redact.count-needed`。
 - `pending` が真なら、まだ消し切れていない所がある。次の操作のときにやり直す。
 
 ### `warnings` の記号

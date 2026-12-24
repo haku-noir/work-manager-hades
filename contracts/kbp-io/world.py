@@ -164,6 +164,9 @@ prop("P3", 88, "new", None, "returned", 3, "K", "other", None, "並べ替えの�
      checks=[("examples", True, "照合例2件が通った")])
 prop("P4", 95, "scope", "K6", "open", 1, "X", "person", "hidden_high_impact", "公開する前に、位置の記録を消す", "エージェントが伏せた知識を、元に戻すか",
      "リードが、送れない資料に基づくと考えて、すべてのAIに送らない設定にした", [("ai", ALLOW, DENY)], base=1, ai=DENY, new_ai=ALLOW, basis=["K6"])
+# codex にだけ送れない知識を、緩める変更案。claude の担当は読めるが、代わりに採用することはできない
+prop("P12", 73, "scope", "K5", "open", 1, "K", "person", "loosen", "預かった写真は、別の場所で試す", "codex にも送れるようにする",
+     "預かった写真の名前を、知識から除いたため", [("ai", NO_CODEX, ALLOW)], base=1, ai=NO_CODEX, new_ai=ALLOW, basis=["K5"])
 prop("P5", 96, "new", None, "open", 1, "U", "other", None, "試すときは、写真を1000枚そろえる", "少ない枚数では、速さが測れない", "100枚では測れなかったため",
      [("title", None, "試すときは、写真を1000枚そろえる")], evidence=[("v9", wmh("R0"), "origin", "checked", "条件の1000枚に足りない。", "same", ALLOW)],
      basis=[wmh("R0")], checks=[("examples", True, "照合例2件が通った")])

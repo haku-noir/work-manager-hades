@@ -106,6 +106,12 @@
     },
     "ref": {
      "$ref": "#/$defs/any_ref"
+    },
+    "next": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
     }
    },
    "required": [
@@ -4603,9 +4609,6 @@
          "place": {
           "type": "string"
          },
-         "kind": {
-          "type": "string"
-         },
          "digest": {
           "type": "string"
          },
@@ -4627,7 +4630,7 @@
          "artifact",
          "place"
         ],
-        "additionalProperties": true
+        "additionalProperties": false
        },
        {
         "type": "object",

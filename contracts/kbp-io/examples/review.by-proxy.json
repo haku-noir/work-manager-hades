@@ -1,0 +1,66 @@
+{
+ "name": "review.by-proxy",
+ "op": "review",
+ "about": "エージェントが、代理の記録を、本人が確かめたことにして残そうとした",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "review",
+  "--decided-by",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--source",
+  "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=21",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00D2XJ98SAYF6MY08E",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "items": [
+   {
+    "record": "01QAP89A800HNWAYHQNJND7EWF",
+    "action": "confirm"
+   }
+  ]
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00D2XJ98SAYF6MY08E",
+  "error": {
+   "rule": "KBP-31",
+   "refs": [],
+   "missing": [],
+   "next": [],
+   "code": "needs_person",
+   "message": "代理の記録を確かめるのは、判断した本人が行う。代わりに記録できない"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

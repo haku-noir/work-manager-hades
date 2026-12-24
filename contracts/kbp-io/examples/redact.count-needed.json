@@ -1,0 +1,41 @@
+{
+ "name": "redact.count-needed",
+ "op": "redact",
+ "about": "短い文字列を、件数を確かめずに消そうとした。何も消さない",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "redact",
+  "--match",
+  "-",
+  "--reason",
+  "暗証の番号を書いていた",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--op",
+  "01QAP8QZ00H2HC45BY219ZRZHG",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00H2HC45BY219ZRZHG",
+  "error": {
+   "rule": "KBP-21",
+   "refs": [],
+   "missing": [],
+   "next": [
+    "redact --dry-run"
+   ],
+   "code": "blocked",
+   "message": "短い文字列なので、消す前に件数を確かめる。今は2件に当たる。--dry-run で見て、--count で渡す"
+  }
+ }
+}

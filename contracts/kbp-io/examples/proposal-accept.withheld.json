@@ -1,0 +1,65 @@
+{
+ "name": "proposal-accept.withheld",
+ "op": "proposal accept",
+ "about": "送れない変更案。何の変更案か、どの知識が対象かは示さない",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "proposal",
+  "accept",
+  "kbp:proposal/01QAP8ET10X1EY15PYQ9FPT0B1@1",
+  "--expect",
+  "1",
+  "--decided-by",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--source",
+  "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=21",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ004K293RW81Q33GT8R",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {},
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ004K293RW81Q33GT8R",
+  "error": {
+   "rule": "KBP-11",
+   "refs": [
+    "kbp:proposal/01QAP8ET10X1EY15PYQ9FPT0B1@1"
+   ],
+   "missing": [],
+   "next": [],
+   "code": "withheld",
+   "message": "claude には送れない"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

@@ -9,6 +9,7 @@
    "withheld",
    "not_permitted",
    "needs_person",
+   "blocked",
    "resync"
   ],
   "2": [

@@ -52,7 +52,13 @@
     }
    ]
   },
-  "warnings": [],
+  "warnings": [
+   {
+    "code": "proxy_unreviewed",
+    "message": "代理の記録。判断した人が確かめるまで「未確認」と示す",
+    "ref": "wmh:question/01QAP8QZ00AEVFVH3VN7T0JNJV@1"
+   }
+  ],
   "more": {
    "limited": 0,
    "withheld": 0,

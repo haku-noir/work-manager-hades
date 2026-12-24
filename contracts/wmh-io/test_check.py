@@ -35,6 +35,7 @@ CASES = [
     ("送れない答えの本文が出た", "show.question-conclusion-hidden",
      lambda v: v["stdout"]["data"]["items"][0]["detail"]["conclusion"].update(text="試した人の画面に合わせて、右上に置く。")),
     ("送れない答えの番号が出た", "show.question-conclusion-hidden", lambda v: v["stdout"]["data"]["items"][0]["detail"]["conclusion"].update(choice=1)),
+    ("断る返事に、送れない対象の参照が出た", "task-take.withheld", lambda v: v["stdout"]["error"]["refs"].append("wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE")),
     ("前の約束の版", "version.ok", lambda v: v["stdout"].update(contract="0.8")),
     ("終了コードの違い", "export.by-agent", lambda v: v.update(exit=0)),
 ]

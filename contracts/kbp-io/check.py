@@ -9,6 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 from rules import combine, limited, readable  # noqa: E402
+from world import E, K, P, S  # noqa: E402
 
 TYPES = {"object": dict, "array": list, "string": str, "boolean": bool, "null": type(None)}
 
@@ -115,6 +116,13 @@ def listed_values(ex, session):
     return out
 
 
+def pointed(ex, reader):
+    """断る返事に、読む相手に送れない対象の参照を、呼ぶ側が渡していないのに出していないか。あることが分かってしまう。"""
+    given, told = json.dumps([ex["argv"], ex["input"]]), json.dumps(ex["stdout"]["error"])
+    hidden = [o for table in (K, P, E, S) for o in table.values() if not readable(o["ai"], reader)]
+    return ["断る返事に、送れない対象の参照が出ている: " + o["id"] for o in hidden if o["id"] in told and o["id"] not in given]
+
+
 def meaning(ex, defs):
     """形では分からない決まり。"""
     out, env, argv, answer = [], ex["env"], ex["argv"], ex["stdout"]
@@ -144,6 +152,8 @@ def meaning(ex, defs):
                 out.append("送れないものを返している: " + r)
     elif re.search("|".join(re.escape(x) for x in SECRET_TITLES), answer["error"]["message"]):
         out.append("断る文に、題が入っている")
+    if not answer["ok"]:
+        out += pointed(ex, reader)
     if session:
         before, after = session["before"], session["after"]
         for i, line in enumerate(before + after):

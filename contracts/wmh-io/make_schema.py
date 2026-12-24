@@ -76,7 +76,7 @@ defs = {
     "ai": obj({"all": enum("allow", "deny")},
               {"except": {"type": "object", "additionalProperties": enum("allow", "deny")}}, extra=False),
     "external": enum("none", "limited", "public"),
-    "warning": obj({"code": S, "message": S}, {"ref": ref("any_ref")}),
+    "warning": obj({"code": S, "message": S}, {"ref": ref("any_ref"), "next": arr(S)}),
     "more": obj({"limited": N, "withheld": null(N), "next": null(S)}, extra=False),
     "item_ok": obj(
         {"ref": ref("wmh_ref"), "status": enum("ok", "lost"), "title": TITLE, "summary": null(SUMMARY),
@@ -292,7 +292,7 @@ inputs = {
     "run report": obj({"result": enum("succeeded", "failed", "interrupted"), "summary": SUMMARY, "body": S},
                       dict({"checked": S, "unchecked": S, "corrects": wref("report"), "executor": ref("actor_ref"),
                        "artifacts": arr({"anyOf": [obj({"ref": wref("artifact", version=True)}),
-                                                   obj({"artifact": wref("artifact"), "place": S}, artifact_new),
+                                                   obj({"artifact": wref("artifact"), "place": S}, {k: v for k, v in artifact_new.items() if k != "kind"}, extra=False),
                                                    obj({"title": TITLE, "kind": S, "place": S}, artifact_new)]})}, **vis)),
     "run settle": obj({"to": enum("unknown", "failed", "interrupted"), "reason": S}),
     "artifact add": obj({"title": TITLE, "kind": S}, dict(artifact_new, summary=SUMMARY, **vis)),

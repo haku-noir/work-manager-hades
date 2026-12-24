@@ -470,7 +470,8 @@ example("question-ask.group", "関係する問いを、一つの組にして尋�
 example("question-ask.decided", "会話で決まったことを、起票と確定を一度に残す。代理の記録になる",
         ["--decided-by", r("U"), "--source", turn("D", 14)], given={
             "kind": "decide", "to": r("U"), "title": "一覧の背景の色", "text": "一覧の背景の色を決める。", "conclusion": {"text": "白にする。"}, "links": [r("T1")]},
-        actor="D", env=CLAUDE, change=[new("question", "q9", "resolved", 1)])
+        actor="D", env=CLAUDE, change=[new("question", "q9", "resolved", 1)],
+        warnings=[{"code": "proxy_unreviewed", "message": "代理の記録。判断した人が確かめるまで「未確認」と示す", "ref": new("question", "q9", "resolved", 1)["ref"]}])
 example("question-edit.ok", "問いを直すと、次の版になる", [r("Q1")], given={"options": [{"label": "いちばん上"}, {"label": "いちばん下"}], "recommended": 2},
         actor="K", env=CLAUDE, change=[ch("Q1", version=2)])
 example("question-answer.counter", "質問を返す。問いは未解決のまま残る", [r("Q1")], given={"kind": "counter", "text": "撮影日のない写真は何枚くらいありますか。"}, actor="U",
@@ -495,7 +496,8 @@ example("task-add.start", "小さな仕事を、起票から開始まで一度�
     "title": "見出しの誤字を直す", "requester": r("U"), "assignee": r("U"), "purpose": "見出しの誤字をなくす", "conditions": ["見出しに誤字がない"], "start": True},
         actor="U", env=H, change=[new("task", "t22", "in_progress", 1), new("run", "e22", "running")])
 example("task-edit.definition", "条件を足す。次の版になる", [r("T1"), "--source", turn("D", 15), "--decided-by", r("U")], given={
-    "conditions": ["新しい順と古い順を選べる", "撮影日のない写真も一覧に出る", "スマホの幅でも使える"]}, actor="D", env=CLAUDE, change=[ch("T1", version=3)])
+    "conditions": ["新しい順と古い順を選べる", "撮影日のない写真も一覧に出る", "スマホの幅でも使える"]}, actor="D", env=CLAUDE, change=[ch("T1", version=3)],
+        warnings=[{"code": "proxy_unreviewed", "message": "代理の記録。判断した人が確かめるまで「未確認」と示す", "ref": r("T1", 3)}])
 example("task-edit.detach", "不要になった子を、理由を残して親から外す", [r("T4")], given={"parent": None, "reason": "まとめは報告に含めることにした"}, actor="L", env=CLAUDE,
         change=[ch("T4"), ch("T1")])
 example("task-ready.ok", "依頼できる状態にする。第1版が決まる", [r("T11")], given={}, actor="L", env=CLAUDE, change=[ch("T11", "ready", 1)])
@@ -589,12 +591,20 @@ example("backup-restore.database-broken", "今のDBが読めない。番号は�
     "backup": BK, "position": ulid("generation3", NOW) + ":125", "numbers": "skipped", "reapplied": {"visibility": 4, "redacted": 1},
     "previous_place": "backups/broken-20300401-1040"}, given={"backup": BK["id"]}, actor="U", env=H,
     warnings=[{"code": "restore_may_miss", "message": "今のDBが読めないまま戻した。控えの場所の記録に書けなかったことがあれば、当て直せていない"}])
+example("redact.count-needed", "短い文字列を、件数を確かめずに消そうとした。何も消さない", ["--match", "-", "--reason", "暗証の番号を書いていた"], actor="U", env=H,
+        error=err("blocked", "短い文字列なので、消す前に件数を確かめる。今は5件に当たる。--dry-run で見て、--count で渡す", rule="WMH-27", nxt=["redact --dry-run"]))
+example("redact.count-given", "一覧で見た件数を渡して、短い文字列を消す", ["--match", "-", "--count", "5", "--reason", "暗証の番号を書いていた"], {
+    "found": [{"ref": r("R4"), "field": "body", "count": 1}, {"ref": r("N1", 1), "field": "body", "count": 2}, {"ref": r("N1", 2), "field": "body", "count": 2}],
+    "erased": True, "pending": False, "backups_erased": 12, "outside": []}, actor="U", env=H)
 example("export.ok", "すべての版と公開範囲の値を、1行に1件のJSONで書き出す。人が行う", [], {
     "place": "外付けの保存場所/wmh-20300401.jsonl", "at": at(NOW), "schema": 1, "objects": 68, "bytes": 91824, "sha256": "ab" * 32},
         given={"to": "外付けの保存場所/wmh-20300401.jsonl"}, actor="U", env=H)
 example("review.confirm", "代理の記録を認める", [], given={"items": [{"record": ulid("rec1", 53), "action": "confirm"}]}, actor="U", env=H, change=[ch("Q3")])
 example("review.cancel", "代理の記録を取り消す。問いは未解決に戻る", [], given={"items": [{"record": ulid("rec1", 53), "action": "cancel", "reason": "まだ決めていない"}]},
         actor="U", env=H, change=[ch("Q3", "open", 2)])
+example("review.by-proxy", "エージェントが、代理の記録を、本人が確かめたことにして残そうとした", ["--decided-by", r("U"), "--source", turn("D", 17)],
+        given={"items": [{"record": ulid("rec1", 53), "action": "confirm"}]}, actor="D", env=CLAUDE,
+        error=err("needs_person", "代理の記録を確かめるのは、判断した本人が行う。代わりに記録できない", rule="WMH-25"))
 example("redact.look", "消す前に、同じ文字列のある所を一覧で見る。文字列は標準入力で渡す", ["--match", "-", "--dry-run"], {
     "found": [{"ref": r("R4"), "field": "body", "count": 1}, {"ref": r("N1", 1), "field": "body", "count": 2}, {"ref": r("N1", 2), "field": "body", "count": 2}],
     "erased": False, "pending": False, "backups_erased": 0, "outside": []}, actor="U", env=H)
@@ -669,7 +679,7 @@ example("task-edit.cycle", "親子の循環になる", [r("T1")], given={"parent
 example("goal-achieve.unmet", "満たしていない条件がある", [r("G1"), "--expect", "5"], given={}, actor="U", env=H,
         error=err("blocked", "確かめていない条件が2つある", rule="WMH-6", missing=[
             (ulid("c1", 1), "この条件を確かめていない"), (ulid("c2", 1), "この条件を確かめていない")], nxt=["goal assess"]))
-example("doc-add.secret", "秘密らしい文字列がある。場所だけを知らせる", [], given={"title": "つなぎ方", "body": "（APIキーを含む本文）"}, actor="L", env=CLAUDE,
+example("doc-add.secret", "秘密らしい文字列がある。場所だけを知らせる", [], given={"title": "つなぎ方", "body": "つなぎ方のメモ\nsk-EXAMPLEexample0123456789"}, actor="L", env=CLAUDE,
         error=err("blocked", "body の2行目に、APIキーの形をした文字列がある。消すか、秘密ではないと確かめてください", rule="WMH-28", nxt=["doc add --secret-checked"]))
 example("task-accept.conflict", "読んだ後に変わった", [r("T2"), "--expect", "16"], given={"report": r("R2")}, actor="L", env=CLAUDE,
         error=err("conflict", "読んだ後に変わった。今の更新番号は17", rule="WMH-11", nxt=["show"], refs=[r("T2", 2)]))

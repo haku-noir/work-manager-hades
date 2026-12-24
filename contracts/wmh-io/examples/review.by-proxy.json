@@ -1,0 +1,48 @@
+{
+ "name": "review.by-proxy",
+ "op": "review",
+ "about": "エージェントが、代理の記録を、本人が確かめたことにして残そうとした",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "review",
+  "--decided-by",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--source",
+  "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=17",
+  "--as",
+  "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00D2XJ98SAYF6MY08E",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "items": [
+   {
+    "record": "01QAP61X30S5Y146HQWSJADK5Y",
+    "action": "confirm"
+   }
+  ]
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00D2XJ98SAYF6MY08E",
+  "error": {
+   "code": "needs_person",
+   "message": "代理の記録を確かめるのは、判断した本人が行う。代わりに記録できない",
+   "rule": "WMH-25",
+   "missing": [],
+   "next": [],
+   "refs": []
+  }
+ }
+}

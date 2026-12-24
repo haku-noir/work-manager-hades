@@ -1,7 +1,7 @@
 {
  "name": "inbox.person",
  "op": "inbox",
- "about": "利用者だけが決める変更案と、まだ確かめていない代理の記録。二つ目は、エージェントが伏せた影響の大きい知識を、元に戻すかどうか",
+ "about": "利用者だけが決める変更案と、まだ確かめていない代理の記録。一つ目は、公開範囲を緩めるもの。三つ目は、エージェントが伏せた影響の大きい知識を、元に戻すかどうか",
  "env": {
   "KBP_FOR": "human"
  },
@@ -23,6 +23,24 @@
   "op": null,
   "data": {
    "items": [
+    {
+     "kind": "proposal",
+     "ref": "kbp:proposal/01QAP76GZ0B3BKJWNZQ4Q4XSH7@1",
+     "rev": 1,
+     "title": "預かった写真は、別の場所で試す",
+     "summary": "codex にも送れるようにする",
+     "action": "scope",
+     "why": "loosen",
+     "why_text": "公開範囲を緩めるため",
+     "before": "{\"all\": \"allow\", \"except\": {\"codex\": \"deny\"}}",
+     "after": "{\"all\": \"allow\", \"except\": {}}",
+     "reason": "預かった写真の名前を、知識から除いたため",
+     "from": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+     "since": "2030-04-01T10:13:00.000Z",
+     "target": "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1",
+     "impact": "normal",
+     "bytes": 597
+    },
     {
      "kind": "proposal",
      "ref": "kbp:proposal/01QAP8CZE0CQCG8T4KDM7D87J7@2",

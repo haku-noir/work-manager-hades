@@ -1,0 +1,62 @@
+{
+ "name": "redact.count-given",
+ "op": "redact",
+ "about": "一覧で見た件数を渡して、短い文字列を消す",
+ "env": {
+  "WMH_FOR": "human"
+ },
+ "argv": [
+  "wmh",
+  "redact",
+  "--match",
+  "-",
+  "--count",
+  "5",
+  "--reason",
+  "暗証の番号を書いていた",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--op",
+  "01QAP8QZ00XMCTMYD6S3D6N0RD",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00XMCTMYD6S3D6N0RD",
+  "data": {
+   "found": [
+    {
+     "ref": "wmh:report/01QAP71160XHZ012TZ9M2W8EJK",
+     "field": "body",
+     "count": 1
+    },
+    {
+     "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@1",
+     "field": "body",
+     "count": 2
+    },
+    {
+     "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
+     "field": "body",
+     "count": 2
+    }
+   ],
+   "erased": true,
+   "pending": false,
+   "backups_erased": 12,
+   "outside": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

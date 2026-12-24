@@ -44,8 +44,10 @@
 | `backup_note_restarted` | 控えの後の記録が、消えたか壊れていたので、新しく始めた。これより前の控えから戻すとき、今のDBも読めなければ、当て直せないものがある |
 | `restore_may_miss` | 今のDBが読めないまま、控えから戻した。控えの場所の記録に書けなかったことがあれば、当て直せていない |
 | `revoke_secret` | 消しても届かない所がある。秘密そのものを無効にしてほしい |
+| `proxy_unreviewed` | 代理の記録として残した。判断した人が `review` で確かめるまで「未確認」と示す（例は `question-ask.decided`） |
+| `not_undone` | `review` で取り消したが、今の状態は戻さず、「認めない」と印だけを付けた。直す操作の名前を、知らせの `next` に入れる（例：`link remove`）。もう直してあれば出さない |
 
-知らない記号は、`message` をそのまま示せばよい。変更の操作では、`message` に版の番号やプロバイダの名前を入れない。同じ操作IDの再送で、同じ知らせを返すため。
+知らない記号は、`message` をそのまま示せばよい。同じ操作IDの再送では、知らせが最初と違うことがある（約束の3章）。
 
 ## 3　読む操作
 
@@ -192,7 +194,7 @@
 | `run settle <run>` | `to` `reason` | — |
 | `artifact add` | `title` `kind` | `summary` `place` `digest` `made_from` `availability` 公開範囲 |
 | `artifact version <artifact>` | `place` | `digest` `made_from` `availability` |
-| `artifact integrated <artifact@版>` | `into` `as` | — |
+| `artifact integrated <artifact@版>` | `into` `as`（取り込んだ先のコミットなどの参照。操作する人の `--as` と重なるので、`--input` のJSONでだけ渡せる） | — |
 | `doc add` | `title` `body` | `summary` `state` `projects` 公開範囲 |
 | `doc revise <doc>` | `--expect` | `title` `body` `summary` `state` `projects` `replaced_by` `note` `derived_from`。`title`、`summary`、`projects` だけなら、版は増えない |
 | `grant give <goal・task・doc>` | `right` `to` | `may_delegate` `on_behalf_of`（`right` が `answer` のときだけ。誰宛ての問いか。省くと任せる本人） |
@@ -200,11 +202,12 @@
 | `grant revoke` | `grant` | `reason` |
 | `link add・remove <参照>` | `to` `role`（`reflected_in` か `related`） | — |
 | `review` | `items` に `record` と `action`（`confirm` か `cancel`）。まだ有効な判断を取り消す（`cancel`）ときは `reason` も | `reason` |
-| `redact --match -`、`redact --target <参照@版>` | `--reason`。文字列は標準入力から | `--dry-run` |
+| `redact --match -`、`redact --target <参照@版>` | `--reason`。文字列は標準入力から。短い文字列では `--count`（約束の3章。例は `redact.count-needed`） | `--dry-run` `--count` |
 | `backup create` | — | `to`（ほかの場所。人だけが使える） |
 | `backup restore` | `backup`（控えの番号）か `place` | `accept_loss` |
 | `export` | `to`（書き出すファイル） | — |
 
+- `run report` の `artifacts` で、前からある成果物（`artifact`）に新しい版を足すときは、`kind` を渡せない。種類は変えられないため、渡せば `invalid_input` で断る。
 - `init` に、操作する人の指定は要らない。
 - `grant take-over` は、管理者が権利を引き取る、WMHだけの操作。
 - `backup restore` の返事の `numbers` は、すべての対象で番号を引き継げたら `carried`、一つでも飛ばしたら `skipped`。`previous_place` は、戻す前の内容の控え。読めなかったときは、移したファイルのフォルダ。
@@ -222,8 +225,8 @@
 | `not_found` | `task-take.unknown` | — |
 | `withheld` | `task-take.withheld`、`task-depend.withheld` | WMH-17 |
 | `not_permitted` | `task-accept.not-permitted`、`task-accept.own-result`、`grant-give.own-results-refused`、`goal-achieve.automation`、`question-conclude.asker`、`task-add.other-actor`、`show.other-reader` | WMH-8、21、22、23、40 |
-| `needs_person` | `grant-take-over.by-agent`、`visibility.agent-reaches-links`、`question-conclude.person-only`、`visibility.agent-loosens`、`export.by-agent`、`backup-create.to-by-agent`、`backup-restore.by-agent` | WMH-25、26、41 |
-| `blocked` | `task-ready.missing`、`task-accept.old-version`、`task-accept.children`、`task-cancel.running`、`run-start.waiting`、`task-depend.cancelled`、`task-edit.cycle`、`goal-achieve.unmet`、`doc-add.secret`、`actor-edit.last-admin`、`backup-restore.cannot-reapply`、`init.other-place` | WMH-1、2、4、5、6、15、16、18、24、28、37 |
+| `needs_person` | `grant-take-over.by-agent`、`visibility.agent-reaches-links`、`question-conclude.person-only`、`visibility.agent-loosens`、`export.by-agent`、`backup-create.to-by-agent`、`backup-restore.by-agent`、`review.by-proxy` | WMH-25、26、41 |
+| `blocked` | `task-ready.missing`、`task-accept.old-version`、`task-accept.children`、`task-cancel.running`、`run-start.waiting`、`task-depend.cancelled`、`task-edit.cycle`、`goal-achieve.unmet`、`doc-add.secret`、`actor-edit.last-admin`、`backup-restore.cannot-reapply`、`init.other-place`、`redact.count-needed` | WMH-1、2、4、5、6、15、16、18、24、27、28、37 |
 | `conflict` | `task-accept.conflict`、`question-conclude.target-changed` | WMH-1、11 |
 | `op_mismatch` | `run-start.op-mismatch` | WMH-10 |
 | `resync` | `changes.resync` | — |

@@ -108,6 +108,16 @@ def leaks(ex):
     return out
 
 
+def pointed(ex):
+    """断る返事に、読む相手に送れない対象の参照を、呼ぶ側が渡していないのに出していないか。あることが分かってしまう"""
+    if ex["stdout"]["ok"]:
+        return []
+    who = ex["env"].get("WMH_FOR") or "ai"
+    given, told = json.dumps([ex["argv"], ex["input"]]), json.dumps(ex["stdout"]["error"])
+    hidden = [o["id"] for o in W.values() if not may_read(o["ai"], who)]
+    return ["断る返事に、送れない対象の参照が出ている: " + own for own in hidden if own in told and own not in given]
+
+
 def shown_conclusions(ex, question):
     """開いた問いの、確定した答え"""
     for item in ex["stdout"].get("data", {}).get("items", []):
@@ -129,7 +139,7 @@ def swapped(ex):
 def problems(ex, defs, ops, exits):
     """一つの例の、形と約束に合わない所"""
     op, out = ops[ex["op"]], ex["stdout"]
-    found = validate(out, defs["ok" if out["ok"] else "error"], defs) + leaks(ex) + swapped(ex)
+    found = validate(out, defs["ok" if out["ok"] else "error"], defs) + leaks(ex) + pointed(ex) + swapped(ex)
     if out["contract"] != CONTRACT:
         found.append("約束の版が違う")
     if not out["ok"]:

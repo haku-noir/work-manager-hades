@@ -48,7 +48,13 @@
     }
    ]
   },
-  "warnings": [],
+  "warnings": [
+   {
+    "code": "proxy_unreviewed",
+    "message": "代理の記録。判断した人が確かめるまで「未確認」と示す",
+    "ref": "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93@3"
+   }
+  ],
   "more": {
    "limited": 0,
    "withheld": 0,

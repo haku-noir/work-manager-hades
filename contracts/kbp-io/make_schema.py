@@ -45,7 +45,7 @@ defs = {
         {"type": "string", "pattern": "^git:[^@]+@[0-9a-f]{7,64}(:.+)?$"}, {"type": "string", "pattern": "^((wp|ad|kh):.+|[wxdgq]-[0-9a-f]{8,})$"}]},
     "ai": obj({"all": enum("allow", "deny")}, {"except": {"type": "object", "additionalProperties": enum("allow", "deny")}}, extra=False),
     "external": enum("none", "limited", "public"),
-    "warning": obj({"code": S, "message": S}, {"ref": ref("any_ref")}),
+    "warning": obj({"code": S, "message": S}, {"ref": ref("any_ref"), "next": arr(S)}),
     "missing": obj({"field": S, "message": S}),
     "more": obj({"limited": N, "withheld": null(N), "next": null(S)}, extra=False),
     "changed": obj({"ref": ref("any_ref"), "state": S, "version": null(N), "rev": null(N), "made": B}, {"ai": ref("ai"), "restored_from": ref("any_ref")}),

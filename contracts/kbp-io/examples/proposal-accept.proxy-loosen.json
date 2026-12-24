@@ -11,7 +11,7 @@
   "kbp",
   "proposal",
   "accept",
-  "kbp:proposal/01QAP8ET10X1EY15PYQ9FPT0B1@1",
+  "kbp:proposal/01QAP76GZ0B3BKJWNZQ4Q4XSH7@1",
   "--expect",
   "1",
   "--decided-by",
@@ -36,7 +36,7 @@
   "error": {
    "rule": "KBP-7",
    "refs": [
-    "kbp:knowledge/01QAP602G011MTP3EAJV5HZZJR@1"
+    "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1"
    ],
    "missing": [],
    "next": [
