@@ -38,7 +38,7 @@ use both::desk::{Desk, accept, hand_in_result};
 use both::world::{
     add_project, by, close_only, deny, dice, fixed, from, provider, proxy, read, read_all,
     read_only_artifacts, read_only_docs, read_only_goals, read_only_questions, read_only_reviews,
-    read_only_visibility, read_whole,
+    read_only_visibility, read_whole, rescope,
 };
 use both::{Both, scenes};
 
@@ -454,7 +454,7 @@ fn wmh_2_19_runs_are_the_same_in_the_database() {
         both.compare();
     };
     use {Ending::*, Settled::Unknown};
-    let on_task = Reported::Task(task);
+    let on_task = Reported::Task(task, None);
     step(&mut both, worker, &start(), None);
     let first = last(&both);
     step(&mut both, worker, &start(), Some("AlreadyRunning"));
@@ -556,7 +556,7 @@ fn wmh_2_19_runs_are_the_same_in_the_database() {
 
     // 人の実行を、エージェントが、始めたところから代わりに記録する
     let mine = both.place(|world| world.put_fixed_task(lead, Some(person), working));
-    let Op::RunReport(own) = report(Reported::Task(mine), Failed) else {
+    let Op::RunReport(own) = report(Reported::Task(mine, None), Failed) else {
         panic!()
     };
     let executor = Some(person);
@@ -624,7 +624,7 @@ fn wmh_1_3_judgements_are_the_same_in_the_database() {
         other => panic!("{other:?}"),
     };
     let report = Op::RunReport(RunReport {
-        on: Reported::Task(on),
+        on: Reported::Task(on, None),
         expect: None,
         result: Ending::Succeeded,
         summary: "架空の要点".into(),
@@ -966,7 +966,7 @@ fn pass_artifact_steps(both: &mut Both) {
         both.place(|world| world.put_fixed_task(person, Some(worker), TaskState::InProgress));
     let report = |corrects, artifacts| {
         Op::RunReport(RunReport {
-            on: Reported::Task(task),
+            on: Reported::Task(task, None),
             expect: None,
             result: Ending::Succeeded,
             summary: "架空の要点".into(),
@@ -1130,7 +1130,7 @@ fn pass_doc_steps(both: &mut Both) {
         both.place(|world| world.put_fixed_task(person, Some(worker), TaskState::InProgress));
     let artifact = both.place(|world| world.put_artifact(person, &[], None));
     let report = RunReport {
-        on: Reported::Task(task),
+        on: Reported::Task(task, None),
         expect: None,
         result: Ending::Failed,
         summary: "架空の要点".into(),
@@ -1218,7 +1218,7 @@ fn pass_proxied_steps(both: &mut Both) {
         let take = TaskStep { task, expect: None };
         step(both, &by(worker), Op::TaskTake(take));
         let report = RunReport {
-            on: Reported::Task(task),
+            on: Reported::Task(task, None),
             expect: None,
             result: Ending::Succeeded,
             summary: "架空の要点".into(),
@@ -2206,6 +2206,12 @@ fn put_tasks(mut both: Both) -> Both {
             waiting = task;
         }
     }
+    // 作業中に、版が変わった
+    for owner in [person, lead] {
+        let working = TaskState::InProgress;
+        let task = both.place(|world| world.put_fixed_task(owner, Some(worker), working));
+        both.step(&by(owner), &rescope(task)).unwrap();
+    }
     // 無作為の列ではまれにしか起きないので、待つ理由を足し、外す列を必ず通す。一つは残す
     let mut wait = |step| {
         let expect = None;
@@ -2308,6 +2314,31 @@ fn pass_rare_steps(both: &mut Both) {
     both.place(|world| world.put_running(task, person));
     let cancel = Op::TaskCancel(TaskCancel { task, ..cancel });
     assert_eq!(both.step(&admin, &cancel), Err("RunsLeft".into()));
+    // 始めずに報告すると、作業中になった時の版しか、読んだとみなさない
+    let task = both.place(|world| world.put_fixed_task(person, Some(person), working));
+    both.step(&admin, &rescope(task)).unwrap();
+    let report = |version| {
+        Op::RunReport(RunReport {
+            on: Reported::Task(task, version),
+            expect: None,
+            result: Ending::Failed,
+            summary: "架空の要点".into(),
+            body: "架空の本文".into(),
+            checked: None,
+            unchecked: None,
+            artifacts: vec![],
+            corrects: None,
+            executor: None,
+            ai: None,
+            external: None,
+            derived_from: vec![],
+        })
+    };
+    let got = both.step(&admin, &report(None));
+    assert_eq!(got, Err("VersionMoved".into()));
+    for number in [1, 2] {
+        both.step(&admin, &report(Ver::new(number))).unwrap();
+    }
 }
 
 /// 終わっていない下のTaskを持つ親。実行、受入待ち、読めない相手のいる子、孫がある
@@ -2584,6 +2615,36 @@ fn play(name: &str, scene: fn(&mut dyn scenes::Stage)) {
 #[test]
 fn wmh_26_33_made_from_carries_words_in_the_database() {
     play("made-from", scenes::made_from_carries_words);
+}
+
+#[test]
+fn wmh_1_direct_reports_name_the_version_read_in_the_database() {
+    play("read-version", scenes::direct_reports_name_the_version_read);
+}
+
+#[test]
+fn wmh_1_reports_keep_a_settled_version_in_the_database() {
+    play("settled-version", scenes::reports_keep_a_settled_version);
+}
+
+#[test]
+fn wmh_17_moved_versions_are_told_last_in_the_database() {
+    play("moved-version", scenes::moved_versions_are_told_last);
+}
+
+#[test]
+fn wmh_8_lacking_rights_are_told_in_the_database() {
+    play("lacking-rights", scenes::lacking_rights_are_told);
+}
+
+#[test]
+fn wmh_17_unseen_owners_are_not_told_in_the_database() {
+    play("unseen-owners", scenes::unseen_owners_are_not_told);
+}
+
+#[test]
+fn refusals_name_the_target_in_the_database() {
+    play("named-targets", scenes::refusals_name_the_target);
 }
 
 #[test]

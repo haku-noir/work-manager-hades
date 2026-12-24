@@ -549,7 +549,7 @@ fn wmh_18_only_listed_moves() {
             match expected {
                 None => assert_eq!(
                     why(world.decide(&by(user), &op)),
-                    (Reason::WrongState, vec![])
+                    (Reason::WrongState, vec![id.into()])
                 ),
                 Some(to) => {
                     world.run(&by(user), &op);
@@ -794,7 +794,7 @@ fn wmh_6_a_fallen_ground_stays_until_reassessed() {
     world.run(&by(user), &reopen(child));
     achieved(&mut world, user, child);
     world.run(&by(user), &unaccept(task));
-    let again = runs::told(Reported::Task(task), Ending::Succeeded);
+    let again = runs::told(Reported::Task(task, None), Ending::Succeeded);
     let mut assigned = by(worker);
     assigned.given.reader_arg = None;
     world.run(&assigned, &Op::RunReport(again));
@@ -1079,8 +1079,8 @@ fn wmh_8_who_judges_a_goal() {
     assert!(world.decide(&by(lead), &abandon(open)).is_err());
     world.run(&by(worker), &abandon(open));
     assert_eq!(
-        why(world.decide(&by(worker), &reopen(open))).0,
-        Reason::NotEntrusted
+        why(world.decide(&by(worker), &reopen(open))),
+        (no_right(Kind::Goal, &[Right::Manage]), vec![open.into()])
     );
 }
 

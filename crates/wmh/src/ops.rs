@@ -573,7 +573,8 @@ pub const OPERATIONS: &[Operation] = &[
         "executor",
         "external",
     ])
-    .only_json(&["artifacts", "ai", "derived_from"]),
+    .only_json(&["artifacts", "ai", "derived_from"])
+    .names_version(),
     op(
         "run settle",
         "報告の届かない実行の結果を決める",

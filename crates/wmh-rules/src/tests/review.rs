@@ -854,7 +854,7 @@ fn a_later_judgement_is_not_undone() {
         reason: "理由".into(),
     };
     world_of.run(&request, &Op::TaskCorrect(correct));
-    let report = runs::told(Reported::Task(id), Ending::Succeeded);
+    let report = runs::told(Reported::Task(id, None), Ending::Succeeded);
     world_of.run(&by(worker), &Op::RunReport(report));
     let accept = accept::accept(&world_of, id);
     world_of.run(&request, &Op::TaskAccept(accept));

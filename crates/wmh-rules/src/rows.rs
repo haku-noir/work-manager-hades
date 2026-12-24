@@ -115,6 +115,19 @@ names! {
     ReturnKind { Returned = "returned", Withdrawn = "withdrawn", }
 }
 
+impl Right {
+    /// この権利だけの並び。
+    pub(crate) fn alone(self) -> &'static [Self] {
+        match self {
+            Self::Manage => &[Self::Manage],
+            Self::Plan => &[Self::Plan],
+            Self::Accept => &[Self::Accept],
+            Self::Achieve => &[Self::Achieve],
+            Self::Answer => &[Self::Answer],
+        }
+    }
+}
+
 /// 誰の操作か。`by` と `decided_by` が違うものが、代理の記録（WMH-25）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Act {

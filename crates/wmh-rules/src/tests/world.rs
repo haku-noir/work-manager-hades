@@ -86,6 +86,8 @@ pub struct World {
     pub proxies: BTreeMap<ProxyId, (Proxy, Option<Reviewed>)>,
     /// 対象ごとの、状態が移った履歴。直接置いた分の操作は [`UNNAMED`] とする。
     pub turned: BTreeMap<Obj, Vec<Turned>>,
+    /// Taskが作業中に入った時の版。履歴ではなく、Taskの状態の変わり方から求める。
+    pub entered: BTreeMap<TaskId, Ver>,
     /// 対象と操作ごとの履歴。
     pub told: BTreeMap<(Obj, OpId), Vec<Event>>,
     /// すべての履歴と、残した操作、その発端。残した順。
@@ -645,6 +647,7 @@ impl World {
             versions: Vec::new(),
             proxies: BTreeMap::new(),
             turned: BTreeMap::new(),
+            entered: BTreeMap::new(),
             told: BTreeMap::new(),
             events: Vec::new(),
             reasons: BTreeSet::new(),
@@ -726,6 +729,23 @@ impl World {
         decided
     }
 
+    fn enter(&mut self, change: &Change) {
+        let (id, now, before) = match change {
+            Change::Make(Object::Task(own)) => (own.id, &own.now, None),
+            Change::Put(Row::Task(id, now)) => {
+                let Object::Task(own) = &self.objects[&(*id).into()] else {
+                    panic!()
+                };
+                (*id, now, Some(own.now.state))
+            }
+            _ => return,
+        };
+        let working = Some(TaskState::InProgress);
+        if Some(now.state) == working && before != working {
+            self.entered.insert(id, now.version.now.unwrap());
+        }
+    }
+
     /// 変更を順に当てる。当てられないものがあれば、試験を落とす。
     pub fn apply(&mut self, outcome: &Outcome) {
         (self.op, self.source) = (outcome.act.op, outcome.act.source);
@@ -738,6 +758,7 @@ impl World {
             if let Change::Add(own) = change {
                 self.versions.extend(version_made(own));
             }
+            self.enter(change);
             if let Change::Event(own) = change
                 && let Some(Value::State(to)) = own.to
             {
@@ -747,7 +768,13 @@ impl World {
                 };
                 let op = self.op;
                 let turns = self.turned.entry(own.obj).or_default();
-                turns.push(Turned { op, from, to });
+                let version = own.version;
+                turns.push(Turned {
+                    op,
+                    from,
+                    to,
+                    version,
+                });
             }
             if let Change::Event(own) = change {
                 let told = self.told.entry((own.obj, self.op)).or_default();
@@ -1084,6 +1111,17 @@ impl World {
             }),
             Change::Make(Object::Task(Task { id, made, now })),
         ]);
+        if state == TaskState::InProgress {
+            self.apply_all(&[Change::Event(Event {
+                kind: EventKind::Created,
+                obj,
+                version,
+                field: None,
+                from: None,
+                to: Some(Value::State(State::Task(state))),
+                reason: None,
+            })]);
+        }
         if assignee.is_some() {
             let to = assignee;
             self.apply_all(&[Change::Add(Fixed::Assignment { on, to, act })]);
@@ -1641,6 +1679,11 @@ impl World {
             let stuck = world.put_fixed_task(person, Some(worker), working);
             // 人が担当で、まだ始めていない
             world.put_fixed_task(lead, Some(person), working);
+            // 作業中に、版が変わった
+            for (owner, worker) in [(person, worker), (lead, worker), (person, person)] {
+                let task = world.put_fixed_task(owner, Some(worker), working);
+                world.run(&by(owner), &rescope(task));
+            }
             let on = world.put_fixed_task(person, Some(worker), TaskState::Done);
             world.put_dependency(stuck, on, true);
             world.put_artifact(person, &[], None);
@@ -1724,7 +1767,7 @@ impl World {
             // もう訂正してある報告
             let corrects = world.accepted(on).unwrap().map(|own| own.report);
             let again = RunReport {
-                on: Reported::Task(on),
+                on: Reported::Task(on, None),
                 expect: None,
                 result: Ending::Succeeded,
                 summary: "要点".into(),
@@ -1961,7 +2004,7 @@ impl World {
                 let task = world.put_fixed_task(owner, Some(worker), TaskState::InProgress);
                 world.put_running(task, worker);
                 let report = RunReport {
-                    on: Reported::Task(task),
+                    on: Reported::Task(task, None),
                     expect: None,
                     result: Ending::Succeeded,
                     summary: "要点".into(),
@@ -2045,7 +2088,7 @@ impl World {
             let hand_in = |world: &mut World, task| {
                 world.run(&by(worker), &Op::TaskTake(step(task)));
                 let report = RunReport {
-                    on: Reported::Task(task),
+                    on: Reported::Task(task, None),
                     expect: None,
                     result: Ending::Succeeded,
                     summary: "要点".into(),
@@ -2614,6 +2657,27 @@ pub fn add_actor(kind: ActorKind, admin: bool) -> Op {
 }
 
 /// 何も変えない編集。
+/// 範囲を書き換えて、新しい版にする。
+pub fn rescope(task: TaskId) -> Op {
+    Op::TaskEdit(TaskEdit {
+        task,
+        expect: None,
+        title: None,
+        summary: None,
+        fields: TaskFields {
+            scope: Some("別の範囲".into()),
+            ..TaskFields::default()
+        },
+        requester: None,
+        assignee: None,
+        parent: None,
+        goals: None,
+        projects: None,
+        derived_from: Vec::new(),
+        reason: None,
+    })
+}
+
 pub fn edit_actor(actor: ActorId) -> ActorEdit {
     let (expect, name, admin, state) = (None, None, None, None);
     ActorEdit {
@@ -3419,6 +3483,12 @@ fn read_run(
     let ran = run.map(|own| own.executor).or(assignee);
     let executor = (roll(3) == 0).then(|| record_for(roll, world, request, ran));
     let id = task.map_or(TaskId(nobody), |own| own.id);
+    // 多くは省くか、今の版を付ける。たまに、前の版か、ない版も付ける
+    let version = match (task, roll(8)) {
+        (None, _) | (_, 0..4) => None,
+        (Some(own), 4..6) => own.now.version.now,
+        (Some(own), _) => Ver::new(1 + roll(own.now.version.used as usize + 2) as u64),
+    };
     let run = run.map(|own| own.id);
     let mut text = |sides: usize| if roll(sides) == 0 { " " } else { "a" }.into();
     let (summary, body, reason) = (text(16), text(16), text(16));
@@ -3431,7 +3501,7 @@ fn read_run(
             Op::RunReport(RunReport {
                 corrects: None,
                 executor: executor.flatten(),
-                on: run.map_or(Reported::Task(id), Reported::Run),
+                on: run.map_or(Reported::Task(id, version), Reported::Run),
                 artifacts,
                 expect,
                 result: [
@@ -4101,8 +4171,11 @@ fn read_correction(
                 Reported::Run(RunId(runs.max().map_or(nobody, |own| own.id)))
             }
             (Some(old), 0) => Reported::Run(old.run),
-            (Some(old), _) => Reported::Task(old.task),
-            (None, _) => Reported::Task(TaskId(nobody)),
+            (Some(old), _) => {
+                let version = Ver::new(old.task_version.number() + u64::from(roll(3) == 0));
+                Reported::Task(old.task, version.filter(|_| roll(3) == 0))
+            }
+            (None, _) => Reported::Task(TaskId(nobody), None),
         },
         expect,
         result,

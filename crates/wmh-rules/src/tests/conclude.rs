@@ -269,7 +269,11 @@ fn wmh_18_only_listed_moves() {
             let mut world = world.clone();
             let Some((to, version)) = expected else {
                 let got = world.decide(&by(who), &op);
-                assert_eq!(why(got), (Reason::WrongState, vec![]), "{state:?} {op:?}");
+                assert_eq!(
+                    why(got),
+                    (Reason::WrongState, vec![id.into()]),
+                    "{state:?} {op:?}"
+                );
                 continue;
             };
             world.run(&by(who), &op);
@@ -342,11 +346,13 @@ fn wmh_21_who_concludes() {
         let refused: Vec<ActorId> = refusals.iter().map(|own| own.0).collect();
         for (who, reason) in refusals {
             for op in [conclude(&world, id), defer(id)] {
-                assert_eq!(
-                    why(world.decide(&by(who), &op)),
-                    (reason, vec![]),
-                    "{who:?}"
-                );
+                // 質問した側には、取り下げを案内する
+                let refs = match reason {
+                    Reason::AskerCannotConclude => vec![],
+                    _ => vec![id.into()],
+                };
+                let got = why(world.decide(&by(who), &op));
+                assert_eq!(got, (reason, refs), "{who:?}");
             }
         }
         for who in [user, lead, sub] {
@@ -666,7 +672,7 @@ fn wmh_21_25_a_recorder_cannot_undo_the_asked_persons_answer() {
     let id = asked(&mut world, worker, own);
     world.run(&proxy(lead, user), &conclude(&world.clone(), id));
     let got = world.decide(&by(lead), &reopen(id));
-    assert_eq!(why(got), (Reason::ConcludedByAsked, vec![]));
+    assert_eq!(why(got), (Reason::ConcludedByAsked, vec![id.into()]));
     world.run(&proxy(lead, user), &reopen(id));
     assert_eq!(question(&world, id).now.state, QuestionState::Open);
     // 自分の判断で答えたものなら、取り消せる

@@ -39,11 +39,6 @@ pub fn turn_of<V: View>(
     if who.kind == ActorKind::Automation {
         return Ok(None);
     }
-    let allowed = |own: Result<(), Stop<V::Error>>| match own {
-        Ok(()) => Ok(true),
-        Err(Stop::Reject(_)) => Ok(false),
-        Err(stop) => Err(stop),
-    };
     match obj.kind {
         Kind::Question => {
             let own = question(view, QuestionId(obj.id))?.ok_or_else(gone)?;
@@ -57,14 +52,18 @@ pub fn turn_of<V: View>(
                     return Ok((own.to == Some(who.id)).then_some(Turn::Answer));
                 }
             };
-            Ok(allowed(concludes(view, who, &own))?.then_some(turn))
+            match concludes(view, who, &own) {
+                Ok(()) => Ok(Some(turn)),
+                Err(Stop::Reject(_)) => Ok(None),
+                Err(stop) => Err(stop),
+            }
         }
         Kind::Task => {
             let own = task(view, TaskId(obj.id))?.ok_or_else(gone)?;
             let (TaskState::InReview, Some(id)) = (own.now.state, own.now.in_review) else {
                 return Ok(None);
             };
-            if !allowed(accepts(view, who, own.id))? {
+            if !accepts(view, who, own.id)? {
                 return Ok(None);
             }
             let report = report(view, id)?.ok_or(Stop::Broken("受入待ちの報告がない"))?;
@@ -77,7 +76,7 @@ pub fn turn_of<V: View>(
         }
         Kind::Goal => {
             let own = goal(view, GoalId(obj.id))?.ok_or_else(gone)?;
-            if own.now.state != GoalState::Active || !allowed(achieves(view, who, own.id))? {
+            if own.now.state != GoalState::Active || !achieves(view, who, own.id)? {
                 return Ok(None);
             }
             let all = criteria_standing(view, own.id)?;

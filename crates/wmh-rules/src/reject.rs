@@ -2,7 +2,12 @@
 
 use alloc::vec::Vec;
 
-use crate::{ids::*, names::names, refs::Obj};
+use crate::{
+    ids::*,
+    names::names,
+    refs::{Kind, Obj},
+    rows::Right,
+};
 
 names! {
     /// 断る理由の記号。
@@ -124,6 +129,19 @@ impl GoalLack {
     }
 }
 
+/// 操作に要る権利。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Needed {
+    /// 権利の要る対象の種類。
+    pub on: Kind,
+    /// どれか一つがあればよい。任せる権利では決まらない操作なら、空。
+    pub rights: &'static [Right],
+    /// さらに任せてよいとされていることが要る。
+    pub to_pass: bool,
+    /// 任せてもらう相手。決定権者で、`answer` では宛先。読む相手に送れるときだけある（WMH-17）。
+    pub root: Option<ActorId>,
+}
+
 /// 断る理由。記号、決まりの番号、足りない項目、次にできることは、これで決まる。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
@@ -170,8 +188,8 @@ pub enum Reason {
     AutomationCannotDecide,
     /// 管理者だけができる。
     NotAdmin,
-    /// その権利を任されていない。または、さらに任せてよいとされていない。
-    NotEntrusted,
+    /// 要る権利を任されていないか、さらに任せてよいとされていない。
+    NotEntrusted(Needed),
     /// 今の決定権者だけができる。
     NotOwner,
     /// 担当ではない。
@@ -216,6 +234,10 @@ pub enum Reason {
     OtherReport,
     /// 報告が古い版で行われていて、今の条件も満たすと示していない。
     OldVersion,
+    /// 作業中に入った後にTaskの版が変わったのに、どの版の報告かが示されていない。
+    VersionMoved,
+    /// 動いている実行か、訂正する報告とは、違う版への報告だと示した。
+    OtherVersion,
     /// 完了していない子がある。
     ChildrenOpen,
     /// エージェントが、許可なしに、自分が実行した結果か、自分が記録した報告を受け入れようとした。
@@ -273,6 +295,30 @@ pub enum Reason {
 }
 
 impl Reason {
+    /// 渡された対象の状態か、その対象との関わりについての理由か。
+    ///
+    /// 妨げになるほかの対象を示す理由は、含まない。空なら、送れないものが妨げている（WMH-17）。
+    fn is_about_target(self) -> bool {
+        matches!(
+            self,
+            Self::NotAdmin
+                | Self::NotOwner
+                | Self::NotAssignee
+                | Self::NotExecutor
+                | Self::NotRegistrant
+                | Self::NotAsker
+                | Self::NotAsked
+                | Self::NotConcluder
+                | Self::ConcludedByAsked
+                | Self::AdminNotPerson
+                | Self::WrongState
+                | Self::GoalNotReady(_)
+                | Self::RequesterFixed
+                | Self::AlreadyTied
+                | Self::NotTied
+        )
+    }
+
     fn facts(self) -> (Code, Option<u8>, &'static [Next]) {
         use Code::*;
         match self {
@@ -289,7 +335,7 @@ impl Reason {
             Self::ReaderNotAllowed => (NotPermitted, Some(17), &[]),
             Self::Retired
             | Self::NotAdmin
-            | Self::NotEntrusted
+            | Self::NotEntrusted(_)
             | Self::NotOwner
             | Self::NotAssignee
             | Self::NotExecutor => (NotPermitted, Some(8), &[]),
@@ -323,6 +369,8 @@ impl Reason {
                 Some(1),
                 &[Next::AcceptMeetsCurrent, Next::TaskReturn],
             ),
+            Self::VersionMoved => (Conflict, Some(1), &[Next::Show, Next::RunReport]),
+            Self::OtherVersion => (Conflict, Some(1), &[Next::Show]),
             Self::ChildrenOpen => (Blocked, Some(4), &[]),
             Self::OwnResult => (NotPermitted, Some(22), &[Next::GrantGive]),
             Self::EvidenceNotAccepted | Self::EvidenceLost | Self::ChildNotAchieved => {
@@ -361,6 +409,15 @@ pub struct Reject {
 }
 
 impl Reject {
+    /// 渡された対象について断ったのに、どれかを示していなければ、`on` を示す。渡されたものを返すだけ
+    /// なので、あるかどうかも、送れるかどうかも、表れない（WMH-17）。
+    pub(crate) fn on(mut self, on: Obj) -> Self {
+        if self.refs.is_empty() && self.reason.is_about_target() {
+            self.refs.push((on, None));
+        }
+        self
+    }
+
     pub fn code(&self) -> Code {
         self.reason.facts().0
     }

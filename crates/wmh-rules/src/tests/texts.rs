@@ -30,7 +30,7 @@ fn plain() -> (World, Vec<[Obj; 2]>) {
     }));
     pairs.push([0, 1].map(|_| {
         let task = world.put_fixed_task(person, Some(agent), TaskState::InProgress);
-        let report = runs::told(Reported::Task(task), Ending::Succeeded);
+        let report = runs::told(Reported::Task(task, None), Ending::Succeeded);
         world.run(&by(agent), &Op::RunReport(report)).items[1].obj
     }));
     (world, pairs)

@@ -406,14 +406,19 @@ fn listed(mut own: Fields) -> Result<ReportedArtifact, Refusal> {
     Ok(listed)
 }
 
+/// 実行か、Taskへの報告。Taskに付けた版は、どの版の報告かを示す。今の版でなくてよい
 pub fn run_report(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
-    let on =
-        match on(own, Kind::Run) {
-            Ok(id) => Reported::Run(RunId(id)),
-            Err(_) => Reported::Task(task(own).map_err(|_| {
-                Refusal::invalid("対象は、wmh:run/<ID> か wmh:task/<ID> の形で渡す")
-            })?),
-        };
+    let on = match (on(own, Kind::Run), Ref::parse(own)) {
+        (Ok(id), _) => Reported::Run(RunId(id)),
+        (_, Some(Ref::Wmh(obj, version, None))) if obj.kind == Kind::Task => {
+            Reported::Task(TaskId(obj.id), version)
+        }
+        _ => {
+            return Err(Refusal::invalid(
+                "対象は、wmh:run/<ID> か wmh:task/<ID> の形で渡す",
+            ));
+        }
+    };
     let result = fields.named("result", Ending::from_name)?;
     let hint = "succeeded、failed、interrupted のどれかが要る";
     let artifacts = fields.inners("artifacts")?.unwrap_or_default();

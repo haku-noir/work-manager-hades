@@ -1235,10 +1235,25 @@ pub fn added(world: &mut World, request: &Request, add: TaskAdd) -> TaskId {
     TaskId(outcome.items[0].obj.id)
 }
 
+/// 断る理由と、示した対象。任せてもらう相手は、列の試験で確かめるので、除いておく。
 pub fn why(decided: Decided) -> (Reason, Vec<Obj>) {
     let reject = refused(decided);
     let refs = reject.refs.into_iter().map(|own| own.0);
-    (reject.reason, refs.collect())
+    let reason = match reject.reason {
+        Reason::NotEntrusted(own) => Reason::NotEntrusted(Needed { root: None, ..own }),
+        other => other,
+    };
+    (reason, refs.collect())
+}
+
+/// `on` の、`rights` のどれも任されていない。
+pub fn no_right(on: Kind, rights: &'static [Right]) -> Reason {
+    Reason::NotEntrusted(Needed {
+        on,
+        rights,
+        to_pass: false,
+        root: None,
+    })
 }
 
 /// `contracts/wmh-io/examples` の `task-add`、`task-ready`、`task-take`、`task-edit` の返す形。
@@ -1350,7 +1365,10 @@ fn wmh_18_only_listed_moves() {
                     world.apply(&outcome);
                     assert_eq!(self::task(&world, task).now.state, to, "{op:?}");
                 }
-                (decided, None) => assert_eq!(why(decided), (Reason::WrongState, vec![]), "{op:?}"),
+                (decided, None) => {
+                    let expected = (Reason::WrongState, vec![task.into()]);
+                    assert_eq!(why(decided), expected, "{op:?}");
+                }
                 (decided, _) => panic!("{from:?} {op:?} {decided:?}"),
             }
         }
@@ -1525,7 +1543,7 @@ fn the_requester_is_named_once() {
     assert_eq!(outcome.changes, []);
     for (who, to) in [(agent, agent), (user, other)] {
         let got = world.decide(&by(who), &request_by(task, to));
-        assert_eq!(why(got), (Reason::RequesterFixed, vec![]));
+        assert_eq!(why(got), (Reason::RequesterFixed, vec![task.into()]));
     }
 }
 
@@ -1546,19 +1564,23 @@ fn the_maker_edits_only_the_draft() {
     };
     world.run(&by(agent), &scope("範囲"));
     world.run(&by(agent), &assign(task, Some(worker)));
-    let no = (Reason::NotEntrusted, vec![]);
+    let manage = no_right(Kind::Task, &[Right::Manage]);
+    let no = (manage, vec![task.into()]);
     assert_eq!(why(world.decide(&by(agent), &ready(task))), no);
     assert_eq!(why(world.decide(&by(worker), &scope("別"))), no);
     world.run(&proxy(agent, user), &ready(task));
-    for op in [scope("別"), assign(task, None), Op::TaskEdit(edit(task))] {
+    for op in [scope("別"), Op::TaskEdit(edit(task))] {
         assert_eq!(why(world.decide(&by(agent), &op)), no);
     }
+    let got = why(world.decide(&by(agent), &assign(task, None)));
+    let plan = no_right(Kind::Task, &[Right::Plan]);
+    assert_eq!(got, (plan, vec![task.into()]));
     // 依頼者のある依頼を、起票と一緒に依頼することもできない
     let at_once = Op::TaskAdd(TaskAdd {
         ready: true,
         ..whole(user)
     });
-    assert_eq!(why(world.decide(&by(agent), &at_once)), no);
+    assert_eq!(why(world.decide(&by(agent), &at_once)), (manage, vec![]));
     assert!(world.decide(&proxy(agent, user), &at_once).is_ok());
 }
 
@@ -1609,7 +1631,7 @@ fn an_assignee_leaves_or_is_replaced() {
     });
     assert_eq!(
         why(world.decide(&by(worker), &titled)).0,
-        Reason::NotEntrusted
+        no_right(Kind::Task, &[Right::Manage])
     );
     let retire = Op::ActorEdit(ActorEdit {
         state: Some(Life::Retired),
@@ -1710,7 +1732,8 @@ fn a_new_task_is_tied_to_what_is_above() {
     };
     let op = Op::TaskAdd(tied.clone());
     let got = world.decide(&by(other), &op);
-    assert_eq!(why(got), (Reason::NotEntrusted, vec![parent.into()]));
+    let no = no_right(Kind::Task, &[Right::Plan]);
+    assert_eq!(why(got), (no, vec![parent.into()]));
     for (obj, name) in [
         (Obj::from(project), "a"),
         (goal.into(), "b"),
@@ -1947,7 +1970,7 @@ fn wmh_8_only_the_owner_names_the_requester() {
         world.run(&by(maker), &Op::GrantGive(give));
     }
     // `manage` を任されただけの相手は、内容は直せても、決定権者を替えられない
-    let no = (Reason::NotOwner, vec![]);
+    let no = (Reason::NotOwner, vec![task.into()]);
     for to in [helper, maker, other] {
         assert_eq!(why(world.decide(&by(helper), &request_by(task, to))), no);
     }

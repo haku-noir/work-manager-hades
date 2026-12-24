@@ -53,7 +53,10 @@ impl From<Settled> for RunState {
 pub enum Reported {
     Run(RunId),
     /// 動いている実行。なければ、始めてから報告する。
-    Task(TaskId),
+    ///
+    /// 版は、どの版の報告か。実行が動いていなければ、省けるのは、作業中に入ってから版が変わっていない
+    /// ときだけ。動いていれば、その実行の版と違うと断る（WMH-1）。
+    Task(TaskId, Option<Ver>),
 }
 
 /// 実行の結果を決め、報告を足す。
@@ -117,7 +120,7 @@ impl<V: View> Desk<'_, V> {
 
         let id = RunId(self.ids.next());
         self.open(id.into())?;
-        self.begin_run(id, &own, by)?;
+        self.begin_run(id, &own, own.now.version.now, by)?;
         self.put(Object::Task(own.clone()))?;
         Ok(([id.into(), own.id.into()].into(), NOT_JUDGED))
     }
@@ -132,13 +135,14 @@ impl<V: View> Desk<'_, V> {
                 let (run, own) = self.run_and_task(id)?;
                 (Some(run), own)
             }
-            Reported::Task(id) => {
+            Reported::Task(id, _) => {
                 let own = self.task(id)?;
                 let known = self.now.running(id)?;
                 let known = known.map(|id| self.run_and_task(id)).transpose()?;
                 (known.map(|own| own.0), own)
             }
         };
+        let named = self.named_version(report.on)?;
         let content = self.read_content(report, &own)?;
         let by = self.works()?;
         let executor = match &known {
@@ -165,6 +169,14 @@ impl<V: View> Desk<'_, V> {
             Some(_) => return Err(Reason::WrongState.stop()),
             None => self.can_start(&own)?,
         }
+        let version = match &known {
+            Some(run) => {
+                let settled = (run.id.into(), run.task_version);
+                self.is_settled(named, settled, own.id)?;
+                Some(run.task_version)
+            }
+            None => self.version_read(named, &own)?,
+        };
 
         let id = ReportId(self.ids.next());
         self.open(id.into())?;
@@ -172,7 +184,7 @@ impl<V: View> Desk<'_, V> {
             Some(run) => run,
             None => {
                 let id = RunId(self.ids.next());
-                self.begin_run(id, &own, executor)?
+                self.begin_run(id, &own, version, executor)?
             }
         };
         self.turn_run(&mut run, report.result.into(), None)?;
@@ -207,7 +219,7 @@ impl<V: View> Desk<'_, V> {
                 let (run, own) = self.run_and_task(id)?;
                 (Object::Run(run).item(false), own)
             }
-            Reported::Task(id) => {
+            Reported::Task(id, _) => {
                 let own = self.task(id)?;
                 (Object::Task(own.clone()).item(false), own)
             }
@@ -218,17 +230,19 @@ impl<V: View> Desk<'_, V> {
             crate::view::report(&self.now, old)?.ok_or(Stop::Broken("訂正する報告がない"))?;
         let fits = match report.on {
             Reported::Run(id) => old.run == id,
-            Reported::Task(id) => old.task == id,
+            Reported::Task(id, _) => old.task == id,
         };
         if !fits {
             return Err(Reason::Unfit(Input::Corrects).about(refs()));
         }
+        let named = self.named_version(report.on)?;
         let mut content = self.read_content(report, &own)?;
         content.sources.push(old.now.audience.clone());
         let by = self.works()?;
         let stands = [old.executor, old.made.by].contains(&by) || own.now.assignee == Some(by);
         self.may_record(given, old.executor, stands)?;
         self.expect(report.expect, item)?;
+        self.is_settled(named, (old.id.into(), old.task_version), own.id)?;
         if old.result != report.result.into() {
             return Err(Reason::ResultFixed.about(refs()));
         }
@@ -267,7 +281,9 @@ impl<V: View> Desk<'_, V> {
         let by = self.works()?;
         let stands = run.executor == by || own.now.assignee == Some(by);
         if !stands && !may(&self.now, by, Right::Plan, Node::Task(own.id))? {
-            return Err(Reason::NotEntrusted.stop());
+            let refs = [(run.id.into(), None), (own.id.into(), None)];
+            let needed = self.needed(Node::Task(own.id), &[Right::Plan])?;
+            return Err(Reason::NotEntrusted(needed).about(refs.into()));
         }
         self.expect_run(settle.expect, &run)?;
         let from = match settle.to {
@@ -287,6 +303,51 @@ impl<V: View> Desk<'_, V> {
     }
 
     // ---- 部品 ----
+
+    /// 作業に付けた版。ない版なら断る。
+    fn named_version(&self, on: Reported) -> Result<Option<Ver>, Stop<V::Error>> {
+        let Reported::Task(id, Some(version)) = on else {
+            return Ok(None);
+        };
+        let obj = Obj::from(id);
+        match self.now.has_version(obj, version)? {
+            true => Ok(Some(version)),
+            false => Err(Reason::NotFound.about([(obj, Some(version))].into())),
+        }
+    }
+
+    /// 付けた版が、実行か、訂正する報告の、もう決まっている版と同じか（WMH-1）。
+    fn is_settled(
+        &self,
+        named: Option<Ver>,
+        (of, settled): (Obj, Ver),
+        task: TaskId,
+    ) -> Result<(), Stop<V::Error>> {
+        match named.is_none_or(|own| own == settled) {
+            true => Ok(()),
+            false => {
+                let refs = [(of, None), (task.into(), Some(settled))];
+                Err(Reason::OtherVersion.about(refs.into()))
+            }
+        }
+    }
+
+    /// 始めずに報告するときの、報告する版。版を付けなければ、作業中に入った時の版を読んだものとみなす。その
+    /// 後に版が変わっていれば、読んでいない版の報告にしないように断る（WMH-1）。
+    fn version_read(&self, named: Option<Ver>, own: &Task) -> Result<Option<Ver>, Stop<V::Error>> {
+        if named.is_some() {
+            return Ok(named);
+        }
+        let (obj, now) = (Obj::from(own.id), own.now.version.now);
+        let turns = self.now.turns(obj)?;
+        let working = State::Task(TaskState::InProgress);
+        let entered = turns.iter().rfind(|own| own.to == working);
+        let entered = entered.ok_or(Stop::Broken("作業中に入った履歴がない"))?;
+        match entered.version == now {
+            true => Ok(now),
+            false => Err(Reason::VersionMoved.about([(obj, now)].into())),
+        }
+    }
 
     /// 報告の元と、挙げた成果物の版を読む。どれも、あって、読む相手に送れるものだけ（WMH-17）。
     fn read_content<'r>(
@@ -454,14 +515,14 @@ impl<V: View> Desk<'_, V> {
         }
     }
 
-    /// `executor` の実行を、Taskの今の版で始める。
+    /// `executor` の実行を、Taskの `version` で始める。
     pub(super) fn begin_run(
         &mut self,
         id: RunId,
         own: &Task,
+        version: Option<Ver>,
         executor: ActorId,
     ) -> Result<Run, Stop<V::Error>> {
-        let version = own.now.version.now;
         let run = Run {
             id,
             task: own.id,

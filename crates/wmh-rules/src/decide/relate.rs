@@ -56,7 +56,7 @@ impl<V: View> Desk<'_, V> {
         self.cited(core::slice::from_ref(&step.to))?;
         self.needs_judgement()?;
         if !self.may_relate(&object)? {
-            return Err(Reason::NotEntrusted.stop());
+            return Err(self.not_in_charge(&object));
         }
         let item = object.item(false);
         self.expect(step.expect, item)?;

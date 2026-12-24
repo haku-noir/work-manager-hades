@@ -45,7 +45,7 @@ impl<V: View> Desk<'_, V> {
         // 下書きの間は、起票者も中止できる
         let makes = own.now.state == TaskState::Draft && own.made.by == who;
         if !makes && !may(&self.now, who, Right::Manage, Node::Task(id))? {
-            return Err(Reason::NotEntrusted.stop());
+            return Err(self.lacks(Node::Task(id), &[Right::Manage]));
         }
         self.expect_task(cancel.expect, &own)?;
         if is_over(&Object::Task(own.clone())) {
@@ -143,7 +143,7 @@ impl<V: View> Desk<'_, V> {
         let left = parent.filter(|_| reopen.detach);
         self.needs_judgement()?;
         if !may(&self.now, who, Right::Manage, Node::Task(id))? {
-            return Err(Reason::NotEntrusted.stop());
+            return Err(self.lacks(Node::Task(id), &[Right::Manage]));
         }
         let above = match parent {
             Some(parent) => find(&self.now, parent.into())?,
@@ -154,7 +154,7 @@ impl<V: View> Desk<'_, V> {
         if let Some(left) = left.filter(|_| !ended)
             && !may(&self.now, who, Right::Plan, Node::Task(left))?
         {
-            return Err(Reason::NotEntrusted.about([(left.into(), None)].into()));
+            return Err(self.lacks(Node::Task(left), &[Right::Plan]));
         }
         self.expect_task(reopen.expect, &own)?;
         if own.now.state != TaskState::Cancelled {

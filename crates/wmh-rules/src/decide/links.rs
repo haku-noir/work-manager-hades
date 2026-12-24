@@ -194,7 +194,7 @@ impl<V: View> Desk<'_, V> {
         self.seen(on.into(), refs)?;
         self.needs_judgement()?;
         if !may(&self.now, self.judge.id, Right::Plan, Node::Task(id))? {
-            return Err(Reason::NotEntrusted.stop());
+            return Err(self.lacks(Node::Task(id), &[Right::Plan]));
         }
         self.expect_task(depend.expect, &own)?;
         if is_over(&Object::Task(own.clone())) {
@@ -272,7 +272,7 @@ impl<V: View> Desk<'_, V> {
         }
         self.needs_judgement()?;
         if own.now.assignee != Some(who) && !may(&self.now, who, Right::Plan, Node::Task(id))? {
-            return Err(Reason::NotEntrusted.stop());
+            return Err(self.lacks(Node::Task(id), &[Right::Plan]));
         }
         self.expect_task(wait.expect, &own)?;
         if is_over(&Object::Task(own.clone())) {

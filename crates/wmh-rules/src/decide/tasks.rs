@@ -213,7 +213,7 @@ impl<V: View> Desk<'_, V> {
         self.needs_judgement()?;
         for on in &uppers {
             if !may(&self.now, self.judge.id, Right::Plan, *on)? {
-                return Err(Reason::NotEntrusted.about([((*on).into(), None)].into()));
+                return Err(self.lacks(*on, &[Right::Plan]));
             }
         }
         // 誰の依頼かを、エージェントには必ず示させる。黙って自分の依頼にしない
@@ -222,7 +222,13 @@ impl<V: View> Desk<'_, V> {
         let owner = requested.unwrap_or(self.by.id);
         let ready = add.ready || add.start;
         if ready && requested.is_some() && owner != self.judge.id {
-            return Err(Reason::NotEntrusted.stop());
+            let needed = Needed {
+                on: Kind::Task,
+                rights: &[Right::Manage],
+                to_pass: false,
+                root: self.sent_actor(Some(owner))?,
+            };
+            return Err(Reason::NotEntrusted(needed).stop());
         }
         // 判断は判断した人、引き受けと実行は操作した人について確かめる
         let worker = add.assignee.or(add.start.then_some(self.by.id));
@@ -302,7 +308,7 @@ impl<V: View> Desk<'_, V> {
         self.tell(&own, events, None)?;
         if add.start {
             let id = RunId(self.ids.next());
-            self.begin_run(id, &own, self.by.id)?;
+            self.begin_run(id, &own, own.now.version.now, self.by.id)?;
         }
         let decision = match ready {
             true => Decision::Ready,
@@ -314,8 +320,9 @@ impl<V: View> Desk<'_, V> {
     pub(super) fn ready_task(&mut self, step: &TaskStep) -> Done<V> {
         let mut own = self.task(step.task)?;
         self.needs_judgement()?;
-        if !may(&self.now, self.judge.id, Right::Manage, Node::Task(own.id))? {
-            return Err(Reason::NotEntrusted.stop());
+        let on = Node::Task(own.id);
+        if !may(&self.now, self.judge.id, Right::Manage, on)? {
+            return Err(self.lacks(on, &[Right::Manage]));
         }
         self.expect_task(step.expect, &own)?;
         if own.now.state != TaskState::Draft {
@@ -551,21 +558,21 @@ impl<V: View> Desk<'_, V> {
         if (joins.is_some() && !manages)
             || ((writes || (edit.assignee.is_none() && !ties)) && !makes && !manages)
         {
-            return Err(Reason::NotEntrusted.stop());
+            return Err(self.lacks(on, &[Right::Manage]));
         }
         if edit.goals.is_some() && !may(&self.now, who, Right::Plan, on)? {
-            return Err(Reason::NotEntrusted.stop());
+            return Err(self.lacks(on, &[Right::Plan]));
         }
         for (goal, _) in goals.all() {
             if !may(&self.now, who, Right::Plan, Node::Goal(goal))? {
-                return Err(Reason::NotEntrusted.about([(goal.into(), None)].into()));
+                return Err(self.lacks(Node::Goal(goal), &[Right::Plan]));
             }
         }
         if moves {
             let left = left.filter(|_| joins != left);
             for parent in joins.into_iter().chain(left) {
                 if !may(&self.now, who, Right::Plan, Node::Task(parent))? {
-                    return Err(Reason::NotEntrusted.about([(parent.into(), None)].into()));
+                    return Err(self.lacks(Node::Task(parent), &[Right::Plan]));
                 }
             }
         }
@@ -575,7 +582,7 @@ impl<V: View> Desk<'_, V> {
         if let Some(to) = edit.assignee {
             let leaves = to.is_none() && old.now.assignee == Some(who);
             if !makes && !leaves && !may(&self.now, who, Right::Plan, on)? {
-                return Err(Reason::NotEntrusted.stop());
+                return Err(self.lacks(on, &[Right::Plan]));
             }
         }
         Ok(writes || ties || edit.assignee.is_none())

@@ -605,7 +605,7 @@ impl<V: View> Desk<'_, V> {
                 false => Err(Reason::NotRegistrant.stop()),
             };
         }
-        for id in tasks {
+        for &id in &tasks {
             let own = task(&self.now, id)?.ok_or(Stop::Broken("実行のTaskがない"))?;
             let on = Node::Task(id);
             if own.now.assignee == Some(by)
@@ -615,6 +615,22 @@ impl<V: View> Desk<'_, V> {
                 return Ok(());
             }
         }
-        Err(Reason::NotEntrusted.stop())
+        // 作ったTaskは、読めるものだけを示す（WMH-17）
+        let (mut refs, mut root) = (Vec::from([(own.id.into(), None)]), None);
+        let rights = &[Right::Plan, Right::Accept];
+        for id in tasks {
+            if self.shown(id.into())? {
+                refs.push((id.into(), None));
+                root = self.needed(Node::Task(id), rights)?.root;
+                break;
+            }
+        }
+        let needed = Needed {
+            on: Kind::Task,
+            rights,
+            to_pass: false,
+            root,
+        };
+        Err(Reason::NotEntrusted(needed).about(refs))
     }
 }

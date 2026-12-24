@@ -9,7 +9,12 @@ use std::{
     vec,
 };
 
-use super::{examples::*, flow::*, *};
+use super::{
+    examples::*,
+    flow::*,
+    tasks::{no_right, why},
+    *,
+};
 
 // ---- 別の判定 ----
 
@@ -799,7 +804,7 @@ fn wmh_26_only_the_person_opens() {
         let got = world.decide(&sees_all(person), &Op::Visibility(change(task, ai)));
         assert_eq!(got.is_ok(), allowed, "{got:?}");
         if !allowed {
-            assert_eq!(refused(got).reason, Reason::NotEntrusted);
+            assert_eq!(why(got).0, no_right(Kind::Task, &[Right::Manage]));
         }
     }
 }
@@ -839,10 +844,10 @@ fn wmh_26_one_that_cannot_open_stops_all() {
         linked: Some(true),
         ..change(task, open())
     });
-    let reject = refused(world.decide(&sees_all(other), &op));
+    let got = why(world.decide(&sees_all(other), &op));
     assert_eq!(
-        (reject.reason, reject.refs),
-        (Reason::NotEntrusted, vec![(child.into(), None)])
+        got,
+        (no_right(Kind::Task, &[Right::Manage]), vec![child.into()])
     );
     assert!(world.decide(&sees_all(user), &op).is_ok());
 
@@ -888,7 +893,11 @@ fn who_may_close() {
         let got = all.map(|who| world.decide(&by(who), &op));
         assert_eq!(got.clone().map(|own| own.is_ok()), expected, "{obj}");
         for own in got.into_iter().filter(|own| own.is_err()) {
-            assert_eq!(refused(own).reason, Reason::NotEntrusted);
+            let rights: &[Right] = match obj.kind {
+                Kind::Task | Kind::Doc => &[Right::Manage],
+                _ => &[],
+            };
+            assert_eq!(why(own), (no_right(obj.kind, rights), vec![obj]));
         }
     }
     // 任された `manage` でも変えられる
@@ -1076,8 +1085,11 @@ fn an_explicit_link_reaches_what_was_already_closed() {
         linked: Some(true),
         ..change(theirs, deny("codex"))
     };
-    let reject = refused(world.decide(&sees_all(user), &Op::Visibility(op.clone())));
-    assert_eq!(reject.reason, Reason::NotEntrusted);
+    let got = why(world.decide(&sees_all(user), &Op::Visibility(op.clone())));
+    assert_eq!(
+        got,
+        (no_right(Kind::Task, &[Right::Manage]), vec![theirs.into()])
+    );
     assert!(world.decide(&sees_all(other), &Op::Visibility(op)).is_ok());
 }
 
