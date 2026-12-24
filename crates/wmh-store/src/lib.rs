@@ -10,6 +10,7 @@ mod changes;
 mod codec;
 mod config;
 mod error;
+mod export;
 mod lock;
 mod notes;
 mod redact;
@@ -35,6 +36,7 @@ pub use config::{
     ConfigError, CosmosFile, DataRoot, Places, Settings, claim_data_root, data_root, settings,
 };
 pub use error::StoreError;
+pub use export::Exported;
 pub use redact::{ERASED, Outside, OutsideKind, Place, Redacted, What, Words};
 pub use request::{ChangeError, Done, Input, Reply};
 pub use restore::{Restored, Source};

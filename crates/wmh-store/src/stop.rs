@@ -76,6 +76,14 @@ pub const REDACT: [&str; 8] = [
     "redact:packed",
     "redact:truncated",
 ];
+/// 内容を書き出すとき
+pub const EXPORT: [&str; 5] = [
+    "export:told",
+    "export:created",
+    "export:written",
+    "export:reserved",
+    "export:placed",
+];
 pub const CLAIM: [&str; 2] = ["claim:written", "claim:placed"];
 /// 止める試験はなく、割り込みだけに使う
 pub const READ: [&str; 1] = ["read:files"];
@@ -102,6 +110,7 @@ pub fn at(point: &str) {
         &BACKUP,
         &COPY,
         &REDACT,
+        &EXPORT,
         &CLAIM,
         &READ,
     ]

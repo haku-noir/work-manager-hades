@@ -16,6 +16,7 @@ use wmh_rules::ids::{ActorId, Time, Ulid};
 use wmh_rules::{Request, Special, authorize};
 
 use crate::codec::{broken, number, optional_ulid, ulid};
+use crate::export::part_of;
 use crate::lock::Lock;
 use crate::notes::{self, Effect, FOLDER};
 use crate::request::{Key, Record};
@@ -245,7 +246,7 @@ pub(crate) fn look(conn: &Connection) -> Result<Vec<String>, StoreError> {
 }
 
 /// 対象の数
-fn count(conn: &Connection) -> Result<u64, StoreError> {
+pub(crate) fn count(conn: &Connection) -> Result<u64, StoreError> {
     let mut sum = 0;
     for table in OBJECTS {
         let sql = format!("SELECT count(*) FROM {table}");
@@ -505,24 +506,7 @@ impl Store {
         let line = json!({"kind": "copy", "id": id.to_string(), "at": number(making.at.0)?,
                           "by": making.by.map(|own| own.0.to_string()),
                           "place": whole.to_string_lossy()});
-        let written = notes::beside(making.tx, &self.folder, || {
-            notes::note(
-                making.tx,
-                &self.folder,
-                making.at,
-                &Effect::default(),
-                making.met,
-            )?;
-            notes::write(
-                making.tx,
-                &self.folder,
-                making.at,
-                0,
-                &[line.to_string()],
-                making.met,
-            )
-        })?;
-        if !written {
+        if !self.tell_elsewhere(making, &line)? {
             return Err(unavailable(
                 "ほかの場所へ書くことを、控えの場所に記録できない",
             ));
@@ -552,11 +536,17 @@ impl Store {
         #[cfg(test)]
         crate::stop::at("copy:placed");
         // 書けなくても、写しはそろっている。次に片付けるときに、もう一度見るだけ
-        let line = json!({"kind": "copied", "id": id.to_string()}).to_string();
-        notes::beside(making.tx, &self.folder, || {
-            notes::write(making.tx, &self.folder, making.at, 0, &[line], making.met)
-        })?;
+        self.tell_elsewhere(making, &json!({"kind": "copied", "id": id.to_string()}))?;
         Ok(own)
+    }
+
+    /// ほかの場所に書くファイルのことを、控えの後の記録に書く。前に書けなかった分も足す。書けなければ偽
+    pub(crate) fn tell_elsewhere(&self, making: &Making, line: &Value) -> Result<bool, StoreError> {
+        let Making { tx, at, met, .. } = *making;
+        notes::beside(tx, &self.folder, || {
+            notes::note(tx, &self.folder, at, &Effect::default(), met)?;
+            notes::write(tx, &self.folder, at, 0, &[line.to_string()], met)
+        })
     }
 
     /// DBの、確定した内容を写す。書いている接続からは写せないので、読むだけの別の接続を使う
@@ -646,6 +636,20 @@ impl Store {
             }
             remove_whole(&record_part);
             remove_whole(&part);
+        }
+        for own in of("export") {
+            let (Some(id), Some(place)) = (own["id"].as_str(), own["place"].as_str()) else {
+                continue;
+            };
+            let (whole, part) = (Path::new(place), part_of(Path::new(place), id));
+            if of("exported").any(|done| done["id"] == id) || !part.exists() {
+                continue;
+            }
+            // 書きかけが残っていれば、空のファイルは、名前を取っただけのもの
+            if fs::metadata(whole).is_ok_and(|own| own.is_file() && own.len() == 0) {
+                let _ = fs::remove_file(whole);
+            }
+            let _ = fs::remove_file(part);
         }
     }
 

@@ -165,6 +165,7 @@ pub struct Place {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutsideKind {
     BackupCopy,
+    Export,
     Broken,
 }
 
@@ -172,6 +173,7 @@ impl OutsideKind {
     pub fn name(self) -> &'static str {
         match self {
             Self::BackupCopy => "backup_copy",
+            Self::Export => "export",
             Self::Broken => "broken",
         }
     }
@@ -974,7 +976,7 @@ impl Store {
         let mut lines = notes::read(&self.folder).unwrap_or_default().bodies();
         lines.extend(notes::unsaid(conn)?);
         for line in &lines {
-            if line["kind"] == "copy" {
+            if line["kind"] == "copy" || line["kind"] == "export" {
                 own.names.extend(line["place"].as_str().map(Into::into));
             }
             providers(&line["ai"], &mut own.names);
@@ -1060,6 +1062,7 @@ impl Store {
             };
             let (kind, place) = match (own["kind"].as_str(), &own["place"], &own["folder"]) {
                 (Some("copy"), Value::String(place), _) => (OutsideKind::BackupCopy, place.clone()),
+                (Some("export"), Value::String(place), _) => (OutsideKind::Export, place.clone()),
                 (Some("broken"), _, Value::String(name)) if folder.join(name).is_dir() => {
                     (OutsideKind::Broken, format!("{FOLDER}/{name}"))
                 }

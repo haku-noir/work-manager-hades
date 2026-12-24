@@ -3,7 +3,7 @@
 use crate::refusal::Refusal;
 
 /// 約束にあるが、まだ扱えない操作
-pub const OPERATIONS: &[&str] = &["list", "find", "diff", "brief", "next", "links", "export"];
+pub const OPERATIONS: &[&str] = &["list", "find", "diff", "brief", "next", "links"];
 
 /// 扱える操作の、まだ扱えない `--dry-run`
 #[derive(Clone, Copy)]
@@ -14,6 +14,8 @@ pub enum DryRun {
     Backup,
     /// `backup restore --dry-run`
     Restore,
+    /// `export --dry-run`
+    Export,
 }
 
 impl From<DryRun> for Refusal {
@@ -22,6 +24,7 @@ impl From<DryRun> for Refusal {
             DryRun::Init => "init の --dry-run は、この版では扱えない",
             DryRun::Backup => "backup create の --dry-run は、この版では扱えない",
             DryRun::Restore => "backup restore の --dry-run は、この版では扱えない",
+            DryRun::Export => "export の --dry-run は、この版では扱えない",
         };
         Self::new("unsupported", message)
     }
