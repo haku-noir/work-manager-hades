@@ -2976,6 +2976,55 @@ fn help_is_shown_for_every_operation() {
     assert_eq!(fs::read_dir(&place.dir).unwrap().count(), 0);
 }
 
+/// 選べる値は、約束にあるものがすべて載り、JSONの形は、そのまま約束に合う
+#[test]
+fn help_tells_what_to_write() {
+    let place = Place::new();
+    let schema = contract("wmh-io/wmh.schema.json");
+    let defs = &schema["$defs"];
+    let (mut choices, mut shapes) = (0, 0);
+    for own in contract("wmh-io/ops.json")["ops"].as_array().unwrap() {
+        let Some(input) = own["input"].as_str() else {
+            continue;
+        };
+        let op = own["op"].as_str().unwrap();
+        let words: Vec<&str> = op.split(' ').chain(["--help"]).collect();
+        let help = place.run(&words).stdout;
+        let line = |name: &str| {
+            let heads = [format!("--{} ", name.replace('_', "-")), format!("{name} ")];
+            let mut lines = help.lines().map(str::trim_start);
+            let found = lines.find(|own| heads.iter().any(|head| own.starts_with(head)));
+            found.unwrap_or_else(|| panic!("{op} {name}")).to_owned()
+        };
+        let input = &defs[input];
+        let each = input["anyOf"].as_array();
+        for shape in each.map_or(vec![input], |all| all.iter().collect()) {
+            for (name, shape) in shape["properties"].as_object().unwrap() {
+                let told = line(name);
+                let named = shape["$ref"].as_str().map(|own| own.rsplit('/').next());
+                let shape = named.map_or(shape, |own| &defs[own.unwrap()]);
+                for value in shape["enum"].as_array().into_iter().flatten() {
+                    choices += 1;
+                    assert!(told.contains(value.as_str().unwrap()), "{op}: {told}");
+                }
+                let json = told.split_once("  ").map_or("", |own| own.1.trim());
+                if !json.starts_with(['[', '{', '"']) {
+                    assert_ne!(shape["type"], "array", "{op} {name}: 形がない");
+                    continue;
+                }
+                shapes += 1;
+                let json = json.replace("<ID>", "01QAP30VM0M9AH7HZ0YVNAG2HK");
+                let json = json.replace("<版>", "1");
+                let mut json = serde_json::Deserializer::from_str(&json).into_iter::<Value>();
+                let json = json.next().unwrap().unwrap();
+                let found = common::shape::differences(&json, shape, defs);
+                assert!(found.is_empty(), "{op} {name}: {found:?}");
+            }
+        }
+    }
+    assert!(choices > 60 && shapes > 40, "{choices} {shapes}");
+}
+
 /// 対象と指定は、どちらを先に置いてもよい。真偽の指定の後に対象が続いても、その値とは読まない
 #[test]
 fn targets_and_options_come_in_any_order() {
