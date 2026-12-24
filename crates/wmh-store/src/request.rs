@@ -118,6 +118,8 @@ pub enum ChangeError {
     ReaderNotHuman,
     /// 控えが使用中で、中を見られない。持つのは、その場所。何も変えていない
     BackupInUse(String),
+    /// 書き出す先に、もうファイルがある。何も書いていない
+    FileExists,
     /// 消した理由に、消す本文が入っている
     ReasonHoldsIt,
     Store(StoreError),

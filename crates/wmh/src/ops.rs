@@ -8,6 +8,7 @@ use wmh_store::{Done, Input, SCHEMA_VERSION, Store, claim_data_root, settings};
 
 use crate::backup;
 use crate::call::{Call, reader_only, warnings};
+use crate::export;
 use crate::input::{Fields, TITLE};
 use crate::place::{agree, places};
 use crate::redact;
@@ -184,6 +185,13 @@ pub const OPERATIONS: &[Operation] = &[
     )
     .texts(&["reason", "target"])
     .options(&["match", "count"]),
+    op(
+        "export",
+        "すべての内容を、1行に1件のJSONで、ファイルに書き出す",
+        Run::Act(export::run),
+        Refs::None,
+    )
+    .texts(&["to"]),
     op(
         "actor add",
         "人、エージェント、自動処理を登録する",
