@@ -19,6 +19,7 @@ use super::backup::{
 use super::change::{add_agent, add_project, admin, applied, dump, project_of, request, run, view};
 use super::*;
 use crate::apply::{facts, version_of};
+use crate::backup::Met;
 use crate::notes;
 use crate::{Backup, DbView, Input, Position, Restored, Source};
 
@@ -383,7 +384,7 @@ fn wmh_27_37_erased_text_stays_erased() {
     let line = json!({"kind": "gone", "text": text, "erasures": 1}).to_string();
     let mut conn = raw(&root);
     let tx = conn.transaction().unwrap();
-    assert!(notes::write(&tx, &folder(&root), Time(NOON), 0, &[line]).unwrap());
+    assert!(notes::write(&tx, &folder(&root), Time(NOON), 0, &[line], &Met::default()).unwrap());
     tx.commit().unwrap();
     drop(conn);
     restore(&store, empty.id, NOON);
@@ -1274,7 +1275,7 @@ fn erase_text(root: &Path, text: &str, body: &str, time: u64) {
     let sql = "SELECT erasures FROM texts WHERE id = ?1";
     let count: i64 = tx.query_row(sql, [text], |row| row.get(0)).unwrap();
     let line = json!({"kind": "gone", "text": text, "erasures": count}).to_string();
-    assert!(notes::write(&tx, &folder(root), Time(time), 0, &[line]).unwrap());
+    assert!(notes::write(&tx, &folder(root), Time(time), 0, &[line], &Met::default()).unwrap());
     tx.commit().unwrap();
 }
 
@@ -2435,7 +2436,9 @@ impl Walk {
             return;
         }
         let at = self.dice.roll(self.done.len());
-        let (request, id, reply) = self.done[at].clone();
+        let (request, id, mut reply) = self.done[at].clone();
+        // 控えの場所で起きたことは、初めの呼び出しにだけ付く
+        reply.troubles.clear();
         let before = view(&self.store, |view| view.position().unwrap());
         let again = restore_by(&self.store, &request, Source::Id(id), self.lossy);
         assert_eq!(again, Ok(Some(reply)), "{}", self.seed);

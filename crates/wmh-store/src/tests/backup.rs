@@ -6,7 +6,7 @@ use rusqlite::backup::Backup as Copy;
 use serde_json::{Value, json};
 use wmh_rules::ids::{ActorId, OpId, ProjectId, Time, Ulid};
 use wmh_rules::reject::Reason;
-use wmh_rules::{Ai, Op, Permission, Provider, Request, Visibility};
+use wmh_rules::{Ai, Op, Permission, Provider, Reader, Request, Visibility};
 
 use super::change::{
     add_agent, add_project, admin, applied, dump, edit_title, input, project_of, request, resend,
@@ -15,7 +15,7 @@ use super::change::{
 use super::*;
 use crate::backup::{Kept, Local, expired};
 use crate::notes::lines;
-use crate::{Backup, Done, Input, Trouble};
+use crate::{Backup, Done, Input, Source, Trouble};
 
 pub const DAY: u64 = 86_400_000;
 /// 2030-04-15 12:00（UTC）。どの地域の時刻でも、同じ月になる
@@ -57,7 +57,7 @@ fn troubles(store: &Store) -> Vec<Trouble> {
 
 pub fn back_up(store: &Store, request: &Request, to: Option<&str>) -> Result<Backup, ChangeError> {
     let input = Input::new("backup create", &json!({"to": to}));
-    store.back_up(request, &input, to)
+    Ok(store.back_up(request, &input, to)?.0)
 }
 
 /// どの控えも、壊れておらず、一つのファイルだけで読める
@@ -289,6 +289,52 @@ fn old_backups_go_only_after_a_new_one_is_checked() {
     assert_eq!((left.len(), &left[0]), (2, &before[0]));
     assert_eq!(troubles(&store), []);
     assert_sound(&store, &root);
+}
+
+/// 控えの場所で起きたことは、起きた操作の結果にだけ付く。時刻が同じほかの操作にも、再送にも付かない
+#[test]
+fn trouble_is_returned_by_the_operation_it_happened_in() {
+    let dir = TempDir::new("met");
+    let root = made(&dir, "root");
+    let store = patient(&root);
+    let stuck = backups(&root).join(format!("making-{}.sqlite3", Ulid::from_bits(1)));
+    let lose = || fs::remove_file(backups(&root).join("notes.jsonl")).unwrap();
+    let add = |request: &Request| applied(run(&store, request, &add_agent())).troubles;
+
+    fs::create_dir(&stuck).unwrap();
+    let first = at(&store, NOON);
+    assert_eq!(add(&first), [Trouble::BackupFailed]);
+    lose();
+    let both = [Trouble::BackupFailed, Trouble::NotesRestarted];
+    assert_eq!(add(&at(&store, NOON)), both);
+    fs::remove_dir(&stuck).unwrap();
+    assert_eq!(add(&at(&store, NOON)), []);
+    assert_eq!(troubles(&store), [Trouble::NotesRestarted]);
+    let Ok(Done::Replayed(again)) = resend(&store, &first, &input(&add_agent())) else {
+        panic!()
+    };
+    assert_eq!(again.troubles, []);
+
+    // 頼んだ控えと、戻したとき
+    lose();
+    let create = at(&store, NOON);
+    let asked = Input::new("backup create", &json!(null));
+    let (own, met) = store.back_up(&create, &asked, None).unwrap();
+    assert_eq!(met, [Trouble::NotesRestarted]);
+    let again = store.back_up(&create, &asked, None).unwrap();
+    assert_eq!(again, (own.clone(), vec![]));
+    lose();
+    let mut request = at(&store, NOON);
+    request.given.reader_arg = Some(Reader::Human);
+    let asked = Input::new("backup restore", &json!(null));
+    let restore = || {
+        store
+            .restore(&request, &asked, Source::Id(own.id), true)
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(restore().troubles, [Trouble::NotesRestarted]);
+    assert_eq!(restore().troubles, []);
 }
 
 /// 12章「途中の停止」。どこで止まっても、DBは変わらず、決まった名前の控えはどれも壊れていない。次に

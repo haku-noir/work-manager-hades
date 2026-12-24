@@ -18,15 +18,15 @@ use wmh_rules::{Audience, External, Request, Special, View, authorize};
 
 use crate::apply::{facts, own_audience, version_of};
 use crate::backup::{
-    Backup, Local, Made, Making, RESTORING, TAIL, describe, finish_with, from_note, look, new_id,
-    problems, to_note,
+    Backup, Local, Made, Making, Met, RESTORING, TAIL, describe, finish_with, from_note, look,
+    new_id, problems, to_note,
 };
 use crate::codec::{ai_text, broken, event_value, named, number, read_ai_value, ulid};
 use crate::lock::Lock;
 use crate::notes::{self, FOLDER};
 use crate::request::{Key, Record};
 use crate::store::Replacing;
-use crate::{ChangeError, DbView, Input, Position, Store, StoreError};
+use crate::{ChangeError, DbView, Input, Position, Store, StoreError, Trouble};
 
 /// 対象の種類と表、使った版の番号の列があるか
 const TABLES: [(Kind, &str, bool); 9] = [
@@ -78,6 +78,8 @@ pub struct Restored {
     /// 今のDBが読めないまま戻したか。真なら、控えの後の記録に書けなかったことを、当て直せていないかもしれない
     /// （約束の知らせ `restore_may_miss`）
     pub may_miss: bool,
+    /// 戻す間に、控えの場所で起きたこと。残さないので、再送では空
+    pub troubles: Vec<Trouble>,
 }
 
 /// 今のDBと、控えの後の記録から分かったこと
@@ -137,7 +139,7 @@ impl Store {
         from: Source,
         accept_loss: bool,
     ) -> Result<Option<Restored>, ChangeError> {
-        let deadline = self.deadline();
+        let (deadline, met) = (self.deadline(), Met::default());
         // PCごと失った後は、写した控えだけがあり、フォルダもない
         match from {
             Source::Place(place) if Path::new(place).is_file() => fs::create_dir_all(&self.folder),
@@ -213,6 +215,7 @@ impl Store {
                     at: request.at,
                     by: Some(by),
                     deadline,
+                    met: &met,
                 };
                 previous = Some(self.make_here(&making, &local)?.place);
                 // まだ当てていない行があるのに、覚えている行を進めて確定すると、ここで止まったときに、次に戻す
@@ -285,12 +288,12 @@ impl Store {
             lines.extend(folder.iter().map(line));
         }
         // 上限の次から始める番号があれば、書き戻す前に、先の上限を書く
-        if !notes::write(&tx, &self.folder, request.at, fixed.top, &lines)? {
+        if !notes::write(&tx, &self.folder, request.at, fixed.top, &lines, &met)? {
             return Err(unavailable("戻す前に要ることを、控えの場所に記録できない").into());
         }
         tx.execute("DELETE FROM unsaid", [])
             .map_err(StoreError::from)?;
-        let done = Restored {
+        let mut done = Restored {
             backup,
             position: DbView(&tx).position()?,
             skipped: fixed.skipped,
@@ -299,6 +302,7 @@ impl Store {
             previous,
             complete: fixed.complete,
             may_miss: live.is_none(),
+            troubles: Vec::new(),
         };
         tx.execute(
             "INSERT INTO requests(op_id, who, input, reply) VALUES (?1, ?2, ?3, ?4)",
@@ -323,7 +327,7 @@ impl Store {
                 // 戻す前に消すと、途中で止まったときに、戻す控えがなくなることがある。消せなくても、次に
                 // 控えを作るときに消す
                 if let Ok(tx) = conn.transaction()
-                    && self.prune(&tx, &local, request.at).is_ok()
+                    && self.prune(&tx, &local, request.at, &met).is_ok()
                 {
                     let _ = tx.commit();
                 }
@@ -336,6 +340,7 @@ impl Store {
         }
         drop(own);
         drop(made);
+        done.troubles = met.all();
         // もう書き戻したので、確かめられないだけの失敗も、途中で止まったのと同じに扱い、送り直してもらう
         match self.generation() {
             Ok(own) if own == generation => Ok(Some(placed(done, from))),
@@ -858,5 +863,6 @@ fn read_reply(own: &Value) -> Option<Restored> {
         previous: own["previous"].as_str().map(Into::into),
         complete: own["complete"].as_bool()?,
         may_miss: own["may_miss"].as_bool()?,
+        troubles: Vec::new(),
     })
 }

@@ -15,7 +15,7 @@ use wmh_rules::reject::Stop;
 use wmh_rules::{Reader, Request};
 
 use crate::apply::apply;
-use crate::backup::Local;
+use crate::backup::{Local, Met};
 use crate::config::{CosmosFile, DataRoot, MAX_WAIT};
 use crate::lock::Lock;
 use crate::notes::{FOLDER, note};
@@ -111,7 +111,7 @@ impl Store {
         if !exists(&self.folder)? {
             return Err(StoreError::Missing.into());
         }
-        let deadline = self.deadline();
+        let (deadline, met) = (self.deadline(), Met::default());
         let _lock = Lock::acquire(&self.folder.join("lock"), deadline)?;
         #[cfg(test)]
         crate::stop::at("change:locked");
@@ -131,16 +131,17 @@ impl Store {
         #[cfg(test)]
         crate::stop::at("change:decided");
         if !outcome.changes.is_empty() {
-            self.back_up_daily(&tx, outcome.act.at, deadline)?;
+            self.back_up_daily(&tx, outcome.act.at, deadline, &met)?;
         }
-        let reply = apply(&tx, key, &outcome, None, |effect| {
-            note(&tx, &self.folder, outcome.act.at, effect)
+        let mut reply = apply(&tx, key, &outcome, None, |effect| {
+            note(&tx, &self.folder, outcome.act.at, effect, &met)
         })?;
         #[cfg(test)]
         crate::stop::at("change:applied");
         tx.commit().map_err(StoreError::from)?;
         #[cfg(test)]
         crate::stop::at("change:committed");
+        reply.troubles = met.all();
         Ok(Done::Applied(reply))
     }
 
@@ -162,6 +163,7 @@ impl Store {
                 items: outcome.items,
                 grant: outcome.grant,
                 warnings: outcome.warnings,
+                troubles: Vec::new(),
                 settings: None,
             }))
         })
@@ -283,9 +285,11 @@ impl Store {
         set_journal_mode(&conn, "memory")?;
         let tx = begin_schema(&mut conn, generation)?;
         let outcome = decide(&DbView(&tx))?;
-        let reply = apply(&tx, key, &outcome, Some(settings), |effect| {
-            note(&tx, &self.folder, outcome.act.at, effect)
+        let met = Met::default();
+        let mut reply = apply(&tx, key, &outcome, Some(settings), |effect| {
+            note(&tx, &self.folder, outcome.act.at, effect, &met)
         })?;
+        reply.troubles = met.all();
         #[cfg(test)]
         crate::stop::at("init:written");
         tx.commit().map_err(StoreError::from)?;

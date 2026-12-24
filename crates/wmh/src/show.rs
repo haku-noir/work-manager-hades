@@ -206,9 +206,7 @@ fn parse(text: &str) -> Result<Ref, Refusal> {
 
 fn can_show(own: &Ref) -> Result<(), Refusal> {
     match own {
-        Ref::Wmh(obj, ..) if matches!(obj.kind, Kind::Question | Kind::Doc) => {
-            Err(Part::ShowKind(obj.kind).into())
-        }
+        Ref::Wmh(obj, ..) if obj.kind == Kind::Doc => Err(Part::ShowKind(obj.kind).into()),
         _ => Ok(()),
     }
 }

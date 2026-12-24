@@ -18,6 +18,7 @@ use crate::unsupported::Part;
 use crate::value_file::ValueFile;
 
 mod make;
+pub use make::no_target;
 
 /// 入力と、対象、読んだときの更新番号から、規則に渡す操作を作る
 pub type Make = fn(&mut Fields, &str, Option<Rev>) -> Result<Op, Refusal>;
@@ -46,6 +47,8 @@ pub enum Refs {
     None,
     /// 引数には取らず、入力の項目で示す
     Inside,
+    /// 引数の一つか、入力の `items` の並び
+    OneOrItems,
     One,
     Many,
 }
@@ -59,10 +62,14 @@ pub struct Operation {
     pub refs: Refs,
     /// `--input` でなく、引数でも渡せる項目。値は文字
     pub texts: &'static [&'static str],
+    /// 同じく、値は番号
+    pub numbers: &'static [&'static str],
     /// 同じく、値は真偽
     pub flags: &'static [&'static str],
     /// `--input` のJSONでだけ渡せる項目
     pub only_json: &'static [&'static str],
+    /// 読んだときの更新番号が、必ず要るか（WMH-11）
+    pub needs_expect: bool,
 }
 
 /// 項目のない操作
@@ -73,8 +80,10 @@ const fn op(name: &'static str, about: &'static str, run: Run, refs: Refs) -> Op
         run,
         refs,
         texts: &[],
+        numbers: &[],
         flags: &[],
         only_json: &[],
+        needs_expect: false,
     }
 }
 
@@ -84,8 +93,18 @@ impl Operation {
         self
     }
 
+    const fn numbers(mut self, all: &'static [&'static str]) -> Self {
+        self.numbers = all;
+        self
+    }
+
     const fn flags(mut self, all: &'static [&'static str]) -> Self {
         self.flags = all;
+        self
+    }
+
+    const fn needs_expect(mut self) -> Self {
+        self.needs_expect = true;
         self
     }
 
@@ -238,7 +257,8 @@ pub const OPERATIONS: &[Operation] = &[
         Run::Change(make::goal_achieve),
         Refs::One,
     )
-    .texts(&["note"]),
+    .texts(&["note"])
+    .needs_expect(),
     op(
         "goal abandon",
         "目標を中止する",
@@ -340,14 +360,16 @@ pub const OPERATIONS: &[Operation] = &[
         Refs::One,
     )
     .texts(&["report", "note"])
-    .flags(&["meets_current"]),
+    .flags(&["meets_current"])
+    .needs_expect(),
     op(
         "task return",
         "受入待ちの報告を差し戻す",
         Run::Change(make::task_return),
         Refs::One,
     )
-    .texts(&["reason"]),
+    .texts(&["reason"])
+    .needs_expect(),
     op(
         "task correct",
         "受入を取り消し、作業中に戻す",
@@ -372,6 +394,84 @@ pub const OPERATIONS: &[Operation] = &[
     )
     .texts(&["reason"])
     .flags(&["detach"]),
+    op(
+        "question ask",
+        "問いを尋ねる。questions に並べると、一つの組にする",
+        Run::Change(make::question_ask),
+        Refs::None,
+    )
+    .texts(&[
+        "kind",
+        "title",
+        "text",
+        "summary",
+        "to",
+        "recommended_reason",
+        "requester",
+        "external",
+        "group_title",
+    ])
+    .numbers(&["recommended"])
+    .flags(&["person_only"])
+    .only_json(&[
+        "options",
+        "targets",
+        "links",
+        "conclusion",
+        "questions",
+        "ai",
+        "derived_from",
+    ]),
+    op(
+        "question edit",
+        "問いの内容、選択肢、結び付きを変える",
+        Run::Change(make::question_edit),
+        Refs::One,
+    )
+    .texts(&["title", "summary", "text", "recommended_reason"])
+    .numbers(&["recommended"])
+    .flags(&["person_only"])
+    .only_json(&["options", "targets", "links", "derived_from"]),
+    op(
+        "question answer",
+        "問いに答えるか、質問を返す。問いは未解決のまま残る",
+        Run::Change(make::question_answer),
+        Refs::One,
+    )
+    .texts(&["kind", "text"])
+    .only_json(&["evidence"]),
+    op(
+        "question conclude",
+        "問いの答えを確定する。items に並べると、まとめて確定する",
+        Run::ChangeEach(make::question_conclude),
+        Refs::OneOrItems,
+    )
+    .texts(&["text", "scope"])
+    .numbers(&["choice"])
+    .flags(&["for_old_target"])
+    .only_json(&["evidence", "items"])
+    .needs_expect(),
+    op(
+        "question defer",
+        "問いを保留にする",
+        Run::Change(make::question_defer),
+        Refs::One,
+    )
+    .texts(&["condition", "reason"]),
+    op(
+        "question withdraw",
+        "問いを取り下げる",
+        Run::Change(make::question_withdraw),
+        Refs::One,
+    )
+    .texts(&["reason"]),
+    op(
+        "question reopen",
+        "終わったか保留の問いを、未解決に戻す",
+        Run::Change(make::question_reopen),
+        Refs::One,
+    )
+    .texts(&["reason"]),
     op(
         "run start",
         "実行を始める",
@@ -467,6 +567,23 @@ pub const OPERATIONS: &[Operation] = &[
     .texts(&["limit", "after"]),
 ];
 
+/// [`Target`] と同じ。入力から読んだもの
+type Listed = (String, Option<Rev>);
+
+/// 入力の `items` に並べた対象と、そのそれぞれの更新番号。`items` がなければ `None`
+pub fn items(fields: &Fields) -> Result<Option<Vec<Listed>>, Refusal> {
+    let all = fields.clone().inners("items")?;
+    let all = all.map(|all| {
+        let each = all.into_iter().map(|mut own| {
+            let on = own.text("question")?;
+            let lacking = || Refusal::lacking("question", "問いがない", "確定する問いの参照が要る");
+            Ok((on.ok_or_else(lacking)?, own.rev("expect")?))
+        });
+        each.collect::<Result<_, Refusal>>()
+    });
+    all.transpose()
+}
+
 pub fn version() -> Reply {
     let product = env!("CARGO_PKG_VERSION");
     Reply {
@@ -546,6 +663,7 @@ mod tests {
             let Some(operation) = OPERATIONS.iter().find(|own| own.name == name) else {
                 continue;
             };
+            assert_eq!(operation.needs_expect, own["expect"] == true, "{name}");
             let shape = &schema["$defs"][input];
             let each = shape["anyOf"].as_array();
             let shapes = each.map_or(vec![shape], |all| all.iter().collect());
@@ -553,7 +671,13 @@ mod tests {
                 .iter()
                 .flat_map(|own| own["properties"].as_object().unwrap());
             let wanted: BTreeSet<&str> = wanted.map(|(name, _)| name.as_str()).collect();
-            let all = [operation.texts, operation.flags, operation.only_json].concat();
+            let all = [
+                operation.texts,
+                operation.numbers,
+                operation.flags,
+                operation.only_json,
+            ]
+            .concat();
             assert_eq!(BTreeSet::from_iter(all.iter().copied()), wanted, "{name}");
             assert_eq!(all.len(), wanted.len(), "{name}");
         }

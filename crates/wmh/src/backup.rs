@@ -7,7 +7,7 @@ use wmh_rules::refs::{Kind, Obj};
 use wmh_rules::reject::Stop;
 use wmh_store::{Backup, Input, Source, Store, StoreError};
 
-use crate::call::Call;
+use crate::call::{Call, troubles};
 use crate::refusal::Refusal;
 use crate::reply::{Reply, reference};
 use crate::stamp::rfc3339;
@@ -27,8 +27,11 @@ pub fn create(call: &Call) -> Result<Reply, Refusal> {
     }
     let (request, store) = (call.request()?, call.store()?);
     let input = Input::new("backup create", &content);
-    let own = store.back_up(&request, &input, to.as_deref())?;
-    Ok(Reply::new(json!({"backup": shown(&own)})))
+    let (own, met) = store.back_up(&request, &input, to.as_deref())?;
+    Ok(Reply {
+        warnings: troubles(&met).collect(),
+        ..Reply::new(json!({"backup": shown(&own)}))
+    })
 }
 
 /// 控えから戻す。番号か、ほかの場所のファイルの、どちらか一つで示す
@@ -55,11 +58,21 @@ pub fn restore(call: &Call) -> Result<Reply, Refusal> {
     let own = store.restore(&request, &input, from, accept_loss)?;
     let own = own.ok_or_else(missing)?;
     let numbers = if own.skipped { "skipped" } else { "carried" };
-    Ok(Reply::new(json!({
+    let mut warnings: Vec<Value> = troubles(&own.troubles).collect();
+    if own.may_miss {
+        let message = "今のDBが読めないまま、控えから戻した。控えの場所の記録に書けなかったことがあれば、\
+                       当て直せていない";
+        warnings.push(json!({"code": "restore_may_miss", "message": message}));
+    }
+    let data = json!({
         "backup": shown(&own.backup), "position": own.position.to_string(), "numbers": numbers,
         "reapplied": {"visibility": own.visibility, "redacted": own.redacted},
         "previous_place": own.previous, "complete": own.complete,
-    })))
+    });
+    Ok(Reply {
+        warnings,
+        ..Reply::new(data)
+    })
 }
 
 fn number(text: &str) -> Result<Ulid, Refusal> {

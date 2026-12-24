@@ -203,6 +203,7 @@ pub(crate) fn read_reply(text: &str) -> Option<Reply> {
             Json::Null => None,
             id => Some(Ulid::parse(id.as_str()?)?),
         },
+        troubles: Vec::new(),
         warnings: value["warnings"]
             .as_array()?
             .iter()

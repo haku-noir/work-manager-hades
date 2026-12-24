@@ -56,7 +56,6 @@ pub use links::{
 };
 pub use questions::{
     OptionInput, QuestionAnswer, QuestionAsk, QuestionDraft, QuestionEdit, QuestionTurn,
-    shows_group_title,
 };
 pub use relate::{LinkRole, LinkStep};
 pub use review::{ProxyReview, ReviewAction, ReviewItem, Unreviewed, remedy, unreviewed};

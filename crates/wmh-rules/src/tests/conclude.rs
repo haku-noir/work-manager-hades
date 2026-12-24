@@ -917,7 +917,11 @@ fn wmh_17_a_group_title_is_shown_with_every_question() {
             Reader::AnyAi,
         ]
     };
-    let shows = |world: &World| readers().map(|own| shows_group_title(world, &own, group).unwrap());
+    let title = world.groups[&group];
+    let shows = |world: &World| {
+        let value = text_value(world, title).unwrap();
+        readers().map(|own| value.readable(&own))
+    };
     assert_eq!(shows(&world), [true; 4]);
     for id in ids {
         let mut world = world.clone();
@@ -925,7 +929,6 @@ fn wmh_17_a_group_title_is_shown_with_every_question() {
         assert_eq!(shows(&world), [true, true, false, false]);
     }
     // 題だけが送れないときも、示さない
-    let title = world.groups[&group];
     world
         .texts
         .get_mut(&title)

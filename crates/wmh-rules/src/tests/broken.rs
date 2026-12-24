@@ -760,8 +760,8 @@ fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'stat
     });
     let mut seen: Vec<_> = stops.collect();
     let reader = Reader::Ai(provider("claude"));
-    for group in world.groups.keys() {
-        let got = shows_group_title(&broken, &reader, *group);
+    for title in world.groups.values() {
+        let got = text_value(&broken, *title);
         seen.extend(match got {
             Err(Stop::Read(error) | Stop::Broken(error)) => Some(error),
             _ => None,
