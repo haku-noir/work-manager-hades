@@ -106,7 +106,17 @@ fn wmh_27_a_backup_in_use_stops_it() {
 /// 中が壊れていて直せない控えにだけある文章も、残っていることを知らせる
 #[test]
 fn wmh_27_a_broken_backup_holding_it_alone_is_told() {
-    let dir = TempDir::new("redact-q3");
+    broken_alone(false);
+}
+
+/// 消したことを記録に書けない間も、同じく知らせる
+#[test]
+fn wmh_27_37_a_broken_backup_is_told_without_the_record() {
+    broken_alone(true);
+}
+
+fn broken_alone(unnoted: bool) {
+    let dir = TempDir::new(&format!("redact-q3-{unnoted}"));
     let root = made(&dir, "root");
     let store = patient(&root);
     let empty = back_up(&store, &by_person(&store, NOON), None).unwrap();
@@ -136,13 +146,63 @@ fn wmh_27_a_broken_backup_holding_it_alone_is_told() {
     });
     assert!(harmed.is_some());
     let request = by_person(&store, NOON + 3);
+    let record = backups(&root).join("notes.jsonl");
+    crate::tests::backup::read_only(&record, unnoted);
     let done = redact_as(&store, &request, SECRET, None).unwrap();
-    assert!(done.erased && !done.pending);
+    assert!(done.erased && !done.pending && done.unnoted == unnoted);
     let told = |own: &Redacted| own.outside.iter().any(|own| own.place == backup.place);
     assert!(told(&done), "{done:?}");
     // 片付けの表は空になったが、送り直しでも示す
     let again = redact_as(&store, &request, SECRET, None);
+    crate::tests::backup::read_only(&record, false);
     assert!(again.is_ok_and(|own| told(&own)));
+}
+
+/// 控えの写しだけが壊れたときは、直せないとはせずに、次の操作が続ける
+#[test]
+fn wmh_27_a_damaged_copy_of_a_sound_backup_is_tried_again() {
+    let dir = TempDir::new("redact-damaged-copy");
+    let root = made(&dir, "root");
+    let store = patient(&root);
+    write(&store, &format!("鍵 {SECRET}"), NOON);
+    back_up(&store, &by_person(&store, NOON + 1), None).unwrap();
+    let own = backups(&root);
+    interrupt("redact:copied", move || {
+        for entry in fs::read_dir(&own).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if name.starts_with("making-") && name.ends_with(".sqlite3") {
+                let conn = Connection::open(&path).unwrap();
+                conn.execute("UPDATE backup_info SET objects = objects + 1", [])
+                    .unwrap();
+            }
+        }
+    });
+    let done = redact(&store, SECRET, NOON + 2);
+    assert!(
+        done.erased && done.pending && done.outside.is_empty(),
+        "{done:?}"
+    );
+    change_at(&store, NOON + 3);
+    assert_eq!(holding(&root), [""; 0]);
+}
+
+/// 同じ操作IDで、控えの中だけにある違う文字列を渡されても、消したとは答えない
+#[test]
+fn wmh_10_27_another_string_only_in_a_backup_is_not_answered_as_done() {
+    let dir = TempDir::new("redact-other-in-backup");
+    let root = made(&dir, "root");
+    let store = patient(&root);
+    let empty = back_up(&store, &by_person(&store, NOON), None).unwrap();
+    write(&store, &format!("鍵 {SECRET}"), NOON);
+    write(&store, &format!("別の鍵 {OTHER}"), NOON);
+    back_up(&store, &by_person(&store, NOON + 1), None).unwrap();
+    restore(&store, Source::Id(empty.id), NOON + 2);
+    let request = by_person(&store, NOON + 3);
+    assert!(redact_as(&store, &request, SECRET, None).unwrap().erased);
+    let refused = redact_as(&store, &request, OTHER, None);
+    assert_eq!(refused, Err(ChangeError::OpMismatch));
+    assert!(redact_as(&store, &request, SECRET, None).is_ok());
 }
 
 /// 確定する前に止まった消去を、ほかの操作の後に送り直しても、断らずに消す

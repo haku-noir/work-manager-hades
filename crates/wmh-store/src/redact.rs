@@ -212,6 +212,8 @@ struct Hit {
     erasures: i64,
     /// 今のDBにあるか。なければ、控えの中だけにある
     live: bool,
+    /// 消すものが残っている控え
+    holders: Vec<String>,
 }
 
 /// 控えの中で直す文章。本文がなければ、全体を消す
@@ -399,8 +401,6 @@ fn places(hits: &[Hit]) -> Vec<Place> {
 struct Cleaned {
     backups: u64,
     pending: bool,
-    /// 中が壊れていて、直せなかった控え
-    broken: Vec<String>,
 }
 
 impl Looked {
@@ -481,6 +481,7 @@ struct Latest {
     most: i64,
     /// 今の形と違う本文に、消すものが残っている控えの、最も大きい回数と、当たった数
     other: Option<(i64, u64)>,
+    holders: Vec<String>,
 }
 
 impl Store {
@@ -545,13 +546,19 @@ impl Store {
             let mut own = own.ok_or_else(broken)?;
             // 消した文字列は残していないので、違うものを渡されても、照合値では分からない
             if words.is_some() {
-                let left = self.look(&view, what)?.hits;
-                if left.iter().any(|own| own.live || !rest) {
-                    return Err(ChangeError::OpMismatch);
+                for left in self.look(&view, what)?.hits {
+                    // 直せない控えに残っているのは、分かっている
+                    let mut others = false;
+                    for name in left.holders.iter().filter(|_| !rest) {
+                        others |= !self.is_beyond_repair(&tx, name)?;
+                    }
+                    if left.live || others {
+                        return Err(ChangeError::OpMismatch);
+                    }
                 }
             }
             own.pending = rest;
-            own.outside = self.outside(&tx, words, Some(request.op), &[])?;
+            own.outside = self.outside(&tx, words, Some(request.op))?;
             return Ok(own);
         }
         let looked = self.look(&view, what)?.seen()?;
@@ -566,7 +573,7 @@ impl Store {
             // 一覧が空でも、前に書き換えた文字が、WALや空き領域に残っていることがある
             let cleaned = self.clean_up(&mut conn, deadline)?;
             done.pending = cleaned.pending;
-            done.outside = self.outside(&conn, words, None, &cleaned.broken)?;
+            done.outside = self.outside(&conn, words, None)?;
             return Ok(done);
         }
         let count: u64 = done.found.iter().map(|own| own.count).sum();
@@ -630,10 +637,9 @@ impl Store {
         let cleaned = self.clean_up(&mut conn, deadline).unwrap_or(Cleaned {
             backups: 0,
             pending: true,
-            broken: Vec::new(),
         });
         (done.backups, done.pending) = (cleaned.backups, cleaned.pending);
-        done.outside = self.outside(&conn, words, None, &cleaned.broken)?;
+        done.outside = self.outside(&conn, words, None)?;
         done.troubles = met.all();
         Ok(done)
     }
@@ -681,6 +687,7 @@ impl Store {
                 row,
                 live: true,
                 other: None,
+                holders: Vec::new(),
             };
             latest.insert(own.row.text.clone(), own);
         }
@@ -736,6 +743,7 @@ impl Store {
                             row,
                             live: false,
                             other: None,
+                            holders: Vec::new(),
                         };
                         latest.insert(own.row.text.clone(), own);
                     }
@@ -744,6 +752,7 @@ impl Store {
                     && let Some(own) = latest.get_mut(&text)
                 {
                     own.other = own.other.max(Some(found));
+                    own.holders.push(name.clone());
                 }
             }
         }
@@ -757,7 +766,7 @@ impl Store {
                 (own.row.erasures, own.most) = (task.erasures, own.most.max(task.erasures));
             }
         }
-        for (text, erasures) in self.gone() {
+        for (text, erasures) in self.gone(view.0)? {
             if let Some(own) = latest.get_mut(&text) {
                 own.most = own.most.max(erasures);
             }
@@ -848,6 +857,7 @@ impl Store {
         Ok(Hit {
             erasures: own.most.max(own.row.erasures) + 1,
             live: own.live,
+            holders: own.holders.clone(),
             versions: versions.unwrap_or_else(|| vec![None]),
             row,
             count,
@@ -865,9 +875,11 @@ impl Store {
         Ok(conn)
     }
 
-    /// 控えの後の記録にある、文章ごとの、消した回数。まだ書けていない分は、表（`erasing`）にある
-    fn gone(&self) -> BTreeMap<String, i64> {
-        gone_in(&notes::read(&self.folder).unwrap_or_default().bodies())
+    /// 控えの後の記録と、まだ書けていない分にある、文章ごとの、消した回数
+    fn gone(&self, conn: &Connection) -> Result<BTreeMap<String, i64>, StoreError> {
+        let mut lines = notes::read(&self.folder).unwrap_or_default().bodies();
+        lines.extend(notes::unsaid(conn)?);
+        Ok(gone_in(&lines))
     }
 
     /// 控えの中、DBの空き領域、WALに残ったものを消す。見るのは表（`erasing`）だけで、控えがすべて直れば、
@@ -875,13 +887,13 @@ impl Store {
     fn clean_up(&self, conn: &mut Connection, deadline: Instant) -> Result<Cleaned, StoreError> {
         self.remove_leftovers()?;
         let tasks = tasks(conn)?;
-        let (mut backups, mut pending, mut broken) = (0, false, Vec::new());
+        let (mut backups, mut pending) = (0, false);
         if !tasks.is_empty() {
             for name in self.backup_names()? {
                 match self.clean_backup(&name, &tasks, deadline) {
                     Ok(changed) => backups += u64::from(changed),
-                    Err(error) if is_damage(&error) => broken.push(name),
-                    Err(_) => pending = true,
+                    // 直せない控えは、[`Store::outside`] が示す
+                    Err(_) => pending |= !self.is_beyond_repair(conn, &name)?,
                 }
             }
             if !pending {
@@ -903,11 +915,7 @@ impl Store {
             let _ = truncate(conn);
         }
         let pending = pending || !packed;
-        Ok(Cleaned {
-            backups,
-            pending,
-            broken,
-        })
+        Ok(Cleaned { backups, pending })
     }
 
     /// 途中で落ちた操作の、作りかけのファイルを消す。どれも、本文の写しを持つ
@@ -1013,7 +1021,6 @@ impl Store {
         conn: &Connection,
         words: Option<&Words>,
         until: Option<OpId>,
-        damaged: &[String],
     ) -> Result<Vec<Outside>, StoreError> {
         let mut lines = notes::read(&self.folder).unwrap_or_default().bodies();
         // 時計は戻ることがあるので、時刻でなく、書いた順で決める
@@ -1026,7 +1033,7 @@ impl Store {
         let folder = self.folder.join(FOLDER);
         let mut all = Vec::new();
         for name in self.backup_names()? {
-            if !damaged.contains(&name) && !self.is_beyond_repair(conn, &name)? {
+            if !self.is_beyond_repair(conn, &name)? {
                 continue;
             }
             let mut noted = lines.iter().rev();
@@ -1087,7 +1094,7 @@ impl Store {
             .into_iter()
             .collect();
         // 今のDBにない文章は、控えの後の記録の回数と比べる
-        for (text, count) in self.gone() {
+        for (text, count) in self.gone(conn)? {
             let own = erased.entry(text).or_insert(count);
             *own = count.max(*own);
         }
