@@ -1062,6 +1062,49 @@ fn wmh_36_37_a_record_ahead_is_not_forgotten_by_a_stop() {
     assert!(!open(&store, project));
 }
 
+/// WMH-36、37。復元が途中で止まった後に、どの控えを作っても、まだ当てていない行を処理済みにしない
+#[test]
+fn wmh_36_37_a_backup_between_does_not_settle_the_record() {
+    for how in ["here", "elsewhere", "daily"] {
+        let dir = TempDir::new("between");
+        let root = made(&dir, "root");
+        let store = patient(&root);
+        let [project, other] = [0; 2].map(|_| new_project(&store, NOON));
+        let backup = now(&store, NOON);
+        let old = fs::read(db(&root)).unwrap();
+        turn(&store, project, Permission::Deny, NOON);
+        applied(edit(&store, project, NOON));
+        let used = rev(&store, project);
+        fs::write(db(&root), old).unwrap();
+        let request = by_person(&store, NOON + 1);
+        stop_restoring(&root, "restore:backed_up", backup.id, &request, false);
+        match how {
+            "here" => drop(now(&store, NOON + 2)),
+            "elsewhere" => {
+                let to = dir.join("to");
+                fs::create_dir(&to).unwrap();
+                back_up(&store, &by_person(&store, NOON + 2), to.to_str()).unwrap();
+            }
+            _ => {
+                let before = items(&store).len();
+                applied(edit(&store, other, NOON + DAY));
+                assert_eq!(items(&store).len(), before + 1);
+            }
+        }
+        // その間に作った控えも、当てていない行を覚えている
+        let between = items(&store)[0].0.id;
+        let done = restore_by(&store, &request, Source::Id(backup.id), false);
+        assert!(done.unwrap().unwrap().skipped, "{how}");
+        assert!(!open(&store, project), "{how}");
+        assert!(rev(&store, project) > used, "{how}");
+        fs::write(db(&root), "壊れた").unwrap();
+        let request = next(&request, NOON + 2 * DAY);
+        let done = restore_by(&store, &request, Source::Id(between), false);
+        assert!(done.unwrap().is_some(), "{how}");
+        assert!(!open(&store, project), "{how}");
+    }
+}
+
 /// WMH-37。読めないDBから拾った、まだ書けていない分は、DBを移す前に記録する。移した後に止まっても失わない
 #[test]
 fn wmh_37_saved_unsaid_notes_survive_a_stop() {
@@ -1579,6 +1622,53 @@ fn a_cleared_place_is_not_cleared_again() {
     assert!(moved.join("wmh.sqlite3").exists());
 }
 
+/// 片付けることを記録できなければ、消さない。消せなければ、次にまた消す
+#[test]
+fn a_place_is_cleared_only_after_it_is_noted() {
+    let own = Broken::new("noted-first");
+    own.harm(Harm::Head);
+    let moved = own.restore(false).unwrap().unwrap().previous.unwrap();
+    let moved = folder(&own.root).join(moved);
+    let record = backups(&own.root).join("notes.jsonl");
+    super::backup::read_only(&record, true);
+    change_at(&own.store, NOON + 32 * DAY);
+    super::backup::read_only(&record, false);
+    assert!(moved.join("wmh.sqlite3").exists());
+    // ファイルとしては消せないもの
+    let left = moved.join("wmh.sqlite3-journal");
+    fs::create_dir(&left).unwrap();
+    change_at(&own.store, NOON + 33 * DAY);
+    fs::remove_dir(&left).unwrap();
+    fs::write(&left, "残り").unwrap();
+    change_at(&own.store, NOON + 34 * DAY);
+    assert!(!moved.exists());
+    fs::create_dir(&moved).unwrap();
+    fs::write(moved.join("wmh.sqlite3"), "人のファイル").unwrap();
+    change_at(&own.store, NOON + 35 * DAY);
+    assert!(moved.join("wmh.sqlite3").exists());
+}
+
+/// WMH-12。入れ替えの途中の印の中身が読めなくても、`init` は断り、戻すことはできる。DBが開ければ、印を消す
+#[test]
+fn wmh_12_an_unreadable_mark_does_not_block() {
+    for bytes in [&[0xff, 0xfe][..], b"{", b"{}", b""] {
+        for point in ["rebuild:cleared", "init:placed"] {
+            let own = Broken::new("bad-mark");
+            own.harm(Harm::Head);
+            let id = own.backup.id;
+            stop_restoring(&own.root, point, id, &own.request, false);
+            let mark = backups(&own.root).join("replacing.json");
+            fs::write(&mark, bytes).unwrap();
+            assert!(init(&own.store, OTHER_GENERATION).is_err(), "{point}");
+            assert!(mark.exists());
+            assert!(own.restore(false).unwrap().unwrap().complete, "{point}");
+            assert!(!open(&own.store, own.project));
+            applied(edit(&own.store, own.project, NOON + 1));
+            assert!(!mark.exists(), "{point}");
+        }
+    }
+}
+
 /// 返事の記録には、フォルダの名前を残さない。区切りは、OSの決まりで読む
 #[test]
 fn a_reply_keeps_only_the_file_name() {
@@ -1714,33 +1804,55 @@ fn old_and_torn(how: &str, refused_first: bool) {
     assert_eq!(open(&store, project), lost, "{how}");
 }
 
-/// WMH-36。今のDBが記録より新しければ、記録の終わりが欠けていても、番号も値も、今のDBのものを引き継ぐ
+/// WMH-36、37。記録がないか空なら、今のDBを信じる。行が一つでもあり、DBが覚えている行がその中になければ、記録の
+/// 方が進んでいるとみなす。時計が戻っていても、DBの方が新しくても同じ
 #[test]
-fn wmh_36_a_current_database_is_believed_without_its_record() {
-    for how in ["none", "cut", "broken"] {
-        let dir = TempDir::new("current");
+fn wmh_36_37_a_record_without_the_remembered_line_is_ahead() {
+    for how in ["none", "empty", "cut", "broken", "torn", "clock back"] {
+        let dir = TempDir::new("remembered-line");
         let root = made(&dir, "root");
         let store = patient(&root);
         let project = new_project(&store, NOON);
         let backup = now(&store, NOON);
-        turn(&store, project, Permission::Deny, NOON);
-        turn(&store, project, Permission::Allow, NOON);
-        let used = rev(&store, project);
-        let record = backups(&root).join("notes.jsonl");
-        let mut bytes = fs::read(&record).unwrap();
-        let last = notes::lines(&bytes, 0).pop().unwrap().at as usize;
-        match how {
-            "cut" => bytes.truncate(last),
-            "broken" => bytes[last] = b'x',
-            _ => bytes.clear(),
+        for _ in 0..4 {
+            now(&store, NOON);
         }
-        fs::write(&record, bytes).unwrap();
-        let done = restore(&store, backup.id, NOON + 1);
-        assert!(done.complete && !done.skipped, "{how}");
-        assert_eq!(
-            (open(&store, project), rev(&store, project)),
-            (true, used + 1)
-        );
+        let record = backups(&root).join("notes.jsonl");
+        applied(edit(&store, project, NOON + 5000));
+        if how == "clock back" {
+            let old = fs::read(db(&root)).unwrap();
+            fs::remove_file(&record).unwrap();
+            turn(&store, project, Permission::Deny, NOON + 4000);
+            fs::write(db(&root), old).unwrap();
+        } else {
+            let mut bytes = fs::read(&record).unwrap();
+            let last = notes::lines(&bytes, 0).pop().unwrap().at as usize;
+            match how {
+                "cut" => bytes.truncate(last),
+                "broken" => bytes[last] = b'x',
+                "torn" => bytes = b"x".to_vec(),
+                _ => bytes.clear(),
+            }
+            fs::write(&record, bytes).unwrap();
+            if how == "none" {
+                fs::remove_file(&record).unwrap();
+            }
+        }
+        let used = rev(&store, project);
+        let request = by_person(&store, NOON + 6000);
+        let done = restore_by(&store, &request, Source::Id(backup.id), false);
+        if how == "none" || how == "empty" {
+            let done = done.unwrap().unwrap();
+            assert!(done.complete && !done.skipped, "{how}");
+            assert_eq!(rev(&store, project), used + 1);
+            continue;
+        }
+        let expected = Err(ChangeError::Store(StoreError::CannotReapply));
+        assert_eq!(done, expected, "{how}");
+        let done = restore_by(&store, &request, Source::Id(backup.id), true);
+        assert!(done.unwrap().unwrap().skipped, "{how}");
+        assert!(rev(&store, project) > 1000, "{how}");
+        assert_eq!(open(&store, project), how != "clock back", "{how}");
     }
 }
 
@@ -2381,6 +2493,8 @@ impl Walk {
             stop_restoring(&self.root, point, id, &request, self.lossy);
             if harm == 0 {
                 assert!(init(&self.store, OTHER_GENERATION).is_err(), "{point}");
+            } else if aged && self.dice.roll(2) == 0 {
+                back_up(&self.store, &next(&self.by, self.time), None).unwrap();
             }
             self.count("stopped");
         }

@@ -177,6 +177,22 @@ pub(crate) fn read(folder: &Path) -> io::Result<Record> {
     fs::read(folder.join(FOLDER).join(FILE)).map(Record)
 }
 
+/// 控えを作る処理の中で、記録に書く。記録がDBより先に進んでいれば、まだ当てていない行があるので、DBが覚えて
+/// いる行を、書いた後も進めない。先に進んでいたかも返す
+pub(crate) fn beside<T>(
+    tx: &Transaction,
+    folder: &Path,
+    write: impl FnOnce() -> Result<T, StoreError>,
+) -> Result<(bool, T), StoreError> {
+    let (ahead, whole) = read(folder).unwrap_or_default().ahead(tx)?;
+    let origin = Memory::read(tx)?.filter(|_| !(whole && ahead.is_empty()));
+    let done = write();
+    if let Some(own) = &origin {
+        own.keep(tx)?;
+    }
+    Ok((origin.is_some(), done?))
+}
+
 /// 今のDBが読めずに戻すとき、控えが覚えていた行の続きにする。`limit` は、使ったかもしれない番号の上限
 pub(crate) fn adopt(tx: &Transaction, limit: u32) -> Result<(), StoreError> {
     tx.execute("UPDATE notes SET top = max(top, ?1)", [limit])?;
@@ -229,51 +245,14 @@ impl Record {
 
     /// 今のDBが覚えている最後の行より後の行と、それで全部だと言えるか。どの種類の行でも、DBが古い印になる。
     ///
-    /// 覚えている行がなければ、DBの方が新しいと言えるときだけ、何もないとする。言えなければ、読める行のすべてを
-    /// 後の行とみなす
+    /// 記録に何かがあり、覚えている行がその中になければ、記録の方が進んでいるとみなし、読める行をすべて返す
     pub fn ahead(&self, tx: &Transaction) -> Result<(Vec<Value>, bool), StoreError> {
         let memory = Memory::read(tx)?.ok_or_else(broken)?;
         if self.holds(&memory.sum) {
             let whole = self.whole_since(&memory.sum) && self.ends_whole();
             return Ok((self.rest(&memory.sum), whole));
         }
-        let sql = "SELECT coalesce(max(at), 0) FROM acts";
-        let last: i64 = tx.query_row(sql, [], |row| row.get(0))?;
-        let behind = self.goes_beyond(memory.at) || !self.is_whole() || self.is_later_than(last);
-        match behind {
-            true => Ok((self.bodies(), false)),
-            false => Ok((Vec::new(), true)),
-        }
-    }
-
-    /// `seen` の位置から始まる、読める行か、その後から始まる、壊れた行があるか
-    fn goes_beyond(&self, seen: u64) -> bool {
-        let readable = lines(&self.0, 0).iter().any(|own| own.at >= seen);
-        let mut at = 0;
-        let mut starts = self.0.split_inclusive(|own| *own == b'\n').map(|own| {
-            at += own.len() as u64;
-            (at - own.len() as u64, own.ends_with(b"\n"))
-        });
-        readable || starts.any(|(at, closed)| closed && at > seen)
-    }
-
-    /// 初めの行から、途切れていないか
-    fn is_whole(&self) -> bool {
-        let mut known = BTreeSet::from([none()]);
-        lines(&self.0, 0).iter().enumerate().all(|(no, own)| {
-            let whole = known.contains(own.prev) && (no == 0) == (own.prev == none());
-            known.insert(own.sum.to_owned());
-            whole
-        })
-    }
-
-    /// 始め直した記録には、DBが覚えている行がない。`time` より後の操作で書いた行があるかで見分ける。控えを作る
-    /// 操作は、DBの操作の時刻に残らないので、その行は見ない
-    fn is_later_than(&self, time: i64) -> bool {
-        self.bodies().iter().any(|own| {
-            let kind = own["kind"].as_str().unwrap_or_default();
-            ["limit", "shut"].contains(&kind) && own["at"].as_i64().is_some_and(|own| own > time)
-        })
+        Ok((self.bodies(), self.0.is_empty()))
     }
 
     /// 記録と、今のDBが覚えている、番号の上限の大きい方

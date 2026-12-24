@@ -528,15 +528,17 @@ fn wmh_37_the_list_tells_what_can_be_reapplied() {
     change_at(&store, NOON + 2 * DAY);
     assert_eq!(items(&store).len(), 3);
     assert_eq!(troubles(&store), [Trouble::NotesRestarted]);
-    // 間の行が壊れたら、その前の控えだけが、そろわなくなる
+    // DBが覚えている最後の行が壊れたら、次の変更が始め直すまでの控えは、どれもそろわない
     let path = backups(&root).join("notes.jsonl");
     let mut bytes = fs::read(&path).unwrap();
     let last = lines(&bytes, 0).last().unwrap().at as usize;
     bytes[last + 150] ^= 1;
     fs::write(&path, bytes).unwrap();
-    change_at(&store, NOON + 3 * DAY);
-    let whole: Vec<_> = items(&store).into_iter().map(|own| own.1).collect();
-    assert_eq!(whole, [true, false, false, false]);
+    for (day, last) in [(3, false), (4, true)] {
+        change_at(&store, NOON + day * DAY);
+        let whole: Vec<_> = items(&store).into_iter().map(|own| own.1).collect();
+        assert_eq!((whole[0], whole[1..].contains(&true)), (last, false));
+    }
 }
 
 /// 壊れた控えは、何の控えかを記録から補って、壊れていると示す

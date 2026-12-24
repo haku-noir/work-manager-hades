@@ -213,10 +213,11 @@ impl Store {
         check_form(&conn)?;
         configure(&conn)?;
         keep_wal(false)?;
-        // 入れ替えが済んでいれば、印は要らない。消す前に止まっていたら、ここで消す
+        // 入れ替えが済んでいれば、印は要らない。消す前に止まっていたら、ここで消す。中身の分からない印も、DBが
+        // 開けたので消す
         if let Some(own) = self.replacing()? {
             let now: String = conn.query_row("SELECT generation FROM meta", [], |r| r.get(0))?;
-            if own.generation == now {
+            if own.generation.is_empty() || own.generation == now {
                 self.end_replacing()?;
             }
         }
@@ -334,13 +335,13 @@ impl Store {
     }
 
     /// DBを入れ替えている途中の印。DBがないのが、まだ作っていないためか、入れ替えの途中だからかを、これで
-    /// 見分ける。入れ替えが済むまで残る
+    /// 見分ける。入れ替えが済むまで残る。中身が読めなければ、印だけがあるとして、どちらも空にする
     pub(crate) fn replacing(&self) -> Result<Option<Replacing>, StoreError> {
-        let text = match fs::read_to_string(self.mark()) {
+        let text = match fs::read(self.mark()) {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             text => text?,
         };
-        let own: Value = serde_json::from_str(&text).unwrap_or_default();
+        let own: Value = serde_json::from_slice(&text).unwrap_or_default();
         Ok(Some(Replacing {
             folder: own["folder"].as_str().map(Into::into),
             generation: own["generation"].as_str().unwrap_or_default().into(),

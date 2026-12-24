@@ -310,8 +310,6 @@ pub(crate) struct Making<'a> {
     pub at: Time,
     pub by: Option<ActorId>,
     pub deadline: Instant,
-    /// 戻す前の控えで、記録がDBより先に進んでいるか。まだ当てていない行があるので、控えの起点を進めない
-    pub behind: bool,
 }
 
 impl Store {
@@ -348,7 +346,6 @@ impl Store {
                 at,
                 by,
                 deadline,
-                behind: false,
             };
             self.remove_unfinished_backups()?;
             self.make_here(&making, &now)?;
@@ -398,7 +395,6 @@ impl Store {
             at: request.at,
             by: Some(by.id),
             deadline,
-            behind: false,
         };
         let now = Local::of(&tx, request.at)?;
         self.remove_unfinished_copies();
@@ -438,10 +434,13 @@ impl Store {
         crate::stop::at("backup:copied");
         // 前の操作で書けなかった分は、この控えの後に書くと、人が緩めたものまで、戻すときに厳しくなる。書け
         // なくても、控えは使える。控えが覚えている行は、写したときのまま
-        notes::note(making.tx, &self.folder, making.at, &Effect::default())?;
         let line = to_note(&own).to_string();
-        if notes::write(making.tx, &self.folder, making.at, 0, &[line])? {
-            notes::remember(making.tx, &conn, !making.behind)?;
+        let (behind, written) = notes::beside(making.tx, &self.folder, || {
+            notes::note(making.tx, &self.folder, making.at, &Effect::default())?;
+            notes::write(making.tx, &self.folder, making.at, 0, &[line])
+        })?;
+        if written {
+            notes::remember(making.tx, &conn, !behind)?;
         }
         finish(conn, &part, &own)?;
         #[cfg(test)]
@@ -475,11 +474,14 @@ impl Store {
         let id = new_id(making.at)?;
         let name = format!("{HEAD}{}-{id}{TAIL}", now.stamp);
         let [whole, record, part, record_part] = files_of(&to.join(&name));
-        notes::note(making.tx, &self.folder, making.at, &Effect::default())?;
         let line = json!({"kind": "copy", "id": id.to_string(), "at": number(making.at.0)?,
                           "by": making.by.map(|own| own.0.to_string()),
                           "place": whole.to_string_lossy()});
-        if !notes::write(making.tx, &self.folder, making.at, 0, &[line.to_string()])? {
+        let (behind, written) = notes::beside(making.tx, &self.folder, || {
+            notes::note(making.tx, &self.folder, making.at, &Effect::default())?;
+            notes::write(making.tx, &self.folder, making.at, 0, &[line.to_string()])
+        })?;
+        if !written {
             return Err(unavailable(
                 "ほかの場所へ書くことを、控えの場所に記録できない",
             ));
@@ -494,7 +496,7 @@ impl Store {
         crate::stop::at("copy:created");
         let conn = self.copy(&self.db, &part, making.deadline)?;
         let own = mark(&conn, id, making, &name)?;
-        notes::remember(making.tx, &conn, true)?;
+        notes::remember(making.tx, &conn, !behind)?;
         finish(conn, &part, &own)?;
         notes::copy(&self.folder, making.at, &record_part)?;
         #[cfg(test)]
@@ -510,7 +512,9 @@ impl Store {
         crate::stop::at("copy:placed");
         // 書けなくても、写しはそろっている。次に片付けるときに、もう一度見るだけ
         let line = json!({"kind": "copied", "id": id.to_string()}).to_string();
-        notes::write(making.tx, &self.folder, making.at, 0, &[line])?;
+        notes::beside(making.tx, &self.folder, || {
+            notes::write(making.tx, &self.folder, making.at, 0, &[line])
+        })?;
         Ok(own)
     }
 
@@ -588,8 +592,8 @@ impl Store {
         }
     }
 
-    /// 移してから30日を過ぎた、読めないDBを消す。消すのは、記録にあるフォルダの、DBのファイルだけ。消したことも
-    /// 記録し、同じ名前の場所に、二度は触れない
+    /// 移してから30日を過ぎた、読めないDBを消す。消すのは、記録にあるフォルダの、DBのファイルだけ。同じ名前の
+    /// 場所に、二度は触れないよう、先に記録し、書けたときだけ消す
     fn prune_broken(
         &self,
         tx: &Transaction,
@@ -613,15 +617,20 @@ impl Store {
             if now.day - Local::of(tx, Time(moved))?.day <= DAYS {
                 continue;
             }
+            let tell = |line: String| {
+                let write = || notes::write(tx, &self.folder, at, 0, &[line]);
+                Ok::<_, StoreError>(notes::beside(tx, &self.folder, write)?.1)
+            };
+            if !tell(json!({"kind": "broken_gone", "folder": name}).to_string())? {
+                continue;
+            }
             let folder = self.backups_folder().join(name);
             remove_whole(&folder.join(DB));
             let _ = fs::remove_dir(&folder);
-            if !ENDS
-                .iter()
-                .any(|end| folder.join(format!("{DB}{end}")).exists())
-            {
-                let line = json!({"kind": "broken_gone", "folder": name}).to_string();
-                notes::write(tx, &self.folder, at, 0, &[line])?;
+            let mut left = ENDS.iter().map(|end| folder.join(format!("{DB}{end}")));
+            if left.any(|own| own.exists()) {
+                // 消せなかった。次に、また消す
+                tell(own.to_string())?;
             }
         }
         Ok(())

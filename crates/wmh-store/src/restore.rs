@@ -213,7 +213,6 @@ impl Store {
                     at: request.at,
                     by: Some(by),
                     deadline,
-                    behind: !(sure && ahead.is_empty()),
                 };
                 previous = Some(self.make_here(&making, &local)?.place);
                 // まだ当てていない行があるのに、覚えている行を進めて確定すると、ここで止まったときに、次に戻す
