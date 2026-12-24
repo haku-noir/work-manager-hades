@@ -66,20 +66,20 @@ pub fn actor_ref(id: ActorId) -> String {
 }
 
 /// `more` の項目を足す
-fn merge(value: &mut Value, more: Value) {
+pub fn merge(value: &mut Value, more: Value) {
     if let (Value::Object(own), Value::Object(more)) = (value, more) {
         own.extend(more);
     }
 }
 
 /// 題のほかの、見出しに出すもの
-struct Head {
-    summary: Option<TextId>,
-    state: &'static str,
-    rev: Rev,
+pub struct Head {
+    pub summary: Option<TextId>,
+    pub state: &'static str,
+    pub rev: Rev,
 }
 
-fn head(object: &Object) -> Head {
+pub fn head(object: &Object) -> Head {
     let (summary, state, rev) = match object {
         Object::Actor(own) => (None, own.now.state.name(), own.now.rev),
         Object::Project(own) => (own.now.summary, own.now.state.name(), own.now.rev),
@@ -132,21 +132,7 @@ pub fn open(
     let lost = lost || view.is_emptied(obj, version.or(versions.now))?;
     let mut page = Page::new(view, reader);
     page.add(&ai);
-    let title = match &object {
-        Object::Actor(own) => page.text("title", Some(own.now.name))?,
-        Object::Project(own) => page.text("title", Some(own.now.title))?,
-        Object::Goal(own) => page.text("title", Some(own.now.title))?,
-        Object::Question(own) => page.text("title", Some(own.now.title))?,
-        Object::Task(own) => page.text("title", Some(own.now.title))?,
-        Object::Artifact(own) => page.text("title", Some(own.now.title))?,
-        Object::Doc(own) => page.text("title", Some(own.now.title))?,
-        Object::Run(own) => page.title_of(own.task, own.id)?,
-        // 報告だけが送れるときは、Taskの題の代わりに、種類だけを示す
-        Object::Report(own) => Some(match page.title_of(own.task, own.run)? {
-            Some(title) => title,
-            None => "報告".into(),
-        }),
-    };
+    let title = page.title(&object)?;
     let Some(title) = title else {
         return Ok(Item::closed(asked, "withheld"));
     };
@@ -206,8 +192,8 @@ fn actor(own: &Actor) -> Value {
 
 /// 1件を書き出す間の、返す文章の値と、伏せた項目
 pub struct Page<'a, 'b> {
-    view: &'a DbView<'b>,
-    reader: &'a Reader,
+    pub view: &'a DbView<'b>,
+    pub reader: &'a Reader,
     pub values: Vec<Ai>,
     pub hidden: Vec<&'static str>,
 }
@@ -220,6 +206,25 @@ impl<'a, 'b> Page<'a, 'b> {
             values: Vec::new(),
             hidden: Vec::new(),
         }
+    }
+
+    /// 題。実行と報告では、Taskの題から作る
+    pub fn title(&mut self, object: &Object) -> Result<Option<String>, Refusal> {
+        Ok(match object {
+            Object::Actor(own) => self.text("title", Some(own.now.name))?,
+            Object::Project(own) => self.text("title", Some(own.now.title))?,
+            Object::Goal(own) => self.text("title", Some(own.now.title))?,
+            Object::Question(own) => self.text("title", Some(own.now.title))?,
+            Object::Task(own) => self.text("title", Some(own.now.title))?,
+            Object::Artifact(own) => self.text("title", Some(own.now.title))?,
+            Object::Doc(own) => self.text("title", Some(own.now.title))?,
+            Object::Run(own) => self.title_of(own.task, own.id)?,
+            // 報告だけが送れるときは、Taskの題の代わりに、種類だけを示す
+            Object::Report(own) => Some(match self.title_of(own.task, own.run)? {
+                Some(title) => title,
+                None => "報告".into(),
+            }),
+        })
     }
 
     fn hide(&mut self, name: &'static str) {
@@ -830,7 +835,7 @@ impl<'a, 'b> Page<'a, 'b> {
     }
 
     /// 参照と、挙げた後に新しい版ができたか。ほかの製品のものは、分からないので `null`
-    fn compared(&mut self, name: &'static str, id: RefId) -> Result<Option<Value>, Refusal> {
+    pub fn compared(&mut self, name: &'static str, id: RefId) -> Result<Option<Value>, Refusal> {
         let Some(to) = self.cited(name, id)? else {
             return Ok(None);
         };

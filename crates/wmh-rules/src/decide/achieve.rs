@@ -182,6 +182,14 @@ fn live_acceptance<V: View>(
     Ok(live.map(|own| own.id))
 }
 
+/// 達成を確定してよい人か。
+pub(super) fn achieves<V: View>(view: &V, who: &Actor, id: GoalId) -> Result<(), Stop<V::Error>> {
+    match may(view, who.id, Right::Achieve, Node::Goal(id))? {
+        true => Ok(()),
+        false => Err(Reason::NotEntrusted.stop()),
+    }
+}
+
 impl<V: View> Desk<'_, V> {
     pub(super) fn assess_goal(&mut self, assess: &GoalAssess) -> Done<V> {
         let own = self.goal(assess.goal)?;
@@ -333,10 +341,7 @@ impl<V: View> Desk<'_, V> {
 
     fn may_achieve(&self, own: &Goal) -> Result<(), Stop<V::Error>> {
         self.needs_judgement()?;
-        match may(&self.now, self.judge.id, Right::Achieve, Node::Goal(own.id))? {
-            true => Ok(()),
-            false => Err(Reason::NotEntrusted.stop()),
-        }
+        achieves(&self.now, &self.judge, own.id)
     }
 
     /// 条件に必要な子の、今の達成。達成していない子があれば断る。読めない子は示さない（WMH-17）。

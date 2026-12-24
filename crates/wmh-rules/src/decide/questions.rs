@@ -2,7 +2,12 @@
 
 use alloc::collections::BTreeSet;
 
-use super::{conclude::ConclusionInput, parts::*, visibility::Basis, *};
+use super::{
+    conclude::{ConclusionInput, asks},
+    parts::*,
+    visibility::Basis,
+    *,
+};
 use crate::view::{question, question_definition};
 
 /// 選択肢。
@@ -508,10 +513,7 @@ impl<V: View> Desk<'_, V> {
 
     /// 質問した側か。
     pub(super) fn is_asker(&self, own: &Question) -> Result<(), Stop<V::Error>> {
-        match own.now.held.requester == Some(self.judge.id) {
-            true => Ok(()),
-            false => Err(Reason::NotAsker.stop()),
-        }
+        asks(&self.judge, own)
     }
 
     /// 宛先が、代理の記録を使わずに行っているか（WMH-21、25）。

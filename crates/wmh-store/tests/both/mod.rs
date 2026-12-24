@@ -15,7 +15,7 @@ use wmh_rules::reject::{Reason, Stop};
 use wmh_rules::rows::{Act, ActorKind, Channel, Edge, End, Fixed, Life, Node, Object, Role, Row};
 use wmh_rules::{
     Audience, External, Ids, Op, ProjectAdd, Reader, Request, Source, TEXT_COLUMNS, View,
-    audience_of, criteria_standing, decide, init, remedy, text_value,
+    audience_of, criteria_standing, decide, init, remedy, text_value, turn_of,
 };
 use wmh_store::{
     ChangeError, CosmosFile, DataRoot, Done, Input, Position, Settings, Store, StoreError,
@@ -540,6 +540,18 @@ impl Both {
             for id in &world.actors {
                 let expected = world.unreviewed(*id).unwrap();
                 assert_eq!(View::unreviewed(view, *id)?, expected);
+                // 番のものは、選び出しから落ちない
+                let Some(Object::Actor(who)) = world.objects.get(&(*id).into()) else {
+                    continue;
+                };
+                let waiting = view.waiting_for(*id)?;
+                for obj in world.objects.keys() {
+                    for answered in [false, true] {
+                        let turn = turn_of(world, who, *obj, answered).unwrap();
+                        assert_eq!(turn_of(view, who, *obj, answered), Ok(turn));
+                        assert!(turn.is_none() || waiting.contains(obj), "{who:?} {obj}");
+                    }
+                }
             }
             for on in &world.nodes {
                 let Node::Doc(id) = on else { continue };

@@ -928,7 +928,10 @@ fn walk(
                     Op::GrantGive(_) | Op::GrantRevoke(_) | Op::GrantTakeOver(_)
                 ) {
                     accept::check_answers(&world);
+                    turns::check(&world, &world.objects.keys().copied().collect::<Vec<_>>());
                 }
+                let changed = outcome.items.iter().map(|own| own.obj);
+                turns::check(&world, &changed.collect::<Vec<_>>());
                 tasks::check_tree(&world);
                 goals::check_circles(&world);
                 questions::check_settled(&world);
