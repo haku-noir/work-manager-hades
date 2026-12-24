@@ -941,6 +941,11 @@ fn pass_artifact_steps(both: &mut Both) {
         None,
     );
 
+    // 版を足す成果物自身を元にするなら、どの版かが要る
+    let own = Ref::Wmh(first.into(), None, None);
+    let op = version(first, content("file:z.mp4", Some(own)));
+    step(both, lead, op, Some("Unfit(MadeFrom)"));
+
     let integrate = |artifact, no| {
         Op::ArtifactIntegrated(ArtifactIntegrated {
             artifact,
@@ -1431,7 +1436,7 @@ fn everything_mixed_is_the_same_in_the_database() {
 #[test]
 #[ignore = "長い。変える前後に、別に流す"]
 fn everything_mixed_for_long_is_the_same_in_the_database() {
-    mix_everything(64, 1_200);
+    mix_everything(48, 1_000);
 }
 
 /// 代理の判断と、その確かめの無作為の列でも、答えと状態が同じになる

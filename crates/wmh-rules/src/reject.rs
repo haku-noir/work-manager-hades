@@ -61,6 +61,7 @@ names! {
         Place = "place",
         Into = "into",
         Artifacts = "artifacts",
+        MadeFrom = "made_from",
         State = "state",
         ReplacedBy = "replaced_by",
     }

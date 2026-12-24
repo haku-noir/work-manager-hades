@@ -90,6 +90,18 @@ impl ArtifactContent {
     fn made_from(&self) -> &[Ref] {
         self.made_from.as_deref().unwrap_or_default()
     }
+
+    /// 同じ操作で版を足す成果物を、版を付けずに元に挙げていないか。足す前の版と、足す版のどちらか決まらない。
+    fn names_old<E>(&self, revised: &[ArtifactId]) -> Result<(), Stop<E>> {
+        let vague = self.made_from().iter().find_map(|to| match to {
+            Ref::Wmh(obj, None, _) if revised.iter().any(|id| Obj::from(*id) == *obj) => Some(*obj),
+            _ => None,
+        });
+        match vague {
+            Some(obj) => Err(Reason::Unfit(Input::MadeFrom).about([(obj, None)].into())),
+            None => Ok(()),
+        }
+    }
 }
 
 impl ArtifactAdd {
@@ -102,7 +114,8 @@ impl ArtifactAdd {
 
 impl ArtifactVersionAdd {
     pub(super) fn check<E>(&self) -> Result<(), Stop<E>> {
-        self.content.check(true)
+        self.content.check(true)?;
+        self.content.names_old(&[self.artifact])
     }
 }
 
@@ -134,6 +147,12 @@ pub(super) fn check_reported<E>(all: &[ReportedArtifact]) -> Result<(), Stop<E>>
             filled(Some(title), Input::Title)?;
             filled(Some(kind), Input::Kind)?;
             content.check(true)
+        }
+    })?;
+    all.iter().try_for_each(|own| match own {
+        ReportedArtifact::Listed(..) => Ok(()),
+        ReportedArtifact::Version { content, .. } | ReportedArtifact::New { content, .. } => {
+            content.names_old(&revised)
         }
     })
 }

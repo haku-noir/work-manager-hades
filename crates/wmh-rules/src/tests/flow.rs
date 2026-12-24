@@ -1291,6 +1291,7 @@ fn every_outcome_happens() {
         "Missing(Place)",
         "Missing(Into)",
         "Unfit(Artifacts)",
+        "Unfit(MadeFrom)",
         "MalformedOrigin",
         "OriginNotAllowed",
         "DocAdd",

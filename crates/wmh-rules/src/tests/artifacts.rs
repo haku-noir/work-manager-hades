@@ -76,6 +76,17 @@ fn acceptable(world: &World, reader: &Reader, own: &ArtifactContent, needs_place
         })
 }
 
+/// 同じ操作で版を足す成果物を、版なしで元に挙げているか。
+fn vague(own: &ArtifactContent, revised: &[ArtifactId]) -> bool {
+    let named = revised.iter().map(|id| Ref::Wmh((*id).into(), None, None));
+    let bare = |to: &Ref| match to {
+        Ref::Wmh(obj, None, _) => Ref::Wmh(*obj, None, None),
+        other => other.clone(),
+    };
+    let all: Vec<Ref> = own.made_from.iter().flatten().map(bare).collect();
+    named.into_iter().any(|to| all.contains(&to))
+}
+
 /// 今の版の文章を、すべて読む相手に送れるか。
 fn legible(world: &World, reader: &Reader, id: ArtifactId) -> bool {
     let own = current(world, id);
@@ -93,29 +104,41 @@ fn legible(world: &World, reader: &Reader, id: ArtifactId) -> bool {
 /// 報告に挙げる成果物が、通るはずか。
 pub fn reported_well(world: &World, reader: &Reader, all: &[ReportedArtifact]) -> bool {
     let mut revised = Vec::new();
-    all.iter().all(|own| match own {
-        ReportedArtifact::Listed(id, at) => {
-            let obj = Obj::from(*id);
-            shown(world, obj, reader) && world.versions.contains(&(obj, *at))
+    let named = all.iter().filter_map(|own| match own {
+        ReportedArtifact::Version { artifact, .. } => Some(*artifact),
+        _ => None,
+    });
+    let named: Vec<ArtifactId> = named.collect();
+    let clear = all.iter().all(|own| match own {
+        ReportedArtifact::Listed(..) => true,
+        ReportedArtifact::Version { content, .. } | ReportedArtifact::New { content, .. } => {
+            !vague(content, &named)
         }
-        ReportedArtifact::Version { artifact, content } => {
-            let first = !revised.contains(artifact);
-            revised.push(*artifact);
-            first
-                && shown(world, (*artifact).into(), reader)
-                && acceptable(world, reader, content, true)
-                && legible(world, reader, *artifact)
-        }
-        ReportedArtifact::New {
-            title,
-            kind,
-            content,
-        } => {
-            filled(title).is_some()
-                && filled(kind).is_some()
-                && acceptable(world, reader, content, true)
-        }
-    })
+    });
+    clear
+        && all.iter().all(|own| match own {
+            ReportedArtifact::Listed(id, at) => {
+                let obj = Obj::from(*id);
+                shown(world, obj, reader) && world.versions.contains(&(obj, *at))
+            }
+            ReportedArtifact::Version { artifact, content } => {
+                let first = !revised.contains(artifact);
+                revised.push(*artifact);
+                first
+                    && shown(world, (*artifact).into(), reader)
+                    && acceptable(world, reader, content, true)
+                    && legible(world, reader, *artifact)
+            }
+            ReportedArtifact::New {
+                title,
+                kind,
+                content,
+            } => {
+                filled(title).is_some()
+                    && filled(kind).is_some()
+                    && acceptable(world, reader, content, true)
+            }
+        })
 }
 
 pub fn allowed(world: &World, request: &Request, op: &Op, by: ActorId) -> bool {
@@ -138,6 +161,7 @@ pub fn allowed(world: &World, request: &Request, op: &Op, by: ActorId) -> bool {
             }
             Op::ArtifactVersion(own) => {
                 find(own.artifact, own.expect).is_some()
+                    && !vague(&own.content, &[own.artifact])
                     && acceptable(world, reader, &own.content, true)
                     && legible(world, reader, own.artifact)
             }
@@ -723,6 +747,10 @@ fn what_an_artifact_needs() {
     world.put_running(task, worker);
     let report = |artifacts| Op::RunReport(told(task, artifacts));
     let bare = ArtifactContent::default();
+    let from_it = ArtifactContent {
+        made_from: Some(vec![Ref::Wmh(id.into(), None, None)]),
+        ..at("b")
+    };
     let blank = ArtifactAdd {
         kind: " ".into(),
         ..add(at("a"))
@@ -750,8 +778,25 @@ fn what_an_artifact_needs() {
             report(vec![revise("b"), revise("c")]),
             Reason::Unfit(Input::Artifacts),
         ),
+        // 同じ操作で版を足すものを元にするなら、どの版かが要る
+        (version(id, from_it.clone()), Reason::Unfit(Input::MadeFrom)),
+        (
+            report(vec![revise("b"), new_one(from_it.clone())]),
+            Reason::Unfit(Input::MadeFrom),
+        ),
     ] {
         assert_eq!(why(world.decide(&by(worker), &op)).0, reason, "{op:?}");
+    }
+    let old = ArtifactContent {
+        made_from: Some(vec![Ref::Wmh(id.into(), Ver::new(1), None)]),
+        ..at("b")
+    };
+    for op in [
+        version(id, old.clone()),
+        report(vec![revise("b"), new_one(old)]),
+        report(vec![new_one(from_it)]),
+    ] {
+        assert!(world.decide(&by(worker), &op).is_ok(), "{op:?}");
     }
     // 場所のない登録はできる
     assert!(
@@ -1245,7 +1290,7 @@ fn wmh_26_a_report_follows_what_it_tightens() {
         }
         close(&mut world, secret.into(), "codex");
         let from = |to: Obj| ArtifactContent {
-            made_from: Some(vec![Ref::Wmh(to, None, None)]),
+            made_from: Some(vec![Ref::Wmh(to, Ver::new(1), None)]),
             ..at("b")
         };
         let mut artifacts = vec![ReportedArtifact::Version {
@@ -1313,7 +1358,7 @@ fn wmh_26_what_a_report_tightens_stays_tight() {
     let secret = world.put_doc(user);
     let known = register(&mut world, worker, at("a"));
     let from_known = |to: Obj| ArtifactContent {
-        made_from: Some(vec![Ref::Wmh(to, None, None)]),
+        made_from: Some(vec![Ref::Wmh(to, Ver::new(1), None)]),
         ..at("b")
     };
     let user_of_known = register(&mut world, worker, from_known(known.into()));

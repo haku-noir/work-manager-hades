@@ -345,7 +345,9 @@ impl View for World {
 
     fn dependencies(&self, task: TaskId) -> Result<Vec<(TaskId, Option<TextId>)>, Infallible> {
         let own = self.dependencies.iter().filter(|own| own.0 == task);
-        Ok(own.map(|(_, on, into)| (*on, *into)).collect())
+        // 断るときに示す順にもなるので、IDの順にそろえる
+        let own: BTreeMap<_, _> = own.map(|(_, on, into)| (*on, *into)).collect();
+        Ok(own.into_iter().collect())
     }
 
     fn waits(&self, task: TaskId) -> Result<Vec<Wait>, Infallible> {

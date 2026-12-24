@@ -11,8 +11,8 @@ use serde_json::json;
 use wmh_rules::change::{Change, Event, EventKind, Outcome, Value};
 use wmh_rules::ids::{ActorId, OpId, RefId, Rev, TextId, Time, Ulid};
 use wmh_rules::refs::{Kind, Obj, Ref};
-use wmh_rules::reject::Stop;
-use wmh_rules::rows::{Act, ActorKind, Channel, Edge, End, Fixed, Node, Object, Role, Row};
+use wmh_rules::reject::{Reason, Stop};
+use wmh_rules::rows::{Act, ActorKind, Channel, Edge, End, Fixed, Life, Node, Object, Role, Row};
 use wmh_rules::{
     Audience, External, Ids, Op, ProjectAdd, Reader, Request, Source, View, audience_of,
     criteria_standing, decide, init, shows_group_title,
@@ -419,7 +419,17 @@ impl Both {
                 let again = self
                     .store
                     .change(&request, &input, |_| panic!("もう一度判断した"));
-                assert_eq!(again, Ok(Done::Replayed(reply)));
+                // 自分の活動を終わらせた人には、再送でも、返事を渡さない
+                let by = request.given.actor_env.or(request.given.actor_arg);
+                match self.world.actor(by.unwrap()).now.state {
+                    Life::Active => assert_eq!(again, Ok(Done::Replayed(reply))),
+                    Life::Retired => {
+                        let Err(ChangeError::Refused(got)) = again else {
+                            panic!("{again:?}")
+                        };
+                        assert_eq!(got.reason, Reason::Retired);
+                    }
+                }
                 Ok(())
             }
             (Err(Stop::Reject(expected)), Err(ChangeError::Refused(reject))) => {

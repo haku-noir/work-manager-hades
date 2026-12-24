@@ -147,7 +147,7 @@ pub trait View {
     /// `refs` の行が指す先。
     fn reference(&self, id: RefId) -> Result<Option<Ref<TextId>>, Self::Error>;
 
-    /// `task` が待つ、先のTask。取り込みを待つものには、登録した時の取り込み先を付ける。
+    /// `task` が待つ、先のTask。取り込みを待つものには、登録した時の取り込み先を付ける。IDの順。
     fn dependencies(&self, task: TaskId) -> Result<Vec<(TaskId, Option<TextId>)>, Self::Error>;
 
     /// 待つ理由。外したものは除く。
