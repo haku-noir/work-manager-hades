@@ -2,13 +2,14 @@
 
 #![allow(dead_code, reason = "読み込む側ごとに、使うものが違う")]
 
+pub mod always;
 pub mod shape;
 pub mod world;
 
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::{Value, json};
@@ -135,7 +136,8 @@ impl Caller<'_> {
         self
     }
 
-    pub fn run(&self, args: &[&str], input: Option<&[u8]>) -> Out {
+    /// 起動だけをする。標準入力は、書き終えて閉じる
+    pub fn start(&self, args: &[&str], input: Option<&[u8]>) -> Child {
         let mut command = Command::new(env!("CARGO_BIN_EXE_wmh"));
         PLACES
             .iter()
@@ -156,7 +158,11 @@ impl Caller<'_> {
             .take()
             .unwrap()
             .write_all(input.unwrap_or_default());
-        let out = child.wait_with_output().unwrap();
+        child
+    }
+
+    pub fn run(&self, args: &[&str], input: Option<&[u8]>) -> Out {
+        let out = self.start(args, input).wait_with_output().unwrap();
         let text = |own| String::from_utf8(own).unwrap();
         Out {
             code: out.status.code().unwrap(),

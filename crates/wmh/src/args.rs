@@ -5,6 +5,7 @@ use std::ffi::{OsStr, OsString};
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 
+use crate::about::about;
 use crate::ops::{OPERATIONS, Operation, Refs, Run, no_target};
 use crate::refusal::Refusal;
 use crate::reply::SPACE;
@@ -241,53 +242,6 @@ fn bad_usage(error: clap::Error) -> Refusal {
 
 // ---- 使い方 ----
 
-/// 指定の説明。項目には、名前だけを出す
-const ABOUT: [(&str, &str); 26] = [
-    ("json", "返事を、約束の形のJSONで出す"),
-    ("space", "データの領域。扱えるのは main だけ"),
-    ("data", "データの根元。絶対パス"),
-    ("as", "操作する人。wmh:actor/<ID>"),
-    ("for", "読む相手。human、index、ai、ai:<プロバイダ>"),
-    (
-        "decided-by",
-        "代わりに記録するときの、判断した人。--source も要る",
-    ),
-    ("channel", "経路。cli か screen"),
-    ("source", "発端の参照。@<ファイル> なら、ファイルから読む"),
-    ("op", "操作ID（ULID）。同じIDで送り直すと、一度だけ反映する"),
-    ("input", "項目をJSONで渡すファイル。- なら標準入力"),
-    ("expect", "読んだときの更新番号。違っていれば断る"),
-    ("dry-run", "何が変わるかを示し、保存しない"),
-    (
-        "secret-checked",
-        "秘密らしい文字列を、秘密ではないと確かめた",
-    ),
-    ("limit", "返す件数。200まで"),
-    ("after", "続きを読む位置。前の返事の next"),
-    ("type", "変化の種類。コンマで区切って、いくつでも"),
-    ("wait", "変化があるまで待つ秒数。3600まで"),
-    ("to", "相手"),
-    ("show_restricted", "制限のあるものも、題を出す"),
-    (
-        "depth",
-        "direct、children（内訳も）、subgoals（子の目標のものも）",
-    ),
-    ("all", "置き換え済みと却下の文書、差し戻された報告も探す"),
-    ("same_version", "同じ版へ結んだものだけにする"),
-    (
-        "match",
-        "消す文字列。値は - だけで、文字列は標準入力から渡す",
-    ),
-    ("count", "一覧で見た件数。短い文字列を消すときに要る"),
-    ("target", "本文の全体を消す、報告か、文書か成果物の版"),
-    ("help", "この使い方"),
-];
-
-fn about(name: &str) -> &'static str {
-    let found = ABOUT.iter().find(|(own, _)| *own == name);
-    found.map_or("", |(_, about)| about)
-}
-
 /// `--help` があれば、人向けの使い方。操作が分かれば、その操作のもの、語の途中までなら、その下の一覧
 pub fn help(args: &[OsString]) -> Option<String> {
     if !args.iter().any(|own| own == "--help") {
@@ -333,25 +287,27 @@ fn usage(operation: &Operation) -> String {
     let (name, about_it) = (operation.name, operation.about);
     let mut out = format!("{about_it}\n\n使い方: wmh {name}{target} [指定]\n");
     let reads = matches!(operation.run, Run::Read(_) | Run::Version);
-    let value = |name: &&str| (format!("--{} <値>", long(name)), about(name));
+    let value = |own: &&str| (format!("--{} <値>", long(own)), about(name, own));
     let valued = operation.texts.iter().chain(operation.numbers);
     let mut items: Vec<_> = valued.map(value).collect();
-    items.extend(operation.flags.iter().map(|name| {
+    items.extend(operation.flags.iter().map(|own| {
         let values = if reads { "" } else { " [yes|no]" };
-        (format!("--{}{values}", long(name)), about(name))
+        (format!("--{}{values}", long(own)), about(name, own))
     }));
-    if !reads && (!items.is_empty() || !operation.only_json.is_empty()) {
+    if !reads && !items.is_empty() {
         out += "\n項目（--input のJSONでも渡せる。名前の - は _ にする）:\n";
         table(&mut out, std::mem::take(&mut items));
-        if !operation.only_json.is_empty() {
-            let all = operation.only_json.join("、");
-            out += &format!("  JSONでだけ渡せる項目: {all}\n");
-        }
+    }
+    if !operation.only_json.is_empty() {
+        out += "\nJSONでだけ渡せる項目と、その形（--input で渡す）:\n";
+        let all = operation.only_json.iter();
+        let all = all.map(|own| ((*own).to_owned(), about(name, own)));
+        table(&mut out, all.collect());
     }
     let (options, switches) = common(operation);
     items.extend(operation.options.iter().chain(options).map(value));
     let switches = switches.iter().chain(&["json", "help"]);
-    items.extend(switches.map(|name| (format!("--{name}"), about(name))));
+    items.extend(switches.map(|own| (format!("--{own}"), about(name, own))));
     items.push(value(&"space"));
     out += "\n指定:\n";
     table(&mut out, items);
@@ -396,7 +352,7 @@ mod tests {
             assert!(!operation.about.is_empty(), "{}", operation.name);
             let (options, switches) = common(operation);
             for name in options.iter().chain(switches).chain(&GLOBAL) {
-                assert!(!about(name).is_empty(), "{name}");
+                assert!(!about(operation.name, name).is_empty(), "{name}");
             }
         }
     }
