@@ -1127,6 +1127,12 @@ fn remedies_stop_when_restored() {
     scenes::remedies_stop_when_restored(&mut World::team());
 }
 
+/// 6章：後の判断で置き換わった判断には、直す操作を案内しない。
+#[test]
+fn remedies_stop_when_replaced() {
+    scenes::remedies_stop_when_replaced(&mut World::team());
+}
+
 /// WMH-17：送れない相手の結び付きが戻してあるかは、直し方に表れない。
 #[test]
 fn wmh_17_remedies_tell_nothing_unseen() {

@@ -1815,6 +1815,322 @@ pub fn remedies_stop_when_restored(stage: &mut dyn Stage) {
     }
 }
 
+/// 代理で行った `op` を認めず、案内を確かめる。関わりのない `other` の後は、まだ案内し、後の判断 `next` で
+/// 置き換わったら、案内しない。
+fn is_replaced(stage: &mut dyn Stage, fix: &str, op: &Op, other: Option<Op>, next: Vec<Op>) {
+    let user = stage.world().actors[0];
+    assert_eq!(marked(stage, op), Some(fix), "{op:?}");
+    let own = last_proxy(stage.world());
+    if let Some(other) = other {
+        pass(stage, &person(user), &other);
+        let got = remedy(stage.world(), &Reader::Human, &own);
+        assert_eq!(got, Ok(Some(fix)), "{op:?} {other:?}");
+    }
+    for op in &next {
+        pass(stage, &person(user), op);
+    }
+    let got = remedy(stage.world(), &Reader::Human, &own);
+    assert_eq!(got, Ok(None), "{op:?} {next:?}");
+}
+
+/// 後の判断で置き換わった判断には、直す操作を案内しない。ほかの項目を変えただけなら、まだ案内する。
+pub fn remedies_stop_when_replaced(stage: &mut dyn Stage) {
+    let [user, other, agent] = [0, 1, 2].map(|at| stage.world().actors[at]);
+    let project = stage.world().projects[0];
+    let task = plain_task(stage, user);
+    let obj = Obj::from(task);
+    let edit = |edit: TaskEdit| Op::TaskEdit(edit);
+    let title = |title: &str| {
+        edit(TaskEdit {
+            title: Some(title.into()),
+            ..edit_task(task)
+        })
+    };
+    let define = |fields: TaskFields| {
+        edit(TaskEdit {
+            fields,
+            ..edit_task(task)
+        })
+    };
+    let purpose = |text: &str| {
+        define(TaskFields {
+            purpose: Some(text.into()),
+            ..TaskFields::default()
+        })
+    };
+    let scope = |text: &str| {
+        define(TaskFields {
+            scope: Some(text.into()),
+            ..TaskFields::default()
+        })
+    };
+    let conditions = |all: &[&str]| {
+        define(TaskFields {
+            conditions: Some(all.iter().map(|own| (*own).into()).collect()),
+            ..TaskFields::default()
+        })
+    };
+    let assign = |to| {
+        edit(TaskEdit {
+            assignee: Some(to),
+            ..edit_task(task)
+        })
+    };
+    let projects = |all: Vec<ProjectId>| {
+        edit(TaskEdit {
+            projects: Some(all),
+            ..edit_task(task)
+        })
+    };
+    let fix = "task edit";
+    // 下書きの間は項目ごとに、依頼した後は版ごとに残る。どちらでも、同じ項目を直したかで決まる
+    for at in ["一", "二"] {
+        let named = |own: &str| format!("{own}{at}");
+        let [first, second, third] = ["別", "その次", "広さ"].map(named);
+        is_replaced(
+            stage,
+            fix,
+            &purpose(&first),
+            Some(scope(&third)),
+            vec![purpose(&second)],
+        );
+        let more = conditions(&["架空の条件", &first]);
+        let less = conditions(&["架空の条件"]);
+        is_replaced(stage, fix, &more, Some(purpose(&third)), vec![less]);
+        is_replaced(
+            stage,
+            fix,
+            &title(&first),
+            Some(purpose(&first)),
+            vec![title(&second)],
+        );
+        let some = assign(Some(agent));
+        is_replaced(
+            stage,
+            fix,
+            &some,
+            Some(title(&third)),
+            vec![assign(Some(other))],
+        );
+        pass(stage, &person(user), &assign(None));
+        let some = projects(vec![project]);
+        is_replaced(
+            stage,
+            fix,
+            &some,
+            Some(title(&first)),
+            vec![projects(vec![])],
+        );
+        if at == "一" {
+            let step = TaskStep { task, expect: None };
+            // 下書きで決めた目的を、依頼した後に直しても、置き換わる
+            let ready = Op::TaskReady(step);
+            is_replaced(
+                stage,
+                fix,
+                &purpose("下書きの"),
+                Some(ready),
+                vec![purpose("後の")],
+            );
+        }
+    }
+
+    // 公開範囲。同じ値に戻しても、後の判断がそうしたもの
+    let shut = |names: &[&str]| close(&[obj], names, None);
+    let next = vec![shut(&[]), shut(&["codex"])];
+    is_replaced(
+        stage,
+        "visibility",
+        &shut(&["codex"]),
+        Some(shut(&["codex", "d"])),
+        next,
+    );
+    pass(stage, &person(user), &shut(&[]));
+
+    // 登録と再開。中止して、もう一度始めたなら、後の判断で続いている
+    let reopen = Op::TaskReopen(TaskReopen {
+        task,
+        expect: None,
+        reason: "架空の理由".into(),
+        detach: false,
+    });
+    pass(stage, &person(user), &cancel_task(obj));
+    let next = vec![cancel_task(obj), reopen.clone()];
+    is_replaced(stage, "task cancel", &reopen, Some(title("再開の後")), next);
+
+    // 文書
+    let doc = made(stage, &plain_doc(), Kind::Doc);
+    let turned = |world: &World, state| {
+        let Op::DocRevise(own) = revise(world, doc, "") else {
+            panic!()
+        };
+        Op::DocRevise(DocRevise {
+            body: None,
+            state: Some(state),
+            ..own
+        })
+    };
+    let op = turned(stage.world(), DocState::Rejected);
+    assert_eq!(marked(stage, &op), Some("doc revise"));
+    let state = last_proxy(stage.world());
+    let op = revise(stage.world(), doc, "別の本文");
+    assert_eq!(marked(stage, &op), Some("doc revise"));
+    let body = last_proxy(stage.world());
+    let see = |stage: &dyn Stage| {
+        [&state, &body].map(|own| remedy(stage.world(), &Reader::Human, own).unwrap())
+    };
+    let op = turned(stage.world(), DocState::Current);
+    pass(stage, &person(user), &op);
+    assert_eq!(see(stage), [None, Some("doc revise")]);
+    let op = revise(stage.world(), doc, "さらに別の本文");
+    pass(stage, &person(user), &op);
+    assert_eq!(see(stage), [None, None]);
+
+    // 問い。答えは、同じ人が答え直すか、問いが次の版になれば、置き換わる
+    let question = made(stage, &ask(user, None), Kind::Question);
+    let id = QuestionId(question.id);
+    let answer = |text: &str| {
+        Op::QuestionAnswer(QuestionAnswer {
+            question: id,
+            expect: None,
+            kind: AnswerKind::Answer,
+            text: text.into(),
+            evidence: vec![],
+        })
+    };
+    let ask_again = |text: &str| {
+        Op::QuestionEdit(QuestionEdit {
+            question: id,
+            expect: None,
+            title: None,
+            summary: None,
+            text: Some(text.into()),
+            options: None,
+            recommended: None,
+            recommended_reason: None,
+            targets: None,
+            links: None,
+            person_only: None,
+            derived_from: vec![],
+        })
+    };
+    let fix = "question answer";
+    assert_eq!(marked(stage, &answer("一つ目")), Some(fix));
+    let own = last_proxy(stage.world());
+    pass(stage, &by(agent), &answer("ほかの人の答え"));
+    assert_eq!(remedy(stage.world(), &Reader::Human, &own), Ok(Some(fix)));
+    pass(stage, &person(user), &answer("自分の答え"));
+    assert_eq!(remedy(stage.world(), &Reader::Human, &own), Ok(None));
+    is_replaced(
+        stage,
+        fix,
+        &answer("二つ目"),
+        None,
+        vec![ask_again("次の文")],
+    );
+    let fix = "question edit";
+    is_replaced(
+        stage,
+        fix,
+        &ask_again("その次の文"),
+        None,
+        vec![ask_again("最後の文")],
+    );
+    let defer = Op::QuestionDefer(QuestionDefer {
+        question: id,
+        expect: None,
+        condition: "架空の条件".into(),
+        reason: None,
+    });
+    let reopen = || Op::QuestionReopen(turn_question(question));
+    let withdraw = Op::QuestionWithdraw(turn_question(question));
+    let fix = "question reopen";
+    is_replaced(stage, fix, &defer, None, vec![reopen(), defer.clone()]);
+    pass(stage, &person(user), &reopen());
+    is_replaced(
+        stage,
+        fix,
+        &withdraw,
+        None,
+        vec![reopen(), withdraw.clone()],
+    );
+    // 取り下げから戻した後に、もう一度取り下げたなら、戻したことは残っていない
+    is_replaced(
+        stage,
+        "question withdraw",
+        &reopen(),
+        None,
+        vec![withdraw.clone()],
+    );
+
+    // 評価。本人が評価し直して達成した後に、再開を勧めない
+    let goal = made(stage, &plain_goal(user), Kind::Goal);
+    let id = GoalId(goal.id);
+    let start = GoalStep {
+        goal: id,
+        expect: None,
+    };
+    pass(stage, &by(user), &Op::GoalStart(start));
+    let Object::Goal(own) = &stage.world().objects[&goal] else {
+        panic!()
+    };
+    let criterion = stage.world().goal_now(own).criteria[0].0;
+    let assess = |result| {
+        let evidence = match result {
+            Assessed::Met => vec![Ref::parse("git:9f1c2d3@1111aaaa:docs/list.md").unwrap()],
+            _ => vec![],
+        };
+        Op::GoalAssess(GoalAssess {
+            goal: id,
+            expect: None,
+            criterion,
+            result,
+            evidence,
+            note: None,
+        })
+    };
+    let next = vec![assess(Assessed::Met)];
+    is_replaced(stage, "goal assess", &assess(Assessed::Unmet), None, next);
+    let own = last_proxy(stage.world());
+    let achieve = |stage: &dyn Stage| {
+        Op::GoalAchieve(GoalAchieve {
+            goal: id,
+            expect: Some(rev(stage.world(), goal)),
+            note: None,
+        })
+    };
+    let op = achieve(stage);
+    pass(stage, &person(user), &op);
+    assert_eq!(remedy(stage.world(), &Reader::Human, &own), Ok(None));
+    // 再開を認めなくても、もう一度達成していれば、直すことはない
+    let reopen = Op::GoalReopen(turn_goal(goal));
+    assert_eq!(marked(stage, &reopen), Some("goal abandon"));
+    let own = last_proxy(stage.world());
+    pass(stage, &person(user), &assess(Assessed::Met));
+    let op = achieve(stage);
+    pass(stage, &person(user), &op);
+    assert_eq!(remedy(stage.world(), &Reader::Human, &own), Ok(None));
+
+    // 差し戻し。報告し直したものを、本人がまた差し戻したなら、後の判断による
+    let task = ready_task(stage, user, agent);
+    let obj = Obj::from(task);
+    pass(stage, &by(agent), &report(task, vec![]));
+    let sent = |stage: &dyn Stage| {
+        Op::TaskReturn(TaskReturn {
+            task,
+            expect: Some(rev(stage.world(), obj)),
+            reason: "架空の理由".into(),
+        })
+    };
+    let op = sent(stage);
+    assert_eq!(marked(stage, &op), Some("run report"));
+    let own = last_proxy(stage.world());
+    pass(stage, &by(agent), &report(task, vec![]));
+    let op = sent(stage);
+    pass(stage, &person(user), &op);
+    assert_eq!(remedy(stage.world(), &Reader::Human, &own), Ok(None));
+}
+
 /// 送れない相手の結び付きは、今あるかを見ずに案内する。戻してあるかが、答えに表れない。
 pub fn remedies_tell_nothing_unseen(stage: &mut dyn Stage) {
     let user = stage.world().actors[0];
@@ -1874,6 +2190,46 @@ pub fn remedies_tell_nothing_unseen(stage: &mut dyn Stage) {
         assert_eq!(remedy(stage.world(), &codex, &own), Ok(name));
         pass(stage, &person(user), &add);
         assert_eq!(remedy(stage.world(), &codex, &own), Ok(name));
+        assert_eq!(remedy(stage.world(), &Reader::Human, &own), Ok(None));
+    }
+
+    // 資料と、結んだ目標。後で外してあるかも、送れなければ見ない
+    let shut = made(stage, &plain_doc(), Kind::Doc);
+    let goal = made(stage, &plain_goal(user), Kind::Goal);
+    let add = TaskAdd {
+        title: "架空の作業".into(),
+        fields: TaskFields {
+            purpose: Some("架空の目的".into()),
+            conditions: Some(vec!["架空の条件".into()]),
+            ..TaskFields::default()
+        },
+        requester: Some(user),
+        ready: true,
+        ..TaskAdd::default()
+    };
+    pass(stage, &by(user), &Op::TaskAdd(add));
+    let task = TaskId(last(stage.world(), Kind::Task).id);
+    let inputs = |all: Vec<Ref>| TaskEdit {
+        fields: TaskFields {
+            inputs: Some(all),
+            ..TaskFields::default()
+        },
+        ..edit_task(task)
+    };
+    let goals = |all: Vec<GoalId>| TaskEdit {
+        goals: Some(all),
+        ..edit_task(task)
+    };
+    let used = Ref::Wmh(shut, Ver::new(1), None);
+    for (partner, op, undo) in [
+        (shut, inputs(vec![used]), inputs(vec![])),
+        (goal, goals(vec![GoalId(goal.id)]), goals(vec![])),
+    ] {
+        assert_eq!(marked(stage, &Op::TaskEdit(op)), Some("task edit"));
+        let own = last_proxy(stage.world());
+        pass(stage, &person(user), &close_alone(partner, &["codex"]));
+        pass(stage, &person(user), &Op::TaskEdit(undo));
+        assert_eq!(remedy(stage.world(), &codex, &own), Ok(Some("task edit")));
         assert_eq!(remedy(stage.world(), &Reader::Human, &own), Ok(None));
     }
 }

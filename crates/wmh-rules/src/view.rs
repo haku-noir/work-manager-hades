@@ -192,6 +192,12 @@ pub trait View {
     /// 操作 `op` が、その対象に残した履歴。残した順。
     fn told(&self, of: Obj, op: OpId) -> Result<Vec<Event>, Self::Error>;
 
+    /// 操作 `op` の後に、ほかの操作が対象に残した履歴。残した順。
+    fn since(&self, of: Obj, op: OpId) -> Result<Vec<Event>, Self::Error>;
+
+    /// 問いに届いた答えと質問返し。届いた順。
+    fn answers(&self, question: QuestionId) -> Result<Vec<Answer>, Self::Error>;
+
     /// 代理の記録と、判断した人が確かめた結果。
     fn proxy(&self, id: ProxyId) -> Result<Option<(Proxy, Option<Reviewed>)>, Self::Error>;
 
@@ -762,6 +768,14 @@ impl<V: View> View for Overlay<'_, V> {
 
     fn told(&self, of: Obj, op: OpId) -> Result<Vec<Event>, V::Error> {
         self.base.told(of, op)
+    }
+
+    fn since(&self, of: Obj, op: OpId) -> Result<Vec<Event>, V::Error> {
+        self.base.since(of, op)
+    }
+
+    fn answers(&self, question: QuestionId) -> Result<Vec<Answer>, V::Error> {
+        self.base.answers(question)
     }
 
     fn proxy(&self, id: ProxyId) -> Result<Option<(Proxy, Option<Reviewed>)>, V::Error> {

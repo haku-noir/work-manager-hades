@@ -244,6 +244,7 @@ CREATE TABLE events(
   CHECK (to_value IS NULL OR to_text IS NULL)
 ) STRICT;
 CREATE INDEX events_by_obj ON events(obj_kind, obj_id);
+CREATE INDEX events_by_op ON events(op_id);
 
 CREATE TABLE actors(
   id         TEXT PRIMARY KEY CHECK (length(id) = 26),

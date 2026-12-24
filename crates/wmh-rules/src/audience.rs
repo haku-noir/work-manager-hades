@@ -94,6 +94,13 @@ impl Ai {
     }
 }
 
+/// 公開範囲の、変わった所。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Changed {
+    Ai(Option<Provider>),
+    External,
+}
+
 /// 対象か文章の、公開範囲。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Audience {
@@ -116,6 +123,16 @@ impl Audience {
             ai: Ai::open(),
             external: External::None,
         }
+    }
+
+    /// `after` と違う所。プロバイダごとの値、名前のないほかのプロバイダ（`None`）、`external`。
+    pub(crate) fn changed(&self, after: &Self) -> Vec<Changed> {
+        let names = self.ai.except.union(&after.ai.except);
+        let names = names.filter(|name| self.ai.get(name) != after.ai.get(name));
+        let mut all: Vec<_> = names.map(|name| Changed::Ai(Some(name.clone()))).collect();
+        all.extend((self.ai.all != after.ai.all).then_some(Changed::Ai(None)));
+        all.extend((self.external != after.external).then_some(Changed::External));
+        all
     }
 
     /// 二つを合わせた、最も厳しい値（WMH-26）。保存の側は、控えの後の記録を当てるときに使う（WMH-37）。

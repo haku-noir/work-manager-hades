@@ -5309,6 +5309,258 @@ fn wmh_17_refusals_on_withheld_documents_are_all_alike() {
 
 // ---- 代理の記録の確認 ----
 
+/// 参照に付けた版と箇所を、黙って捨てない。箇所を使わない項目では断る。版は、今の版なら通し、違えば
+/// 読み直しを求める（WMH-11）
+#[test]
+fn wmh_11_versions_and_places_in_fields_are_not_dropped() {
+    let (place, person, agent) = team();
+    let (human, claude) = (place.with(&HUMAN), place.with(&CLAUDE));
+    let me = ["--as", person.as_str()];
+    let open = json!({"all": "allow"});
+    let task = |title: &str| {
+        let mut input = ready_task(open.clone());
+        (input["title"], input["assignee"]) = (title.into(), json!(agent));
+        human.make("task add", &me, input)
+    };
+    let (own, on) = (task("作業"), task("相手"));
+    human.ok(
+        "task edit",
+        &[&on, "--as", &person, "--purpose", "次の目的"],
+        None,
+    );
+    let goal = json!({"title": "目標", "outcome": "成果", "assignee": person, "criteria": [{"text": "条件"}]});
+    let goal = human.make("goal add", &me, goal);
+    human.ok("goal start", &[&goal, "--as", &person], None);
+    let ask = json!({"kind": "decide", "to": person, "title": "問い", "text": "文"});
+    let question = human.make("question ask", &me, ask);
+    let doc = json!({"title": "文書", "body": "本文", "state": "current"});
+    let [old, new] = [0, 1].map(|_| human.make("doc add", &me, doc.clone()));
+    human.ok(
+        "doc revise",
+        &[&new, "--as", &person, "--expect", "1", "--body", "次の本文"],
+        None,
+    );
+    let artifact = json!({"title": "成果物", "kind": "code", "place": "file:a"});
+    let artifact = human.make("artifact add", &me, artifact);
+
+    let with = |own: &str, more: &str| format!("{own}{more}");
+    let call = |op: &str, target: Option<&str>, input: &Value| {
+        let mut args = vec!["--dry-run"];
+        args.extend(target);
+        args.extend(["--expect", "1"].iter().filter(|_| op == "doc revise"));
+        args.extend(me);
+        human.call(op, &args, Some(&input.to_string()))
+    };
+    let parent = |to: String| json!({"parent": to});
+    type Shape<'a> = &'a dyn Fn(String) -> Value;
+    let new_task = |to: String| json!({"title": "題", "goals": [to]});
+    let requires =
+        |to: String| json!({"title": "題", "criteria": [{"text": "条件", "requires": [to]}]});
+    let linked = |to: String| json!({"kind": "decide", "to": person, "title": "題", "text": "文", "links": [to]});
+    let wait = |to: String| json!({"kind": "question", "on": to, "blocks": true});
+    let depend = |to: String| json!({"on": to, "kind": "done"});
+    let replaced = |to: String| json!({"replaced_by": to});
+    let project = |to: String| json!({"title": "題", "projects": [to]});
+    let requester = |to: String| json!({"title": "題", "requester": to});
+    // 操作、対象、項目、相手、相手の今の版。版のない種類では0
+    let all: [(&str, Option<&str>, Shape, &str, u32); 9] = [
+        ("task edit", Some(&own), &parent, &on, 2),
+        ("task add", None, &new_task, &goal, 1),
+        ("goal add", None, &requires, &goal, 1),
+        ("question ask", None, &linked, &on, 2),
+        ("task wait", Some(&own), &wait, &question, 1),
+        ("task depend", Some(&own), &depend, &on, 2),
+        ("doc revise", Some(&old), &replaced, &new, 2),
+        (
+            "task add",
+            None,
+            &project,
+            "wmh:project/01QAP8QZ00YYPN7BZNJT28ZW04",
+            0,
+        ),
+        ("task add", None, &requester, &person, 0),
+    ];
+    for (op, target, shape, to, now) in all {
+        let got = |more: &str| call(op, target, &shape(with(to, more)));
+        assert_eq!(got("#line=5")["error"]["code"], "invalid_input", "{op}");
+        if now == 0 {
+            assert_eq!(got("@1")["error"]["code"], "invalid_input", "{op}");
+            continue;
+        }
+        for more in ["".into(), format!("@{now}")] {
+            let got = got(&more);
+            assert_eq!(got["ok"], true, "{op} {more} {got}");
+        }
+        assert_eq!(
+            got(&format!("@{now}#line=5"))["error"]["code"],
+            "invalid_input",
+            "{op}"
+        );
+        for wrong in [now - 1, now + 1].into_iter().filter(|own| *own > 0) {
+            let error = got(&format!("@{wrong}"))["error"].take();
+            assert_eq!(
+                (&error["code"], &error["rule"]),
+                (&json!("conflict"), &json!("WMH-11")),
+                "{op}"
+            );
+            assert_eq!(error["refs"], json!([format!("{to}@{now}")]), "{op}");
+        }
+    }
+
+    // 報告に挙げる成果物は、版まで。版の全体を挙げるので、箇所は付けられない
+    let them = ["--as", agent.as_str()];
+    claude.ok("task take", &[&[own.as_str()], &them[..]].concat(), None);
+    let report = |artifact: Value| {
+        let input = json!({"result": "succeeded", "summary": "要点", "body": "本文", "artifacts": [artifact]});
+        let args = [&[own.as_str(), "--dry-run"], &them[..]].concat();
+        claude.call("run report", &args, Some(&input.to_string()))
+    };
+    let listed = |more: &str| report(json!({"ref": with(&artifact, more)}));
+    assert_eq!(listed("@1")["ok"], true);
+    for wrong in ["@1#line=5", "", "#line=5"] {
+        assert_eq!(listed(wrong)["error"]["code"], "invalid_input", "{wrong}");
+    }
+    let next = |more: &str| report(json!({"artifact": with(&artifact, more), "place": "file:b"}));
+    assert_eq!(next("@1")["ok"], true);
+    assert_eq!(next("@2")["error"]["code"], "conflict");
+    assert_eq!(next("@1#line=5")["error"]["code"], "invalid_input");
+
+    // WMH-17。送れない相手では、版が違うことを示さずに断る。違う版でも、今の版でも、同じ答えになる
+    let shut = json!({"ai": no_codex()}).to_string();
+    human.ok("visibility", &[&on, "--as", &person], Some(&shut));
+    let codex = place.with(&[("WMH_FOR", "ai:codex")]);
+    let answers = ["", "@1", "@2"].map(|more| {
+        let input = depend(with(&on, more)).to_string();
+        let args = [&[own.as_str(), "--dry-run"], &them[..]].concat();
+        codex.refused("task depend", &args, Some(&input), "withheld")
+    });
+    assert!(answers.iter().all(|own| *own == answers[0]), "{answers:#?}");
+}
+
+/// WMH-25。後の判断で直してあれば、初めの代理の判断を認めなくても、直す操作を案内しない
+#[test]
+fn wmh_25_a_replaced_judgement_needs_no_repair() {
+    let (place, person, agent) = team();
+    let (human, claude) = (place.with(&HUMAN), place.with(&CLAUDE));
+    let goal = json!({"title": "目標", "outcome": "成果", "assignee": person, "criteria": [{"text": "条件"}]});
+    let goal = human.make("goal add", &["--as", &person], goal);
+    human.ok("goal start", &[&goal, "--as", &person], None);
+    let id =
+        show(&place, &HUMAN, &[&goal, "--as", &person])[0]["detail"]["criteria"][0]["id"].take();
+    let assess = |own: &Caller, by: &[&str], result: &str, evidence: Value| {
+        let input = json!({"criterion": id, "result": result, "evidence": evidence}).to_string();
+        own.ok(
+            "goal assess",
+            &[&[goal.as_str()], by].concat(),
+            Some(&input),
+        );
+    };
+    let source = "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=3";
+    let proxied = ["--as", &agent, "--decided-by", &person, "--source", source];
+    let review = || {
+        let [record] = &records(&place)[..] else {
+            panic!()
+        };
+        let input = json!({"items": [{"record": record, "action": "cancel"}]}).to_string();
+        let own = human.ok("review", &["--as", &person], Some(&input));
+        (own["warnings"].clone(), goal_state(&place, &goal, &person))
+    };
+    assess(&claude, &proxied, "unmet", json!([]));
+    assess(
+        &human,
+        &["--as", &person],
+        "met",
+        json!(["git:abcdef0@abcdef1:a.md"]),
+    );
+    let rev = show(&place, &HUMAN, &[&goal, "--as", &person])[0]["rev"].to_string();
+    human.ok(
+        "goal achieve",
+        &[&goal, "--as", &person, "--expect", &rev],
+        None,
+    );
+    assert_eq!(review(), (json!([]), "achieved".into()));
+
+    // 直していなければ、案内する
+    human.ok(
+        "goal reopen",
+        &[&goal, "--as", &person, "--reason", "見直す"],
+        None,
+    );
+    assess(&claude, &proxied, "unmet", json!([]));
+    let (told, _) = review();
+    assert_eq!(
+        (&told[0]["code"], &told[0]["next"]),
+        (&json!("not_undone"), &json!(["goal assess"]))
+    );
+}
+
+fn goal_state(place: &Place, goal: &str, person: &str) -> String {
+    let own = show(place, &HUMAN, &[goal, "--as", person])[0]["state"].take();
+    own.as_str().unwrap().into()
+}
+
+/// 番になった時刻は、最後の答えと、最後の評価の時刻。保留か達成から戻しても変わらない
+#[test]
+fn waiting_starts_from_the_last_answer_or_assessment() {
+    let (place, person, _) = team();
+    let own = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let run = |op: &str, on: &str, args: &[&str], input: Value| {
+        let rev = show(&place, &HUMAN, &[on, "--as", &person])[0]["rev"].to_string();
+        let expect = ["--expect", rev.as_str()];
+        own.ok(
+            op,
+            &[&[on], &me[..], &expect, args].concat(),
+            Some(&input.to_string()),
+        );
+    };
+    let since = |on: &str| {
+        let got = own.ok("inbox", &me, None);
+        let items = got["data"]["items"].as_array().unwrap();
+        let found = items
+            .iter()
+            .find(|own| own["ref"] == format!("{on}@1"))
+            .unwrap();
+        (found["kind"].clone(), found["since"].clone())
+    };
+    let ask = json!({"kind": "fact", "title": "問い", "text": "文", "requester": person});
+    let question = own.make("question ask", &me, ask);
+    run(
+        "question answer",
+        &question,
+        &["--kind", "answer", "--text", "答え"],
+        json!({}),
+    );
+    let first = since(&question);
+    assert_eq!(first.0, "question_judge");
+    run(
+        "question defer",
+        &question,
+        &["--condition", "後で"],
+        json!({}),
+    );
+    run(
+        "question reopen",
+        &question,
+        &["--reason", "戻す"],
+        json!({}),
+    );
+    assert_eq!(since(&question), first);
+
+    let goal = json!({"title": "目標", "outcome": "成果", "assignee": person, "criteria": [{"text": "条件"}]});
+    let goal = own.make("goal add", &me, goal);
+    run("goal start", &goal, &[], json!({}));
+    let id =
+        show(&place, &HUMAN, &[&goal, "--as", &person])[0]["detail"]["criteria"][0]["id"].take();
+    let met = json!({"criterion": id, "result": "met", "evidence": ["git:abcdef0@abcdef1:a.md"]});
+    run("goal assess", &goal, &[], met);
+    let first = since(&goal);
+    assert_eq!(first.0, "goal_judge");
+    run("goal achieve", &goal, &[], json!({}));
+    run("goal reopen", &goal, &["--reason", "見直す"], json!({}));
+    assert_eq!(since(&goal), first);
+}
+
 /// `items` がないか、重なっているときの文は、並べるものの呼び名を、操作に合わせる
 #[test]
 fn refusals_about_items_name_what_was_listed() {

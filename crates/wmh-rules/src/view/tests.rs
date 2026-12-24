@@ -391,6 +391,12 @@ fn a_failed_read_is_passed_on() {
         fn told(&self, _: Obj, _: OpId) -> Result<Vec<Event>, Self::Error> {
             Err("told")
         }
+        fn since(&self, _: Obj, _: OpId) -> Result<Vec<Event>, Self::Error> {
+            Err("since")
+        }
+        fn answers(&self, _: QuestionId) -> Result<Vec<Answer>, Self::Error> {
+            Err("answers")
+        }
         fn proxy(&self, _: ProxyId) -> Result<Option<(Proxy, Option<Reviewed>)>, Self::Error> {
             Err("proxy")
         }

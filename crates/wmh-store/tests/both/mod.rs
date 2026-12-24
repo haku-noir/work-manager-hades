@@ -21,6 +21,7 @@ use wmh_rules::{
 };
 use wmh_store::{
     ChangeError, CosmosFile, DataRoot, DbView, Done, Input, Position, Settings, Store, StoreError,
+    Used,
 };
 
 #[path = "../common/mod.rs"]
@@ -356,8 +357,8 @@ impl Both {
     fn check_uses(&self, view: &DbView) -> Result<(), StoreError> {
         let world = &self.world;
         let last = |all: &mut dyn Iterator<Item = Ver>| all.max();
-        let used = |id: &RefId, from: Obj, role: Role| -> Option<Option<Ver>> {
-            Some(match (role, from.kind) {
+        let used = |id: &RefId, from: Obj, role: Role| -> Option<Used> {
+            let version: Option<Ver> = match (role, from.kind) {
                 (Role::Input, _) => {
                     let Object::Task(own) = &world.objects[&from] else {
                         panic!("{from}");
@@ -420,7 +421,8 @@ impl Both {
                     }
                 }
                 _ => None,
-            })
+            };
+            Some(version.map_or(Used::Now, Used::Version))
         };
         let head = |to: &Ref<TextId>| match to {
             Ref::Wmh(obj, ..) => Some(Ref::Wmh(*obj, None, None)),
@@ -438,18 +440,40 @@ impl Both {
             expected.insert(Some(obj.to_string()), Vec::new());
         }
         for (id, (from, role, to)) in &world.refs {
+            if *role == Role::Source {
+                continue;
+            }
             if let Some(version) = used(id, *from, *role) {
                 let key = head(to).map(|own: Ref| own.to_string());
                 let row = (*from, version, *role, to.clone());
                 expected.entry(key).or_default().push(row);
             }
         }
-        for (key, expected) in expected {
+        // 発端は、その操作の履歴を持つ対象と、履歴に付いた、最も新しい版
+        for (id, (_, role, to)) in &world.refs {
+            let mut all: BTreeMap<Obj, Option<Ver>> = BTreeMap::new();
+            for (_, own, _) in world.events.iter().filter(|own| own.2 == Some(*id)) {
+                let last = all.entry(own.obj).or_default();
+                *last = own.version.max(*last);
+            }
+            let key = head(to).map(|own: Ref| own.to_string());
+            let rows = all.into_iter().map(|(by, version)| {
+                let used = version.map_or(Used::Unversioned, Used::Version);
+                (by, used, *role, to.clone())
+            });
+            expected.entry(key).or_default().extend(rows);
+        }
+        for (key, mut expected) in expected {
             let to = key.map_or(Ref::Unknown(String::new()), |own| Ref::parse(&own).unwrap());
             let found = view.uses(&to)?.into_iter();
-            let found: Vec<_> = found
-                .map(|own| (own.by, own.version, own.role, own.to))
+            let mut found: Vec<_> = found
+                .map(|own| (own.by, own.used, own.role, own.to))
                 .collect();
+            let order = |own: &(Obj, Used, Role, Ref<TextId>)| {
+                (own.0, own.1, own.2, format!("{:?}", own.3))
+            };
+            found.sort_by_key(order);
+            expected.sort_by_key(order);
             assert_eq!(found, expected, "{to}");
         }
         Ok(())
@@ -671,6 +695,7 @@ impl Both {
                 assert_eq!(View::proxy(view, *id)?.as_ref(), Some(own));
                 let (obj, op) = (own.0.obj, own.0.act.op);
                 assert_eq!(view.told(obj, op)?, world.told(obj, op).unwrap());
+                assert_eq!(view.since(obj, op)?, world.since(obj, op).unwrap());
                 for reader in [Reader::Human, Reader::Ai(provider("claude"))] {
                     let fix = remedy(view, &reader, &own.0);
                     assert_eq!(fix, Ok(remedy(world, &reader, &own.0).unwrap()));

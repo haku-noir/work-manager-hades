@@ -130,8 +130,7 @@ fn waiting(
     Ok(match (view.object(obj)?.ok_or_else(broken)?, turn) {
         (Object::Question(own), Turn::Judge) => {
             let act = answer.ok_or_else(broken)?.act;
-            let (since, from) = (act.at.max(turned), act.decided_by);
-            asked(page, &own, "question_judge", since, from)?
+            asked(page, &own, "question_judge", act.at, act.decided_by)?
         }
         (Object::Question(own), turn) => {
             let kind = match turn {
@@ -165,7 +164,7 @@ fn waiting(
             let last = acts.max_by_key(|act| act.at).ok_or_else(broken)?;
             Waiting {
                 kind: "goal_judge",
-                since: last.at.max(turned),
+                since: last.at,
                 from: last.decided_by,
                 more: json!({}),
             }

@@ -88,6 +88,8 @@ pub struct World {
     pub turned: BTreeMap<Obj, Vec<Turned>>,
     /// 対象と操作ごとの履歴。
     pub told: BTreeMap<(Obj, OpId), Vec<Event>>,
+    /// すべての履歴と、残した操作、その発端。残した順。
+    pub events: Vec<(OpId, Event, Option<RefId>)>,
     /// 対象の履歴が指す、理由と、操作の発端。
     pub reasons: BTreeSet<(Obj, TextId)>,
     pub origins: BTreeSet<(Obj, RefId)>,
@@ -493,6 +495,21 @@ impl View for World {
         Ok(self.told.get(&(of, op)).cloned().unwrap_or_default())
     }
 
+    fn since(&self, of: Obj, op: OpId) -> Result<Vec<Event>, Infallible> {
+        let last = self.events.iter().rposition(|own| own.0 == op);
+        let all = self
+            .events
+            .iter()
+            .skip(last.map_or(usize::MAX, |at| at + 1));
+        let all = all.filter(|own| own.1.obj == of);
+        Ok(all.map(|own| own.1.clone()).collect())
+    }
+
+    fn answers(&self, question: QuestionId) -> Result<Vec<Answer>, Infallible> {
+        let all = self.answers.iter().filter(|own| own.question == question);
+        Ok(all.cloned().collect())
+    }
+
     fn proxy(&self, id: ProxyId) -> Result<Option<(Proxy, Option<Reviewed>)>, Infallible> {
         Ok(self.proxies.get(&id).cloned())
     }
@@ -629,6 +646,7 @@ impl World {
             proxies: BTreeMap::new(),
             turned: BTreeMap::new(),
             told: BTreeMap::new(),
+            events: Vec::new(),
             reasons: BTreeSet::new(),
             origins: BTreeSet::new(),
             op: UNNAMED,
@@ -734,6 +752,7 @@ impl World {
             if let Change::Event(own) = change {
                 let told = self.told.entry((own.obj, self.op)).or_default();
                 told.push(own.clone());
+                self.events.push((self.op, own.clone(), self.source));
                 self.reasons.extend(own.reason.map(|id| (own.obj, id)));
                 self.origins.extend(self.source.map(|id| (own.obj, id)));
             }

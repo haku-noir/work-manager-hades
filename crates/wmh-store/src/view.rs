@@ -1100,6 +1100,17 @@ impl View for DbView<'_> {
         self.all(sql, own, event)
     }
 
+    fn since(&self, of: Obj, op: OpId) -> Result<Vec<Event>, StoreError> {
+        let sql = "SELECT * FROM events WHERE obj_kind = ?1 AND obj_id = ?2
+                   AND seq > (SELECT max(seq) FROM events WHERE op_id = ?3) ORDER BY seq";
+        let own = (of.kind.name(), of.id.to_string(), op.0.to_string());
+        self.all(sql, own, event)
+    }
+
+    fn answers(&self, question: QuestionId) -> Result<Vec<Answer>, StoreError> {
+        DbView::answers(self, question)
+    }
+
     fn proxy(&self, id: ProxyId) -> Result<Option<(Proxy, Option<Reviewed>)>, StoreError> {
         let sql = "SELECT * FROM proxy_reviews LEFT JOIN acts USING (op_id) WHERE id = ?1";
         self.one(sql, id.0.to_string(), |row| {

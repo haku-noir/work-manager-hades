@@ -45,7 +45,7 @@ pub use request::{ChangeError, Done, Input, Reply};
 pub use restore::{Restored, Source};
 pub use show::{Achieved, DocText, Integrated};
 pub use store::Store;
-pub use uses::Use;
+pub use uses::{Use, Used};
 pub use view::DbView;
 
 /// DBの形の版

@@ -39,8 +39,8 @@ pub use links::links;
 use list::limit;
 pub use list::{actors, list, projects};
 pub use next::next;
-pub use page::versions;
 use page::{Item, broken, is_limited, open};
+pub use page::{head, versions};
 
 /// 一度に開ける参照の数
 const MOST_REFS: usize = 50;

@@ -5,11 +5,13 @@ use std::ffi::OsString;
 use std::io::Read;
 
 use serde_json::{Value, json};
-use wmh_rules::ids::{ActorId, OpId, Rev, Ulid};
-use wmh_rules::refs::{Kind, Ref};
-use wmh_rules::reject::{Reason, Stop};
+use wmh_rules::ids::{ActorId, OpId, Rev, Ulid, Ver};
+use wmh_rules::refs::{Kind, Obj, Ref};
+use wmh_rules::reject::{Reason, Reject, Stop};
 use wmh_rules::rows::Channel;
-use wmh_rules::{Conversation, Given, Op, Provider, Reader, Request, View, decide};
+use wmh_rules::{
+    Conversation, Given, Op, Provider, Reader, Request, View, caller, decide, readable,
+};
 use wmh_store::{
     DataRoot, DbView, Done, Input, Settings, Store, StoreError, Trouble, data_root, settings,
 };
@@ -21,7 +23,7 @@ use crate::place::{bad_variable, places, variable};
 use crate::refusal::{Refusal, refused, trouble, warning};
 use crate::reply::{Reply, SPACE, reference};
 use crate::secret;
-use crate::show::{self, versions};
+use crate::show::{self, head, versions};
 use crate::stamp::{NewIds, now};
 use crate::value_file::ValueFile;
 
@@ -207,6 +209,7 @@ impl Call {
             Some(all) => all.iter().map(|(own, rev)| (own.as_str(), *rev)).collect(),
         };
         let op = made(&targets)?;
+        let named = fields.named_versions();
         let (request, store) = (self.request()?, self.store()?);
         let (input, mut ids) = (
             Input::new(operation.name, &content),
@@ -222,6 +225,7 @@ impl Call {
                 stopped.set(true);
                 return Err(Stop::Broken("秘密らしい文字列がある"));
             }
+            is_current(view, &request, &named)?;
             // 対象に付いた版が今の版と違えば、合わない更新番号を渡されたものとして規則に渡す。規則は、送れるか、
             // 権利があるかを先に確かめるので、版が違うことだけが先に知れることはない（WMH-11、17）
             let mut current = targets.clone();
@@ -254,6 +258,36 @@ impl Call {
             }
         }
     }
+}
+
+/// 項目に挙げた相手に付いた版が、今の版か。違えば、読み直しを求める（WMH-11）。相手がないか、読む相手に
+/// 送れなければ、版のことは示さず、規則に断らせる（WMH-17）
+fn is_current(
+    view: &DbView,
+    request: &Request,
+    named: &[(Obj, Ver)],
+) -> Result<(), Stop<StoreError>> {
+    if named.is_empty() {
+        return Ok(());
+    }
+    let reader = caller(view, &request.given)?.reader;
+    for (obj, version) in named {
+        let Some(object) = view.object(*obj)? else {
+            continue;
+        };
+        let now = versions(&object).now;
+        if now != Some(*version) && readable(view, &object, &reader)? {
+            let reason = Reason::Changed {
+                now: head(&object).rev,
+            };
+            return Err(Stop::Reject(Reject {
+                reason,
+                refs: vec![(*obj, now)],
+                criteria: Vec::new(),
+            }));
+        }
+    }
+    Ok(())
 }
 
 /// 参照に付いた版が、今の版と違うか。版がないか、対象がなければ偽
