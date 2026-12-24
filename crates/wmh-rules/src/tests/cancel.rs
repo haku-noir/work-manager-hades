@@ -221,7 +221,7 @@ pub fn check(
             (own.rev(), flow::version_of(own), false)
         );
     }
-    assert_eq!((&outcome.warnings, outcome.grant), (&vec![], None));
+    assert_eq!((others(outcome), outcome.grant), (&[][..], None));
 
     // WMH-13：履歴。理由は、指定したTaskの状態の履歴にだけ付く
     let mut texts = outcome.changes.iter().filter_map(|change| match change {

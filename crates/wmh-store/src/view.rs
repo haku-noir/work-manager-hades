@@ -830,8 +830,10 @@ impl View for DbView<'_> {
     }
 
     fn is_accepted(&self, artifact: ArtifactId, version: Ver) -> Result<bool, StoreError> {
-        let sql = "SELECT EXISTS (SELECT 1 FROM run_artifacts
-                                  JOIN acceptances USING (report)
+        let sql = "SELECT EXISTS (SELECT 1 FROM run_artifacts listed
+                                  JOIN reports ON reports.id = listed.report
+                                  JOIN acceptances own
+                                    ON own.task = reports.task AND own.report = reports.id
                                   WHERE artifact = ?1 AND version = ?2 AND ended_op IS NULL)";
         let own = (artifact.0.to_string(), version.number());
         Ok(self.0.query_row(sql, own, |row| row.get(0))?)
@@ -846,7 +848,8 @@ impl View for DbView<'_> {
 
     fn citing(&self, doc: DocId) -> Result<Vec<(Obj, Option<Ver>)>, StoreError> {
         let sql = "SELECT 'question' AS kind, own.id AS id, own.version AS version
-             FROM refs JOIN question_targets used ON used.ref = refs.id
+             FROM refs JOIN question_targets used
+               ON used.question = refs.from_id AND used.ref = refs.id
              JOIN questions own ON own.id = used.question AND own.version = used.version
              WHERE target = ?1 AND own.state IN ('open', 'deferred')
              UNION
@@ -1165,9 +1168,11 @@ impl View for DbView<'_> {
                  SELECT 'task', parent FROM tasks WHERE id = ?1 AND parent IS NOT NULL"
             }
             Node::Goal(_) => {
-                "SELECT DISTINCT 'goal' AS kind, goals.id FROM goal_requirements
-                 JOIN goal_version_criteria own USING (criterion, revision)
-                 JOIN goals ON goals.id = own.goal AND own.version = coalesce(goals.version, 0)
+                "SELECT DISTINCT 'goal' AS kind, goals.id FROM goal_requirements needs
+                 JOIN goals ON goals.id = needs.goal
+                 JOIN goal_version_criteria own
+                   ON own.goal = goals.id AND own.version = coalesce(goals.version, 0)
+                   AND own.criterion = needs.criterion AND own.revision = needs.revision
                  WHERE child = ?1"
             }
         };

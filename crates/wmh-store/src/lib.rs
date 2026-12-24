@@ -11,6 +11,7 @@ mod codec;
 mod config;
 mod error;
 mod export;
+mod listed;
 mod lock;
 mod notes;
 mod redact;
@@ -37,6 +38,7 @@ pub use config::{
 };
 pub use error::StoreError;
 pub use export::Exported;
+pub use listed::Listed;
 pub use redact::{ERASED, Outside, OutsideKind, Place, Redacted, What, Words};
 pub use request::{ChangeError, Done, Input, Reply};
 pub use restore::{Restored, Source};

@@ -567,8 +567,7 @@ pub fn check(
     }
     let stricter = (WarningCode::StricterApplied, (obj, None));
     warned.extend(expected.warned.then_some(stricter));
-    let got = outcome
-        .warnings
+    let got = others(outcome)
         .iter()
         .map(|own| (own.code, own.obj.unwrap()));
     assert_eq!(got.collect::<Vec<_>>(), warned, "{op:?}");

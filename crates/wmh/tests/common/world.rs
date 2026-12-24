@@ -760,7 +760,11 @@ impl World {
             task: task(key),
             expect: None,
         };
-        let [ready, take] = if key == "T2" { [43, 45] } else { [minute; 2] };
+        let [ready, take] = match key {
+            "T2" => [43, 45],
+            "T12" => [own["updated"].as_u64().unwrap(); 2],
+            _ => [minute; 2],
+        };
         let turn = "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=8";
         let with = named("h2", (key == "T2").then_some(turn));
         self.act(

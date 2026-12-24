@@ -76,7 +76,15 @@ fn even(mut reply: Value) -> Value {
 }
 
 fn same(place: &Place, example: &Value) {
-    let got = play(place, example);
+    let mut got = play(place, example);
+    // 代わりに記録したことの知らせは、例にあるときだけ比べる。付く条件は usage.rs で確かめる
+    let unreviewed = |own: &Value| own["code"] == "proxy_unreviewed";
+    let warnings = example["stdout"]["warnings"].as_array();
+    if !warnings.is_some_and(|all| all.iter().any(unreviewed))
+        && let Some(all) = got["warnings"].as_array_mut()
+    {
+        all.retain(|own| !unreviewed(own));
+    }
     assert_eq!(
         even(got),
         even(example["stdout"].clone()),
@@ -160,6 +168,10 @@ fn reading_for_ai_matches_the_examples() {
         lines.map(|own| format!("{own}\n")).collect::<String>()
     };
     for name in [
+        // WMH-39
+        "list.already-limited",
+        "list.restricted",
+        "list.show-restricted",
         "show.conversation-value",
         "show.conversation-value-failed",
         "show.no-value-file",
@@ -388,6 +400,20 @@ fn reviews_match_the_examples() {
     for name in ["review.confirm", "review.cancel"] {
         let place = Place::new();
         World::full(&place);
+        same(&place, &example(name));
+    }
+}
+
+#[test]
+fn lists_match_the_examples() {
+    let place = Place::new();
+    World::full(&place);
+    for name in [
+        "list.paged",
+        "list.goal-tasks",
+        "list.reports-for-index",
+        "list.unsupported",
+    ] {
         same(&place, &example(name));
     }
 }

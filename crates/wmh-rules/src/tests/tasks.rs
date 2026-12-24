@@ -951,7 +951,7 @@ pub fn check(
         obj: Some((obj, None)),
     };
     let warned = Vec::from_iter((value != first).then_some(warning));
-    assert_eq!(outcome.warnings, warned);
+    assert_eq!(others(outcome), warned);
 
     // WMH-22：任せた相手
     let owner = new.now.held.owner;

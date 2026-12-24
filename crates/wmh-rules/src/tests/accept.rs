@@ -290,7 +290,7 @@ pub fn check(
             }
         }
     }
-    assert_eq!((&outcome.warnings, outcome.grant), (&warned, None));
+    assert_eq!((others(outcome), outcome.grant), (&warned[..], None));
 
     // WMH-13：履歴。理由は、報告の履歴にだけ付く
     let events = outcome.changes.iter().filter_map(|change| match change {

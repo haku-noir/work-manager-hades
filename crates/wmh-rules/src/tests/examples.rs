@@ -428,7 +428,7 @@ fn wmh_33_the_conversation_limits_what_an_agent_writes() {
     let items = outcome.items.iter().map(|item| item.obj);
     assert_eq!(items.collect::<Vec<_>>(), both.map(Obj::from));
     let (code, obj) = (WarningCode::StricterApplied, Some((source.into(), None)));
-    assert_eq!(outcome.warnings, [Warning { code, obj }]);
+    assert_eq!(others(&outcome), [Warning { code, obj }]);
 
     // Actorは値を持たないので、名前の文章が値を持つ
     let outcome = world.run(&request, &add_actor(ActorKind::Agent, false));

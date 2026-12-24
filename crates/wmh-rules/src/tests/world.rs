@@ -589,6 +589,14 @@ pub fn value_of_text(text: &NewText) -> TextAudience {
 
 pub type Decided = Result<Outcome, Stop<Infallible>>;
 
+/// 代理の記録の確かめを頼むもののほかの、知らせ。それが付くかは、[`World::decide`] がいつも確かめる。
+pub fn others(outcome: &Outcome) -> &[Warning] {
+    match outcome.warnings.split_last() {
+        Some((last, rest)) if last.code == WarningCode::ProxyUnreviewed => rest,
+        _ => &outcome.warnings,
+    }
+}
+
 impl World {
     /// 今のGoalの定義。
     pub fn goal_now(&self, own: &Goal) -> GoalDef {
@@ -686,6 +694,15 @@ impl World {
         }
         let decided = decide(self, &mut ids, &request, op);
         self.ids = ids;
+        if let Ok(outcome) = &decided {
+            // WMH-25。確かめを待つ記録を残したときだけ、最後に一度知らせる
+            let noted = |own: &Change| matches!(own, Change::Add(Fixed::Proxy(_)));
+            let told = |own: &Warning| own.code == WarningCode::ProxyUnreviewed;
+            let expected = usize::from(outcome.changes.iter().any(noted));
+            let warnings = &outcome.warnings;
+            assert_eq!(warnings.iter().filter(|own| told(own)).count(), expected);
+            assert_eq!(warnings.last().is_some_and(told), expected == 1);
+        }
         decided
     }
 

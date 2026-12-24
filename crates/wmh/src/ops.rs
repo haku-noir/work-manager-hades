@@ -168,6 +168,16 @@ pub const OPERATIONS: &[Operation] = &[
         Refs::One,
     ),
     op(
+        "list",
+        "種類ごとの一覧。goal、question、task、run、report、artifact、doc、project、actor",
+        Run::Read(show::list),
+        Refs::One,
+    )
+    .texts(&[
+        "state", "project", "goal", "depth", "assignee", "limit", "after",
+    ])
+    .flags(&["show_restricted"]),
+    op(
         "redact",
         "誤って書いた本文を消す。消す文字列は、標準入力から渡す",
         Run::Act(redact::run),
