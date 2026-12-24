@@ -18,7 +18,7 @@ use crate::refusal::Refusal;
 use crate::reply::{Reply, reference};
 use crate::value_file::ValueFile;
 
-/// 担当のTaskと、結んだTaskがすべて終わったのに、取り組み中のままのGoal。送れないものは、件数だけを
+/// 担当のTaskと、結んだTaskがないか、すべて終わったのに、取り組み中のままのGoal。送れないものは、件数だけを
 /// 示す（WMH-17）
 pub fn next(call: &Call) -> Result<Reply, Refusal> {
     let (given, file, store) = (call.given()?, ValueFile::read(), call.store()?);
@@ -80,6 +80,9 @@ fn tasks(view: &DbView, reader: &Reader, who: ActorId) -> Result<(Vec<Item>, usi
             "can_start": can_start, "reasons": reasons,
             "needs_review": page.needs_review(&standing)?,
         });
+        if let Some(own) = page.link("returned", view.still_returned(id)?)? {
+            json["returned"] = own.into();
+        }
         if !page.hidden.is_empty() {
             json["hidden"] = page.hidden.into();
         }
@@ -187,7 +190,7 @@ pub fn waiting(
     })
 }
 
-/// 推進する担当の、取り組み中のGoalで、結んだTaskがすべて終わったもの。送れないTaskのことは、あっても
+/// 推進する担当の、取り組み中のGoalで、結んだTaskがないか、すべて終わったもの。送れないTaskのことは、あっても
 /// なくても、同じに答える
 fn goals(view: &DbView, reader: &Reader, who: ActorId) -> Result<(Vec<Item>, usize), Refusal> {
     let mut all = Vec::new();
@@ -209,7 +212,7 @@ fn goals(view: &DbView, reader: &Reader, who: ActorId) -> Result<(Vec<Item>, usi
             tasks.retain(|own| own.audience.readable(reader));
         }
         let over = [TaskState::Done, TaskState::Cancelled].map(State::Task);
-        if tasks.is_empty() || !tasks.iter().all(|own| over.contains(&own.state)) {
+        if !tasks.iter().all(|own| over.contains(&own.state)) {
             continue;
         }
         if !open {
@@ -224,9 +227,16 @@ fn goals(view: &DbView, reader: &Reader, who: ActorId) -> Result<(Vec<Item>, usi
         let now = reference(own.obj, versions(&object).now);
         let json = json!({
             "ref": now, "title": title, "rev": head(&object).rev.0,
-            "message": "結んだTaskは、すべて終わっている。次の手を決める",
+            "message": match tasks.is_empty() {
+                true => "まだTaskがない。次の手を決める",
+                false => "結んだTaskは、すべて終わっている。次の手を決める",
+            },
         });
-        let last = tasks.iter().map(|own| own.updated).max();
+        // 次の手を待ち始めた時
+        let last = match tasks.iter().map(|own| own.updated).max() {
+            Some(last) => last,
+            None => view.turned_at(own.obj)?.ok_or_else(broken)?,
+        };
         let item = Item {
             json,
             own: now,

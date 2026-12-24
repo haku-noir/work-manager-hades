@@ -832,19 +832,32 @@ fn wmh_15_next_agrees_with_starting_a_run() {
     claude.refused("next", &[], None, "invalid_input");
 }
 
-/// 結んだTaskがすべて終わっても取り組み中のGoalは、推進する担当に示す。送れないTaskが残っていても、同じ
+/// 取り組み中のGoalは、結んだTaskがないときと、すべて終わったときに、推進する担当に示す。文で、どちらかが
+/// 分かる。送れないTaskは、ないものとして決める（WMH-17）
 #[test]
 fn goals_without_open_tasks_come_to_the_assignee() {
+    const NONE: &str = "まだTaskがない";
+    const OVER: &str = "結んだTaskは、すべて終わっている";
     let (place, person, agent) = team();
     let human = place.with(&HUMAN);
     let me = ["--as", person.as_str()];
-    let goal = json!({"title": "目標", "outcome": "成果", "assignee": agent, "criteria": [{"text": "条件"}]});
-    let goal = human.make("goal add", &me, goal);
-    human.ok("goal start", &[&goal, "--as", &person], None);
+    let add = |title: &str| {
+        let goal = json!({"title": title, "outcome": "成果", "assignee": agent, "criteria": [{"text": "条件"}]});
+        human.make("goal add", &me, goal)
+    };
+    let goal = add("目標");
     let goals = |env: &[(&str, &str)]| {
         let got = place.with(env).ok("next", &["--as", &agent], None);
-        refs(&got["data"]["goals"])
+        assert_eq!(got["more"]["withheld"], 0);
+        let all = got["data"]["goals"].as_array().unwrap().iter();
+        let part = |own: &Value| {
+            let word = own["message"].as_str().unwrap();
+            let word = word.split('。').next().unwrap();
+            (own["title"].as_str().unwrap().to_owned(), word.to_owned())
+        };
+        all.map(part).collect::<Vec<_>>()
     };
+    let row = |title: &str, word: &str| (title.to_owned(), word.to_owned());
     let task = |ai: Value| {
         human.make(
             "task add",
@@ -852,20 +865,142 @@ fn goals_without_open_tasks_come_to_the_assignee() {
             json!({"title": "作業", "goals": [goal], "ai": ai}),
         )
     };
-    assert_eq!(goals(&CLAUDE), [""; 0]);
-    let own = task(open());
-    assert_eq!(goals(&CLAUDE), [""; 0]);
-    human.ok(
-        "task cancel",
-        &[&own, "--as", &person, "--reason", "不要"],
-        None,
+    let cancel = |own: &str| {
+        let args = [own, "--as", &person, "--reason", "不要"];
+        human.ok("task cancel", &args, None);
+    };
+    // 候補の間は、まだ取り組まない
+    assert_eq!(goals(&CLAUDE), []);
+    human.ok("goal start", &[&goal, "--as", &person], None);
+    assert_eq!(goals(&CLAUDE), [row("目標", NONE)]);
+
+    // 送れないTaskだけなら、ないのと同じに答える
+    let secret = task(no_codex());
+    assert_eq!(
+        (goals(&CLAUDE), goals(&CODEX)),
+        (vec![], vec![row("目標", NONE)])
     );
-    assert_eq!(goals(&CLAUDE), [format!("{goal}@1")]);
+    cancel(&secret);
+    assert_eq!(
+        (goals(&CLAUDE), goals(&CODEX)),
+        (vec![row("目標", OVER)], vec![row("目標", NONE)])
+    );
+
+    // 送れるTaskがあれば、そのTaskだけで決まる
+    let own = task(open());
+    assert_eq!((goals(&CLAUDE), goals(&CODEX)), (vec![], vec![]));
+    cancel(&own);
+    assert_eq!(goals(&CLAUDE), [row("目標", OVER)]);
     task(no_codex());
     assert_eq!(
         (goals(&CLAUDE), goals(&CODEX)),
-        (vec![], vec![format!("{goal}@1")])
+        (vec![], vec![row("目標", OVER)])
     );
+
+    // 任されたばかりの目標を、先にする
+    let late = add("後の目標");
+    human.ok("goal start", &[&late, "--as", &person], None);
+    assert_eq!(goals(&CODEX), [row("後の目標", NONE), row("目標", OVER)]);
+    human.ok(
+        "goal abandon",
+        &[&late, "--as", &person, "--reason", "やめる"],
+        None,
+    );
+    assert_eq!(goals(&CODEX), [row("目標", OVER)]);
+}
+
+/// 差し戻されたままのTaskに、その報告を示す。直す間（新しい実行、失敗の報告、担当の交代、定義の変更）は
+/// 残り、受入待ちになるか、中止すると消える。報告を送れなければ、伏せたことだけを示す（WMH-17）
+#[test]
+fn next_names_the_report_that_was_returned() {
+    let (place, person, agent) = team();
+    let (human, claude) = (place.with(&HUMAN), place.with(&CLAUDE));
+    let them = ["--as", agent.as_str()];
+    let input = json!({
+        "title": "作業", "purpose": "目的", "conditions": ["条件"], "assignee": agent, "ready": true,
+        "ai": open(),
+    });
+    let task = human.make("task add", &["--as", &person], input);
+    let act = |op: &str, args: &[&str]| {
+        claude.ok(op, &[&[task.as_str()], &them[..], args].concat(), None)
+    };
+    let judge = |op: &str, args: &[&str]| {
+        let own = human.ok("show", &[&task, "--as", &person], None);
+        let rev = own["data"]["items"][0]["rev"].to_string();
+        let args = [&[task.as_str(), "--as", &person, "--expect", &rev], args].concat();
+        human.ok(op, &args, None)
+    };
+    let report = |result: &str, ai: Value| {
+        let input =
+            json!({"result": result, "summary": "要点", "body": "本文", "ai": ai}).to_string();
+        let args = [&[task.as_str()], &them[..]].concat();
+        let own = claude.ok("run report", &args, Some(&input));
+        let items = own["data"]["items"].as_array().unwrap().iter();
+        let mut items = items.map(|own| own["ref"].as_str().unwrap());
+        items
+            .find(|own| own.starts_with("wmh:report/"))
+            .unwrap()
+            .to_owned()
+    };
+    let row = |env: &[(&str, &str)]| {
+        let got = place.with(env).ok("next", &them, None);
+        let own = &got["data"]["tasks"][0];
+        (own["returned"].clone(), own["hidden"].clone())
+    };
+    let seen = || row(&CLAUDE);
+    let none = (Value::Null, Value::Null);
+    act("task take", &[]);
+    assert_eq!(seen(), none);
+    let first = report("succeeded", no_codex());
+    assert_eq!(seen(), none);
+
+    judge("task return", &["--reason", "足りない"]);
+    let told = (json!(first), Value::Null);
+    assert_eq!(seen(), told);
+    assert_eq!(row(&CODEX), (Value::Null, json!(["returned"])));
+    // 直している間は、残る
+    act("run start", &[]);
+    assert_eq!(seen(), told);
+    report("failed", open());
+    assert_eq!(seen(), told);
+    human.ok(
+        "task edit",
+        &[&task, "--as", &person, "--purpose", "次の目的"],
+        None,
+    );
+    let leave = json!({"assignee": null}).to_string();
+    let args = [&[task.as_str()], &them[..]].concat();
+    claude.ok("task edit", &args, Some(&leave));
+    act("task take", &[]);
+    assert_eq!(seen(), told);
+
+    // 報告し直すと消え、また差し戻されると、新しい方を示す
+    let second = report("succeeded", open());
+    assert_eq!(seen(), none);
+    judge("task return", &["--reason", "まだ足りない"]);
+    assert_eq!(seen(), (json!(second), Value::Null));
+    let third = report("succeeded", open());
+    judge("task accept", &["--report", &third]);
+    // 受入の取り消しも、差し戻しと同じ
+    human.ok(
+        "task correct",
+        &[&task, "--as", &person, "--reason", "違った"],
+        None,
+    );
+    assert_eq!(seen(), (json!(third), Value::Null));
+
+    // 中止して戻したら、頼み直しになる
+    human.ok(
+        "task cancel",
+        &[&task, "--as", &person, "--reason", "止める"],
+        None,
+    );
+    human.ok(
+        "task reopen",
+        &[&task, "--as", &person, "--reason", "戻す"],
+        None,
+    );
+    assert_eq!(seen(), none);
 }
 
 // ---- 渡す仕事 ----

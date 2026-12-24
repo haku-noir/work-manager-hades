@@ -330,12 +330,8 @@ fn people_make_a_film_from_init_to_achievement() {
     let mine = part(&second.read("next", &[]), "title: 編集する");
     assert_eq!(field(&mine, "can_start"), "はい");
     let task = field(&mine, "ref");
-    // 差し戻された理由と、直す成果物は、前の報告にある
-    let old = part(
-        &second.read("list", &["report", "--state", "returned"]),
-        "編集する",
-    );
-    let old = second.read("show", &[&field(&old, "ref")]);
+    // 差し戻された理由と、直す成果物は、`next` が示す、前の報告にある
+    let old = second.read("show", &[&field(&mine, "returned")]);
     assert!(old.contains("30秒を超えている"));
     assert_eq!(field(&old, "executor"), editor.me);
     let film_file = Regex::new("wmh:artifact/[0-9A-Z]{26}").unwrap();
@@ -445,9 +441,9 @@ fn agents_make_a_tool_from_init_to_achievement() {
         None,
     );
 
-    // ディレクターは、担当の目標を一覧で知り、内容を読んで、リードに頼む
-    let mine = director.ok("list", &["goal", "--assignee", &director.me], None);
-    let goal = plain(mine["items"][0]["ref"].as_str().unwrap());
+    // ディレクターは、任された目標を `next` で知り、内容を読んで、リードに頼む
+    let mine = director.ok("next", &[], None);
+    let goal = plain(mine["goals"][0]["ref"].as_str().unwrap());
     let brief = director.ok("brief", &[&goal], None);
     let text_of = |own: &Value, name: &str| text(&own["sections"][name]["text"]);
     assert_eq!(text_of(&brief, "outcome"), "表のファイルを、画面で読める");

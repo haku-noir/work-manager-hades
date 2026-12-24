@@ -53,6 +53,18 @@ impl DbView<'_> {
         Ok(all)
     }
 
+    /// 差し戻されたままの報告。差し戻しか、受入の取り消しで作業中に戻ってから、受入待ちにも中止にもなって
+    /// いない間だけある
+    pub fn still_returned(&self, task: TaskId) -> Result<Option<ReportId>, StoreError> {
+        let sql = "SELECT own.id FROM reports own WHERE own.task = ?1 AND NOT EXISTS (
+                     SELECT 1 FROM events WHERE obj_kind = 'task' AND obj_id = ?1
+                       AND to_value IN ('state:in_review', 'state:cancelled')
+                       AND seq > (SELECT max(seq) FROM events WHERE op_id = own.returned_op))
+                   AND own.returned_op IS NOT NULL";
+        let mut found = self.all(sql, [task.0.to_string()], |row| ulid(row, "id"))?;
+        Ok(found.pop().map(ReportId))
+    }
+
     /// 対象が、今の状態になった時刻。作ってから移っていなければ、作った時刻
     pub fn turned_at(&self, obj: Obj) -> Result<Option<Time>, StoreError> {
         let sql = "SELECT at FROM events LEFT JOIN acts USING (op_id)

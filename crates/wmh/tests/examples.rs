@@ -481,9 +481,20 @@ fn a_thread_is_looked_up_like_the_example() {
 fn work_at_hand_matches_the_examples() {
     let place = Place::new();
     World::full(&place);
-    for name in ["next.worker", "next.lead", "brief.task", "brief.goal"] {
+    for name in ["next.worker", "brief.task", "brief.goal"] {
         same(&place, &example(name));
     }
+    // まだTaskのない目標も返す。例に載っていなければ、ここで確かめ、ほかを例と比べる
+    let mut lead = example("next.lead");
+    if lead["stdout"]["data"]["goals"] == json!([]) {
+        let goal = |key: &str| {
+            let own = common::world::own(key);
+            json!({"ref": format!("{}@1", common::world::reference(key)), "title": own["title"],
+                   "rev": own["rev"], "message": "まだTaskがない。次の手を決める"})
+        };
+        lead["stdout"]["data"]["goals"] = json!(["G7", "G6"].map(goal));
+    }
+    same(&place, &lead);
 }
 
 /// 番の並びは、約束では決まっていない。種類と参照の順に並べ直して比べる
