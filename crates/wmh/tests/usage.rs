@@ -4526,3 +4526,35 @@ fn what_is_left_out_is_named() {
         "conflict",
     );
 }
+
+/// 履歴では、依存と内容の元を、親や参照と見分けられる。送れない相手は伏せる（WMH-17）
+#[test]
+fn history_tells_dependencies_and_origins_apart() {
+    let (place, person, _) = team();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let open = json!({"all": "allow"});
+    let [task, before, origin] = ["作業", "先の作業", "元の作業"]
+        .map(|title| human.make("task add", &me, json!({"title": title, "ai": open})));
+    let depend = [&task, "--as", &person, "--on", &before, "--kind", "done"];
+    human.ok("task depend", &depend, None);
+    let input = json!({"purpose": "目的", "derived_from": [origin]}).to_string();
+    human.ok("task edit", &[&task, "--as", &person], Some(&input));
+    let links = |env: &[(&str, &str)]| {
+        let own = place.with(env).ok("history", &[&task], None);
+        let events = own["data"]["events"].as_array().unwrap().iter();
+        let events = events.filter(|own| own["type"] == "link");
+        let part = |own: &Value| json!([own["field"], own["to"], own["hidden"]]);
+        json!(events.map(part).collect::<Vec<_>>())
+    };
+    let from = json!(["derived_from", origin, null]);
+    assert_eq!(links(&CLAUDE), json!([["dependency", before, null], from]));
+    let args = [&before, "--as", &person, "--linked", "no"];
+    human.ok(
+        "visibility",
+        &args,
+        Some(&json!({"ai": no_codex()}).to_string()),
+    );
+    let codex = links(&[("WMH_FOR", "ai:codex")]);
+    assert_eq!(codex, json!([["dependency", null, ["to"]], from]));
+}
