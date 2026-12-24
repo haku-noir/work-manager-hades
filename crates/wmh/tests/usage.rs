@@ -670,7 +670,7 @@ fn wmh_17_nothing_of_a_withheld_object_is_shown() {
         linked: None,
         reason: None,
     };
-    world.step(0, 90, &[], Op::Visibility(loosen));
+    world.step(0, 90, Op::Visibility(loosen));
 
     let codex = [("WMH_FOR", "ai:codex")];
     let own = place
@@ -1421,7 +1421,7 @@ fn wmh_17_a_report_does_not_give_away_its_task() {
         linked: None,
         reason: None,
     };
-    world.step(0, 90, &[], Op::Visibility(loosen));
+    world.step(0, 90, Op::Visibility(loosen));
 
     let codex = place.with(&[("WMH_FOR", "ai:codex")]);
     let own = codex.ok("show", &[&loosened, &task, &shut, &hidden], None);
@@ -1493,7 +1493,7 @@ fn set_ai(world: &mut World, all: &[&String], ai: Ai, reason: Option<&str>) {
         linked: Some(false),
         reason: reason.map(Into::into),
     };
-    world.step(0, 90, &[], Op::Visibility(change));
+    world.step(0, 90, Op::Visibility(change));
 }
 
 fn open_ai() -> Ai {
@@ -2849,8 +2849,8 @@ fn history_shows_what_a_link_points_to() {
         }
     };
     for to in [path, &hidden] {
-        world.step(0, 90, &[], Op::LinkAdd(step(to)));
-        world.step(0, 91, &[], Op::LinkRemove(step(to)));
+        world.step(0, 90, Op::LinkAdd(step(to)));
+        world.step(0, 91, Op::LinkRemove(step(to)));
     }
     let read = |env: &[(&str, &str)], more: &[&str]| {
         let own = place

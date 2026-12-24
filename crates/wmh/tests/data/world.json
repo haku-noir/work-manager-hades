@@ -1,0 +1,2131 @@
+{
+ "made_from": "206600ae54f6c58256e0df2365cb2cc06ab4ae67c397132e987bb3a8f8b92e9a",
+ "objects": {
+  "U": {
+   "kind": "actor",
+   "id": "01QAP30VM0M9AH7HZ0YVNAG2HK",
+   "title": "利用者",
+   "state": "active",
+   "version": null,
+   "rev": 1,
+   "updated": 0,
+   "created": 0,
+   "summary": null,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "actor_kind": "person",
+   "admin": true,
+   "by": null,
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "D": {
+   "kind": "actor",
+   "id": "01QAP32P707WWXBGT8WPVST1Q8",
+   "title": "ディレクター",
+   "state": "active",
+   "version": null,
+   "rev": 1,
+   "updated": 1,
+   "created": 1,
+   "summary": null,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "actor_kind": "agent",
+   "admin": false,
+   "by": "U",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "L": {
+   "kind": "actor",
+   "id": "01QAP34GT0EBFWZC64E2P2AQ6Y",
+   "title": "リード",
+   "state": "active",
+   "version": null,
+   "rev": 1,
+   "updated": 2,
+   "created": 2,
+   "summary": null,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "actor_kind": "agent",
+   "admin": false,
+   "by": "U",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "K": {
+   "kind": "actor",
+   "id": "01QAP36BD0GTZ9MNBP5MRPMC16",
+   "title": "実装担当",
+   "state": "active",
+   "version": null,
+   "rev": 1,
+   "updated": 3,
+   "created": 3,
+   "summary": null,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "actor_kind": "agent",
+   "admin": false,
+   "by": "L",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "X": {
+   "kind": "actor",
+   "id": "01QAP386009DMAPE27ZVD7TV32",
+   "title": "索引作り",
+   "state": "active",
+   "version": null,
+   "rev": 1,
+   "updated": 4,
+   "created": 4,
+   "summary": null,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "actor_kind": "automation",
+   "admin": false,
+   "by": "U",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "Y": {
+   "kind": "actor",
+   "id": "01QAP3BV6033TKGKARQJRVQ85W",
+   "title": "ACZの自動処理",
+   "state": "active",
+   "version": null,
+   "rev": 1,
+   "updated": 6,
+   "created": 6,
+   "summary": null,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "actor_kind": "automation",
+   "admin": false,
+   "by": "U",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "P": {
+   "kind": "project",
+   "id": "01QAP3A0K0BHHE14DRR1B5Y6XF",
+   "title": "写真整理アプリ",
+   "state": "active",
+   "version": null,
+   "rev": 1,
+   "updated": 5,
+   "created": 5,
+   "summary": "手元の写真を整理して探すアプリ",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "G1": {
+   "kind": "goal",
+   "id": "01QAP3K5J0FDVRWK0X3WSWJ331",
+   "title": "撮った日で写真を探せる",
+   "state": "active",
+   "version": 1,
+   "rev": 5,
+   "updated": 20,
+   "created": 10,
+   "summary": "撮った日を手がかりに、目当ての写真を見つけられる",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "owner": "U",
+   "by": "D",
+   "source": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=3",
+   "assignee": "L",
+   "projects": [
+    "P"
+   ],
+   "outcome": "利用者が、撮った日を手がかりに、目当ての写真を見つけられる",
+   "scope": "一覧の画面と並べ替え",
+   "out": "地図での検索",
+   "criteria": [
+    {
+     "id": "01QAP32P70T3V33JGXVEMDPEYF",
+     "text": "撮影日のない写真も、抜けずに一覧に出る",
+     "key": "c1",
+     "rest": [
+      "unknown",
+      [],
+      null
+     ]
+    },
+    {
+     "id": "01QAP32P70KG5BWME6WSJNV0EY",
+     "text": "試した3人の全員が、目当ての写真を1分以内に見つける",
+     "key": "c2",
+     "rest": [
+      "unknown",
+      [],
+      null
+     ]
+    }
+   ],
+   "conditions": [],
+   "waits": []
+  },
+  "G2": {
+   "kind": "goal",
+   "id": "01QAP3N050933E7M22CJFFDBEA",
+   "title": "取り込みを待たずに写真を見られる",
+   "state": "active",
+   "version": 1,
+   "rev": 9,
+   "updated": 95,
+   "created": 11,
+   "summary": "取り込みの途中でも一覧を使える",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "owner": "U",
+   "by": "D",
+   "source": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=4",
+   "assignee": "L",
+   "projects": [
+    "P"
+   ],
+   "outcome": "取り込みが終わる前から、写真の一覧を使える",
+   "scope": "取り込み中の一覧",
+   "out": "取り込みそのものの高速化",
+   "criteria": [
+    {
+     "id": "01QAP32P70FGE9FQRQR1K94J12",
+     "text": "1000枚の取り込み中も、一覧が5秒以内に開く",
+     "key": "c3",
+     "rest": [
+      "met",
+      [
+       [
+        "R4",
+        null
+       ]
+      ],
+      "L"
+     ]
+    }
+   ],
+   "conditions": [],
+   "waits": []
+  },
+  "G3": {
+   "kind": "goal",
+   "id": "01QAP3PTR01QR3DDHR0XYMQ1GJ",
+   "title": "家族と写真を分けて持てる",
+   "state": "candidate",
+   "version": null,
+   "rev": 2,
+   "updated": 30,
+   "created": 12,
+   "summary": null,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "owner": "U",
+   "by": "D",
+   "source": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=5",
+   "assignee": "L",
+   "projects": [
+    "P"
+   ],
+   "outcome": "家族ごとに、見える写真を分けられる",
+   "scope": null,
+   "out": null,
+   "criteria": [
+    {
+     "id": "01QAP32P70009A7YG01HEW4VQ6",
+     "text": "二人の利用者に、それぞれの写真だけが出る",
+     "key": "c4",
+     "rest": [
+      "unknown",
+      [],
+      null
+     ]
+    }
+   ],
+   "conditions": [],
+   "waits": []
+  },
+  "G4": {
+   "kind": "goal",
+   "id": "01QAP3RNB0JY22BY07GMYNPHDA",
+   "title": "動画も並べる",
+   "state": "abandoned",
+   "version": 1,
+   "rev": 4,
+   "updated": 40,
+   "created": 13,
+   "summary": null,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "owner": "U",
+   "by": "D",
+   "source": null,
+   "assignee": "L",
+   "projects": [
+    "P"
+   ],
+   "outcome": "動画も同じ一覧に出る",
+   "scope": null,
+   "out": null,
+   "criteria": [
+    {
+     "id": "01QAP32P70T2ZKWVQ1TSMDW669",
+     "text": "動画も撮った日で並ぶ",
+     "key": "c5",
+     "rest": [
+      "unknown",
+      [],
+      null
+     ]
+    }
+   ],
+   "conditions": [],
+   "waits": []
+  },
+  "G5": {
+   "kind": "goal",
+   "id": "01QAP3TFY08GC57GP83SJY5CTE",
+   "title": "印刷する写真を選べる",
+   "state": "achieved",
+   "version": 1,
+   "rev": 5,
+   "updated": 29,
+   "created": 14,
+   "summary": "選んだ写真を、印刷する一覧に入れられる",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "owner": "U",
+   "by": "U",
+   "source": null,
+   "assignee": "L",
+   "projects": [
+    "P"
+   ],
+   "outcome": "選んだ写真が、印刷する一覧に残る",
+   "scope": null,
+   "out": null,
+   "achieved": 29,
+   "criteria": [
+    {
+     "id": "01QAP32P70DPTKS7AT5JKJN1EX",
+     "text": "選んだ写真が、開き直しても一覧に残る",
+     "key": "c6",
+     "rest": [
+      "met",
+      [
+       [
+        "N5",
+        1
+       ]
+      ],
+      "L"
+     ]
+    }
+   ],
+   "conditions": [],
+   "waits": []
+  },
+  "G6": {
+   "kind": "goal",
+   "id": "01QAP3WAH0F06NB2Z6JR5581JF",
+   "title": "アルバムを注文できる",
+   "state": "active",
+   "version": 1,
+   "rev": 3,
+   "updated": 26,
+   "created": 15,
+   "summary": "選んだ写真で、アルバムを注文する",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "owner": "U",
+   "by": "U",
+   "source": null,
+   "assignee": "L",
+   "projects": [
+    "P"
+   ],
+   "outcome": "選んだ写真から、アルバムの注文まで進める",
+   "scope": null,
+   "out": null,
+   "criteria": [
+    {
+     "id": "01QAP32P70YA6NP3BFHFGDN126",
+     "text": "印刷する写真を選べるようになっている",
+     "key": "c7",
+     "rest": [
+      "unknown",
+      [],
+      null
+     ]
+    }
+   ],
+   "conditions": [],
+   "waits": []
+  },
+  "T1": {
+   "kind": "task",
+   "id": "01QAP45FG03Y9P0FDN7FXDBJ93",
+   "title": "撮った日で並べ替える",
+   "state": "in_progress",
+   "version": 2,
+   "rev": 12,
+   "updated": 60,
+   "created": 20,
+   "summary": "一覧を、撮った日の順に並べ替えられるようにする",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "goals": [
+    "G1"
+   ],
+   "projects": [
+    "P"
+   ],
+   "parent": null,
+   "children": [
+    "T2",
+    "T3",
+    "T4"
+   ],
+   "depends": [],
+   "waits": [],
+   "runs": [],
+   "review": null,
+   "accept": null,
+   "inputs": [],
+   "into": null,
+   "scope": "一覧の画面",
+   "out": "写真の編集",
+   "source": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=7",
+   "purpose": "目当ての写真を、撮った日から探せるようにする",
+   "conditions": [
+    {
+     "id": "01QAP32P70DAWZ3TWFFMSRHX7S",
+     "text": "新しい順と古い順を選べる",
+     "key": "k1",
+     "rest": []
+    },
+    {
+     "id": "01QAP32P7005FQWTY5NTQMGDS4",
+     "text": "撮影日のない写真も一覧に出る",
+     "key": "k2",
+     "rest": []
+    }
+   ],
+   "owner": "U",
+   "by": "D",
+   "assignee": "L",
+   "criteria": []
+  },
+  "T2": {
+   "kind": "task",
+   "id": "01QAP4EMF01XGQQACED87M4S8Q",
+   "title": "撮影日を読み取る",
+   "state": "in_review",
+   "version": 2,
+   "rev": 17,
+   "updated": 90,
+   "created": 25,
+   "summary": "写真に記録された撮影日を読み取る",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "goals": [],
+   "projects": [
+    "P"
+   ],
+   "parent": "T1",
+   "children": [],
+   "depends": [],
+   "waits": [],
+   "runs": [
+    "E1",
+    "E2"
+   ],
+   "review": "R2",
+   "accept": null,
+   "inputs": [
+    [
+     "N1",
+     2
+    ]
+   ],
+   "into": "写真整理アプリ main",
+   "scope": "写真ファイルの読み取り",
+   "out": "日付の書き換え",
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=4",
+   "purpose": "並べ替えに使う日付を得る",
+   "conditions": [
+    {
+     "id": "01QAP32P705X855JFX2PRSM665",
+     "text": "撮影日のある写真は、その日付を読み取る",
+     "key": "k3",
+     "rest": []
+    },
+    {
+     "id": "01QAP32P70JG4HVNJA47ZYJGGM",
+     "text": "撮影日のない写真は、日付なしとして残す",
+     "key": "k4",
+     "rest": []
+    }
+   ],
+   "owner": "L",
+   "by": "L",
+   "assignee": "K",
+   "criteria": []
+  },
+  "T3": {
+   "kind": "task",
+   "id": "01QAP4GF20BQB7YZXSRMMWPA14",
+   "title": "一覧に並べ替えを付ける",
+   "state": "in_progress",
+   "version": 1,
+   "rev": 6,
+   "updated": 70,
+   "created": 26,
+   "summary": "一覧の画面に、並べ替えの選択を付ける",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "goals": [],
+   "projects": [
+    "P"
+   ],
+   "parent": "T1",
+   "children": [],
+   "depends": [
+    [
+     "T2",
+     "integrated",
+     false
+    ]
+   ],
+   "waits": [
+    {
+     "id": "01QAP71160C32NJ3VJXVS95YAM",
+     "row": [
+      "w1",
+      "question",
+      "Q1",
+      null,
+      true,
+      false
+     ]
+    }
+   ],
+   "runs": [],
+   "review": null,
+   "accept": null,
+   "inputs": [],
+   "into": null,
+   "scope": "一覧の画面",
+   "out": null,
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=4",
+   "purpose": "利用者が順を選べるようにする",
+   "conditions": [
+    {
+     "id": "01QAP32P70H3DZC4MQ5HCMMB1F",
+     "text": "選んだ順が、開き直しても残る",
+     "key": "k5",
+     "rest": []
+    }
+   ],
+   "owner": "L",
+   "by": "L",
+   "assignee": "K",
+   "criteria": []
+  },
+  "T4": {
+   "kind": "task",
+   "id": "01QAP4J9N027Q5X6QKXV0DRPQT",
+   "title": "試した結果をまとめる",
+   "state": "draft",
+   "version": null,
+   "rev": 2,
+   "updated": 28,
+   "created": 27,
+   "summary": null,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "goals": [],
+   "projects": [
+    "P"
+   ],
+   "parent": "T1",
+   "children": [],
+   "depends": [],
+   "waits": [],
+   "runs": [],
+   "review": null,
+   "accept": null,
+   "inputs": [],
+   "into": null,
+   "scope": null,
+   "out": null,
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=5",
+   "purpose": "達成の判断に使う",
+   "conditions": [],
+   "owner": "L",
+   "by": "L",
+   "assignee": null,
+   "criteria": []
+  },
+  "T5": {
+   "kind": "task",
+   "id": "01QAP4QSE0086G3SDS4SVT76BC",
+   "title": "取り込みの速さを測る",
+   "state": "in_progress",
+   "version": 1,
+   "rev": 6,
+   "updated": 80,
+   "created": 30,
+   "summary": "1000枚の写真で、取り込みにかかる時間を測る",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "goals": [
+    "G2"
+   ],
+   "projects": [
+    "P"
+   ],
+   "parent": null,
+   "children": [],
+   "depends": [],
+   "waits": [],
+   "runs": [
+    "E0",
+    "E3"
+   ],
+   "review": null,
+   "accept": null,
+   "inputs": [],
+   "into": null,
+   "scope": "1000枚の写真",
+   "out": "速くする作業",
+   "source": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=8",
+   "purpose": "待ち時間の目標を決める材料にする",
+   "conditions": [
+    {
+     "id": "01QAP32P703P9ATJV9GZX06HYC",
+     "text": "3回測った時間と、測った条件を報告する",
+     "key": "k6",
+     "rest": []
+    }
+   ],
+   "owner": "U",
+   "by": "D",
+   "assignee": "K",
+   "criteria": []
+  },
+  "T6": {
+   "kind": "task",
+   "id": "01QAP4SM10DPYTZ4XD3Z1QX67F",
+   "title": "取り込み中の表示を付ける",
+   "state": "done",
+   "version": 1,
+   "rev": 11,
+   "updated": 75,
+   "created": 31,
+   "summary": "取り込みの途中でも一覧を開けるようにする",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "goals": [
+    "G2"
+   ],
+   "projects": [
+    "P"
+   ],
+   "parent": null,
+   "children": [],
+   "depends": [],
+   "waits": [],
+   "runs": [
+    "E4"
+   ],
+   "review": null,
+   "accept": "R4",
+   "inputs": [],
+   "into": "写真整理アプリ main",
+   "scope": "一覧の画面",
+   "out": null,
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=6",
+   "purpose": "取り込みを待たずに見られるようにする",
+   "conditions": [
+    {
+     "id": "01QAP32P70ZE28S6DSMGZCF1KA",
+     "text": "取り込みの途中でも、読み終わった写真が出る",
+     "key": "k7",
+     "rest": []
+    }
+   ],
+   "owner": "L",
+   "by": "L",
+   "assignee": "K",
+   "criteria": []
+  },
+  "T7": {
+   "kind": "task",
+   "id": "01QAP4VEM0Y02YJFFF17VJWVGP",
+   "title": "使い方の文書を直す",
+   "state": "in_review",
+   "version": 1,
+   "rev": 7,
+   "updated": 85,
+   "created": 32,
+   "summary": "並べ替えの説明を足す",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "goals": [
+    "G1"
+   ],
+   "projects": [
+    "P"
+   ],
+   "parent": null,
+   "children": [],
+   "depends": [],
+   "waits": [],
+   "runs": [
+    "E5"
+   ],
+   "review": "R5",
+   "accept": null,
+   "inputs": [],
+   "into": null,
+   "scope": "使い方の文書",
+   "out": null,
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=7",
+   "purpose": "利用者が並べ替えに気付けるようにする",
+   "conditions": [
+    {
+     "id": "01QAP32P70B8YZH7D7QWHXE7P6",
+     "text": "並べ替えの手順が書かれている",
+     "key": "k8",
+     "rest": []
+    }
+   ],
+   "owner": "L",
+   "by": "L",
+   "assignee": "L",
+   "criteria": []
+  },
+  "T8": {
+   "kind": "task",
+   "id": "01QAP4X970C1FW3NNF782FNKMQ",
+   "title": "公開前の確かめ",
+   "state": "in_review",
+   "version": 1,
+   "rev": 9,
+   "updated": 88,
+   "created": 33,
+   "summary": "公開してよい状態かを確かめる",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "goals": [],
+   "projects": [
+    "P"
+   ],
+   "parent": null,
+   "children": [
+    "T9"
+   ],
+   "depends": [],
+   "waits": [],
+   "runs": [
+    "E6"
+   ],
+   "review": "R6",
+   "accept": null,
+   "inputs": [],
+   "into": null,
+   "scope": "公開する版",
+   "out": "公開の作業",
+   "source": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=8",
+   "purpose": "公開の判断に使う",
+   "conditions": [
+    {
+     "id": "01QAP32P70RF41RAWTKBMY6P6P",
+     "text": "確かめた項目と結果の一覧がある",
+     "key": "k9",
+     "rest": []
+    }
+   ],
+   "owner": "U",
+   "by": "D",
+   "assignee": "L",
+   "criteria": []
+  },
+  "T9": {
+   "kind": "task",
+   "id": "01QAP4Z3T0F2KRMKM2Q9TYKME5",
+   "title": "画面の文言を確かめる",
+   "state": "ready",
+   "version": 1,
+   "rev": 3,
+   "updated": 50,
+   "created": 34,
+   "summary": "画面の文言の誤りを探す",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "goals": [],
+   "projects": [
+    "P"
+   ],
+   "parent": "T8",
+   "children": [],
+   "depends": [],
+   "waits": [],
+   "runs": [],
+   "review": null,
+   "accept": null,
+   "inputs": [],
+   "into": null,
+   "scope": "すべての画面",
+   "out": null,
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=8",
+   "purpose": "誤字を公開前に直す",
+   "conditions": [
+    {
+     "id": "01QAP32P709BJ3ZP1NGJ2ACPR3",
+     "text": "見つけた誤りの一覧がある",
+     "key": "k10",
+     "rest": []
+    }
+   ],
+   "owner": "L",
+   "by": "L",
+   "assignee": null,
+   "criteria": []
+  },
+  "T10": {
+   "kind": "task",
+   "id": "01QAP50YD0YZQGVRVG66Y1A7R0",
+   "title": "地図で探す",
+   "state": "cancelled",
+   "version": 1,
+   "rev": 5,
+   "updated": 45,
+   "created": 35,
+   "summary": "地図から写真を探す",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "goals": [],
+   "projects": [
+    "P"
+   ],
+   "parent": null,
+   "children": [],
+   "depends": [],
+   "waits": [],
+   "runs": [],
+   "review": null,
+   "accept": null,
+   "inputs": [],
+   "into": null,
+   "scope": null,
+   "out": null,
+   "source": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=9",
+   "purpose": "場所から写真を探せるようにする",
+   "conditions": [
+    {
+     "id": "01QAP32P702E3PT1H7MJ7HK3JX",
+     "text": "地図に写真の数が出る",
+     "key": "k11",
+     "rest": []
+    }
+   ],
+   "owner": "U",
+   "by": "D",
+   "assignee": null,
+   "criteria": []
+  },
+  "T11": {
+   "kind": "task",
+   "id": "01QAP52S00D4C05T2MFT1RTWAY",
+   "title": "写真の向きをそろえる",
+   "state": "draft",
+   "version": null,
+   "rev": 1,
+   "updated": 36,
+   "created": 36,
+   "summary": "横向きの写真を正しい向きで出す",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "goals": [],
+   "projects": [
+    "P"
+   ],
+   "parent": null,
+   "children": [],
+   "depends": [],
+   "waits": [],
+   "runs": [],
+   "review": null,
+   "accept": null,
+   "inputs": [],
+   "into": null,
+   "scope": null,
+   "out": null,
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=9",
+   "purpose": "見やすくする",
+   "conditions": [
+    {
+     "id": "01QAP32P70B3G8YTDTGE3E5PW7",
+     "text": "横向きに撮った写真が正しい向きで出る",
+     "key": "k12",
+     "rest": []
+    }
+   ],
+   "owner": "L",
+   "by": "L",
+   "assignee": "K",
+   "criteria": []
+  },
+  "T12": {
+   "kind": "task",
+   "id": "01QAP54KK0HZABAVJDEZWYJXN4",
+   "title": "預かった写真で試す",
+   "state": "ready",
+   "version": 1,
+   "rev": 2,
+   "updated": 38,
+   "created": 37,
+   "summary": "預かった写真で並べ替えを試す",
+   "ai": {
+    "all": "allow",
+    "except": {
+     "codex": "deny"
+    }
+   },
+   "external": "none",
+   "goals": [],
+   "projects": [
+    "P"
+   ],
+   "parent": null,
+   "children": [],
+   "depends": [],
+   "waits": [],
+   "runs": [],
+   "review": null,
+   "accept": null,
+   "inputs": [
+    [
+     "N3",
+     1
+    ]
+   ],
+   "into": null,
+   "scope": null,
+   "out": null,
+   "source": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=10",
+   "purpose": "実際の写真で確かめる",
+   "conditions": [
+    {
+     "id": "01QAP32P70CXTEJYSJTHZ4X140",
+     "text": "気付いた点の一覧がある",
+     "key": "k13",
+     "rest": []
+    }
+   ],
+   "owner": "U",
+   "by": "D",
+   "assignee": null,
+   "criteria": []
+  },
+  "T13": {
+   "kind": "task",
+   "id": "01QAP56E608FAX80326Z8Z2KBA",
+   "title": "同じ写真をまとめる",
+   "state": "in_review",
+   "version": 2,
+   "rev": 10,
+   "updated": 92,
+   "created": 38,
+   "summary": "重なった写真を一つにまとめて出す",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "goals": [
+    "G1"
+   ],
+   "projects": [
+    "P"
+   ],
+   "parent": null,
+   "children": [],
+   "depends": [],
+   "waits": [],
+   "runs": [
+    "E7"
+   ],
+   "review": "R7",
+   "accept": null,
+   "inputs": [],
+   "into": null,
+   "scope": null,
+   "out": null,
+   "source": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=11",
+   "purpose": "一覧を見やすくする",
+   "conditions": [
+    {
+     "id": "01QAP32P707A6FX0EN0C1B0CED",
+     "text": "同じ写真は一つだけ出る",
+     "key": "k14",
+     "rest": []
+    },
+    {
+     "id": "01QAP32P70BFACMJBN62TB6J8E",
+     "text": "まとめた写真を元に戻せる",
+     "key": "k15",
+     "rest": []
+    }
+   ],
+   "owner": "U",
+   "by": "D",
+   "assignee": "K",
+   "criteria": []
+  },
+  "E0": {
+   "kind": "run",
+   "id": "01QAP5A3C009G6YFPF584F895T",
+   "title": "取り込みの速さを測る（1回目）",
+   "state": "interrupted",
+   "version": null,
+   "rev": 2,
+   "updated": 44,
+   "created": 40,
+   "summary": null,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "task": "T5",
+   "tver": 1,
+   "executor": "K",
+   "end": 44,
+   "report": "R0",
+   "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=8",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "R0": {
+   "kind": "report",
+   "id": "01QAP5HDR08GWY8J32Q1ECDN67",
+   "title": "取り込みの速さを測る（1回目）",
+   "state": "recorded",
+   "version": null,
+   "rev": 1,
+   "updated": 44,
+   "created": 44,
+   "summary": "写真が100枚しかなく、測れなかった",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "run": "E0",
+   "body": "用意した写真は100枚で、条件の1000枚に足りない。測る前に中断した。",
+   "artifacts": [],
+   "checked": null,
+   "unchecked": "取り込みにかかる時間",
+   "returned": null,
+   "by": "K",
+   "owner": "U",
+   "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=8",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "E1": {
+   "kind": "run",
+   "id": "01QAP5K8B048J9N9GZT9CMWM4H",
+   "title": "撮影日を読み取る（1回目）",
+   "state": "succeeded",
+   "version": null,
+   "rev": 2,
+   "updated": 55,
+   "created": 45,
+   "summary": null,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "task": "T2",
+   "tver": 1,
+   "executor": "K",
+   "end": 55,
+   "report": "R1",
+   "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=9",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "R1": {
+   "kind": "report",
+   "id": "01QAP65J90MY8KCVVFC80JAKPW",
+   "title": "撮影日を読み取る（1回目）",
+   "state": "returned",
+   "version": null,
+   "rev": 2,
+   "updated": 58,
+   "created": 55,
+   "summary": "撮影日のある写真の日付を読み取れる",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "run": "E1",
+   "body": "撮影日のある写真で、日付を読み取れることを確かめた。",
+   "artifacts": [
+    [
+     "A1",
+     1
+    ]
+   ],
+   "checked": "撮影日のある写真20枚",
+   "unchecked": "撮影日のない写真",
+   "returned": {
+    "by": "L",
+    "at": 58,
+    "op": "h3",
+    "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=11",
+    "reason": "撮影日のない写真の扱いが確かめられていない"
+   },
+   "by": "K",
+   "owner": "L",
+   "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=9",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "E2": {
+   "kind": "run",
+   "id": "01QAP6QW70E4X5QCPHE346GJ9Q",
+   "title": "撮影日を読み取る（2回目）",
+   "state": "succeeded",
+   "version": null,
+   "rev": 2,
+   "updated": 90,
+   "created": 65,
+   "summary": null,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "task": "T2",
+   "tver": 2,
+   "executor": "K",
+   "end": 90,
+   "report": "R2",
+   "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=13",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "R2": {
+   "kind": "report",
+   "id": "01QAP85N20TS9V05PV3PMFBCVF",
+   "title": "撮影日を読み取る（2回目）",
+   "state": "pending",
+   "version": null,
+   "rev": 1,
+   "updated": 90,
+   "created": 90,
+   "summary": "撮影日のない写真も、日付なしとして残る",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "run": "E2",
+   "body": "撮影日のある写真20枚と、ない写真5枚で確かめた。",
+   "artifacts": [
+    [
+     "A1",
+     2
+    ]
+   ],
+   "checked": "撮影日のある写真20枚、ない写真5枚",
+   "unchecked": "壊れた写真ファイル",
+   "returned": null,
+   "by": "K",
+   "owner": "L",
+   "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=13",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "E3": {
+   "kind": "run",
+   "id": "01QAP7KB4030T9KAQERAWWMDXX",
+   "title": "取り込みの速さを測る（2回目）",
+   "state": "running",
+   "version": null,
+   "rev": 1,
+   "updated": 80,
+   "created": 80,
+   "summary": null,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "task": "T5",
+   "tver": 1,
+   "executor": "K",
+   "end": null,
+   "report": null,
+   "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=16",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "E4": {
+   "kind": "run",
+   "id": "01QAP5WDA0VSWKQ8CK6320WJCS",
+   "title": "取り込み中の表示を付ける（1回目）",
+   "state": "succeeded",
+   "version": null,
+   "rev": 2,
+   "updated": 70,
+   "created": 50,
+   "summary": null,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "task": "T6",
+   "tver": 1,
+   "executor": "K",
+   "end": 70,
+   "report": "R4",
+   "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=10",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "R4": {
+   "kind": "report",
+   "id": "01QAP71160XHZ012TZ9M2W8EJK",
+   "title": "取り込み中の表示を付ける（1回目）",
+   "state": "accepted",
+   "version": null,
+   "rev": 2,
+   "updated": 75,
+   "created": 70,
+   "summary": "取り込みの途中でも、一覧が2秒で開く",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "run": "E4",
+   "body": "1000枚の取り込み中に一覧を3回開き、どれも2秒以内だった。",
+   "artifacts": [
+    [
+     "A2",
+     1
+    ]
+   ],
+   "checked": "1000枚で3回",
+   "unchecked": null,
+   "returned": null,
+   "by": "K",
+   "owner": "L",
+   "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=10",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "E5": {
+   "kind": "run",
+   "id": "01QAP7FNY0XW4SZKPEDVPA6XVX",
+   "title": "使い方の文書を直す（1回目）",
+   "state": "succeeded",
+   "version": null,
+   "rev": 2,
+   "updated": 85,
+   "created": 78,
+   "summary": null,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "task": "T7",
+   "tver": 1,
+   "executor": "L",
+   "end": 85,
+   "report": "R5",
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=15",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "R5": {
+   "kind": "report",
+   "id": "01QAP7WG30V6HQ6SN1JQHEZVWC",
+   "title": "使い方の文書を直す（1回目）",
+   "state": "pending",
+   "version": null,
+   "rev": 1,
+   "updated": 85,
+   "created": 85,
+   "summary": "並べ替えの手順を足した",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "run": "E5",
+   "body": "使い方の文書に、並べ替えの手順を足した。",
+   "artifacts": [],
+   "checked": "手順どおりに操作できること",
+   "unchecked": null,
+   "returned": null,
+   "by": "L",
+   "owner": "L",
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=15",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "E6": {
+   "kind": "run",
+   "id": "01QAP7Q0A0P1SVK1B8RBZS2N4W",
+   "title": "公開前の確かめ（1回目）",
+   "state": "succeeded",
+   "version": null,
+   "rev": 2,
+   "updated": 88,
+   "created": 82,
+   "summary": null,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "task": "T8",
+   "tver": 1,
+   "executor": "L",
+   "end": 88,
+   "report": "R6",
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=16",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "R6": {
+   "kind": "report",
+   "id": "01QAP81ZW0AM595RSGN1QT18RM",
+   "title": "公開前の確かめ（1回目）",
+   "state": "pending",
+   "version": null,
+   "rev": 1,
+   "updated": 88,
+   "created": 88,
+   "summary": "12項目のうち11項目を確かめた",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "run": "E6",
+   "body": "画面の文言のほかは、確かめ終わった。",
+   "artifacts": [],
+   "checked": null,
+   "unchecked": "画面の文言",
+   "returned": null,
+   "by": "L",
+   "owner": "U",
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=16",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "E7": {
+   "kind": "run",
+   "id": "01QAP74PC0MAER9W0RBTP92YWC",
+   "title": "同じ写真をまとめる（1回目）",
+   "state": "succeeded",
+   "version": null,
+   "rev": 2,
+   "updated": 86,
+   "created": 72,
+   "summary": null,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "task": "T13",
+   "tver": 1,
+   "executor": "K",
+   "end": 86,
+   "report": "R7",
+   "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=14",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "R7": {
+   "kind": "report",
+   "id": "01QAP7YAP0WX45KSJWT7ZWJ0ZV",
+   "title": "同じ写真をまとめる（1回目）",
+   "state": "pending",
+   "version": null,
+   "rev": 1,
+   "updated": 86,
+   "created": 86,
+   "summary": "同じ写真は一つだけ出る",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "run": "E7",
+   "body": "同じ写真を2枚ずつ入れ、一つだけ出ることを確かめた。",
+   "artifacts": [],
+   "checked": "同じ写真10組",
+   "unchecked": null,
+   "returned": null,
+   "by": "K",
+   "owner": "U",
+   "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=14",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "Q1": {
+   "kind": "question",
+   "id": "01QAP6SPT06BC37WT8SRVQS363",
+   "title": "撮影日のない写真を、どこに並べるか",
+   "state": "open",
+   "version": 1,
+   "rev": 1,
+   "updated": 66,
+   "created": 66,
+   "summary": "並べ替えの作業が、この答えを待っている",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "qkind": "decide",
+   "owner": "K",
+   "by": "K",
+   "to": "U",
+   "text": "撮影日のない写真を、一覧のどこに出すかを決めてください。",
+   "options": [
+    "いちばん上",
+    "いちばん下",
+    "別の欄にまとめる"
+   ],
+   "recommended": 2,
+   "reason": "探している写真の邪魔になりにくいため",
+   "targets": [
+    [
+     "N1",
+     2
+    ]
+   ],
+   "links": [
+    "T3"
+   ],
+   "answers": [],
+   "person_only": false,
+   "conclusion": null,
+   "reflected": [],
+   "group": null,
+   "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=13",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "Q2": {
+   "kind": "question",
+   "id": "01QAP6JCE0H12RGTZ6SF7JGQ8R",
+   "title": "撮影日のない写真は、どのくらいあるか",
+   "state": "open",
+   "version": 1,
+   "rev": 2,
+   "updated": 64,
+   "created": 62,
+   "summary": null,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "qkind": "fact",
+   "owner": "L",
+   "by": "L",
+   "to": "K",
+   "text": "手元の写真で、撮影日のないものの割合を知りたい。",
+   "options": [],
+   "recommended": null,
+   "reason": null,
+   "targets": [],
+   "links": [
+    "T1"
+   ],
+   "answers": [
+    [
+     "answer",
+     "1000枚のうち34枚だった。",
+     "K",
+     1,
+     64
+    ]
+   ],
+   "person_only": false,
+   "conclusion": null,
+   "reflected": [],
+   "group": null,
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=12",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "Q3": {
+   "kind": "question",
+   "id": "01QAP5PXH0KZ2RY6NZ1N7H6HG9",
+   "title": "並べ替えの初めの順を、新しい順にするか",
+   "state": "resolved",
+   "version": 1,
+   "rev": 2,
+   "updated": 53,
+   "created": 47,
+   "summary": null,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "qkind": "decide",
+   "owner": "L",
+   "by": "L",
+   "to": "U",
+   "text": "一覧を開いたときの初めの順を決めてください。",
+   "options": [
+    "新しい順",
+    "古い順"
+   ],
+   "recommended": 1,
+   "reason": "最近の写真を探すことが多いため",
+   "targets": [],
+   "links": [
+    "T1"
+   ],
+   "answers": [],
+   "person_only": false,
+   "conclusion": {
+    "choice": 1,
+    "text": "新しい順にする。",
+    "decided": "U",
+    "recorded": "D",
+    "source": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=12",
+    "at": 53,
+    "record": "rec1"
+   },
+   "reflected": [
+    "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@1111aaaa2222bbbb3333cccc4444dddd5555eeee:docs/list.md"
+   ],
+   "group": null,
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=9",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "Q4": {
+   "kind": "question",
+   "id": "01QAP7N5Q0D1KB01R7ND4582T4",
+   "title": "測り終わった写真の写しを消してよいか",
+   "state": "open",
+   "version": 1,
+   "rev": 1,
+   "updated": 81,
+   "created": 81,
+   "summary": null,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "qkind": "decide",
+   "owner": "K",
+   "by": "K",
+   "to": "U",
+   "text": "元に戻せない操作のため、本人の答えが要ります。",
+   "options": [
+    "消してよい",
+    "残す"
+   ],
+   "recommended": 2,
+   "reason": "もう一度測ることがあるため",
+   "targets": [],
+   "links": [
+    "T5"
+   ],
+   "answers": [],
+   "person_only": true,
+   "conclusion": null,
+   "reflected": [],
+   "group": null,
+   "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=16",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "Q5": {
+   "kind": "question",
+   "id": "01QAP6CWN0M2694QZDHZYHE46K",
+   "title": "読み取り方の案を採ってよいか",
+   "state": "open",
+   "version": 1,
+   "rev": 1,
+   "updated": 59,
+   "created": 59,
+   "summary": null,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "qkind": "decide",
+   "owner": "L",
+   "by": "L",
+   "to": "U",
+   "text": "読み取り方の検討の結論を採ってよいかを決めてください。",
+   "options": [
+    "採る",
+    "採らない"
+   ],
+   "recommended": 1,
+   "reason": "読み取れない写真が最も少ないため",
+   "targets": [
+    [
+     "N1",
+     1
+    ]
+   ],
+   "links": [
+    "T2"
+   ],
+   "answers": [],
+   "person_only": false,
+   "conclusion": null,
+   "reflected": [],
+   "group": null,
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=11",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "N1": {
+   "kind": "doc",
+   "id": "01QAP5DRJ0PYFMEZVD8D8HC5AV",
+   "title": "撮影日の読み取り方の検討",
+   "state": "current",
+   "version": 2,
+   "rev": 3,
+   "updated": 61,
+   "created": 42,
+   "summary": "写真の中の記録を先に見て、なければ日付なしとする",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "body": "# 撮影日の読み取り方の検討\n\n写真の中の記録を先に見る。なければ、日付なしとする。ファイルの更新日は使わない。\n",
+   "by": "L",
+   "owner": "L",
+   "projects": [
+    "P"
+   ],
+   "replaced_by": null,
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=8",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "N2": {
+   "kind": "doc",
+   "id": "01QAP5BXZ059FGCGHD6PP8JXYB",
+   "title": "撮影日の読み取り方の初めの案",
+   "state": "replaced",
+   "version": 1,
+   "rev": 2,
+   "updated": 42,
+   "created": 41,
+   "summary": "ファイルの更新日を使う案",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "body": "# 初めの案\n\nファイルの更新日を撮影日とみなす。\n",
+   "by": "L",
+   "owner": "L",
+   "projects": [
+    "P"
+   ],
+   "replaced_by": "N1",
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=8",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "N3": {
+   "kind": "doc",
+   "id": "01QAP54KK05PG9W7XCE7RJAZGE",
+   "title": "預かった写真の一覧",
+   "state": "current",
+   "version": 1,
+   "rev": 1,
+   "updated": 37,
+   "created": 37,
+   "summary": "試すために預かった写真の一覧",
+   "ai": {
+    "all": "allow",
+    "except": {
+     "codex": "deny"
+    }
+   },
+   "external": "none",
+   "body": "# 預かった写真\n\n架空の一覧。\n",
+   "by": "U",
+   "owner": "U",
+   "projects": [
+    "P"
+   ],
+   "replaced_by": null,
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=7",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "A1": {
+   "kind": "artifact",
+   "id": "01QAP65J902THPX1QPZVAX8SFZ",
+   "title": "撮影日の読み取り",
+   "state": "available",
+   "version": 2,
+   "rev": 3,
+   "updated": 90,
+   "created": 55,
+   "summary": "撮影日を読み取る変更一式",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "akind": "code",
+   "owner": "L",
+   "by": "K",
+   "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=11",
+   "places": {
+    "1": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@1111aaaa2222bbbb3333cccc4444dddd5555eeee",
+    "2": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@2222bbbb3333cccc4444dddd5555eeee6666ffff"
+   },
+   "made": {
+    "1": "E1",
+    "2": "E2"
+   },
+   "integrated": [],
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "A2": {
+   "kind": "artifact",
+   "id": "01QAP71160S0V1Z6T6HSMCGVD0",
+   "title": "取り込み中の表示",
+   "state": "available",
+   "version": 1,
+   "rev": 2,
+   "updated": 76,
+   "created": 70,
+   "summary": "取り込み中の一覧の変更一式",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "akind": "code",
+   "owner": "L",
+   "by": "K",
+   "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=14",
+   "places": {
+    "1": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@1111aaaa2222bbbb3333cccc4444dddd5555eeee"
+   },
+   "made": {
+    "1": "E4"
+   },
+   "integrated": [
+    [
+     1,
+     "写真整理アプリ main",
+     "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa",
+     76
+    ]
+   ],
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "A3": {
+   "kind": "artifact",
+   "id": "01QAP47A302ECB6XQXSKH5RPJK",
+   "title": "試写の映像",
+   "state": "available",
+   "version": 2,
+   "rev": 3,
+   "updated": 24,
+   "created": 21,
+   "summary": "並べ替えの説明の動画",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "akind": "video",
+   "owner": "L",
+   "by": "L",
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=5",
+   "places": {
+    "1": "file:preview/0401-1.mp4",
+    "2": "file:preview/0401-2.mp4"
+   },
+   "made": {
+    "1": null,
+    "2": null
+   },
+   "integrated": [],
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "N4": {
+   "kind": "doc",
+   "id": "01QAP494P0WJ3JT3MHRVEQ50GB",
+   "title": "1回目の試写で気付いた点",
+   "state": "current",
+   "version": 1,
+   "rev": 1,
+   "updated": 22,
+   "created": 22,
+   "summary": "第1版の映像について",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "body": "# 1回目\n\n説明が長い。\n",
+   "by": "L",
+   "owner": "L",
+   "projects": [
+    "P"
+   ],
+   "replaced_by": null,
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=4",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "N5": {
+   "kind": "doc",
+   "id": "01QAP4CSW0NWS8TG6Q9DFGSD9V",
+   "title": "2回目の試写で気付いた点",
+   "state": "current",
+   "version": 1,
+   "rev": 1,
+   "updated": 24,
+   "created": 24,
+   "summary": "第2版の映像について",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "body": "# 2回目\n\n並べ替えの場面が速すぎる。\n",
+   "by": "L",
+   "owner": "L",
+   "projects": [
+    "P"
+   ],
+   "replaced_by": null,
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=4",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "Q6": {
+   "kind": "question",
+   "id": "01QAP4AZ90Z2YZYFXSH14YNJ8R",
+   "title": "試写の映像を、この長さで進めるか",
+   "state": "resolved",
+   "version": 1,
+   "rev": 2,
+   "updated": 25,
+   "created": 23,
+   "summary": null,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "qkind": "decide",
+   "owner": "L",
+   "by": "L",
+   "to": "U",
+   "text": "映像の長さをこのままにするかを決めてください。",
+   "options": [
+    "このまま",
+    "短くする"
+   ],
+   "recommended": 1,
+   "reason": "説明に足りるため",
+   "targets": [
+    [
+     "A3",
+     2
+    ]
+   ],
+   "links": [],
+   "answers": [],
+   "person_only": false,
+   "conclusion": {
+    "choice": 1,
+    "text": "このまま進める。",
+    "decided": "U",
+    "recorded": "U",
+    "source": null,
+    "at": 25,
+    "record": null
+   },
+   "reflected": [],
+   "group": null,
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=4",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  },
+  "N6": {
+   "kind": "doc",
+   "id": "01QAP3ZZQ02A706JGGTDZR1KT1",
+   "title": "並べ替えの手引き",
+   "state": "current",
+   "version": 4,
+   "rev": 9,
+   "updated": 19,
+   "created": 17,
+   "summary": "並べ替えの使い方",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "body": "# 並べ替えの手引き\n\n順は、一覧の右上で選ぶ。\n",
+   "by": "L",
+   "owner": "L",
+   "projects": [
+    "P"
+   ],
+   "replaced_by": null,
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=3",
+   "conditions": [],
+   "criteria": [],
+   "waits": []
+  }
+ },
+ "grants": [
+  {
+   "key": "g1",
+   "on": "T1",
+   "right": "plan",
+   "from": "U",
+   "to": "L",
+   "may_delegate": false,
+   "minute": 21,
+   "id": "01QAP47A30E4A31XGP9T9R0FCK"
+  },
+  {
+   "key": "g2",
+   "on": "G1",
+   "right": "plan",
+   "from": "U",
+   "to": "L",
+   "may_delegate": false,
+   "minute": 14,
+   "id": "01QAP3TFY09MQMPSMCZH4EC1CX"
+  },
+  {
+   "key": "g3",
+   "on": "G2",
+   "right": "plan",
+   "from": "U",
+   "to": "L",
+   "may_delegate": false,
+   "minute": 14,
+   "id": "01QAP3TFY074GRE6N0H0F3X543"
+  },
+  {
+   "key": "g4",
+   "on": "G1",
+   "right": "answer",
+   "from": "U",
+   "to": "L",
+   "may_delegate": false,
+   "minute": 15,
+   "id": "01QAP3WAH0S1TBRAF9KWQ6EA8D"
+  },
+  {
+   "key": "g5",
+   "on": "T13",
+   "right": "accept",
+   "from": "U",
+   "to": "L",
+   "may_delegate": false,
+   "minute": 39,
+   "id": "01QAP588S04E962CBEA1D06JNT"
+  },
+  {
+   "key": "g6",
+   "on": "T8",
+   "right": "accept",
+   "from": "U",
+   "to": "D",
+   "may_delegate": true,
+   "minute": 40,
+   "id": "01QAP5A3C00H774ZX3F0ZWZRGX"
+  },
+  {
+   "key": "g7",
+   "on": "T2",
+   "right": "plan",
+   "from": "L",
+   "to": "U",
+   "may_delegate": false,
+   "minute": 26,
+   "id": "01QAP4GF20F4TVP2V8ETR5T92Q"
+  },
+  {
+   "key": "g8",
+   "on": "T2",
+   "right": "manage",
+   "from": "L",
+   "to": "U",
+   "may_delegate": false,
+   "minute": 26,
+   "id": "01QAP4GF201Z6MNG4FM291JZCT"
+  }
+ ],
+ "requires": {
+  "c7": [
+   "G5"
+  ]
+ },
+ "ops": {
+  "h1": "01QAP4EMF06C8JXRAEWHMW7TTJ",
+  "h2": "01QAP5FK50Z6CFW1NFM37VWWZ0",
+  "h3": "01QAP6B220JZXNZ19RQ2FPR6PC",
+  "h4": "01QAP6EQ80X5CGR16EMN5YPXMT",
+  "h5": "01QAP85N20NKN7FZC9RZXNGV4C",
+  "h6": "01QAP8ET10Z8VXX7D4P4XKM648",
+  "h8": "01QAP5K8B0KW4NXKV0ZQYAH73W",
+  "h10": "01QAP65J907A8F64BP0PZH9NS6",
+  "judged-L-75": "01QAP7A650WM8XCM4TJPH6KBTD",
+  "judged-U-29": "01QAP4NYV03DJKNRMKMVKDF1E4"
+ }
+}
