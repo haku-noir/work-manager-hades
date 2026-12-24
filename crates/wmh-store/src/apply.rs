@@ -198,7 +198,7 @@ fn turn_of(event: &Event) -> Result<Option<(Obj, Option<State>, State)>, StoreEr
 }
 
 /// 対象の状態、今の版、更新番号
-fn facts(object: &Object) -> Option<(State, Option<Ver>, Rev)> {
+pub(crate) fn facts(object: &Object) -> Option<(State, Option<Ver>, Rev)> {
     Some(match object {
         Object::Actor(own) => (State::Life(own.now.state), None, own.now.rev),
         Object::Project(own) => (State::Life(own.now.state), None, own.now.rev),
@@ -229,7 +229,7 @@ fn facts(object: &Object) -> Option<(State, Option<Ver>, Rev)> {
 }
 
 /// 対象が持つ公開範囲。Actorは名前の文章が、実行は作業が持つ
-fn own_audience(object: &Object) -> Option<&Audience> {
+pub(crate) fn own_audience(object: &Object) -> Option<&Audience> {
     Some(match object {
         Object::Actor(_) | Object::Run(_) => return None,
         Object::Project(own) => &own.now.audience,
@@ -1712,7 +1712,7 @@ fn awaited(on: Option<QuestionId>, text: Option<TextId>) -> Option<Value> {
 }
 
 /// 対象の版。版を持たないか、対象がなければ、何もない
-fn version_of(object: Option<&Object>) -> Version {
+pub(crate) fn version_of(object: Option<&Object>) -> Version {
     match object {
         Some(Object::Goal(own)) => own.now.version,
         Some(Object::Task(own)) => own.now.version,

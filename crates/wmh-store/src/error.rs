@@ -13,6 +13,11 @@ pub enum StoreError {
     NewerSchema { found: i64, known: u32 },
     /// 渡された位置が、今のDBのものではない。全体を読み直す（`resync`）
     Resync,
+    /// 控えの後の記録がそろわず、戻すと、厳しくした公開範囲と消した本文が元に戻り得る（`blocked`。
+    /// WMH-37）
+    CannotReapply,
+    /// 戻す人が、控えの中では管理者でない。戻した後に、誰の操作かを残せない（`not_permitted`）
+    NotAdminThen,
     /// DBかフォルダを開けない、読み書きできない（`unavailable`）
     Unavailable(String),
     /// 起こらないはずの失敗（`internal`）
@@ -30,6 +35,12 @@ impl fmt::Display for StoreError {
                 "DBの形は第{found}版で、このWMHは第{known}版までしか扱えない"
             ),
             Self::Resync => f.write_str("渡された位置は、今のDBのものではない"),
+            Self::CannotReapply => f.write_str(
+                "控えの後の記録がそろわない。戻すと、控えの後に厳しくした公開範囲と、消した本文が、元に戻ることがある。承知の上なら続けられる",
+            ),
+            Self::NotAdminThen => f.write_str(
+                "控えを作ったときに、この人は管理者でなかった。そのときの管理者が戻す",
+            ),
             Self::Unavailable(why) => write!(f, "DBを開けない（{why}）"),
             Self::Internal(why) => write!(f, "保存の中で失敗した（{why}）"),
         }

@@ -842,3 +842,98 @@ fn backups_in(reply: &mut Value) -> Vec<&mut Value> {
     }
     all
 }
+
+/// WMH-37、41。控えから戻す例の、番号を引き継ぐもの、断るもの。IDと位置、当て直した数、名前は、この世界の
+/// ものなので、形だけを比べる
+#[test]
+fn restores_match_the_examples() {
+    let place = Place::new();
+    let world = World::new(&place);
+    let person = format!("wmh:actor/{}", world.actors[0].0);
+    let backup = place.with(&[]).ok("backup list", &[], None);
+    let id = backup["data"]["backups"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let play_restore = |name: &str| {
+        let mut example = example(name);
+        let mut argv: Vec<String> = example["argv"].as_array().unwrap()[1..]
+            .iter()
+            .map(|own| own.as_str().unwrap().into())
+            .collect();
+        if let Some(own) = example["input"].get_mut("backup") {
+            *own = id.clone().into();
+        }
+        let at = argv.iter().position(|own| own == "--op").unwrap();
+        let op = example["op"].as_str().unwrap().to_owned();
+        assert_eq!(argv.remove(at), "--op");
+        argv.remove(at);
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let env = example["env"]["WMH_FOR"].as_str().unwrap();
+        let input = example["input"].to_string();
+        let mut got = place
+            .with(&[("WMH_FOR", env)])
+            .reply(&op, &argv, Some(&input));
+        for own in [&mut got, &mut example["stdout"]] {
+            assert!(own["op"].is_string());
+            own["op"] = Value::Null;
+        }
+        (even(got), even(example["stdout"].clone()))
+    };
+    let (got, expected) = play_restore("backup-restore.by-agent");
+    assert_eq!(got, expected);
+
+    let (got, expected) = play_restore("backup-restore.ok");
+    assert_eq!(got["ok"], true, "{got}");
+    let (own, wanted) = (&got["data"], &expected["data"]);
+    assert_eq!(
+        (&own["numbers"], &own["backup"]["id"]),
+        (&wanted["numbers"], &json!(id))
+    );
+    assert_eq!(own["reapplied"], json!({"visibility": 0, "redacted": 0}));
+    let keys = |own: &Value| own.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    assert_eq!(keys(own), keys(wanted));
+    let previous = own["previous_place"].as_str().unwrap();
+    assert!(previous.starts_with("backups/wmh-") && previous.ends_with(".sqlite3"));
+
+    // 今のDBにない人を戻すのに、記録がない
+    let listed = place.with(&[]).ok("backup list", &[], None);
+    let all = listed["data"]["backups"].as_array().unwrap();
+    let later = all.iter().find(|own| own["place"] == previous).unwrap();
+    let later = later["id"].as_str().unwrap();
+    fs::remove_file(place.db().with_file_name("backups").join("notes.jsonl")).unwrap();
+    let expected = even(example("backup-restore.cannot-reapply")["stdout"].clone());
+    let human = place.with(&[("WMH_FOR", "human")]);
+    let args = ["--as", person.as_str(), "--backup", later];
+    let got = even(human.call("backup restore", &args, None));
+    assert_eq!(
+        (&got["ok"], &got["error"]),
+        (&json!(false), &expected["error"])
+    );
+    let args = [&args[..], &["--accept-loss"]].concat();
+    let done = human.ok("backup restore", &args, None);
+    assert_eq!(done["data"]["numbers"], "skipped");
+}
+
+/// 戻す前の位置は、読み直しになる
+#[test]
+fn a_position_before_a_restore_is_refused() {
+    let place = Place::new();
+    World::new(&place);
+    let mut example = example("changes.resync");
+    let known = place.with(&[]).ok("changes", &[], None);
+    let position = known["data"]["position"].as_str().unwrap();
+    let old = example["argv"][3].as_str().unwrap().to_owned();
+    example = replaced(&example, &[(&old, position)]);
+    let argv: Vec<&str> = example["argv"].as_array().unwrap()[1..]
+        .iter()
+        .map(|own| own.as_str().unwrap())
+        .collect();
+    let human = place.with(&[("WMH_FOR", "human")]);
+    let person = example["argv"][5].as_str().unwrap();
+    let listed = human.ok("backup list", &["--as", person], None);
+    let id = listed["data"]["backups"][0]["id"].as_str().unwrap();
+    human.ok("backup restore", &["--as", person, "--backup", id], None);
+    let got = human.reply("changes", &argv, None);
+    assert_eq!(even(got), even(example["stdout"].clone()));
+}

@@ -2659,3 +2659,49 @@ fn backups_are_made_listed_and_verified() {
     fs::write(place.db(), "壊れた").unwrap();
     assert_eq!(list()["backups"], after["backups"]);
 }
+
+/// WMH-36。戻して失われた版は `lost`、記録ごと失われたものは `not_found` になる。次の版は、使っていない番号に
+/// なる
+#[test]
+fn wmh_36_a_version_lost_by_a_restore_is_told() {
+    let (place, person, _) = team();
+    let human = place.with(&HUMAN);
+    let by = ["--as", person.as_str()];
+    let task = human.make(
+        "task add",
+        &by,
+        ready_task(json!({"all": "allow", "except": {}})),
+    );
+    let made = human.ok("backup create", &by, None);
+    let id = made["data"]["backup"]["id"].as_str().unwrap();
+    let edit = |purpose: &str| {
+        let args = [&task, "--as", &person, "--purpose", purpose];
+        human.ok("task edit", &args, None)["data"]["items"][0]["version"].take()
+    };
+    assert_eq!(edit("二つ目"), 2);
+    let gone = human.make("project add", &by, json!({"title": "後のProject"}));
+    let args = [&by[..], &["--backup", id]].concat();
+    let done = human.ok("backup restore", &args, None);
+    assert_eq!(done["data"]["numbers"], "carried");
+    let status = |own: &str| {
+        let own = human.ok("resolve", &[own, "--as", &person], None)["data"]["items"][0].take();
+        (own["status"].clone(), own["title"].clone())
+    };
+    let title = json!("架空の題");
+    assert_eq!(status(&format!("{task}@1")), (json!("ok"), title.clone()));
+    assert_eq!(status(&format!("{task}@2")), (json!("lost"), title));
+    assert_eq!(status(&format!("{task}@3")).0, "not_found");
+    assert_eq!(status(&gone).0, "not_found");
+    assert_eq!(edit("三つ目"), 3);
+
+    for (args, code) in [
+        (&["--backup", OP][..], "not_found"),
+        (&["--backup", "控え"], "invalid_input"),
+        (&["--place", "ない"], "not_found"),
+        (&["--backup", id, "--place", "x"], "invalid_input"),
+        (&[], "invalid_input"),
+        (&["--backup", id, "--dry-run"], "unsupported"),
+    ] {
+        human.refused("backup restore", &[&by[..], args].concat(), None, code);
+    }
+}

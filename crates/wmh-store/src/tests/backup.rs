@@ -17,16 +17,16 @@ use crate::backup::{Kept, Local, expired};
 use crate::notes::lines;
 use crate::{Backup, Done, Input, Trouble};
 
-const DAY: u64 = 86_400_000;
+pub const DAY: u64 = 86_400_000;
 /// 2030-04-15 12:00（UTC）。どの地域の時刻でも、同じ月になる
-const NOON: u64 = 1_902_484_800_000;
+pub const NOON: u64 = 1_902_484_800_000;
 
-fn backups(root: &Path) -> PathBuf {
+pub fn backups(root: &Path) -> PathBuf {
     folder(root).join("backups")
 }
 
 /// 控えの場所にあるファイル
-fn names(folder: &Path) -> Vec<String> {
+pub fn names(folder: &Path) -> Vec<String> {
     let all = fs::read_dir(folder).unwrap();
     let all = all.map(|own| own.unwrap().file_name().into_string().unwrap());
     let mut all: Vec<_> = all.filter(|own| own != "notes.jsonl").collect();
@@ -34,7 +34,7 @@ fn names(folder: &Path) -> Vec<String> {
     all
 }
 
-fn at(store: &Store, time: u64) -> Request {
+pub fn at(store: &Store, time: u64) -> Request {
     Request {
         at: Time(time),
         ..request(admin(store))
@@ -42,11 +42,11 @@ fn at(store: &Store, time: u64) -> Request {
 }
 
 /// 作り手を1人足す変更
-fn change_at(store: &Store, time: u64) {
+pub fn change_at(store: &Store, time: u64) {
     applied(run(store, &at(store, time), &add_agent()));
 }
 
-fn items(store: &Store) -> Vec<(Backup, bool)> {
+pub fn items(store: &Store) -> Vec<(Backup, bool)> {
     store.backups().unwrap().items
 }
 
@@ -55,7 +55,7 @@ fn troubles(store: &Store) -> Vec<Trouble> {
     all.into_iter().map(|own| own.0).collect()
 }
 
-fn back_up(store: &Store, request: &Request, to: Option<&str>) -> Result<Backup, ChangeError> {
+pub fn back_up(store: &Store, request: &Request, to: Option<&str>) -> Result<Backup, ChangeError> {
     let input = Input::new("backup create", &json!({"to": to}));
     store.back_up(request, &input, to)
 }
@@ -617,13 +617,13 @@ fn a_backup_can_be_written_back() {
 }
 
 /// 記録のファイルを、読めるが書けないようにする
-fn read_only(path: &Path, on: bool) {
+pub fn read_only(path: &Path, on: bool) {
     let mut own = fs::metadata(path).unwrap().permissions();
     own.set_readonly(on);
     fs::set_permissions(path, own).unwrap();
 }
 
-fn edit(store: &Store, project: ProjectId, time: u64) -> Result<Done, ChangeError> {
+pub fn edit(store: &Store, project: ProjectId, time: u64) -> Result<Done, ChangeError> {
     let title = Fresh.next().to_string();
     run(
         store,
@@ -632,14 +632,14 @@ fn edit(store: &Store, project: ProjectId, time: u64) -> Result<Done, ChangeErro
     )
 }
 
-fn by_person(store: &Store, time: u64) -> Request {
+pub fn by_person(store: &Store, time: u64) -> Request {
     let mut own = at(store, time);
     own.given.reader_arg = Some(wmh_rules::Reader::Human);
     own
 }
 
 /// `codex` に送れるかを変える
-fn turn(store: &Store, project: ProjectId, own: Permission, time: u64) {
+pub fn turn(store: &Store, project: ProjectId, own: Permission, time: u64) {
     let except = [(Provider::parse("codex").unwrap(), own)].into();
     let op = Op::Visibility(Visibility {
         targets: vec![(project.into(), None)],
@@ -651,7 +651,7 @@ fn turn(store: &Store, project: ProjectId, own: Permission, time: u64) {
     applied(run(store, &by_person(store, time), &op));
 }
 
-fn new_project(store: &Store, time: u64) -> ProjectId {
+pub fn new_project(store: &Store, time: u64) -> ProjectId {
     let add = Op::ProjectAdd(add_project("架空の題"));
     project_of(&applied(run(store, &at(store, time), &add)))
 }

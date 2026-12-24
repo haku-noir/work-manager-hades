@@ -24,11 +24,13 @@ use crate::{ChangeError, DbView, Input, Position, Store, StoreError};
 
 /// 控えの名前の初めと終わり。間は、PCの時刻の `年月日-時分`
 const HEAD: &str = "wmh-";
-const TAIL: &str = ".sqlite3";
+pub(crate) const TAIL: &str = ".sqlite3";
 /// ほかの場所に書く、控えの後の記録の名前の終わり。前は、組にする控えと同じ
 const RECORD: &str = ".notes.jsonl";
 /// 作っている途中の控えの名前の初め。後にIDが続く
 const MAKING: &str = "making-";
+/// 戻す前に直している、控えの写しの名前の初め。後にIDが続く
+pub(crate) const RESTORING: &str = "restoring-";
 /// 自動では消さない日数と、各月の最初の1個を残す月の数
 const DAYS: i64 = 30;
 const MONTHS: i64 = 12;
@@ -167,11 +169,11 @@ pub(crate) fn expired(
 
 /// 自分が作ったファイル。最後まで進まなければ消す
 #[derive(Default)]
-struct Made(Vec<PathBuf>);
+pub(crate) struct Made(Vec<PathBuf>);
 
 impl Made {
     /// 今あるファイルには触れず、新しく作る
-    fn create(&mut self, path: &Path) -> Result<(), StoreError> {
+    pub fn create(&mut self, path: &Path) -> Result<(), StoreError> {
         File::create_new(path)?;
         self.0.push(path.to_owned());
         Ok(())
@@ -204,7 +206,7 @@ fn unavailable(why: &str) -> StoreError {
 }
 
 /// 時刻と乱数から作るID
-fn new_id(at: Time) -> Result<Ulid, StoreError> {
+pub(crate) fn new_id(at: Time) -> Result<Ulid, StoreError> {
     let random = notes::random_id()?.bits() & ((1 << 80) - 1);
     Ok(Ulid::from_bits(
         u128::from(at.0 & 0xffff_ffff_ffff) << 80 | random,
@@ -212,7 +214,16 @@ fn new_id(at: Time) -> Result<Ulid, StoreError> {
 }
 
 /// 控えが壊れていないかを調べて、見つけたことを返す
-fn problems(conn: &Connection, own: &Backup) -> Result<Vec<String>, StoreError> {
+pub(crate) fn problems(conn: &Connection, own: &Backup) -> Result<Vec<String>, StoreError> {
+    let mut all = look(conn)?;
+    if count(conn)? != own.objects {
+        all.push("対象の数が、作ったときと違う".into());
+    }
+    Ok(all)
+}
+
+/// 対象の数のほかの検査
+fn look(conn: &Connection) -> Result<Vec<String>, StoreError> {
     let mut all = Vec::new();
     let check: String = conn.query_row("PRAGMA integrity_check(1)", [], |row| row.get(0))?;
     if check != "ok" {
@@ -220,9 +231,6 @@ fn problems(conn: &Connection, own: &Backup) -> Result<Vec<String>, StoreError> 
     }
     if conn.prepare("PRAGMA foreign_key_check")?.exists([])? {
         all.push("指す先のない行がある".into());
-    }
-    if count(conn)? != own.objects {
-        all.push("対象の数が、作ったときと違う".into());
     }
     Ok(all)
 }
@@ -244,7 +252,10 @@ fn open(path: &Path) -> Result<Connection, StoreError> {
 }
 
 /// 控えの中の印と、控えが覚えている、記録の最後の行。まだ書けていない分を残した控えでは、行を返さない
-fn describe(conn: &Connection, place: String) -> Result<(Backup, Option<String>), StoreError> {
+pub(crate) fn describe(
+    conn: &Connection,
+    place: String,
+) -> Result<(Backup, Option<String>), StoreError> {
     let view = DbView(conn);
     let sql = "SELECT id, at, by_actor, objects,
                       (SELECT sum FROM notes WHERE NOT EXISTS (SELECT 1 FROM unsaid)) AS seen
@@ -266,7 +277,7 @@ fn describe(conn: &Connection, place: String) -> Result<(Backup, Option<String>)
 }
 
 /// 記録の行に残した控え。ファイルが読めなくても、何の控えかが分かる
-fn from_note(own: &Value) -> Option<Backup> {
+pub(crate) fn from_note(own: &Value) -> Option<Backup> {
     let id = |name: &str| Ulid::parse(own[name].as_str()?);
     Some(Backup {
         id: id("id")?,
@@ -280,9 +291,9 @@ fn from_note(own: &Value) -> Option<Backup> {
 }
 
 /// 見つけた控えのファイル
-struct Found {
-    path: PathBuf,
-    backup: Backup,
+pub(crate) struct Found {
+    pub path: PathBuf,
+    pub backup: Backup,
     /// 覚えている、記録の最後の行。読めないか、たどれなければ `None`
     seen: Option<String>,
     /// 開けて、中の番号が、自分の記録にある
@@ -290,11 +301,11 @@ struct Found {
 }
 
 /// これから作る控え
-struct Making<'a> {
-    tx: &'a Transaction<'a>,
-    at: Time,
-    by: Option<ActorId>,
-    deadline: Instant,
+pub(crate) struct Making<'a> {
+    pub tx: &'a Transaction<'a>,
+    pub at: Time,
+    pub by: Option<ActorId>,
+    pub deadline: Instant,
 }
 
 impl Store {
@@ -332,6 +343,7 @@ impl Store {
                 by,
                 deadline,
             };
+            self.remove_unfinished_backups()?;
             self.make_here(&making, &now).map(drop)
         });
         match made {
@@ -379,6 +391,7 @@ impl Store {
         };
         let now = Local::of(&tx, request.at)?;
         self.remove_unfinished_copies();
+        self.remove_unfinished_backups()?;
         let own = match to {
             Some(to) => self.make_elsewhere(&making, &now, Path::new(to))?,
             None => self.make_here(&making, &now)?,
@@ -394,17 +407,16 @@ impl Store {
     }
 
     /// 決まった場所に作り、確かめた後で、古いものを消す
-    fn make_here(&self, making: &Making, now: &Local) -> Result<Backup, StoreError> {
+    pub(crate) fn make_here(&self, making: &Making, now: &Local) -> Result<Backup, StoreError> {
         let folder = self.backups_folder();
         fs::create_dir_all(&folder)?;
-        self.remove_unfinished_backups()?;
         let id = new_id(making.at)?;
         let part = folder.join(format!("{MAKING}{id}{TAIL}"));
         let mut made = Made::default();
         made.create(&part)?;
         #[cfg(test)]
         crate::stop::at("backup:created");
-        let conn = self.copy(&part, making.deadline)?;
+        let conn = self.copy(&self.db, &part, making.deadline)?;
         let name = free_name(&folder, &now.stamp)?;
         let own = mark(&conn, id, making, &name)?;
         #[cfg(test)]
@@ -469,7 +481,7 @@ impl Store {
         }
         #[cfg(test)]
         crate::stop::at("copy:created");
-        let conn = self.copy(&part, making.deadline)?;
+        let conn = self.copy(&self.db, &part, making.deadline)?;
         let own = mark(&conn, id, making, &name)?;
         notes::remember(making.tx, &conn)?;
         finish(conn, &part, &own)?;
@@ -491,9 +503,15 @@ impl Store {
         Ok(own)
     }
 
-    /// 今のDBの、確定した内容を写す。書いている接続からは写せないので、読むだけの別の接続を使う
-    fn copy(&self, to: &Path, deadline: Instant) -> Result<Connection, StoreError> {
-        let from = connect(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY, deadline)?;
+    /// DBの、確定した内容を写す。書いている接続からは写せないので、読むだけの別の接続を使う
+    pub(crate) fn copy(
+        &self,
+        from: &Path,
+        to: &Path,
+        deadline: Instant,
+    ) -> Result<Connection, StoreError> {
+        check_mark(&read_header(from)?)?;
+        let from = connect(from, OpenFlags::SQLITE_OPEN_READ_ONLY, deadline)?;
         from.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
         let mut conn = connect(to, OpenFlags::SQLITE_OPEN_READ_WRITE, deadline)?;
         if Copy::new(&from, &mut conn)?.step(-1)? != StepResult::Done {
@@ -544,13 +562,19 @@ impl Store {
         }
     }
 
-    /// 途中で落ちた、作りかけの控えを消す
-    fn remove_unfinished_backups(&self) -> Result<(), StoreError> {
-        for entry in fs::read_dir(self.backups_folder())? {
+    /// 途中で落ちた、作りかけの控えと、戻しかけの写しを消す。自分の写しを消さないよう、操作の初めにだけ呼ぶ
+    pub(crate) fn remove_unfinished_backups(&self) -> Result<(), StoreError> {
+        let all = match fs::read_dir(self.backups_folder()) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            all => all?,
+        };
+        for entry in all {
             let entry = entry?;
             let name = entry.file_name();
             let ours = name.to_str().and_then(|name| {
-                let (id, end) = name.strip_prefix(MAKING)?.split_at_checked(26)?;
+                let own = name.strip_prefix(MAKING);
+                let own = own.or_else(|| name.strip_prefix(RESTORING))?;
+                let (id, end) = own.split_at_checked(26)?;
                 let end = end.strip_prefix(TAIL)?;
                 Ulid::parse(id)?;
                 ["", "-journal", "-wal", "-shm"]
@@ -565,7 +589,7 @@ impl Store {
     }
 
     /// 控えのファイルのすべて。読めないものは、記録の行から補う。何の控えか分からないものは返さない
-    fn found(&self, lines: &[Value]) -> Result<Vec<Found>, StoreError> {
+    pub(crate) fn found(&self, lines: &[Value]) -> Result<Vec<Found>, StoreError> {
         let mut all = Vec::new();
         for name in self.backup_names()? {
             let (path, place) = (
@@ -709,6 +733,14 @@ fn mark(conn: &Connection, id: Ulid, making: &Making, name: &str) -> Result<Back
     Ok(describe(conn, format!("{FOLDER}/{name}"))?.0)
 }
 
+/// 直した写しが、壊れていないか
+pub(crate) fn finish_with(conn: &Connection) -> Result<(), StoreError> {
+    match look(conn)?.is_empty() {
+        true => Ok(()),
+        false => Err(unavailable("戻す内容が、壊れている")),
+    }
+}
+
 /// 閉じて、記憶装置に届け、開き直して確かめる
 fn finish(conn: Connection, path: &Path, own: &Backup) -> Result<(), StoreError> {
     conn.close().map_err(|(_, error)| StoreError::from(error))?;
@@ -722,7 +754,7 @@ fn finish(conn: Connection, path: &Path, own: &Backup) -> Result<(), StoreError>
 }
 
 /// 記録と返事に残す形。場所は、名前だけを残す
-fn to_note(own: &Backup) -> Value {
+pub(crate) fn to_note(own: &Backup) -> Value {
     json!({
         "kind": "backup", "id": own.id.to_string(), "at": own.at.0,
         "by": own.by.map(|own| own.0.to_string()), "file": own.place.rsplit('/').next(),

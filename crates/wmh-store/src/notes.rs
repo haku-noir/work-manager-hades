@@ -38,6 +38,15 @@ pub(crate) struct Effect {
     pub shut: Vec<(Obj, Audience)>,
 }
 
+/// まだ記録に書けていない行の中身
+pub(crate) fn unsaid(conn: &Connection) -> Result<Vec<Value>, StoreError> {
+    let sql = "SELECT body FROM unsaid ORDER BY no";
+    let mut all = conn.prepare(sql)?;
+    let all = all.query_map([], |row| row.get::<_, String>(0))?;
+    all.map(|own| serde_json::from_str(&own?).map_err(|_| broken()))
+        .collect()
+}
+
 /// 一つの行
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Line<'a> {
@@ -172,6 +181,42 @@ impl Record {
         let all = lines(&self.0, 0).into_iter();
         all.filter_map(|own| serde_json::from_str(own.body).ok())
             .collect()
+    }
+
+    /// 照合値が `seen` の行より後の中身。途切れていれば `None`
+    pub fn after(&self, seen: &str) -> Option<Vec<Value>> {
+        if !self.whole_since(seen) {
+            return None;
+        }
+        let all = lines(&self.0, 0).into_iter();
+        let after = all.skip_while(|own| own.sum != seen).skip(1);
+        after
+            .map(|own| serde_json::from_str(own.body).ok())
+            .collect()
+    }
+
+    /// 今のDBが覚えている最後の行より後の、番号か、公開範囲か、消した文章の行
+    pub fn ahead(&self, tx: &Transaction) -> Result<Vec<Value>, StoreError> {
+        let memory = Memory::read(tx)?.ok_or_else(broken)?;
+        let mut all = self.after(&memory.sum).unwrap_or_default();
+        all.retain(|own| {
+            ["limit", "shut", "gone"]
+                .iter()
+                .any(|kind| own["kind"] == *kind)
+        });
+        Ok(all)
+    }
+
+    /// 記録と、今のDBが覚えている、番号の上限の大きい方
+    pub fn limit(&self, now: &Connection) -> Result<u32, StoreError> {
+        let own = "SELECT coalesce(max(top), 0) FROM notes";
+        let own: i64 = now.query_row(own, [], |row| row.get(0))?;
+        let all = self.bodies();
+        let all = all.iter().filter(|own| own["kind"] == "limit");
+        let most = all
+            .filter_map(|own| own["top"].as_i64())
+            .fold(own, i64::max);
+        most.try_into().map_err(|_| broken())
     }
 
     /// 今のDBが覚えている最後の行があり、DBにまだ書けていない分もないか
