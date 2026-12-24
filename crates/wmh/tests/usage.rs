@@ -5304,6 +5304,34 @@ fn wmh_17_refusals_on_withheld_documents_are_all_alike() {
 
 // ---- 代理の記録の確認 ----
 
+/// `items` がないか、重なっているときの文は、並べるものの呼び名を、操作に合わせる
+#[test]
+fn refusals_about_items_name_what_was_listed() {
+    let (place, person, _) = team();
+    let human = place.with(&HUMAN);
+    let record = json!({"record": OP, "action": "confirm"});
+    let question = json!({"question": format!("wmh:question/{OP}"), "expect": 1, "text": "決めた"});
+    for (op, item, name) in [
+        ("review", record, "確かめる記録"),
+        ("question conclude", question, "確定する問い"),
+    ] {
+        for (items, message) in [
+            (json!([]), format!("{name}がない")),
+            (
+                json!([item, item]),
+                format!("同じ{name}を、2回以上並べている"),
+            ),
+        ] {
+            let input = json!({"items": items}).to_string();
+            let error = human.refused(op, &["--as", &person], Some(&input), "invalid_input");
+            assert_eq!(error["message"], message);
+            let missing = &error["missing"][0];
+            assert_eq!(missing["field"], "items");
+            assert!(missing["message"].as_str().unwrap().starts_with(name));
+        }
+    }
+}
+
 /// WMH-25。まだ有効な判断は取り消す。ほかの判断は、印を付け、直す操作を知らせる
 #[test]
 fn wmh_25_a_person_reviews_what_was_recorded_for_them() {

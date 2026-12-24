@@ -18,7 +18,7 @@ use crate::args::Args;
 use crate::input::Fields;
 use crate::ops::{self, Refs, Run, Target};
 use crate::place::{bad_variable, places, variable};
-use crate::refusal::{Refusal, trouble, warning};
+use crate::refusal::{Refusal, refused, trouble, warning};
 use crate::reply::{Reply, SPACE, reference};
 use crate::secret;
 use crate::show::{self, versions};
@@ -245,7 +245,7 @@ impl Call {
         match secret.filter(|_| stopped.get()) {
             Some(refusal) => Err(refusal),
             None => {
-                let mut reply = changed(done?);
+                let mut reply = changed(done.map_err(|error| refused(&op, error))?);
                 if let (Op::Review(review), false) = (&op, self.args.has("dry-run")) {
                     let told = show::remedies(&store, &request.given, review);
                     reply.warnings.extend(told);

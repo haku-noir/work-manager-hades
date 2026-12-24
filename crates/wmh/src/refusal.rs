@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use wmh_rules::Op;
 use wmh_rules::change::WarningCode;
 use wmh_rules::reject::{Input, Reason, Reject, Stop};
 use wmh_store::{ChangeError, ConfigError, StoreError, Trouble};
@@ -175,6 +176,34 @@ impl From<ChangeError> for Refusal {
     }
 }
 
+/// 規則が断った変更。`items` に並べるものの呼び名は、操作ごとに違う
+pub fn refused(op: &Op, error: ChangeError) -> Refusal {
+    let reason = match &error {
+        ChangeError::Refused(reject) => Some(reject.reason),
+        ChangeError::Store(_) | ChangeError::OpMismatch => None,
+    };
+    let own = Refusal::from(error);
+    let listed = match op {
+        Op::Review(_) => "確かめる記録",
+        _ => "確定する問い",
+    };
+    let (message, hint) = match reason {
+        Some(Reason::Missing(Input::Items)) => {
+            (format!("{listed}がない"), format!("{listed}は必ず要る"))
+        }
+        Some(Reason::Unfit(Input::Items)) => (
+            format!("同じ{listed}を、2回以上並べている"),
+            format!("{listed}を、1回ずつ並べる"),
+        ),
+        _ => return own,
+    };
+    Refusal {
+        message,
+        missing: vec![(Input::Items.name().into(), hint)],
+        ..own
+    }
+}
+
 impl From<ConfigError> for Refusal {
     fn from(error: ConfigError) -> Self {
         match error {
@@ -233,7 +262,7 @@ pub fn label(input: Input) -> &'static str {
         Input::Questions => "問い",
         Input::GroupTitle => "組の題",
         Input::PersonOnly => "「本人が答える」の印",
-        Input::Items => "確定する問い",
+        Input::Items => "並べるもの",
         Input::Choice => "選択肢の番号か本文",
         Input::Condition => "再検討の条件",
         Input::Kind => "種類",
