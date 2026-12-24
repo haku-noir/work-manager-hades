@@ -466,6 +466,7 @@
        "record": "rec3",
        "source": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=13",
        "note": "一覧の出ない画面が一つあった",
+       "record_id": "01QAP67CW0P26825GSNDN2G91D",
        "op": "01QAP67CW0G5CSS0QVWTZS5TY9"
       }
      ]
@@ -1710,6 +1711,7 @@
     "source": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=12",
     "at": 53,
     "record": "rec1",
+    "record_id": "01QAP61X30S5Y146HQWSJADK5Y",
     "op": "01QAP61X30YWEYS5KXMTBQDVJ3"
    },
    "reflected": [
@@ -1955,7 +1957,13 @@
        "source": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=11"
       }
      ],
-     "op": "01QAP5WDA0CVTKQ1RT9NR0G2N7"
+     "op": "01QAP5WDA0CVTKQ1RT9NR0G2N7",
+     "more": {
+      "recorded": "D",
+      "record": "rec2",
+      "source": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=11",
+      "record_id": "01QAP5WDA034CG8H0C79B7R1AE"
+     }
     },
     {
      "row": [
@@ -1970,7 +1978,12 @@
        ]
       }
      ],
-     "op": "01QAP602G0CVTKQ1RT9NR0G2N7"
+     "op": "01QAP602G0CVTKQ1RT9NR0G2N7",
+     "more": {
+      "evidence": [
+       "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@1111aaaa2222bbbb3333cccc4444dddd5555eeee:docs/formats.md"
+      ]
+     }
     }
    ],
    "person_only": false,

@@ -9,7 +9,6 @@ use std::fs::{self, File};
 use common::world::World;
 use common::{Place, contract};
 use serde_json::{Value, json};
-use wmh_rules::{Reader, unreviewed};
 
 fn example(name: &str) -> Value {
     contract(&format!("wmh-io/examples/{name}.json"))
@@ -383,22 +382,30 @@ fn links_match_the_examples() {
     }
 }
 
-/// WMH-25。例の記録のIDは、この世界でのIDに替える
+/// WMH-25
 #[test]
 fn reviews_match_the_examples() {
     for name in ["review.confirm", "review.cancel"] {
         let place = Place::new();
-        let world = World::full(&place);
-        let person = world.actors[0];
-        let own = world
-            .store
-            .read(|view| unreviewed(view, &Reader::Human, person));
-        let question = common::world::reference("Q3");
-        let mut own = own.unwrap().shown.into_iter();
-        let own = own.find(|own| own.obj.to_string() == question).unwrap();
-        let mut example = example(name);
-        example["input"]["items"][0]["record"] = own.id.0.to_string().into();
-        same(&place, &example);
+        World::full(&place);
+        same(&place, &example(name));
+    }
+}
+
+/// 番の並びは、約束では決まっていない。種類と参照の順に並べ直して比べる
+#[test]
+fn turns_match_the_examples() {
+    let place = Place::new();
+    World::full(&place);
+    for name in ["inbox.person", "inbox.agent"] {
+        let example = example(name);
+        let sorted = |mut reply: Value| {
+            let items = reply["data"]["items"].as_array_mut().unwrap();
+            items.sort_by_key(|own| (own["kind"].to_string(), own["ref"].to_string()));
+            reply
+        };
+        let got = play(&place, &example);
+        assert_eq!(sorted(got), sorted(example["stdout"].clone()), "{name}");
     }
 }
 

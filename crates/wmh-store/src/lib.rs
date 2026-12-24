@@ -19,6 +19,7 @@ mod schema;
 mod show;
 mod store;
 mod view;
+mod waiting;
 
 #[cfg(test)]
 #[path = "../tests/common/mod.rs"]

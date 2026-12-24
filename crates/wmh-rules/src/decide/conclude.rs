@@ -95,6 +95,43 @@ impl QuestionConclude {
     }
 }
 
+/// 質問した側か。
+pub(super) fn asks<E>(who: &Actor, own: &Question) -> Result<(), Stop<E>> {
+    match own.now.held.requester == Some(who.id) {
+        true => Ok(()),
+        false => Err(Reason::NotAsker.stop()),
+    }
+}
+
+/// 確定できる人か。決める問いでは、宛先と、宛先が認めた相手。確かめる問いでは、質問した側（WMH-21）。
+pub(super) fn concludes<V: View>(
+    view: &V,
+    who: &Actor,
+    own: &Question,
+) -> Result<(), Stop<V::Error>> {
+    if own.kind == QuestionKind::Fact {
+        return asks(who, own);
+    }
+    let made = own.made;
+    let to = own.to.ok_or(Stop::Broken("決める問いに宛先がない"))?;
+    if who.id == to {
+        return Ok(());
+    }
+    if own.now.held.requester == Some(who.id) {
+        return Err(Reason::AskerCannotConclude.stop());
+    }
+    if own.now.person_only {
+        return Err(Reason::NotAsked.stop());
+    }
+    let mut askers = Vec::from([made.by, made.decided_by]);
+    askers.extend(own.now.held.requester);
+    let linked = view.asked_on(own.id)?;
+    match answer_reaches(view, who.id, to, &linked, &askers)? {
+        true => Ok(()),
+        false => Err(Reason::NotConcluder.stop()),
+    }
+}
+
 impl<V: View> Desk<'_, V> {
     pub(super) fn conclude(&mut self, conclude: &QuestionConclude) -> Done<V> {
         let mut all = Vec::new();
@@ -180,29 +217,9 @@ impl<V: View> Desk<'_, V> {
         }
     }
 
-    /// 確定できる人か。決める問いでは、宛先と、宛先が認めた相手。確かめる問いでは、質問した側（WMH-21）。
+    /// [`concludes`] を、判断した人について確かめる。
     pub(super) fn may_conclude(&self, own: &Question) -> Result<(), Stop<V::Error>> {
-        if own.kind == QuestionKind::Fact {
-            return self.is_asker(own);
-        }
-        let (judge, made) = (self.judge.id, own.made);
-        let to = own.to.ok_or(Stop::Broken("決める問いに宛先がない"))?;
-        if judge == to {
-            return Ok(());
-        }
-        if own.now.held.requester == Some(judge) {
-            return Err(Reason::AskerCannotConclude.stop());
-        }
-        if own.now.person_only {
-            return Err(Reason::NotAsked.stop());
-        }
-        let mut askers = Vec::from([made.by, made.decided_by]);
-        askers.extend(own.now.held.requester);
-        let linked = self.now.asked_on(own.id)?;
-        match answer_reaches(&self.now, judge, to, &linked, &askers)? {
-            true => Ok(()),
-            false => Err(Reason::NotConcluder.stop()),
-        }
+        concludes(&self.now, &self.judge, own)
     }
 
     /// 今の版への答えを残し、終結にする。
