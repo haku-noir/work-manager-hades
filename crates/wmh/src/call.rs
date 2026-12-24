@@ -1,5 +1,6 @@
 //! 一回の呼び出し。引数と環境変数から、どの操作にも共通のものを読む（約束の3章）。
 
+use std::cell::Cell;
 use std::ffi::OsString;
 use std::io::Read;
 
@@ -8,7 +9,7 @@ use wmh_rules::ids::{ActorId, OpId, Rev, Ulid};
 use wmh_rules::refs::{Kind, Ref};
 use wmh_rules::reject::{Reason, Stop};
 use wmh_rules::rows::Channel;
-use wmh_rules::{Given, Op, Provider, Reader, Request, View, decide};
+use wmh_rules::{Conversation, Given, Op, Provider, Reader, Request, View, decide};
 use wmh_store::{DataRoot, DbView, Done, Input, Settings, Store, StoreError, data_root, settings};
 
 use crate::args::Args;
@@ -17,6 +18,7 @@ use crate::ops::{self, Run, Target};
 use crate::place::{bad_variable, places, variable};
 use crate::refusal::{Refusal, warning};
 use crate::reply::{Reply, SPACE, reference};
+use crate::secret;
 use crate::show::versions;
 use crate::stamp::{NewIds, now};
 use crate::value_file::ValueFile;
@@ -133,6 +135,19 @@ impl Call {
         Ok(fields)
     }
 
+    /// 秘密らしい文字列があれば、断る理由。確かめた印があれば、見ない（WMH-28）
+    pub fn secret(
+        &self,
+        fields: &Value,
+        source: Option<&Ref>,
+        conversation: &Conversation,
+    ) -> Option<Refusal> {
+        if self.args.has("secret-checked") {
+            return None;
+        }
+        secret::check(self.args.operation.name, fields, source, conversation)
+    }
+
     /// 今ある領域
     pub fn store(&self) -> Result<Store, Refusal> {
         Ok(self.store_and_settings()?.0)
@@ -177,7 +192,16 @@ impl Call {
             Input::new(operation.name, &content),
             NewIds::new(request.at)?,
         );
+        let (source, conversation) = (request.source.as_ref(), &request.conversation);
+        let secret = self.secret(&fields.value(), source, conversation);
+        let stopped = Cell::new(false);
         let work = |view: &DbView| {
+            // 規則の前に断る。保存した操作の送り直しは、ここに来る前に、最初の返事が返る。印を付け忘れて
+            // 送り直しても、何も書かないので断らない
+            if secret.is_some() {
+                stopped.set(true);
+                return Err(Stop::Broken("秘密らしい文字列がある"));
+            }
             // 対象に付いた版が今の版と違えば、合わない更新番号を渡されたものとして規則に渡す。規則は、送れるか、
             // 権利があるかを先に確かめるので、版が違うことだけが先に知れることはない（WMH-11、17）
             let mut current = targets.clone();
@@ -193,10 +217,13 @@ impl Call {
             decide(view, &mut ids, &request, &op)
         };
         let done = match self.args.has("dry-run") {
-            true => store.preview(&request, &input, work)?,
-            false => store.change(&request, &input, work)?,
+            true => store.preview(&request, &input, work),
+            false => store.change(&request, &input, work),
         };
-        Ok(changed(done))
+        match secret.filter(|_| stopped.get()) {
+            Some(refusal) => Err(refusal),
+            None => Ok(changed(done?)),
+        }
     }
 }
 

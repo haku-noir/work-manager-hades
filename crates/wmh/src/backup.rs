@@ -26,6 +26,10 @@ pub fn create(call: &Call) -> Result<Reply, Refusal> {
         return Err(Refusal::invalid("控えを書く場所が空"));
     }
     let (request, store) = (call.request()?, call.store()?);
+    let (source, conversation) = (request.source.as_ref(), &request.conversation);
+    if let Some(refusal) = call.secret(&content["fields"], source, conversation) {
+        return Err(refusal);
+    }
     let input = Input::new("backup create", &content);
     let own = store.back_up(&request, &input, to.as_deref())?;
     Ok(Reply::new(json!({"backup": shown(&own)})))

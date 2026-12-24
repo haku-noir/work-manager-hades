@@ -494,6 +494,9 @@ pub fn init(call: &Call) -> Result<Reply, Refusal> {
     if conversation == Conversation::Unreadable {
         return Err(Reason::ConversationUnreadable.into());
     }
+    if let Some(refusal) = call.secret(&content["fields"], None, &conversation) {
+        return Err(refusal);
+    }
     let (op, at) = (call.op()?, now());
     let first = Init {
         admin_name,

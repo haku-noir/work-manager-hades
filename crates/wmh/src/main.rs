@@ -10,6 +10,7 @@ mod ops;
 mod place;
 mod refusal;
 mod reply;
+mod secret;
 mod show;
 mod stamp;
 mod unsupported;

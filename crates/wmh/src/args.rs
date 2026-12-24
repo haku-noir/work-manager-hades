@@ -27,8 +27,7 @@ const CHANGE: [&str; 9] = [
     "expect",
 ];
 const INIT: [&str; 5] = ["data", "for", "channel", "op", "input"];
-/// 値を取らない、変更の操作の指定。`secret-checked` は受け取るだけで、秘密らしい文字列の検査（WMH-28）は
-/// まだない
+/// 値を取らない、変更の操作の指定
 const SWITCHES: [&str; 2] = ["dry-run", "secret-checked"];
 
 /// 解釈した引数
