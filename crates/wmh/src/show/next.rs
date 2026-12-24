@@ -1,0 +1,239 @@
+//! 担当の、次にすること。
+
+use std::cmp::Reverse;
+
+use serde_json::{Value, json};
+use wmh_rules::change::State;
+use wmh_rules::ids::*;
+use wmh_rules::refs::Kind;
+use wmh_rules::reject::{Input, Reason};
+use wmh_rules::rows::*;
+use wmh_rules::{Reader, Standing, View, Waiting, audience_of, caller, standing};
+use wmh_store::DbView;
+
+use super::deliver;
+use super::page::{Item, Page, broken, head, versions};
+use crate::call::Call;
+use crate::refusal::Refusal;
+use crate::reply::{Reply, reference};
+use crate::value_file::ValueFile;
+
+/// 担当のTaskと、結んだTaskがすべて終わったのに、取り組み中のままのGoal。送れないものは、件数だけを
+/// 示す（WMH-17）
+pub fn next(call: &Call) -> Result<Reply, Refusal> {
+    let (given, file, store) = (call.given()?, ValueFile::read(), call.store()?);
+    let mut reply = Reply::new(Value::Null);
+    let (reader, tasks, goals) = store.read(|view| {
+        let own = caller(view, &given)?;
+        let who = own.actor.ok_or(Reason::Missing(Input::As))?.id;
+        let (tasks, closed) = tasks(view, &own.reader, who)?;
+        reply.withheld = closed;
+        let (goals, closed) = goals(view, &own.reader, who)?;
+        reply.withheld += closed;
+        Ok::<_, Refusal>((own.reader, tasks, goals))
+    })?;
+    let count = tasks.len();
+    let all = tasks.into_iter().chain(goals).collect();
+    let (mut tasks, warnings) = deliver(all, &reader, &file);
+    let mut goals = tasks.split_off(count);
+    // 会話の値のファイルに書けず、返せなかったもの
+    for all in [&mut tasks, &mut goals] {
+        all.retain(|own| own["status"] != "unavailable");
+    }
+    reply.data = json!({"tasks": tasks, "goals": goals});
+    reply.warnings = warnings;
+    Ok(reply)
+}
+
+/// 始められるものを先に、ほかは、作業中、引き受け待ち、受入待ち、下書きの順。同じなら、その状態になったのが
+/// 新しいものを先にする
+fn tasks(view: &DbView, reader: &Reader, who: ActorId) -> Result<(Vec<Item>, usize), Refusal> {
+    let mut all = Vec::new();
+    let mut withheld = 0;
+    for own in view.overview(Kind::Task)? {
+        let State::Task(state) = own.state else {
+            return Err(broken());
+        };
+        let place = match state {
+            TaskState::InProgress => 1,
+            TaskState::Ready => 2,
+            TaskState::InReview => 3,
+            TaskState::Draft => 4,
+            TaskState::Done | TaskState::Cancelled => continue,
+        };
+        if own.assignee != Some(who) {
+            continue;
+        }
+        if !own.audience.readable(reader) {
+            withheld += 1;
+            continue;
+        }
+        let id = TaskId(own.obj.id);
+        let mut page = Page::new(view, reader);
+        let (object, title) = page.titled("title", id)?.ok_or_else(broken)?;
+        page.add(&audience_of(view, &object)?);
+        let standing = standing(view, id)?;
+        let (reasons, can_start) = reasons(&mut page, id, state, &standing)?;
+        let now = reference(own.obj, versions(&object).now);
+        let mut json = json!({
+            "ref": now, "title": title, "state": state.name(), "rev": head(&object).rev.0,
+            "can_start": can_start, "reasons": reasons,
+            "needs_review": page.needs_review(&standing)?,
+        });
+        if !page.hidden.is_empty() {
+            json["hidden"] = page.hidden.into();
+        }
+        let since = view.turned_at(own.obj)?.ok_or_else(broken)?;
+        let place = if can_start { 0 } else { place };
+        let item = Item {
+            json,
+            own: now,
+            values: page.values,
+        };
+        all.push((place, Reverse((since, own.obj.id)), item));
+    }
+    all.sort_by_key(|own| (own.0, own.1));
+    Ok((all.into_iter().map(|own| own.2).collect(), withheld))
+}
+
+/// 今すぐ `run start` ができるかと、できない理由。待つ相手を送れなければ、理由を伏せる。できないことは、
+/// `run start` でも分かるので示す
+fn reasons(
+    page: &mut Page,
+    id: TaskId,
+    state: TaskState,
+    standing: &Standing,
+) -> Result<(Vec<Value>, bool), Refusal> {
+    let why = |code: &str, message: &str| json!({"code": code, "message": message});
+    let mut all = Vec::new();
+    match state {
+        TaskState::Draft => all.push(why("draft", "まだ下書きで、依頼されていない")),
+        TaskState::InReview => all.push(why("in_review", "受入を待っている")),
+        TaskState::Ready => all.push(why("not_taken", "まだ引き受けていない")),
+        TaskState::InProgress => {
+            if let Some(run) = page.view.running(id)? {
+                let mut own = why("running", "動いている実行がある");
+                own["ref"] = reference(run.into(), None).into();
+                all.push(own);
+            }
+        }
+        TaskState::Done | TaskState::Cancelled => return Err(broken()),
+    }
+    let blocks = standing.waiting.iter().filter(|own| own.1);
+    let blocks: Vec<Waiting> = blocks.map(|own| own.0).collect();
+    let can_start = all.is_empty() && blocks.is_empty();
+    // 引き受ける前でも、待つ相手は決まっている
+    let waits = state == TaskState::Ready || state == TaskState::InProgress && all.is_empty();
+    if waits {
+        for own in blocks {
+            let mut own = waiting(page, "reasons", id, own)?;
+            if let Some(Value::Object(own)) = &mut own {
+                own.remove("kind");
+            }
+            all.extend(own);
+        }
+    }
+    Ok((all, can_start))
+}
+
+/// 待つ相手と、何を待っているかの文。相手を送れなければ、項目 `name` を伏せる
+pub fn waiting(
+    page: &mut Page,
+    name: &'static str,
+    id: TaskId,
+    own: Waiting,
+) -> Result<Option<Value>, Refusal> {
+    let view = page.view;
+    Ok(match own {
+        Waiting::Dependency(on) | Waiting::NothingToIntegrate(on) => {
+            let Some((_, title)) = page.titled(name, on)? else {
+                return Ok(None);
+            };
+            let all = view.dependencies(id)?.into_iter();
+            let mut into = all.filter(|own| own.0 == on);
+            let into = into.next().ok_or_else(broken)?.1;
+            let never = own == Waiting::NothingToIntegrate(on);
+            let message = match into {
+                None => format!("「{title}」が終わるのを待っている"),
+                Some(_) if never => {
+                    format!("「{title}」の受け入れた報告に、取り込む成果物がない")
+                }
+                Some(into) => match page.text(name, Some(into))? {
+                    Some(into) => format!("「{title}」が、{into} に入るのを待っている"),
+                    None => format!("「{title}」が、取り込まれるのを待っている"),
+                },
+            };
+            let kind = if into.is_some() { "integrated" } else { "done" };
+            Some(json!({
+                "code": "dependency", "kind": kind, "message": message,
+                "ref": reference(on.into(), None),
+            }))
+        }
+        Waiting::Question(on) => page.titled(name, on)?.map(|(_, title)| {
+            json!({
+                "code": "question", "message": format!("「{title}」の答えを待っている"),
+                "ref": reference(on.into(), None),
+            })
+        }),
+        Waiting::External(on) => {
+            let mut all = view.waits(id)?.into_iter();
+            let own = all.find(|own| own.id == on).ok_or_else(broken)?;
+            let message = match page.text(name, own.text)? {
+                Some(text) => format!("外部の都合を待っている：{text}"),
+                None => "外部の都合を待っている".into(),
+            };
+            Some(json!({"code": "external", "message": message}))
+        }
+    })
+}
+
+/// 推進する担当の、取り組み中のGoalで、結んだTaskがすべて終わったもの。送れないTaskのことは、あっても
+/// なくても、同じに答える
+fn goals(view: &DbView, reader: &Reader, who: ActorId) -> Result<(Vec<Item>, usize), Refusal> {
+    let mut all = Vec::new();
+    let mut withheld = 0;
+    for own in view.overview(Kind::Goal)? {
+        if own.state != State::Goal(GoalState::Active) || own.assignee != Some(who) {
+            continue;
+        }
+        let mut tasks: Vec<Ulid> = Vec::new();
+        for on in view.below(Node::Goal(GoalId(own.obj.id)))? {
+            tasks.extend(match on {
+                Node::Task(id) => Some(id.0),
+                Node::Goal(_) | Node::Doc(_) => None,
+            });
+        }
+        let mut tasks = view.overview_of(Kind::Task, &tasks)?;
+        let open = own.audience.readable(reader);
+        if open {
+            tasks.retain(|own| own.audience.readable(reader));
+        }
+        let over = [TaskState::Done, TaskState::Cancelled].map(State::Task);
+        if tasks.is_empty() || !tasks.iter().all(|own| over.contains(&own.state)) {
+            continue;
+        }
+        if !open {
+            withheld += 1;
+            continue;
+        }
+        let mut page = Page::new(view, reader);
+        let (object, title) = page
+            .titled("title", GoalId(own.obj.id))?
+            .ok_or_else(broken)?;
+        page.add(&own.audience);
+        let now = reference(own.obj, versions(&object).now);
+        let json = json!({
+            "ref": now, "title": title, "rev": head(&object).rev.0,
+            "message": "結んだTaskは、すべて終わっている。次の手を決める",
+        });
+        let last = tasks.iter().map(|own| own.updated).max();
+        let item = Item {
+            json,
+            own: now,
+            values: page.values,
+        };
+        all.push((Reverse((last, own.obj.id)), item));
+    }
+    all.sort_by_key(|own| own.0);
+    Ok((all.into_iter().map(|own| own.1).collect(), withheld))
+}

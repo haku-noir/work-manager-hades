@@ -525,7 +525,7 @@ pub(crate) fn made(object: &Object) -> Act {
     }
 }
 
-fn target(row: &Row) -> Result<Ref<TextId>, StoreError> {
+pub(crate) fn target(row: &Row) -> Result<Ref<TextId>, StoreError> {
     let text = |column| Ok::<_, StoreError>(optional_ulid(row, column)?.map(TextId));
     if let Some(whole) = text("whole_text")? {
         return Ok(Ref::Unknown(whole));

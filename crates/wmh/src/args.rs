@@ -66,10 +66,7 @@ impl Args {
         match OPERATIONS.iter().find(|own| own.name == name) {
             Some(operation) => Ok(Self { operation, own: at }),
             None if words.is_empty() => Err(Refusal::invalid("操作を指定する")),
-            None => {
-                let words: Vec<&str> = words.iter().map(String::as_str).collect();
-                Err(unsupported::operation(&words))
-            }
+            None => Err(unsupported::operation()),
         }
     }
 
@@ -245,7 +242,7 @@ fn bad_usage(error: clap::Error) -> Refusal {
 // ---- 使い方 ----
 
 /// 指定の説明。項目には、名前だけを出す
-const ABOUT: [(&str, &str); 23] = [
+const ABOUT: [(&str, &str); 26] = [
     ("json", "返事を、約束の形のJSONで出す"),
     ("space", "データの領域。扱えるのは main だけ"),
     ("data", "データの根元。絶対パス"),
@@ -271,6 +268,12 @@ const ABOUT: [(&str, &str); 23] = [
     ("wait", "変化があるまで待つ秒数。3600まで"),
     ("to", "相手"),
     ("show_restricted", "制限のあるものも、題を出す"),
+    (
+        "depth",
+        "direct、children（内訳も）、subgoals（子の目標のものも）",
+    ),
+    ("all", "置き換え済みと却下の文書、差し戻された報告も探す"),
+    ("same_version", "同じ版へ結んだものだけにする"),
     (
         "match",
         "消す文字列。値は - だけで、文字列は標準入力から渡す",

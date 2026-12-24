@@ -9,16 +9,18 @@ use rusqlite::Connection;
 use rusqlite::types::Value as Cell;
 use serde_json::json;
 use wmh_rules::change::{Change, Event, EventKind, Outcome, State, Value};
-use wmh_rules::ids::{ActorId, OpId, RefId, Rev, TextId, Time, Ulid};
+use wmh_rules::ids::{ActorId, OpId, RefId, Rev, TextId, Time, Ulid, Ver};
 use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::reject::{Reason, Stop};
-use wmh_rules::rows::{Act, ActorKind, Channel, Edge, End, Fixed, Life, Node, Object, Role, Row};
+use wmh_rules::rows::{
+    Act, ActorKind, Assessment, Channel, Edge, End, Fixed, Life, Node, Object, Role, Row, TaskDef,
+};
 use wmh_rules::{
     Audience, External, Ids, Op, ProjectAdd, Reader, Request, Source, TEXT_COLUMNS, View,
     audience_of, criteria_standing, decide, init, remedy, text_value, turn_of,
 };
 use wmh_store::{
-    ChangeError, CosmosFile, DataRoot, Done, Input, Position, Settings, Store, StoreError,
+    ChangeError, CosmosFile, DataRoot, DbView, Done, Input, Position, Settings, Store, StoreError,
 };
 
 #[path = "../common/mod.rs"]
@@ -350,6 +352,109 @@ impl Both {
         shut
     }
 
+    /// 参照を逆に引いた答えを、メモリの世界の参照を一つずつ見て決めたものと比べる
+    fn check_uses(&self, view: &DbView) -> Result<(), StoreError> {
+        let world = &self.world;
+        let last = |all: &mut dyn Iterator<Item = Ver>| all.max();
+        let used = |id: &RefId, from: Obj, role: Role| -> Option<Option<Ver>> {
+            Some(match (role, from.kind) {
+                (Role::Input, _) => {
+                    let Object::Task(own) = &world.objects[&from] else {
+                        panic!("{from}");
+                    };
+                    let draft = own.now.draft.as_ref();
+                    let holds = |def: &TaskDef| def.inputs.contains(id);
+                    let all = world.task_versions.iter();
+                    let mut all = all.filter(|(_, def)| holds(def)).map(|own| own.0.1);
+                    match draft.is_some_and(holds) {
+                        true => None,
+                        false => last(&mut all),
+                    }
+                }
+                (Role::Target, _) => {
+                    let all = world.question_versions.iter();
+                    last(
+                        &mut all
+                            .filter(|own| own.1.targets.contains(id))
+                            .map(|own| own.0.1),
+                    )
+                }
+                (Role::MadeFrom, _) => {
+                    let all = world.artifact_versions.iter();
+                    last(
+                        &mut all
+                            .filter(|own| own.made_from.contains(id))
+                            .map(|own| own.version),
+                    )
+                }
+                (Role::IntegratedAs, _) => {
+                    let all = world.integrations.iter();
+                    last(&mut all.filter(|own| own.3 == *id).map(|own| own.1))
+                }
+                (Role::Evidence, Kind::Question) => {
+                    let answers = world.answers.iter();
+                    let answers = answers.map(|own| (&own.evidence, own.version));
+                    let all = world.conclusions.iter();
+                    let all = answers.chain(all.map(|own| (&own.evidence, own.version)));
+                    last(&mut all.filter(|own| own.0.contains(id)).map(|own| own.1))
+                }
+                (Role::Evidence, _) => {
+                    let holds = |own: &&Assessment| own.evidence.iter().any(|own| own.0 == *id);
+                    let own = world.assessments.iter().find(holds).unwrap();
+                    let row = (own.criterion, own.revision);
+                    // 評価し直していれば、もう使っていない
+                    if world.assessment(row.0, row.1).unwrap().unwrap().id != own.id {
+                        return None;
+                    }
+                    let Object::Goal(own) = &world.objects[&from] else {
+                        panic!("{from}");
+                    };
+                    let draft = own.now.draft.as_ref();
+                    let all = world.goal_versions.iter();
+                    let mut all = all
+                        .filter(|own| own.1.criteria.contains(&row))
+                        .map(|own| own.0.1);
+                    match draft.is_some_and(|def| def.criteria.contains(&row)) {
+                        true => None,
+                        false => last(&mut all),
+                    }
+                }
+                _ => None,
+            })
+        };
+        let head = |to: &Ref<TextId>| match to {
+            Ref::Wmh(obj, ..) => Some(Ref::Wmh(*obj, None, None)),
+            Ref::Foreign(kind, id, ..) => Some(Ref::Foreign(*kind, *id, None, None)),
+            Ref::Git { repo, commit, .. } => Some(Ref::Git {
+                repo: repo.clone(),
+                commit: commit.clone(),
+                path: None,
+                spot: None,
+            }),
+            Ref::Unknown(_) => None,
+        };
+        let mut expected: BTreeMap<Option<String>, Vec<_>> = BTreeMap::new();
+        for obj in world.objects.keys() {
+            expected.insert(Some(obj.to_string()), Vec::new());
+        }
+        for (id, (from, role, to)) in &world.refs {
+            if let Some(version) = used(id, *from, *role) {
+                let key = head(to).map(|own: Ref| own.to_string());
+                let row = (*from, version, *role, to.clone());
+                expected.entry(key).or_default().push(row);
+            }
+        }
+        for (key, expected) in expected {
+            let to = key.map_or(Ref::Unknown(String::new()), |own| Ref::parse(&own).unwrap());
+            let found = view.uses(&to)?.into_iter();
+            let found: Vec<_> = found
+                .map(|own| (own.by, own.version, own.role, own.to))
+                .collect();
+            assert_eq!(found, expected, "{to}");
+        }
+        Ok(())
+    }
+
     /// DBを直に開く
     pub fn raw(&self) -> Connection {
         let folder = self.dir.join("root").join("main").join("underworld");
@@ -517,8 +622,12 @@ impl Both {
                 let own = view.doc_text(*doc, *version)?.unwrap();
                 assert_eq!((own.body, own.note), (*body, *note));
             }
+            self.check_uses(view)?;
             for kind in Kind::ALL {
                 let own = view.overview(*kind)?;
+                let some: Vec<Ulid> = own.iter().step_by(2).map(|own| own.obj.id).collect();
+                let picked: Vec<_> = own.iter().step_by(2).cloned().collect();
+                assert_eq!(view.overview_of(*kind, &some)?, picked);
                 let all = world.objects.iter().filter(|(obj, _)| obj.kind == *kind);
                 let all: Vec<_> = all.collect();
                 assert_eq!(own.len(), all.len(), "{kind:?}");

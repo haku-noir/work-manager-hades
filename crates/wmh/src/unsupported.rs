@@ -1,9 +1,6 @@
-//! まだ扱えない操作と指定の一覧。扱えるようにしたら、ここから外す。
+//! 扱えない操作と指定。
 
 use crate::refusal::Refusal;
-
-/// 約束にあるが、まだ扱えない操作
-pub const OPERATIONS: &[&str] = &["find", "diff", "brief", "next", "links"];
 
 /// 扱える操作の、まだ扱えない `--dry-run`
 #[derive(Clone, Copy)]
@@ -30,28 +27,18 @@ impl From<DryRun> for Refusal {
     }
 }
 
-/// 知っているが、まだ扱えない操作か、知らない操作
-pub fn operation(words: &[&str]) -> Refusal {
-    let known = OPERATIONS.iter().find(|name| {
-        let name: Vec<&str> = name.split(' ').collect();
-        words.starts_with(&name)
-    });
-    // 知らない語は、渡された値なので、文に出さない
-    let message = match known {
-        Some(name) => format!("{name} は、この版では扱えない"),
-        None => "知らない操作".into(),
-    };
-    Refusal::new("unsupported", message)
+/// 知らない操作。渡された語は、文に出さない
+pub fn operation() -> Refusal {
+    Refusal::new("unsupported", "知らない操作")
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::*;
     use crate::ops;
 
-    /// 約束の操作は、扱えるか、まだ扱えないかの、ちょうど一方にある
+    /// 約束の操作は、どれも一つずつある
     #[test]
     fn every_operation_is_listed_once() {
         let all = include_str!("../../../contracts/wmh-io/ops.json");
@@ -59,7 +46,7 @@ mod tests {
         let all = all["ops"].as_array().unwrap().iter();
         let all: BTreeSet<&str> = all.map(|own| own["op"].as_str().unwrap()).collect();
         let listed = ops::OPERATIONS.iter().map(|own| own.name);
-        let listed: Vec<&str> = listed.chain(OPERATIONS.iter().copied()).collect();
+        let listed: Vec<&str> = listed.collect();
         assert_eq!(listed.len(), all.len());
         assert_eq!(BTreeSet::from_iter(listed), all);
     }

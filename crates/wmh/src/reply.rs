@@ -20,6 +20,8 @@ pub struct Reply {
     pub limited: usize,
     /// AIに送れず省いた件数
     pub withheld: usize,
+    /// `withheld` を示さず、`null` にする。語で探すときは、件数から中身を探れるため（WMH-17）
+    pub untold: bool,
     pub next: Option<String>,
     /// 人向けの文を、`data` から作らずに決めるとき
     pub text: Option<String>,
@@ -32,16 +34,18 @@ impl Reply {
             warnings: Vec::new(),
             limited: 0,
             withheld: 0,
+            untold: false,
             next: None,
             text: None,
         }
     }
 
     pub fn json(&self, op: Option<OpId>) -> Value {
+        let withheld = (!self.untold).then_some(self.withheld);
         json!({
             "contract": CONTRACT, "ok": true, "space": SPACE, "op": op_text(op),
             "data": self.data, "warnings": self.warnings,
-            "more": {"limited": self.limited, "withheld": self.withheld, "next": self.next},
+            "more": {"limited": self.limited, "withheld": withheld, "next": self.next},
         })
     }
 

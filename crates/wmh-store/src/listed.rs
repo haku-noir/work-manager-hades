@@ -1,7 +1,8 @@
 //! 一覧のための読み出し。一覧に載せるかと、並びを決めるのに要るものだけを、一度に読む。題や要点は、
 //! 載せると決めたものだけを、[`View::object`](wmh_rules::View) などで開く。
 
-use rusqlite::Row;
+use rusqlite::{Params, Row};
+use serde_json::json;
 use wmh_rules::Audience;
 use wmh_rules::change::State;
 use wmh_rules::ids::*;
@@ -27,6 +28,22 @@ pub struct Listed {
 impl DbView<'_> {
     /// `kind` のすべての対象。IDの順に並べる
     pub fn overview(&self, kind: Kind) -> Result<Vec<Listed>, StoreError> {
+        self.overview_where(kind, "", [])
+    }
+
+    /// [`DbView::overview`] と同じ。`ids` のものだけを返す
+    pub fn overview_of(&self, kind: Kind, ids: &[Ulid]) -> Result<Vec<Listed>, StoreError> {
+        let ids: Vec<String> = ids.iter().map(Ulid::to_string).collect();
+        let only = "WHERE own.id IN (SELECT value FROM json_each(?1))";
+        self.overview_where(kind, only, [json!(ids).to_string()])
+    }
+
+    fn overview_where(
+        &self,
+        kind: Kind,
+        only: &str,
+        given: impl Params,
+    ) -> Result<Vec<Listed>, StoreError> {
         // 公開範囲は、Actorでは名前の文章が、実行ではTaskが持つ
         let (table, held, more) = match kind {
             Kind::Project => ("projects own", "own", "NULL AS assignee, NULL AS parent"),
@@ -49,9 +66,9 @@ impl DbView<'_> {
         };
         let sql = format!(
             "SELECT own.id, own.state, {held}.ai, {held}.external, acts.at, {more}
-             FROM {table} LEFT JOIN acts ON acts.op_id = own.updated_op ORDER BY own.id"
+             FROM {table} LEFT JOIN acts ON acts.op_id = own.updated_op {only} ORDER BY own.id"
         );
-        self.all(&sql, [], |row| read(row, kind))
+        self.all(&sql, given, |row| read(row, kind))
     }
 
     /// Projectに結んだ、`kind` の対象

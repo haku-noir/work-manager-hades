@@ -20,6 +20,7 @@ mod restore;
 mod schema;
 mod show;
 mod store;
+mod uses;
 mod view;
 mod waiting;
 
@@ -44,6 +45,7 @@ pub use request::{ChangeError, Done, Input, Reply};
 pub use restore::{Restored, Source};
 pub use show::{Achieved, DocText, Integrated};
 pub use store::Store;
+pub use uses::Use;
 pub use view::DbView;
 
 /// DBの形の版

@@ -16,17 +16,29 @@ use crate::refusal::{Refusal, label, warning};
 use crate::reply::{Reply, reference};
 use crate::value_file::ValueFile;
 
+mod brief;
+mod diff;
 mod events;
+mod find;
 mod grants;
 mod inbox;
+mod links;
 mod list;
+mod next;
 mod page;
+mod unified;
+mod words;
 
+pub use brief::brief;
+pub use diff::diff;
 pub use events::{changes, history};
+pub use find::find;
 pub use grants::grants;
 pub use inbox::inbox;
+pub use links::links;
 use list::limit;
 pub use list::{actors, list, projects};
+pub use next::next;
 pub use page::versions;
 use page::{Item, broken, is_limited, open};
 
@@ -195,6 +207,20 @@ fn deliver(mut items: Vec<Item>, reader: &Reader, file: &ValueFile) -> (Vec<Valu
         }
     }
     (items.into_iter().map(|own| own.json).collect(), warnings)
+}
+
+/// 一つのものだけを返す操作の返事。会話の値のファイルに書けず、返せなければ断る
+fn one(item: Item, reader: &Reader, file: &ValueFile) -> Result<Reply, Refusal> {
+    let (mut items, warnings) = deliver(vec![item], reader, file);
+    let data = items.pop().unwrap_or_default();
+    if data["status"] == "unavailable" {
+        let message = warning(WarningCode::ValueFileFailed);
+        return Err(Refusal::new("unavailable", message));
+    }
+    Ok(Reply {
+        warnings,
+        ..Reply::new(data)
+    })
 }
 
 fn is_ai(reader: &Reader) -> bool {

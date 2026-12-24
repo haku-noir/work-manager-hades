@@ -82,6 +82,16 @@ pub(crate) fn may<V: View>(
     Ok(spread_of(view, on, right, None)?.is_some_and(|own| own.holds(who)))
 }
 
+/// `on` の権利を持つ人。決定権者を先に、ほかをIDの順に返す。`answer` は宛先ごとに違うので、含まない。
+pub fn holders<V: View>(view: &V, right: Right, on: Node) -> Result<Vec<ActorId>, Stop<V::Error>> {
+    let (Some(own), Some(owner)) = (spread_of(view, on, right, None)?, owner(view, on)?) else {
+        return Ok(Vec::new());
+    };
+    let given = own.grants.iter().map(|grant| grant.to);
+    let others: BTreeSet<ActorId> = given.filter(|to| *to != owner && own.holds(*to)).collect();
+    Ok([owner].into_iter().chain(others).collect())
+}
+
 /// `who` が、`on` の権利をさらに任せてよいか。`asked` は、`answer` の宛先。
 pub(crate) fn may_pass<V: View>(
     view: &V,

@@ -125,13 +125,17 @@ impl Ref {
     }
 }
 
+impl Spot<String> {
+    /// `#` の後の文字から作る。数だけで書けないものは、文字のまま持つ。
+    pub fn parse(text: &str) -> Self {
+        range(text).unwrap_or_else(|| Self::Text(text.into()))
+    }
+}
+
 fn known(text: &str) -> Option<Ref> {
     let (body, spot) = match text.split_once('#') {
         Some((_, "")) => return None,
-        Some((body, spot)) => (
-            body,
-            Some(range(spot).unwrap_or_else(|| Spot::Text(spot.into()))),
-        ),
+        Some((body, spot)) => (body, Some(Spot::parse(spot))),
         None => (text, None),
     };
     if let Some(git) = body.strip_prefix("git:") {

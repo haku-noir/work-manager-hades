@@ -150,9 +150,7 @@ impl Filter {
 /// 送れないものは、絞り込みに合う総数だけを示す（WMH-17）。頁ごとに数えると、並びのどこにあるかが分かる
 /// ため、上限と続きの位置に依らない数にする
 fn listing(call: &Call, kind: Kind, filter: &Filter, order: Order) -> Result<Reply, Refusal> {
-    let limit = limit(call)?;
-    let after = call.args.read("after", Ulid::parse)?;
-    let shows_all = call.args.value("show_restricted") == Some("yes");
+    let paging = Paging::read(call)?;
     let (given, file, store) = (call.given()?, ValueFile::read(), call.store()?);
     let mut reply = Reply::new(Value::Null);
     let (reader, items) = store.read(|view| {
@@ -185,17 +183,11 @@ fn listing(call: &Call, kind: Kind, filter: &Filter, order: Order) -> Result<Rep
             Order::Made => {}
             Order::Updated => all.sort_by_key(|own| Reverse((own.updated, own.obj.id))),
         }
-        if let Some(after) = after {
-            // 送れないものも、ないものと同じに断る。前に返した後に絞り込みから外れたものは、位置として使える
-            let at = all.iter().position(|own| own.obj.id == after);
-            let unknown = || Refusal::invalid("続きの位置が分からない。初めから読み直す");
-            all.drain(..=at.ok_or_else(unknown)?);
-        }
+        // 前に返した後に絞り込みから外れたものも、位置として使えるように、絞る前に見る
+        let place = |own: &Listed| own.obj.id.to_string();
+        paging.skip(&mut all, place)?;
         all.retain(fits);
-        reply.limited = all.len().saturating_sub(limit);
-        all.truncate(limit);
-        let last = all.last().filter(|_| reply.limited > 0);
-        reply.next = last.map(|own| own.obj.id.to_string());
+        paging.cut(&mut all, place, &mut reply);
 
         let mut items = Vec::new();
         for own in &all {
@@ -211,14 +203,63 @@ fn listing(call: &Call, kind: Kind, filter: &Filter, order: Order) -> Result<Rep
         }
         Ok::<_, Refusal>((reader, items))
     })?;
-    let (items, apart) = match shows_all {
-        true => (items, Vec::new()),
-        false => set_apart(items, &reader, &file.conversation),
-    };
-    let (items, warnings) = deliver(items, &reader, &file);
-    reply.data = json!({"items": items, "restricted": apart});
-    reply.warnings = warnings;
-    Ok(reply)
+    Ok(paging.deliver(reply, items, &reader, &file))
+}
+
+/// どこから、何件返すか。一覧と検索で使う
+pub struct Paging {
+    limit: usize,
+    /// 前の返事の `next`
+    after: Option<String>,
+    /// 制限のあるものも、分けずに返すか
+    shows_all: bool,
+}
+
+impl Paging {
+    pub fn read(call: &Call) -> Result<Self, Refusal> {
+        Ok(Self {
+            limit: limit(call)?,
+            after: call.args.value("after").map(Into::into),
+            shows_all: call.args.value("show_restricted") == Some("yes"),
+        })
+    }
+
+    /// 続きの位置までを除く。`all` には、送れるものだけを、返す順に渡す。送れないものの位置も、ないものと
+    /// 同じに断るため（WMH-17）
+    pub fn skip<T>(&self, all: &mut Vec<T>, place: impl Fn(&T) -> String) -> Result<(), Refusal> {
+        if let Some(after) = &self.after {
+            let at = all.iter().position(|own| place(own) == *after);
+            let unknown = || Refusal::invalid("続きの位置が分からない。初めから読み直す");
+            all.drain(..=at.ok_or_else(unknown)?);
+        }
+        Ok(())
+    }
+
+    /// 上限までに切り、残りの件数と、続きの位置を示す
+    pub fn cut<T>(&self, all: &mut Vec<T>, place: impl Fn(&T) -> String, reply: &mut Reply) {
+        reply.limited = all.len().saturating_sub(self.limit);
+        all.truncate(self.limit);
+        let last = all.last().filter(|_| reply.limited > 0);
+        reply.next = last.map(place);
+    }
+
+    /// 会話の値を厳しくするものを分け、残りを渡す
+    pub fn deliver(
+        &self,
+        mut reply: Reply,
+        items: Vec<Item>,
+        reader: &Reader,
+        file: &ValueFile,
+    ) -> Reply {
+        let (items, apart) = match self.shows_all {
+            true => (items, Vec::new()),
+            false => set_apart(items, reader, &file.conversation),
+        };
+        let (items, warnings) = deliver(items, reader, file);
+        reply.data = json!({"items": items, "restricted": apart});
+        reply.warnings = warnings;
+        reply
+    }
 }
 
 /// 一度に返す件数
@@ -231,7 +272,7 @@ pub fn limit(call: &Call) -> Result<usize, Refusal> {
 
 /// 返すと、会話の今の値より厳しくなるものを、参照と値だけにして分ける（WMH-39）。値は、返す中身の
 /// すべてを合わせたもの。渡すのは、読む相手に送れるものだけにする
-pub fn set_apart(
+fn set_apart(
     items: Vec<Item>,
     reader: &Reader,
     conversation: &Conversation,
