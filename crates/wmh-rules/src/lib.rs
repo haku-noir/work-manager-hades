@@ -43,7 +43,7 @@ pub use decide::{
     Visibility, WaitKind, WaitStep, Waiting, authorize, check_task, criteria_standing, decide,
     init, remedy, standing, turn_of, unreviewed,
 };
-pub use rights::in_force;
+pub use rights::{holders, in_force};
 pub use shown::{Needs, TEXT_COLUMNS, TextColumn, text_value};
 pub use view::{Source, TextAudience, Turned, View, audience_of, readable};
 

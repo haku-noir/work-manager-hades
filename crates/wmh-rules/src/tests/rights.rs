@@ -224,6 +224,14 @@ pub fn check_answers(world: &World, on: Node) {
                 Ok(expected),
                 "{who:?} {right:?} {on:?}"
             );
+            // 持つ人を並べても、同じ人になる
+            let all = holders(world, right, on).unwrap();
+            assert_eq!(all.contains(who), expected, "{who:?} {right:?} {on:?}");
+            assert_eq!(
+                all.iter().collect::<std::collections::BTreeSet<_>>().len(),
+                all.len()
+            );
+            assert!(all.is_empty() || all[0] == owner_of(world, on));
         }
     }
     for own in world.live().filter(|own| own.on() == on) {
