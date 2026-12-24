@@ -5,7 +5,7 @@ use wmh_rules::caller;
 use wmh_rules::ids::Ulid;
 use wmh_rules::refs::{Kind, Obj};
 use wmh_rules::reject::Stop;
-use wmh_store::{Backup, Input, Store, StoreError};
+use wmh_store::{Backup, Input, Source, Store, StoreError};
 
 use crate::call::Call;
 use crate::refusal::Refusal;
@@ -31,6 +31,45 @@ pub fn create(call: &Call) -> Result<Reply, Refusal> {
     Ok(Reply::new(json!({"backup": shown(&own)})))
 }
 
+/// 控えから戻す。番号か、ほかの場所のファイルの、どちらか一つで示す
+pub fn restore(call: &Call) -> Result<Reply, Refusal> {
+    if call.args.has("dry-run") {
+        return Err(Part::RestoreDryRun.into());
+    }
+    let mut fields = call.fields()?;
+    let content = json!({"fields": fields.value()});
+    let (id, place) = (fields.text("backup")?, fields.text("place")?);
+    let accept_loss = fields.flag("accept_loss")?.unwrap_or(false);
+    fields.finish()?;
+    let from = match (&id, &place) {
+        (Some(id), None) => Source::Id(number(id)?),
+        (None, Some(place)) if !place.trim().is_empty() => Source::Place(place),
+        _ => {
+            return Err(Refusal::invalid(
+                "戻す控えを、backup（番号）か place（場所）の、どちらか一つで示す",
+            ));
+        }
+    };
+    let (request, store) = (call.request()?, call.store()?);
+    let input = Input::new("backup restore", &content);
+    let own = store.restore(&request, &input, from, accept_loss)?;
+    let own = own.ok_or_else(missing)?;
+    let numbers = if own.skipped { "skipped" } else { "carried" };
+    Ok(Reply::new(json!({
+        "backup": shown(&own.backup), "position": own.position.to_string(), "numbers": numbers,
+        "reapplied": {"visibility": own.visibility, "redacted": own.redacted},
+        "previous_place": own.previous, "complete": own.complete,
+    })))
+}
+
+fn number(text: &str) -> Result<Ulid, Refusal> {
+    Ulid::parse(text).ok_or_else(|| Refusal::invalid("控えの番号の形が違う"))
+}
+
+fn missing() -> Refusal {
+    Refusal::new("not_found", "その控えがない")
+}
+
 pub fn list(call: &Call) -> Result<Reply, Refusal> {
     let store = asked(call)?;
     let own = store.backups()?;
@@ -51,11 +90,8 @@ pub fn list(call: &Call) -> Result<Reply, Refusal> {
 
 pub fn verify(call: &Call) -> Result<Reply, Refusal> {
     let store = asked(call)?;
-    let id = call.args.refs().first().and_then(|own| Ulid::parse(own));
-    let id = id.ok_or_else(|| Refusal::invalid("控えの番号の形が違う"))?;
-    let (own, problems) = store
-        .verify(id)?
-        .ok_or_else(|| Refusal::new("not_found", "その番号の控えがない"))?;
+    let id = number(call.args.refs().first().unwrap_or(&""))?;
+    let (own, problems) = store.verify(id)?.ok_or_else(missing)?;
     Ok(Reply::new(json!({
         "backup": shown(&own), "good": problems.is_empty(), "problems": problems,
     })))
