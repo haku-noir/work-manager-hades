@@ -477,6 +477,12 @@ fn chain(no: u64, told: &mut Vec<String>) -> Option<String> {
                 let own = match !copies.is_empty() && roll.next(3) == 0 {
                     true => {
                         let at = roll.next(copies.len());
+                        // 今のDBにない対象を、直していない写しから戻すと、全体が消える（12章の表）
+                        lost |= !broken
+                            && view(&store, |view| {
+                                let mut all = projects.iter();
+                                all.any(|own| view.object((*own).into()).unwrap().is_none())
+                            });
                         told.push(format!("写し{at}から戻す 壊れた={broken}"));
                         store.restore(&request, &input, Source::Place(&copies[at]), true)
                     }
