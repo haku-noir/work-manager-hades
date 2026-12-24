@@ -56,6 +56,14 @@ impl TaskReturn {
     }
 }
 
+/// 受け入れるか、差し戻してよい人か。自分の結果かは見ない。
+pub(super) fn accepts<V: View>(view: &V, who: &Actor, id: TaskId) -> Result<(), Stop<V::Error>> {
+    match may(view, who.id, Right::Accept, Node::Task(id))? {
+        true => Ok(()),
+        false => Err(Reason::NotEntrusted.about([(id.into(), None)].into())),
+    }
+}
+
 impl<V: View> Desk<'_, V> {
     pub(super) fn accept_task(&mut self, accept: &TaskAccept) -> Done<V> {
         let mut own = self.task(accept.task)?;
@@ -189,10 +197,7 @@ impl<V: View> Desk<'_, V> {
 
     fn may_accept(&self, own: &Task) -> Result<(), Stop<V::Error>> {
         self.needs_judgement()?;
-        match may(&self.now, self.judge.id, Right::Accept, Node::Task(own.id))? {
-            true => Ok(()),
-            false => Err(Reason::NotEntrusted.about([(own.id.into(), None)].into())),
-        }
+        accepts(&self.now, &self.judge, own.id)
     }
 
     /// 判断した人に、自分の結果を受け入れてよいという、今も効く許可があるか（WMH-22）。

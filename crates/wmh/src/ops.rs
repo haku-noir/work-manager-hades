@@ -632,6 +632,12 @@ pub const OPERATIONS: &[Operation] = &[
         Refs::Many,
     ),
     op(
+        "inbox",
+        "自分の番のもの。答える問い、受入と達成の判断、確かめる代理の記録。--as が要る",
+        Run::Read(show::inbox),
+        Refs::None,
+    ),
+    op(
         "changes",
         "位置の後に変わったものを読む。--after がなければ、今の位置だけを示す",
         Run::Read(show::changes),

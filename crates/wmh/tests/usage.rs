@@ -5,7 +5,7 @@ mod common;
 use std::fs;
 
 use common::world::World;
-use common::{Place, contract, no_codex, records};
+use common::{Caller, Place, contract, no_codex, records};
 use serde_json::{Value, json};
 use wmh_rules::ids::{ArtifactId, Ver};
 use wmh_rules::refs::{Kind, Obj, Ref};
@@ -5407,4 +5407,311 @@ fn wmh_25_a_person_reviews_what_was_recorded_for_them() {
     let events = history["data"]["events"].as_array().unwrap().iter();
     let marks: Vec<&Value> = events.filter_map(|own| own.get("proxy")).collect();
     assert_eq!(marks, ["rejected", "confirmed"]);
+}
+
+// ---- 自分の番 ----
+
+/// 番のものの、種類と対象
+fn turns(own: &Value) -> Vec<(String, String)> {
+    let items = own["data"]["items"].as_array().unwrap().iter();
+    let text = |own: &Value| own.as_str().unwrap().split('@').next().unwrap().to_owned();
+    items
+        .map(|own| (text(&own["kind"]), text(&own["ref"])))
+        .collect()
+}
+
+/// 問いを、答える番、足りるかを決める番、確定する番に回す（WMH-14、21、23）
+#[test]
+fn questions_come_to_the_one_who_acts() {
+    let (place, person, agent) = team();
+    let (human, claude) = (place.with(&HUMAN), place.with(&CLAUDE));
+    let inbox = |who: &str| match who == person {
+        true => human.ok("inbox", &["--as", &person], None),
+        false => claude.ok("inbox", &["--as", who], None),
+    };
+    let turn = |kind: &str, on: &str| (kind.to_owned(), on.to_owned());
+    let fact = json!({"kind": "fact", "to": person, "title": "枚数", "text": "何枚あるか"});
+    let fact = claude.make("question ask", &["--as", &agent], fact);
+    let own = inbox(&person);
+    assert_eq!(turns(&own), [turn("question_answer", &fact)]);
+    let item = &own["data"]["items"][0];
+    assert_eq!(
+        (&item["from"], item.get("person_only")),
+        (&json!(agent), None)
+    );
+    assert_eq!(turns(&inbox(&agent)), []);
+
+    // 質問返しでは、番は移らない。今の版に答えが届くと、尋ねた側が、足りるかを決める
+    let answer = |who: &Caller, by: &str, kind: &str| {
+        who.ok(
+            "question answer",
+            &[&fact, "--as", by, "--kind", kind, "--text", "34枚"],
+            None,
+        );
+    };
+    answer(&human, &person, "counter");
+    assert_eq!(turns(&inbox(&person)), [turn("question_answer", &fact)]);
+    answer(&human, &person, "answer");
+    assert_eq!(turns(&inbox(&person)), []);
+    let own = inbox(&agent);
+    assert_eq!(turns(&own), [turn("question_judge", &fact)]);
+    assert_eq!(own["data"]["items"][0]["from"], json!(person));
+    // 直すと次の版になり、前の版への答えでは足りない
+    claude.ok(
+        "question edit",
+        &[&fact, "--as", &agent, "--text", "何組あるか"],
+        None,
+    );
+    assert_eq!(
+        (turns(&inbox(&agent)), turns(&inbox(&person))),
+        (vec![], vec![turn("question_answer", &fact)])
+    );
+
+    // 決める問いは、宛先に来る。保留の間は来ない
+    let ask = |more: Value| {
+        let mut own = json!({"kind": "decide", "to": person, "title": "題", "text": "本文", "options": [{"label": "一"}]});
+        own.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        claude.make("question ask", &["--as", &agent], own)
+    };
+    let decide = ask(json!({"person_only": true}));
+    let own = inbox(&person);
+    assert_eq!(
+        turns(&own),
+        [
+            turn("question_decide", &decide),
+            turn("question_answer", &fact)
+        ]
+    );
+    assert_eq!(
+        (
+            &own["data"]["items"][0]["person_only"],
+            &own["data"]["items"][0]["target_changed"]
+        ),
+        (&json!(true), &json!(false))
+    );
+    human.ok(
+        "question defer",
+        &[&decide, "--as", &person, "--condition", "後で"],
+        None,
+    );
+    assert_eq!(turns(&inbox(&person)), [turn("question_answer", &fact)]);
+    human.ok(
+        "question reopen",
+        &[&decide, "--as", &person, "--reason", "決める"],
+        None,
+    );
+    assert_eq!(turns(&inbox(&person)).len(), 2);
+
+    // 先に答えることを任された相手にも来る。「本人が答える」問いは来ない
+    let other = claude.make(
+        "actor add",
+        &["--as", &agent],
+        json!({"name": "リード", "kind": "agent"}),
+    );
+    let task = human.make(
+        "task add",
+        &["--as", &person],
+        json!({"title": "作業", "ai": {"all": "allow"}}),
+    );
+    let linked = ask(json!({"links": [task]}));
+    ask(json!({"links": [task], "person_only": true}));
+    assert_eq!(turns(&inbox(&other)), []);
+    human.ok(
+        "grant give",
+        &[&task, "--as", &person, "--right", "answer", "--to", &other],
+        None,
+    );
+    assert_eq!(turns(&inbox(&other)), [turn("question_decide", &linked)]);
+
+    // 操作する人が要る。自動処理には番がない
+    let error = claude.refused("inbox", &[], None, "invalid_input");
+    assert_eq!(error["missing"][0]["field"], "as");
+    let clerk = claude.make(
+        "actor add",
+        &["--as", &agent],
+        json!({"name": "索引作り", "kind": "automation"}),
+    );
+    assert_eq!(
+        turns(
+            &place
+                .with(&[("WMH_FOR", "index")])
+                .ok("inbox", &["--as", &clerk], None)
+        ),
+        []
+    );
+}
+
+/// 受入、達成、代理の記録。代理の記録のIDは、そのまま `review` に渡せる（WMH-6、22、25）
+#[test]
+fn judgements_come_to_the_one_who_decides() {
+    let (place, person, agent) = team();
+    let (human, claude) = (place.with(&HUMAN), place.with(&CLAUDE));
+    let (me, them) = (["--as", person.as_str()], ["--as", agent.as_str()]);
+    let open = json!({"all": "allow"});
+    let goal =
+        json!({"title": "目標", "assignee": person, "criteria": [{"text": "条件"}], "ai": open});
+    let goal = human.make("goal add", &me, goal);
+    human.ok("goal start", &[&goal, "--as", &person], None);
+    let mut task = ready_task(open);
+    task["assignee"] = agent.clone().into();
+    let task = human.make("task add", &me, task);
+    human.ok(
+        "grant give",
+        &[&task, "--as", &person, "--right", "accept", "--to", &agent],
+        None,
+    );
+    for op in ["task take", "run start"] {
+        claude.ok(op, &[&[task.as_str()][..], &them].concat(), None);
+    }
+    assert_eq!(turns(&human.ok("inbox", &me, None)), []);
+    let args = [
+        &[task.as_str()][..],
+        &them,
+        &[
+            "--result",
+            "succeeded",
+            "--summary",
+            "要点",
+            "--body",
+            "本文",
+        ],
+    ]
+    .concat();
+    let done = claude.ok("run report", &args, None);
+    let report = done["data"]["items"].as_array().unwrap().iter();
+    let report = report
+        .map(|own| own["ref"].as_str().unwrap())
+        .find(|own| own.starts_with("wmh:report/"))
+        .unwrap();
+    // 受入を任されていれば、自分の結果でも来る。許可がなければ受け入れられないことを示す
+    for (who, args, own_result) in [(&human, me, false), (&claude, them, true)] {
+        let own = who.ok("inbox", &args, None);
+        assert_eq!(turns(&own), [("task_review".to_owned(), task.clone())]);
+        let item = &own["data"]["items"][0];
+        assert_eq!(
+            (&item["own_result"], &item["old_version"], &item["from"]),
+            (&json!(own_result), &json!(false), &json!(agent))
+        );
+    }
+    human.ok(
+        "task edit",
+        &[&task, "--as", &person, "--purpose", "次の目的"],
+        None,
+    );
+    let own = human.ok("inbox", &me, None);
+    assert_eq!(own["data"]["items"][0]["old_version"], true);
+
+    // 受入を代理で記録すると、確かめる番が来る
+    let rev = show(&place, &CLAUDE, &[&task])[0]["rev"].to_string();
+    let source = "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=3";
+    let proxied = ["--decided-by", &person, "--source", source];
+    let accept = [
+        &task,
+        "--expect",
+        &rev,
+        "--report",
+        report,
+        "--meets-current",
+    ];
+    claude.ok(
+        "task accept",
+        &[&accept[..], &them, &proxied].concat(),
+        None,
+    );
+    let link = [
+        &task,
+        "--to",
+        "git:abcdef0@abcdef0:a.md",
+        "--role",
+        "related",
+    ];
+    claude.ok("link add", &[&link[..], &them, &proxied].concat(), None);
+    let own = human.ok("inbox", &me, None);
+    let items = own["data"]["items"].as_array().unwrap();
+    let part = |own: &Value| json!([own["judgment"], own["own_result"], own["from"]]);
+    assert_eq!(
+        items.iter().map(part).collect::<Vec<_>>(),
+        [
+            json!(["task accept", true, agent]),
+            json!(["link add", false, agent])
+        ]
+    );
+    let confirm = items
+        .iter()
+        .map(|own| json!({"record": own["record"], "action": "confirm"}));
+    let confirm = json!({"items": confirm.collect::<Vec<_>>()}).to_string();
+    human.ok("review", &me, Some(&confirm));
+    assert_eq!(turns(&human.ok("inbox", &me, None)), []);
+
+    // 条件がそろうと、達成を確定する番が来る。根拠が崩れると、来なくなる
+    let id = show(&place, &CLAUDE, &[&goal])[0]["detail"]["criteria"][0]["id"].take();
+    let assess = [
+        &goal,
+        "--as",
+        &person,
+        "--criterion",
+        id.as_str().unwrap(),
+        "--result",
+        "met",
+    ];
+    human.ok(
+        "goal assess",
+        &assess,
+        Some(&json!({"evidence": [report]}).to_string()),
+    );
+    assert_eq!(
+        turns(&human.ok("inbox", &me, None)),
+        [("goal_judge".to_owned(), goal.clone())]
+    );
+    human.ok(
+        "task correct",
+        &[&task, "--as", &person, "--reason", "違う"],
+        None,
+    );
+    assert_eq!(turns(&human.ok("inbox", &me, None)), []);
+}
+
+/// WMH-17、34。送れないものは件数だけを示し、返したものの値は、会話の値に残す
+#[test]
+fn wmh_17_the_inbox_shows_only_what_the_reader_may_know() {
+    let (place, person, agent) = team();
+    let (human, claude) = (place.with(&HUMAN), place.with(&CLAUDE));
+    let ask = |title: &str, ai: Value| {
+        let ask = json!({"kind": "decide", "to": agent, "title": title, "text": "本文", "ai": ai});
+        human.make("question ask", &["--as", &person], ask)
+    };
+    let open = ask("開いた問い", json!({"all": "allow"}));
+    let hidden = ask("預かった問い", no_codex());
+    let me = ["--as", agent.as_str()];
+    let codex = place
+        .with(&[("WMH_FOR", "ai:codex")])
+        .ok("inbox", &me, None);
+    assert_eq!(
+        (turns(&codex), &codex["more"]["withheld"]),
+        (vec![("question_decide".into(), open.clone())], &json!(1))
+    );
+    assert!(!codex.to_string().contains("預かった") && !codex.to_string().contains(&hidden));
+
+    let file = place.dir.join("ai.jsonl");
+    fs::write(&file, json!({"ai": {"all": "allow"}}).to_string() + "\n").unwrap();
+    let talk = claude.clone().set("WMH_AI", "@ai.jsonl");
+    assert_eq!(turns(&talk.ok("inbox", &me, None)).len(), 2);
+    let lines = fs::read_to_string(&file).unwrap();
+    assert!(
+        lines.lines().count() == 3 && lines.contains(r#""codex":"deny""#),
+        "{lines}"
+    );
+    // 書けなければ、制限のないものだけを返す
+    fs::write(&file, "壊れた\n").unwrap();
+    let own = talk.ok("inbox", &me, None);
+    assert_eq!(
+        (turns(&own), codes(&own)),
+        (
+            vec![("question_decide".into(), open)],
+            vec!["value_file_failed"]
+        )
+    );
+    assert_eq!(codes(&claude.ok("inbox", &me, None)), ["cite_source"]);
 }

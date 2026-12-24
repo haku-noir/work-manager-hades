@@ -20,6 +20,11 @@ def minute(time):
     return (int(time[11:13]) - 9) * 60 + int(time[14:16])
 
 
+def with_record(own, at):
+    """代理の記録のIDを付ける"""
+    return dict(own, record_id=ulid(own["record"], at)) if own.get("record") else own
+
+
 def main():
     with open(os.path.join(IO, "world.py"), "rb") as fh:
         made_from = hashlib.sha256(fh.read().replace(b"\r\n", b"\n")).hexdigest()
@@ -27,18 +32,21 @@ def main():
     for key, own in W.items():
         own = dict(own, created=minute(own["created"]), updated=minute(own["updated"]))
         for name in ("conditions", "criteria"):
-            own[name] = [dict(id=ulid(row[0], 1), text=row[1], key=row[0], rest=row[2:]) for row in own.get(name) or []]
+            own[name] = [dict(id=ulid(row[0], 1), text=row[1], key=row[0], rest=list(row[2:])) for row in own.get(name) or []]
         own["waits"] = [dict(id=ulid(row[0], 70), row=row) for row in own.get("waits") or []]
         # 答えと、確定した答え、代理の評価の、操作ID
         own["answers"] = [dict(row=row, op=ulid("answer-" + key, row[4])) for row in own.get("answers") or []]
+        for row in own["answers"]:
+            if len(row["row"]) > 5:
+                row["more"] = with_record(row["row"][5], row["row"][4])
         if own.get("group"):
             own["group_id"] = ulid(own["group"][0], own["created"])
         if own.get("conclusion"):
-            told = own["conclusion"]
+            told = with_record(own["conclusion"], own["conclusion"]["at"])
             own["conclusion"] = dict(told, op=ulid("judged-%s-%d" % (told["decided"], told["at"]), told["at"]))
         for row in own["criteria"]:
             if len(row["rest"]) > 3:
-                more = row["rest"][3]
+                more = row["rest"][3] = with_record(row["rest"][3], row["rest"][3]["at"])
                 more["op"] = ulid("judged-%s-%d" % (row["rest"][2], more["at"]), more["at"])
         objects[key] = own
     names = ("key", "on", "right", "from", "to", "may_delegate", "minute")

@@ -139,7 +139,7 @@ struct Wanted {
     objects: Vec<Obj>,
     /// 達成条件か受入条件。並びの順。前からあるものは、そのまま
     conditions: Vec<Ulid>,
-    /// 権利、待つ理由、問いの組
+    /// 権利、待つ理由、問いの組、代理の記録
     rows: Vec<Ulid>,
 }
 
@@ -147,6 +147,18 @@ impl Wanted {
     fn objects(all: &[&str]) -> Self {
         Self {
             objects: all.iter().map(|key| obj(key)).collect(),
+            ..Self::default()
+        }
+    }
+
+    /// 代理の記録があれば、そのID
+    fn proxied(told: &Value) -> Self {
+        Self {
+            rows: told["record_id"]
+                .as_str()
+                .and_then(Ulid::parse)
+                .into_iter()
+                .collect(),
             ..Self::default()
         }
     }
@@ -187,6 +199,10 @@ impl Wanted {
                     continue;
                 }
                 Change::Add(Fixed::Grant(own)) => {
+                    self.rows.iter().for_each(|row| pair(own.id.0, *row));
+                    continue;
+                }
+                Change::Add(Fixed::Proxy(own)) => {
                     self.rows.iter().for_each(|row| pair(own.id.0, *row));
                     continue;
                 }
@@ -623,7 +639,7 @@ impl World {
                     more["recorded"].as_str().unwrap(),
                     more["at"].as_u64().unwrap(),
                 );
-                self.act(by, minute, with, &Wanted::default(), assess);
+                self.act(by, minute, with, &Wanted::proxied(more), assess);
             }
             "G5" => {
                 // 初めは分からないとし、後で、満たしたとする
@@ -937,7 +953,7 @@ impl World {
                 told["at"].as_u64().unwrap(),
             );
             let conclude = Op::QuestionConclude(QuestionConclude { items: vec![item] });
-            self.act(by, minute, with, &Wanted::default(), conclude);
+            self.act(by, minute, with, &Wanted::proxied(told), conclude);
         }
         for to in keys(&own["reflected"]) {
             let link = LinkStep {
@@ -978,8 +994,8 @@ impl World {
                 ai: None,
             };
             let recorder = more["recorded"].as_str().unwrap_or(by);
-            let (minute, none) = (row[4].as_u64().unwrap(), Wanted::default());
-            self.act(recorder, minute, with, &none, Op::QuestionAnswer(answer));
+            let (minute, wanted) = (row[4].as_u64().unwrap(), Wanted::proxied(&own["more"]));
+            self.act(recorder, minute, with, &wanted, Op::QuestionAnswer(answer));
         }
     }
 
