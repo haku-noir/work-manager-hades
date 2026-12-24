@@ -39,7 +39,8 @@ pub use decide::{
     ReportedArtifact, Request, Review, RunReport, RunSettle, Settled, Special, Standing,
     TaskAccept, TaskAdd, TaskCancel, TaskCheck, TaskCorrect, TaskDepend, TaskEdit, TaskFields,
     TaskNote, TaskReopen, TaskReturn, TaskStep, TaskWait, Visibility, WaitKind, WaitStep, Waiting,
-    authorize, check_task, criteria_standing, decide, init, shows_group_title, standing,
+    authorize, check_task, criteria_standing, decide, group_title, init, shows_group_title,
+    standing,
 };
 pub use rights::in_force;
 pub use view::{Source, TextAudience, View, audience_of, readable};

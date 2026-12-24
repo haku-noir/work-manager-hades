@@ -6,7 +6,7 @@ use wmh_rules::refs::{Obj, Ref};
 use wmh_rules::rows::*;
 use wmh_rules::{
     Ai, Audience, CriterionStanding, DependKind, Permission, Reader, Recheck, Review, Standing,
-    View, WaitKind, Waiting, audience_of, criteria_standing, readable, shows_group_title, standing,
+    View, WaitKind, Waiting, audience_of, criteria_standing, group_title, readable, standing,
 };
 use wmh_store::DbView;
 
@@ -374,6 +374,7 @@ impl<'a, 'b> Page<'a, 'b> {
                     "assessed_by": actor_ref(last.act.decided_by),
                 });
                 merge(&mut value, more);
+                self.recorded(&mut value, last.act, id.into())?;
             }
             let same = |own: &&CriterionStanding| (own.id, own.revision) == (*criterion, *revision);
             if let Some(own) = standing.iter().find(same) {
@@ -419,7 +420,7 @@ impl<'a, 'b> Page<'a, 'b> {
             "recommended": def.recommended,
             "recommended_reason": self.text("recommended_reason", def.recommended_reason)?,
             "links": self.links("links", links)?,
-            "group": own.group.map(|own| own.0.to_string()), "answers": self.answers(own.id)?,
+            "group": own.group.map(|own| own.0.to_string()), "answers": self.answers(own.id, version)?,
             "deferred_until": self.text("deferred_until", now.deferred_until)?,
             "conclusion": self.conclusion(own.id, at, &targets)?,
             "targets": targets, "reflected_in": reflected,
@@ -430,20 +431,25 @@ impl<'a, 'b> Page<'a, 'b> {
         Ok(value)
     }
 
-    /// 組の題。組のどの問いも送れる相手にだけ示す（WMH-17）
+    /// 組の題。組のどの問いも送れる相手にだけ示し、そのどれもの値を残す（WMH-17、34）
     fn group_title(&mut self, group: GroupId) -> Result<Option<String>, Refusal> {
-        if !shows_group_title(self.view, self.reader, group)? {
+        let (title, value) = group_title(self.view, group)?;
+        if !value.readable(self.reader) {
             self.hide("group_title");
             return Ok(None);
         }
-        let (title, _) = self.view.group(group)?.ok_or_else(broken)?;
-        self.text("group_title", Some(title))
+        self.add(&value.ai);
+        Ok(Some(self.view.text(title)?.ok_or_else(broken)?.body))
     }
 
-    /// 届いた答えと質問返し。本文は約束で省けないので、送れなければ、その答えを伏せる
-    fn answers(&mut self, id: QuestionId) -> Result<Vec<Value>, Refusal> {
+    /// 届いた答えと質問返し。`version` があれば、その版に届いたもの。本文は約束で省けないので、送れなければ、
+    /// その答えを伏せる
+    fn answers(&mut self, id: QuestionId, version: Option<Ver>) -> Result<Vec<Value>, Refusal> {
         let mut all = Vec::new();
         for own in self.view.answers(id)? {
+            if version.is_some_and(|version| version != own.version) {
+                continue;
+            }
             let Some(text) = self.text("answers", Some(own.text))? else {
                 continue;
             };
@@ -453,18 +459,24 @@ impl<'a, 'b> Page<'a, 'b> {
                 "question_version": own.version.number(), "at": rfc3339(act.at),
                 "op": act.op.0.to_string(),
             });
-            // 根拠と代理は、約束の形にない項目なので、あるときだけ付ける（WMH-25）
+            // 約束の形にない項目なので、あるときだけ付ける
             let evidence = self.evidence("answers", &own.evidence)?;
             if !evidence.is_empty() {
                 value["evidence"] = evidence.into();
             }
-            if let Some(proxy) = self.proxy(act, Some(id.into()))? {
-                let more = json!({"proxy": proxy, "recorded_by": actor_ref(act.by)});
-                merge(&mut value, more);
-            }
+            self.recorded(&mut value, act, id.into())?;
             all.push(value);
         }
         Ok(all)
+    }
+
+    /// 代理の判断なら、記録した人と、本人が確かめたかを付ける（WMH-25）
+    fn recorded(&self, value: &mut Value, act: Act, obj: Obj) -> Result<(), Refusal> {
+        if let Some(proxy) = self.proxy(act, Some(obj))? {
+            let (op, by) = (act.op.0.to_string(), actor_ref(act.by));
+            merge(value, json!({"op": op, "proxy": proxy, "recorded_by": by}));
+        }
+        Ok(())
     }
 
     /// その版への、確定した答え。`targets` は、その版で尋ねた対象
@@ -474,9 +486,11 @@ impl<'a, 'b> Page<'a, 'b> {
         };
         let mut value = self.judgment(own.act, Some(id.into()))?;
         let targets: Vec<&Value> = targets.iter().map(|own| &own["ref"]).collect();
+        let text = self.text("conclusion", own.text)?;
+        // 本文を伏せるときは、番号だけでも決めたことが分かるので、番号も示さない
+        let choice = own.choice.filter(|_| own.text.is_none() || text.is_some());
         let more = json!({
-            "question_version": own.version.number(), "choice": own.choice,
-            "text": self.text("conclusion", own.text)?,
+            "question_version": own.version.number(), "choice": choice, "text": text,
             "scope": self.text("conclusion", own.scope)?,
             "evidence": self.evidence("conclusion", &own.evidence)?, "targets": targets,
             "for_old_target": own.for_old_target,

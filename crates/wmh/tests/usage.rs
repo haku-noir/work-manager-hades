@@ -3711,6 +3711,20 @@ fn a_question_goes_from_open_to_withdrawn() {
         ),
         (&Value::Null, &json!(2))
     );
+    // 版を指定すると、その版に届いた答えだけを示す
+    let more = ["--kind", "answer", "--text", "次の答え"];
+    run("ai", "question answer", &question, &more, json!({}));
+    let told = |on: &str| {
+        let all = detail(on)["answers"].take();
+        let all = all.as_array().unwrap().iter();
+        all.map(|own| own["question_version"].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(told(&question), [2, 2, 3]);
+    assert_eq!(
+        [1, 2, 3].map(|no| told(&format!("{question}@{no}"))),
+        [vec![], vec![2, 2], vec![3]]
+    );
     for (op, args) in [
         ("question edit", &["--title", "次の題"][..]),
         ("question answer", &["--kind", "answer", "--text", "答え"]),
@@ -3756,6 +3770,7 @@ fn a_question_goes_from_open_to_withdrawn() {
             ["state", "resolved", null],
             ["version", "3", "見直す"],
             ["state", "open", "見直す"],
+            ["answer", null, null],
             ["state", "withdrawn", "やめる"],
         ])
     );
@@ -3911,6 +3926,7 @@ fn wmh_17_a_question_shows_only_what_the_reader_may_know() {
         json!({
             "kind": "decide", "to": person, "title": title, "text": "本文", "ai": open,
             "links": [goal, task], "targets": [format!("{task}@1")],
+            "options": [{"label": "一"}, {"label": "二"}],
         })
     };
     let input =
@@ -4036,6 +4052,8 @@ fn wmh_17_a_question_shows_only_what_the_reader_may_know() {
         "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=3",
         "--expect",
         &rev,
+        "--choice",
+        "2",
         "--text",
         "預かった決定",
         "--scope",
@@ -4058,6 +4076,12 @@ fn wmh_17_a_question_shows_only_what_the_reader_may_know() {
             &own["targets"]
         ),
         (&Value::Null, &Value::Null, &json!([]), &json!([]))
+    );
+    // 番号だけでも、決めたことが分かる
+    assert_eq!(own["choice"], Value::Null);
+    assert_eq!(
+        show(&place, &CLAUDE, &[&question])[0]["detail"]["conclusion"]["choice"],
+        2
     );
     assert_eq!(
         (&own["decided_by"], &own["proxy"]),
@@ -4190,6 +4214,123 @@ fn a_task_waits_for_an_answer() {
     human.ok("question conclude", &args, None);
     assert_eq!(waits(&CLAUDE)["detail"]["waits"][0]["cleared"], true);
     claude.ok("run start", &start, None);
+}
+
+/// WMH-17、34。組の題は、組のどの問いの値にも従うので、題を返したら、そのどれもを会話の値に残す
+#[test]
+fn wmh_34_a_group_title_leaves_the_values_of_the_whole_group() {
+    let (place, person, agent) = team();
+    let (human, claude) = (place.with(&HUMAN), place.with(&CLAUDE));
+    let ask = |title: &str| json!({"kind": "decide", "to": person, "title": title, "text": "本文", "ai": {"all": "allow"}});
+    let input = json!({"group_title": "組の題", "questions": [ask("一つ目"), ask("二つ目")]});
+    let made = claude.ok("question ask", &["--as", &agent], Some(&input.to_string()));
+    let on = |no: usize| {
+        made["data"]["items"][no]["ref"]
+            .as_str()
+            .unwrap()
+            .split('@')
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    let (first, second) = (on(0), on(1));
+    human.ok(
+        "visibility",
+        &[&second, "--as", &person],
+        Some(&json!({"ai": no_codex()}).to_string()),
+    );
+
+    let file = place.dir.join("ai.jsonl");
+    let open = json!({"all": "allow", "except": {}});
+    let line = json!({"ai": open}).to_string() + "\n";
+    let talk = claude.clone().set("WMH_AI", "@ai.jsonl");
+    let read = |op: &str| {
+        fs::write(&file, &line).unwrap();
+        let shown = talk.ok(op, &[&first], None)["data"]["items"][0].take();
+        let lines = fs::read_to_string(&file).unwrap();
+        let lines = lines
+            .lines()
+            .skip(1)
+            .map(|own| serde_json::from_str(own).unwrap());
+        (shown, lines.collect::<Vec<Value>>())
+    };
+    let (shown, lines) = read("show");
+    assert_eq!(
+        (&shown["ai"], &shown["detail"]["group_title"]),
+        (&open, &json!("組の題"))
+    );
+    let now = format!("{first}@1");
+    assert_eq!(
+        lines,
+        [
+            json!({"ref": now, "ai": open}),
+            json!({"ref": now, "ai": no_codex()})
+        ]
+    );
+    // 題を返さなければ、残さない
+    assert_eq!(read("resolve").1, [json!({"ref": now, "ai": open})]);
+    // 続きを書くと、会話の値になる（WMH-33）
+    read("show");
+    let next = talk.make("task add", &["--as", &agent], json!({"title": "次の作業"}));
+    assert_eq!(show(&place, &CLAUDE, &[&next])[0]["ai"], no_codex());
+    // ファイルがなければ、制限のある内容だと知らせる
+    let told = claude.ok("show", &[&first], None);
+    assert_eq!(codes(&told), ["cite_source"]);
+    // 書けなければ、返さない
+    fs::write(&file, "壊れた\n").unwrap();
+    let refused = talk.ok("show", &[&first], None);
+    assert!(!refused.to_string().contains("組の題"), "{refused}");
+}
+
+/// WMH-25。代理の評価には、誰が記録し、本人が確かめたかを付ける
+#[test]
+fn wmh_25_a_proxied_assessment_names_its_recorder() {
+    let (place, person, agent) = team();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let input =
+        json!({"title": "目標", "assignee": person, "criteria": [{"text": "一"}, {"text": "二"}]});
+    let goal = human.make("goal add", &me, input);
+    human.ok("goal start", &[&goal, "--as", &person], None);
+    let read = || show(&place, &CLAUDE, &[&goal])[0]["detail"]["criteria"].take();
+    let ids = [0, 1].map(|no| read()[no]["id"].as_str().unwrap().to_owned());
+    let assess = |id: &str| {
+        [
+            goal.clone(),
+            "--criterion".into(),
+            id.into(),
+            "--result".into(),
+            "unmet".into(),
+        ]
+    };
+    let [own, proxied] = ids.each_ref().map(|id| assess(id));
+    let own: Vec<&str> = own.iter().map(String::as_str).chain(me).collect();
+    human.ok("goal assess", &own, None);
+    let by = [
+        "--as",
+        &agent,
+        "--decided-by",
+        &person,
+        "--source",
+        "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=3",
+        "--op",
+        OP,
+    ];
+    let proxied: Vec<&str> = proxied.iter().map(String::as_str).chain(by).collect();
+    place.with(&CLAUDE).ok("goal assess", &proxied, None);
+    let shown = read();
+    for key in ["recorded_by", "proxy", "op"] {
+        assert_eq!(shown[0].get(key), None, "{key}");
+    }
+    let own = &shown[1];
+    assert_eq!(
+        (&own["assessed_by"], &own["recorded_by"]),
+        (&json!(person), &json!(agent))
+    );
+    assert_eq!(
+        (&own["proxy"], &own["op"]),
+        (&json!("unreviewed"), &json!(OP))
+    );
 }
 
 /// 足りないものは、項目の名前で示す
