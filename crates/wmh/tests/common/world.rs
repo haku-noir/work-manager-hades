@@ -117,10 +117,12 @@ impl Ids for Chosen {
 #[derive(Clone, Copy, Default)]
 struct With<'a> {
     source: Option<&'a str>,
-    /// 例の操作IDの名前
+    /// 例の操作IDの名前か、操作ID
     op: Option<&'a str>,
     /// 判断した人。操作した人なら省く
     decided_by: Option<&'a str>,
+    /// 会話の値
+    ai: Option<&'a Value>,
 }
 
 fn from(source: &Value) -> With<'_> {
@@ -137,7 +139,7 @@ struct Wanted {
     objects: Vec<Obj>,
     /// 達成条件か受入条件。並びの順。前からあるものは、そのまま
     conditions: Vec<Ulid>,
-    /// 権利、待つ理由
+    /// 権利、待つ理由、問いの組
     rows: Vec<Ulid>,
 }
 
@@ -157,11 +159,12 @@ impl Wanted {
                 pairs.insert(made, wanted);
             }
         };
-        let made = outcome.items.iter().filter(|own| own.made);
-        for made in made {
-            let wanted = self.objects.iter().find(|own| own.kind == made.obj.kind);
-            if let Some(wanted) = wanted {
-                pair(made.obj.id, wanted.id);
+        // 同じ種類のものは、並びの順
+        let mut wanted = self.objects.clone();
+        for made in outcome.items.iter().filter(|own| own.made) {
+            let at = wanted.iter().position(|own| own.kind == made.obj.kind);
+            if let Some(at) = at {
+                pair(made.obj.id, wanted.remove(at).id);
             }
         }
         for change in &outcome.changes {
@@ -176,6 +179,12 @@ impl Wanted {
                 }
                 Change::Add(Fixed::TaskVersion { def, .. }) => {
                     def.conditions.iter().map(|own| own.0.0).collect()
+                }
+                Change::Make(Object::Question(Question {
+                    group: Some(group), ..
+                })) => {
+                    self.rows.iter().for_each(|row| pair(group.0, *row));
+                    continue;
                 }
                 Change::Add(Fixed::Grant(own)) => {
                     self.rows.iter().for_each(|row| pair(own.id.0, *row));
@@ -269,17 +278,6 @@ impl World {
         own
     }
 
-    /// 決定を反映した場所を、尋ねた人が結ぶ
-    pub fn reflect(&mut self, key: &str, to: &str) {
-        let link = LinkStep {
-            from: obj(key),
-            expect: None,
-            to: Ref::parse(to).unwrap(),
-            role: LinkRole::ReflectedIn,
-        };
-        self.plain(&words(key, "owner").unwrap(), 100, Op::LinkAdd(link));
-    }
-
     /// `by` 番目のActorが、`minute` 分に行う
     pub fn step(&mut self, by: usize, minute: u64, op: Op) -> wmh_store::Reply {
         self.act(ACTORS[by], minute, With::default(), &Wanted::default(), op)
@@ -306,7 +304,7 @@ impl World {
         op: Op,
     ) -> wmh_store::Reply {
         self.used += 1000;
-        let named = |name| ulid(&DATA["ops"][name]);
+        let named = |name| Ulid::parse(name).unwrap_or_else(|| ulid(&DATA["ops"][name]));
         let request = Request {
             given: Given {
                 actor_arg: Some(ActorId(obj(by).id)),
@@ -321,7 +319,10 @@ impl World {
             source: with.source.and_then(Ref::parse),
             at: Time(START + minute * 60_000),
             op: OpId(with.op.map_or(Ulid::from_bits(self.used), named)),
-            conversation: Conversation::NotGiven,
+            conversation: match with.ai {
+                Some(value) => Conversation::Value(no_codex(value)),
+                None => Conversation::NotGiven,
+            },
         };
         let next = self.used;
         let decided = |view: &DbView, wanted| -> Result<_, Stop<StoreError>> {
@@ -357,7 +358,7 @@ impl World {
             self.doc(key);
         }
         self.film();
-        for key in ["G1", "G2", "G3", "G4", "G5", "G6"] {
+        for key in ["G1", "G2", "G3", "G4", "G5", "G6", "G7"] {
             self.goal(key);
         }
         for key in ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9"] {
@@ -366,10 +367,11 @@ impl World {
         for key in ["T10", "T11", "T12", "T13"] {
             self.task(key);
         }
-        for key in ["Q2", "Q3", "Q4", "Q5", "Q6"] {
-            self.question(key);
+        for key in ["Q2", "Q3", "Q4", "Q5", "Q6", "Q8"] {
+            self.questions(&[key]);
         }
-        for key in ["G1", "G3", "G6"] {
+        self.questions(&["Q7", "Q9"]);
+        for key in ["G3", "G6"] {
             self.retitle(key, 0);
         }
         // 報告が受け入れられてから、目標を評価する
@@ -576,7 +578,7 @@ impl World {
         };
         // 後で直して、例の番号に合わせるもの
         let add = match key {
-            "G5" => add,
+            "G1" | "G5" | "G7" => add,
             _ => GoalAdd {
                 title: "初めの題".into(),
                 ..add
@@ -607,6 +609,21 @@ impl World {
                     reason: "今は行わない".into(),
                 };
                 self.plain(&owner, 40, Op::GoalAbandon(turn));
+            }
+            "G7" => {
+                let more = &own["criteria"][0]["rest"][3];
+                let with = With {
+                    source: more["source"].as_str(),
+                    op: more["op"].as_str(),
+                    decided_by: Some("U"),
+                    ai: None,
+                };
+                let assess = Op::GoalAssess(assessment(key));
+                let (by, minute) = (
+                    more["recorded"].as_str().unwrap(),
+                    more["at"].as_u64().unwrap(),
+                );
+                self.act(by, minute, with, &Wanted::default(), assess);
             }
             "G5" => {
                 // 初めは分からないとし、後で、満たしたとする
@@ -686,7 +703,7 @@ impl World {
             &own["inputs"]
         };
         // 題を直して番号を合わせるものは、初めの題を変えておく
-        let fixed = ["T5", "T8", "T11", "T12"].contains(&key);
+        let fixed = ["T5", "T11", "T12"].contains(&key);
         let title = if fixed {
             words(key, "title")
         } else {
@@ -705,23 +722,6 @@ impl World {
             ai: limits(key),
             ..TaskAdd::default()
         };
-        // 例の起票者には、結ぶ相手の `plan` がない。T5とT9では、起票の間だけ任せる。T1とT13では、番号を
-        // 合わせるため、後で利用者が結ぶ
-        let lent = match key {
-            "T5" => Some(("G2", "D")),
-            "T9" => Some(("T8", "L")),
-            _ => None,
-        };
-        let later = ["T1", "T13"].contains(&key);
-        let goals = add.goals.clone();
-        let add = TaskAdd {
-            goals: if later { Vec::new() } else { add.goals },
-            ..add
-        };
-        let grant = lent.map(|(on, to)| {
-            let give = Op::GrantGive(grant(on, Right::Plan, to));
-            self.plain("U", minute, give).grant.unwrap()
-        });
         let ids = |rows: &[Value]| rows.iter().map(|own| ulid(&own["id"])).collect();
         let wanted = |rows: &[Value]| Wanted {
             conditions: ids(rows),
@@ -736,21 +736,6 @@ impl World {
         let with = named("h1", own["source"].as_str());
         let by = words(key, "by").unwrap();
         self.act(&by, minute, with, &wanted(first), Op::TaskAdd(add));
-        if let Some(grant) = grant {
-            let revoke = GrantRevoke {
-                grant,
-                expect: None,
-                reason: None,
-            };
-            self.plain("U", minute, Op::GrantRevoke(revoke));
-        }
-        if later {
-            let edit = TaskEdit {
-                goals: Some(goals),
-                ..edit_task(key)
-            };
-            self.plain("U", minute, Op::TaskEdit(edit));
-        }
         self.grants(key);
         if version.is_none() {
             return;
@@ -799,15 +784,22 @@ impl World {
             };
             let turn = "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=12";
             let with = named("h4", (key == "T2").then_some(turn));
-            self.act(&owner, 60, with, &wanted(conditions), Op::TaskEdit(edit));
+            let minute = if key == "T2" { 62 } else { 60 };
+            self.act(
+                &owner,
+                minute,
+                with,
+                &wanted(conditions),
+                Op::TaskEdit(edit),
+            );
         }
         match key {
             "T2" => {
-                self.retitle_at(key, 2, 60);
+                self.retitle_at(key, 2, 62);
                 self.run("E2");
             }
             "T3" => {
-                self.question("Q1");
+                self.questions(&["Q1"]);
                 let wait = &own["waits"][0];
                 let wanted = Wanted {
                     rows: vec![ulid(&wait["id"])],
@@ -869,76 +861,126 @@ impl World {
         }
     }
 
-    /// 問いと、届いた答え、確定した答え。例の、反映した場所は、結ぶと更新番号が例より進むので、結ばない
-    fn question(&mut self, key: &str) {
-        let own = own(key);
-        let options = keys(&own["options"]).into_iter();
-        let options = options.map(|label| OptionInput {
-            label: label.into(),
-            text: None,
-        });
-        let draft = QuestionDraft {
-            kind: QuestionKind::from_name(own["qkind"].as_str().unwrap()).unwrap(),
-            to: words(key, "to").map(|own| ActorId(obj(&own).id)),
-            title: words(key, "title").unwrap(),
-            summary: words(key, "summary"),
-            text: words(key, "text").unwrap(),
-            options: options.collect(),
-            recommended: own["recommended"].as_u64().map(|own| own as u32),
-            recommended_reason: words(key, "reason"),
-            targets: cited(&own["targets"]),
-            links: keys(&own["links"])
-                .into_iter()
-                .map(|on| Node::Task(task(on)))
-                .collect(),
-            person_only: own["person_only"].as_bool().unwrap(),
-            requester: None,
-            ai: None,
-            external: None,
-            derived_from: Vec::new(),
-            conclusion: None,
-        };
+    /// 一度に尋ねた問いと、直したこと、届いた答え、確定した答え、反映した場所、取り下げ
+    fn questions(&mut self, all: &[&str]) {
+        let first = own(all[0]);
         let ask = QuestionAsk {
-            group_title: None,
-            questions: vec![draft],
+            group_title: first["group"][1].as_str().map(Into::into),
+            questions: all.iter().map(|key| draft(key)).collect(),
         };
-        self.add(&words(key, "by").unwrap(), key, Op::QuestionAsk(ask));
-        for row in own["answers"].as_array().unwrap() {
+        let wanted = Wanted {
+            rows: first["group_id"]
+                .as_str()
+                .and_then(Ulid::parse)
+                .into_iter()
+                .collect(),
+            ..Wanted::objects(all)
+        };
+        let (by, minute) = (
+            words(all[0], "by").unwrap(),
+            first["created"].as_u64().unwrap(),
+        );
+        self.act(
+            &by,
+            minute,
+            from(&first["source"]),
+            &wanted,
+            Op::QuestionAsk(ask),
+        );
+        for key in all {
+            self.follow(key);
+        }
+    }
+
+    fn follow(&mut self, key: &str) {
+        let (own, by) = (own(key), words(key, "by").unwrap());
+        let answers = own["answers"].as_array().unwrap();
+        self.answers(key, answers.iter().filter(|own| own["row"][3] == 1));
+        if let Some(minute) = own["edited"].as_u64() {
+            let edit = QuestionEdit {
+                question: question(key),
+                expect: None,
+                title: None,
+                summary: None,
+                text: words(key, "text"),
+                options: None,
+                recommended: None,
+                recommended_reason: None,
+                targets: None,
+                links: None,
+                person_only: None,
+                derived_from: Vec::new(),
+            };
+            self.plain(&by, minute, Op::QuestionEdit(edit));
+            self.answers(key, answers.iter().filter(|own| own["row"][3] == 2));
+        }
+        let told = &own["conclusion"];
+        if !told.is_null() {
+            let item = ConcludeItem {
+                question: question(key),
+                expect: Some(Rev(self.rev(key))),
+                answer: ConclusionInput {
+                    choice: told["choice"].as_u64().map(|own| own as u32),
+                    text: told["text"].as_str().map(Into::into),
+                    ..ConclusionInput::default()
+                },
+                for_old_target: false,
+            };
+            let with = With {
+                source: told["source"].as_str(),
+                op: told["op"].as_str(),
+                decided_by: told["decided"].as_str(),
+                ai: Some(&told["ai"]).filter(|own| own.is_object()),
+            };
+            let (by, minute) = (
+                told["recorded"].as_str().unwrap(),
+                told["at"].as_u64().unwrap(),
+            );
+            let conclude = Op::QuestionConclude(QuestionConclude { items: vec![item] });
+            self.act(by, minute, with, &Wanted::default(), conclude);
+        }
+        for to in keys(&own["reflected"]) {
+            let link = LinkStep {
+                from: obj(key),
+                expect: None,
+                to: Ref::parse(to).unwrap(),
+                role: LinkRole::ReflectedIn,
+            };
+            self.plain(&by, own["updated"].as_u64().unwrap(), Op::LinkAdd(link));
+        }
+        let gone = &own["withdrawn"];
+        if let Some(minute) = gone["at"].as_u64() {
+            let turn = QuestionTurn {
+                question: question(key),
+                expect: None,
+                reason: gone["reason"].as_str().unwrap().into(),
+            };
+            self.plain(&by, minute, Op::QuestionWithdraw(turn));
+        }
+    }
+
+    fn answers(&mut self, key: &str, all: impl Iterator<Item = &'static Value>) {
+        for own in all {
+            let (row, more) = (&own["row"], &own["row"][5]);
+            let evidence = keys(&more["evidence"]).into_iter();
             let answer = QuestionAnswer {
                 question: question(key),
                 expect: None,
                 kind: AnswerKind::from_name(row[0].as_str().unwrap()).unwrap(),
                 text: row[1].as_str().unwrap().into(),
-                evidence: Vec::new(),
+                evidence: evidence.map(|own| Ref::parse(own).unwrap()).collect(),
             };
-            let (by, minute) = (row[2].as_str().unwrap(), row[4].as_u64().unwrap());
-            self.plain(by, minute, Op::QuestionAnswer(answer));
+            let by = row[2].as_str().unwrap();
+            let with = With {
+                source: more["source"].as_str(),
+                op: own["op"].as_str(),
+                decided_by: Some(by),
+                ai: None,
+            };
+            let recorder = more["recorded"].as_str().unwrap_or(by);
+            let (minute, none) = (row[4].as_u64().unwrap(), Wanted::default());
+            self.act(recorder, minute, with, &none, Op::QuestionAnswer(answer));
         }
-        let told = &own["conclusion"];
-        if told.is_null() {
-            return;
-        }
-        let item = ConcludeItem {
-            question: question(key),
-            expect: Some(Rev(self.rev(key))),
-            answer: ConclusionInput {
-                choice: told["choice"].as_u64().map(|own| own as u32),
-                text: told["text"].as_str().map(Into::into),
-                ..ConclusionInput::default()
-            },
-            for_old_target: false,
-        };
-        let with = With {
-            source: told["source"].as_str(),
-            op: (key == "Q3").then_some("judged-U-53"),
-            decided_by: told["decided"].as_str(),
-        };
-        let (by, minute) = (
-            told["recorded"].as_str().unwrap(),
-            told["at"].as_u64().unwrap(),
-        );
-        let conclude = Op::QuestionConclude(QuestionConclude { items: vec![item] });
-        self.act(by, minute, with, &Wanted::default(), conclude);
     }
 
     /// [`World::retitle`] と同じ。時刻を選ぶ
@@ -1021,16 +1063,6 @@ impl World {
             },
             ..With::default()
         };
-        if key == "E2" {
-            // 例の更新番号に合わせる。参照を結んでも、版も状態も変わらない
-            let link = LinkStep {
-                from: obj("A1"),
-                expect: None,
-                to: Ref::Wmh(obj("N1"), None, None),
-                role: LinkRole::Related,
-            };
-            self.plain("K", 65, Op::LinkAdd(link));
-        }
         let minute = run["end"].as_u64().unwrap();
         self.act(&worker, minute, with, &Wanted::objects(&wanted), op);
         if own["returned"].is_object() {
@@ -1067,11 +1099,47 @@ impl World {
 
 /// codex に送れない例なら、その値
 fn limits(key: &str) -> Option<Ai> {
-    let codex = &own(key)["ai"]["except"]["codex"];
-    (codex == "deny").then(|| {
-        let codex = Provider::parse("codex").unwrap();
-        Ai::new(Permission::Allow, [(codex, Permission::Deny)].into())
-    })
+    let value = &own(key)["ai"];
+    (value["except"]["codex"] == "deny").then(|| no_codex(value))
+}
+
+/// 例の問いの、尋ねたときの姿
+fn draft(key: &str) -> QuestionDraft {
+    let own = own(key);
+    let options = keys(&own["options"]).into_iter();
+    let options = options.map(|label| OptionInput {
+        label: label.into(),
+        text: None,
+    });
+    let text = own["texts"]["1"].as_str().or(own["text"].as_str());
+    QuestionDraft {
+        kind: QuestionKind::from_name(own["qkind"].as_str().unwrap()).unwrap(),
+        to: words(key, "to").map(|own| ActorId(obj(&own).id)),
+        title: words(key, "title").unwrap(),
+        summary: words(key, "summary"),
+        text: text.unwrap().into(),
+        options: options.collect(),
+        recommended: own["recommended"].as_u64().map(|own| own as u32),
+        recommended_reason: words(key, "reason"),
+        targets: cited(&own["targets"]),
+        links: keys(&own["links"])
+            .into_iter()
+            .map(|on| Node::Task(task(on)))
+            .collect(),
+        person_only: own["person_only"].as_bool().unwrap(),
+        requester: None,
+        ai: None,
+        external: None,
+        derived_from: Vec::new(),
+        conclusion: None,
+    }
+}
+
+/// codex に送れない値
+fn no_codex(value: &Value) -> Ai {
+    assert_eq!(value["except"]["codex"], "deny");
+    let codex = Provider::parse("codex").unwrap();
+    Ai::new(Permission::Allow, [(codex, Permission::Deny)].into())
 }
 
 /// 例にある評価
@@ -1083,7 +1151,7 @@ fn assessment(key: &str) -> GoalAssess {
         criterion: CriterionId(ulid(&row["id"])),
         result: Assessed::from_name(row["rest"][0].as_str().unwrap()).unwrap(),
         evidence: cited(&row["rest"][1]),
-        note: None,
+        note: row["rest"][3]["note"].as_str().map(Into::into),
     }
 }
 

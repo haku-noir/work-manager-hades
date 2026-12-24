@@ -52,6 +52,9 @@ def wref(*kinds, version=False):
     return {"type": "string", "pattern": "^wmh:%s$" % (parts[0] if len(parts) == 1 else "(%s)" % "|".join(parts))}
 
 
+# 代理で記録したときだけ付く項目。op は、答えでは、いつも付く
+PROXIED = {"proxy": enum("unreviewed", "confirmed", "rejected"), "recorded_by": {"$ref": "#/$defs/actor_ref"}}
+
 defs = {
     "ulid": {"type": "string", "pattern": "^%s$" % ULID},
     "time": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"},
@@ -121,7 +124,8 @@ defs.update({
                                               "result": enum("met", "unmet", "unknown"),
                                               "evidence": arr(ref("evidence_ref")), "note": null(S),
                                               "assessed_by": null(ref("actor_ref")),
-                                              "needs_recheck": arr(ref("need_review"))})),
+                                              "needs_recheck": arr(ref("need_review"))},
+                                             dict(PROXIED, op=ref("ulid")))),
                             parents=arr(wref("goal")), projects=arr(wref("project")),
                             achievement=null(ref("judgment")))),
     "option": obj({"no": {"type": "integer", "minimum": 1}, "label": S}, {"text": null(S)}),
@@ -135,9 +139,10 @@ defs.update({
                                 targets=arr(obj({"ref": ref("any_ref"), "changed": null(B)})),
                                 links=arr(wref("goal", "task")), group=null(ref("ulid")),
                                 answers=arr(obj({"kind": enum("answer", "counter"), "text": S, "by": ref("actor_ref"),
-                                                 "question_version": N, "at": ref("time"), "op": ref("ulid")})),
+                                                 "question_version": N, "at": ref("time"), "op": ref("ulid")},
+                                                dict(PROXIED, evidence=arr(ref("evidence_ref"))))),
                                 deferred_until=null(S), conclusion=null(ref("conclusion")),
-                                reflected_in=arr(ref("any_ref")))),
+                                reflected_in=arr(ref("any_ref"))), {"group_title": null(S)}),
     "detail_run": obj({"task": wref("task", version=True), "executor": ref("actor_ref"), "started_at": ref("time"),
                        "ended_at": null(ref("time")), "report": null(wref("report")), "source": null(ref("any_ref"))}),
     "detail_report": obj(dict(who, task=wref("task", version=True), run=wref("run"),
@@ -168,7 +173,7 @@ defs.update({
                          "events": arr(obj({"at": ref("time"), "type": S, "ref": ref("wmh_ref"),
                                             "actor": ref("actor_ref"), "op": ref("ulid"), "source": null(ref("any_ref"))},
                                            {"decided_by": null(ref("actor_ref")), "from": null(S), "to": null(S),
-                                            "reason": null(S)}))}),
+                                            "reason": null(S), "field": S}))}),
     "data_diff": obj({"from": ref("wmh_ref"), "to": ref("wmh_ref"),
                       "changes": arr(obj({"field": S, "before": {}, "after": {}}, {"unified": S}))}),
     "data_brief": obj({"ref": wref("goal", "task"), "state": S, "rev": N, "changed": B, "ai": ref("ai"),

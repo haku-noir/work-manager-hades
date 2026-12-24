@@ -101,7 +101,18 @@ def leaks(ex):
     for o in W.values():
         if not may_read(o["ai"], who or "ai") or "wmh:%s/%s" % (o["kind"], o["id"]) in apart:
             out += ["送れない対象の %s が出ている: %s" % (k, o[k][:40]) for k in ("title", "summary", "body", "purpose") if o.get(k) and o[k] in text]
+        told = o.get("conclusion") or {}
+        if not may_read(told.get("ai", o["ai"]), who or "ai") and told.get("text"):
+            out += ["送れない答えの本文が出ている"] if told["text"] in text else []
+            out += ["送れない答えの番号が出ている" for c in shown_conclusions(ex, o["id"]) if c["choice"] is not None]
     return out
+
+
+def shown_conclusions(ex, question):
+    """開いた問いの、確定した答え"""
+    for item in ex["stdout"].get("data", {}).get("items", []):
+        if item["ref"].split("@")[0].endswith("/" + question):
+            yield from filter(None, [item.get("detail", {}).get("conclusion")])
 
 
 def swapped(ex):

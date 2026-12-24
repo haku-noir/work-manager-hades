@@ -1,0 +1,44 @@
+{
+ "name": "capture.wmh-mismatch",
+ "op": "capture",
+ "about": "WMHの約束の版が合わない間の、KBPがまだ確かめていない担当。送り直しても通らないので、unavailable とは分ける",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP8QZ00CWS39JD9S82GYJP4"
+ },
+ "argv": [
+  "kbp",
+  "capture",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ006W0H7VHZHD9S3MPT",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "body": "回転した3枚で、日付の場所が違った。回転する前の記録を読むと合う。",
+  "refs": [
+   "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17"
+  ],
+  "basis": [
+   "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17"
+  ]
+ },
+ "exit": 2,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ006W0H7VHZHD9S3MPT",
+  "error": {
+   "rule": null,
+   "refs": [],
+   "missing": [],
+   "next": [],
+   "code": "unsupported",
+   "message": "WMHと約束の版が合わないので、担当を確かめられない。WMH を更新する"
+  }
+ }
+}

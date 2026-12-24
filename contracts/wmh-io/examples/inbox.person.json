@@ -89,14 +89,38 @@
     },
     {
      "kind": "proxy_review",
+     "ref": "wmh:question/01QAP5TJQ0DYXTBQWP9DR4KWFN@2",
+     "title": "取り込む形式はいくつあるか",
+     "summary": null,
+     "rev": 5,
+     "since": "2030-04-01T09:50:00.000Z",
+     "from": "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
+     "record": "01QAP5WDA034CG8H0C79B7R1AE",
+     "judgment": "question answer",
+     "own_result": false
+    },
+    {
+     "kind": "proxy_review",
      "ref": "wmh:question/01QAP5PXH0KZ2RY6NZ1N7H6HG9@1",
      "title": "並べ替えの初めの順を、新しい順にするか",
      "summary": null,
-     "rev": 2,
+     "rev": 3,
      "since": "2030-04-01T09:53:00.000Z",
      "from": "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
      "record": "01QAP61X30S5Y146HQWSJADK5Y",
      "judgment": "question conclude",
+     "own_result": false
+    },
+    {
+     "kind": "proxy_review",
+     "ref": "wmh:goal/01QAP3Y540799NFRNSCXGR0KVB@1",
+     "title": "写真を消す前に確かめられる",
+     "summary": "消す写真を、消す前に見直せる",
+     "rev": 3,
+     "since": "2030-04-01T09:56:00.000Z",
+     "from": "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
+     "record": "01QAP67CW0P26825GSNDN2G91D",
+     "judgment": "goal assess",
      "own_result": false
     }
    ]

@@ -393,8 +393,7 @@ fn tasks_are_shown_as_in_the_examples() {
     same(&place, &example("show.task-accepted"));
 }
 
-/// 文書はまだ開けないので、ほかの4件を比べる。報告と一緒に登録する成果物には、要点を付けられず、発端は
-/// 報告のものになる
+/// 文書はまだ開けないので、ほかの4件を比べる
 #[test]
 fn others_are_shown_as_in_the_example() {
     let place = Place::new();
@@ -403,8 +402,6 @@ fn others_are_shown_as_in_the_example() {
     example["argv"].as_array_mut().unwrap().remove(2);
     let items = example["stdout"]["data"]["items"].as_array_mut().unwrap();
     items.remove(0);
-    items[0]["summary"] = Value::Null;
-    items[0]["detail"]["source"] = common::world::own("R1")["source"].clone();
     same(&place, &example);
 }
 
@@ -478,10 +475,7 @@ fn changes_match_the_examples() {
             break;
         }
     }
-    let mut wanted = example("changes.ok")["stdout"]["data"]["items"].take();
-    wanted[2]["source"] = common::world::own("R1")["source"].clone();
-    // 一つの操作の中では、例は報告を先に、規則は成果物の版を先に書く
-    wanted.as_array_mut().unwrap().swap(1, 2);
+    let wanted = example("changes.ok")["stdout"]["data"]["items"].take();
     let wanted = wanted.as_array().unwrap();
     let ops: Vec<&Value> = wanted.iter().map(|own| &own["op"]).collect();
     let got: Vec<&Value> = all.iter().filter(|own| ops.contains(&&own["op"])).collect();
@@ -545,27 +539,17 @@ fn acceptance_matches_the_examples() {
     same(&place, &example("task-return.ok"));
 }
 
-/// 例の履歴には、題と権利の直しが載っていないので、ほかの種類だけを比べる。報告を届けた操作の発端は、例の
-/// 中で、履歴と、報告を開いたときとで食い違うので、比べない
+/// 例の履歴には、題と権利の直しが載っていないので、ほかの種類だけを比べる
 #[test]
 fn history_matches_the_examples() {
     let place = Place::new();
     World::full(&place);
-    let part = |own: &Value| {
-        let mut own = own.clone();
-        for event in own["data"]["events"].as_array_mut().unwrap() {
-            if event["to"] == "in_review" || event["to"] == "pending" {
-                event["source"] = Value::Null;
-            }
-        }
-        own
-    };
     for name in ["history.ok", "history.report-returned"] {
         let example = example(name);
         let mut got = play(&place, &example);
         let events = got["data"]["events"].as_array_mut().unwrap();
         events.retain(|own| !["edited", "rights"].contains(&own["type"].as_str().unwrap()));
-        assert_eq!(part(&got), part(&example["stdout"]), "{name}");
+        assert_eq!(got, example["stdout"], "{name}");
     }
 }
 
@@ -586,15 +570,11 @@ fn refused_visibility_and_grants_match_the_examples() {
     }
 }
 
-/// 一覧の例には順の決まりがない。返事はIDの順なので、例も並べ直して比べる
 #[test]
 fn grants_match_the_examples() {
     let place = Place::new();
     World::full(&place);
-    let mut list = example("grant-list.ok");
-    let grants = list["stdout"]["data"]["grants"].as_array_mut().unwrap();
-    grants.sort_by_key(|own| own["id"].to_string());
-    same(&place, &list);
+    same(&place, &example("grant-list.ok"));
     for name in [
         // 互いに関わらないTaskを変えるもの。リードがディレクターに何かを任せると、許可を受けられなくなるので、
         // 先に試す（WMH-22）
@@ -708,23 +688,19 @@ fn questions_match_the_examples() {
     }
 }
 
-/// 終わった問いの例は、反映した場所を結んだ後の姿なのに、更新番号は結ぶ前のもの。番号と日時は比べない
 #[test]
 fn questions_are_shown_as_in_the_examples() {
     let place = Place::new();
-    let mut world = World::full(&place);
-    same(&place, &example("show.question"));
-    let mut resolved = example("show.question-resolved");
-    let detail = &mut resolved["stdout"]["data"]["items"][0]["detail"];
-    let to = detail["reflected_in"][0].as_str().unwrap().to_owned();
-    detail["reflected_in"] = json!([]);
-    same(&place, &resolved);
-    world.reflect("Q3", &to);
-    let got = play(&place, &resolved);
-    assert_eq!(
-        got["data"]["items"][0]["detail"]["reflected_in"],
-        json!([to])
-    );
+    World::full(&place);
+    for name in [
+        "show.question",
+        "show.question-resolved",
+        // WMH-17、33
+        "show.question-conclusion-hidden",
+        "show.question-version",
+    ] {
+        same(&place, &example(name));
+    }
 }
 
 /// 達成できない条件の挙げ方は、文も例と同じ
@@ -733,6 +709,8 @@ fn goals_are_shown_as_in_the_examples() {
     let place = Place::new();
     World::full(&place);
     same(&place, &example("show.goal"));
+    // WMH-25
+    same(&place, &example("show.goal-assessed-by-proxy"));
     let example = example("goal-achieve.unmet");
     let got = play(&place, &example);
     let missing = |own: &Value| own["error"]["missing"].clone();
