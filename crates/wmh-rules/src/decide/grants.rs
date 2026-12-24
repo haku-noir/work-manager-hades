@@ -209,10 +209,21 @@ impl<V: View> Desk<'_, V> {
         if !live {
             return Err(Reason::AlreadyEnded.stop());
         }
-        self.record = Some(revoke.grant);
 
         self.open(on.into())?;
-        let reason = self.write_reason(on.into(), revoke.reason.as_ref())?;
+        self.end_handed(&handed, revoke.reason.as_ref())?;
+        Ok(([on.into()].into(), Decision::Revoke))
+    }
+
+    /// 権利か許可を終わらせ、書いた理由を返す。
+    pub(super) fn end_handed(
+        &mut self,
+        handed: &Handed,
+        reason: Option<&String>,
+    ) -> Result<Option<TextId>, Stop<V::Error>> {
+        let (id, on) = (handed.id(), handed.on());
+        self.record = Some(id);
+        let reason = self.write_reason(on.into(), reason)?;
         let act = self.act;
         self.now.push(Change::End(match handed {
             Handed::Grant(own) => End::Grant {
@@ -226,8 +237,8 @@ impl<V: View> Desk<'_, V> {
                 act,
             },
         }))?;
-        self.rights_changed(on, Some(Value::Record(revoke.grant)), None, reason)?;
-        Ok(([on.into()].into(), Decision::Revoke))
+        self.rights_changed(on, Some(Value::Record(id)), None, reason)?;
+        Ok(reason)
     }
 
     /// 管理者が、本人として決定権者になる。前の決定権者が任せた分は、たどれなくなって止まる。

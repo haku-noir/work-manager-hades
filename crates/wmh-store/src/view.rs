@@ -3,14 +3,15 @@
 use std::collections::BTreeSet;
 
 use rusqlite::{Connection, OptionalExtension, Row};
-use wmh_rules::change::{Field, NewText};
+use wmh_rules::change::{Event, Field, NewText, Value};
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj, Ref, Spot, Unit};
 use wmh_rules::rows::*;
-use wmh_rules::{Audience, Source, TextAudience, View};
+use wmh_rules::{Needs, Source, TextAudience, Turned, View};
 
 use crate::StoreError;
-use crate::codec::{audience, broken, named, optional_ulid, ulid};
+use crate::changes::event;
+use crate::codec::{audience, broken, named, optional_ulid, read_event_value, ulid};
 
 /// 一つの時点の、DBの内容
 ///
@@ -493,6 +494,22 @@ pub(crate) fn permit(row: &Row) -> Result<Permit, StoreError> {
     })
 }
 
+fn proxy(row: &Row) -> Result<Proxy, StoreError> {
+    let version: Option<u32> = row.get("version")?;
+    Ok(Proxy {
+        id: ProxyId(ulid(row, "id")?),
+        decision: named(row, "decision", Decision::from_name)?,
+        obj: Obj {
+            kind: named(row, "obj_kind", Kind::from_name)?,
+            id: ulid(row, "obj_id")?,
+        },
+        version: version.and_then(Ver::new),
+        record: optional_ulid(row, "record")?,
+        own_result: row.get("own_result")?,
+        act: act(row)?,
+    })
+}
+
 /// 対象を作った操作の記録
 pub(crate) fn made(object: &Object) -> Act {
     match object {
@@ -859,11 +876,70 @@ impl View for DbView<'_> {
         self.all(sql, own, |row| Ok(RefId(ulid(row, "id")?)))
     }
 
-    fn own_values(&self, of: Obj) -> Result<Vec<Audience>, StoreError> {
-        let sql = "SELECT ai, external FROM texts
-                   WHERE of_kind = ?1 AND of_id = ?2 AND ai IS NOT NULL";
-        let all = self.all(sql, (of.kind.name(), of.id.to_string()), audience)?;
-        Ok(all.into_iter().flatten().collect())
+    fn beside(&self, of: Obj) -> Result<Vec<TextId>, StoreError> {
+        let sql = "WITH told AS (
+                     SELECT reason, source FROM events LEFT JOIN acts USING (op_id)
+                     WHERE obj_kind = ?1 AND obj_id = ?2
+                   ), origin AS (SELECT * FROM refs WHERE id IN (SELECT source FROM told))
+                   SELECT id FROM texts WHERE id IN (
+                     SELECT id FROM texts WHERE of_kind = ?1 AND of_id = ?2
+                     UNION SELECT reason FROM told
+                     UNION SELECT path_text FROM origin
+                     UNION SELECT spot_text FROM origin
+                     UNION SELECT whole_text FROM origin
+                   ) ORDER BY id";
+        self.all(sql, (of.kind.name(), of.id.to_string()), |row| {
+            Ok(TextId(ulid(row, "id")?))
+        })
+    }
+
+    fn written(&self, id: TextId) -> Result<Option<(Obj, Field)>, StoreError> {
+        let sql = "SELECT of_kind, of_id, field FROM texts WHERE id = ?1";
+        self.one(sql, id.0.to_string(), |row| {
+            let of = Obj {
+                kind: named(row, "of_kind", Kind::from_name)?,
+                id: ulid(row, "of_id")?,
+            };
+            Ok((of, named(row, "field", Field::from_name)?))
+        })
+    }
+
+    fn needed(&self, id: TextId, needs: Needs) -> Result<Vec<Obj>, StoreError> {
+        // 文章を指す列には索引がないので、書いた対象から絞る
+        let own = "(SELECT of_id FROM texts WHERE id = ?1)";
+        let sql = match needs {
+            Needs::Target => format!(
+                "SELECT * FROM refs WHERE from_id = {own} AND role <> 'source'
+                 AND from_kind = (SELECT of_kind FROM texts WHERE id = ?1)
+                 AND ?1 IN (path_text, spot_text, whole_text)"
+            ),
+            Needs::Integrated => format!(
+                "SELECT refs.* FROM integrations own JOIN refs ON refs.id = own.integrated
+                 WHERE own.artifact = {own} AND own.into_text = ?1"
+            ),
+            Needs::Question => {
+                let sql = format!(
+                    "SELECT question FROM task_waits
+                     WHERE task = {own} AND text = ?1 AND question IS NOT NULL"
+                );
+                let read = |row: &Row| Ok(QuestionId(ulid(row, "question")?).into());
+                return self.all(&sql, [id.0.to_string()], read);
+            }
+            Needs::Nothing | Needs::Group => return Err(broken()),
+        };
+        let all = self.all(&sql, [id.0.to_string()], target)?;
+        let objs = all.into_iter().filter_map(|to| match to {
+            Ref::Wmh(obj, ..) => Some(obj),
+            _ => None,
+        });
+        Ok(objs.collect())
+    }
+
+    fn removed(&self, id: RefId) -> Result<Option<(Role, Ref<TextId>)>, StoreError> {
+        let sql = "SELECT * FROM refs WHERE id = ?1 AND ended_op IS NOT NULL";
+        self.one(sql, id.0.to_string(), |row| {
+            Ok((named(row, "role", Role::from_name)?, target(row)?))
+        })
     }
 
     fn has_version(&self, of: Obj, version: Ver) -> Result<bool, StoreError> {
@@ -995,6 +1071,45 @@ impl View for DbView<'_> {
     fn running(&self, task: TaskId) -> Result<Option<RunId>, StoreError> {
         let sql = "SELECT id FROM runs WHERE task = ?1 AND state = 'running'";
         self.one(sql, task.0.to_string(), |row| Ok(RunId(ulid(row, "id")?)))
+    }
+
+    fn turns(&self, of: Obj) -> Result<Vec<Turned>, StoreError> {
+        let sql = "SELECT * FROM events WHERE obj_kind = ?1 AND obj_id = ?2
+                   AND to_value GLOB 'state:*' ORDER BY seq";
+        let state = |row: &Row, value| match read_event_value(row, of.kind, value, "to_text")? {
+            Some(Value::State(own)) => Ok(Some(own)),
+            None => Ok(None),
+            Some(_) => Err(broken()),
+        };
+        self.all(sql, (of.kind.name(), of.id.to_string()), |row| {
+            Ok(Turned {
+                op: OpId(ulid(row, "op_id")?),
+                from: state(row, "from_value")?,
+                to: state(row, "to_value")?.ok_or_else(broken)?,
+            })
+        })
+    }
+
+    fn told(&self, of: Obj, op: OpId) -> Result<Vec<Event>, StoreError> {
+        let sql = "SELECT * FROM events WHERE obj_kind = ?1 AND obj_id = ?2 AND op_id = ?3
+                   ORDER BY seq";
+        let own = (of.kind.name(), of.id.to_string(), op.0.to_string());
+        self.all(sql, own, event)
+    }
+
+    fn proxy(&self, id: ProxyId) -> Result<Option<(Proxy, Option<Reviewed>)>, StoreError> {
+        let sql = "SELECT * FROM proxy_reviews LEFT JOIN acts USING (op_id) WHERE id = ?1";
+        self.one(sql, id.0.to_string(), |row| {
+            let result: Option<String> = row.get("result")?;
+            let read = |own: String| Reviewed::from_name(&own).ok_or_else(broken);
+            Ok((proxy(row)?, result.map(read).transpose()?))
+        })
+    }
+
+    fn unreviewed(&self, judge: ActorId) -> Result<Vec<Proxy>, StoreError> {
+        let sql = "SELECT * FROM proxy_reviews LEFT JOIN acts USING (op_id)
+                   WHERE decided_by = ?1 AND ended_op IS NULL ORDER BY seq, id";
+        self.all(sql, [judge.0.to_string()], proxy)
     }
 
     fn grants(&self, on: Node) -> Result<Vec<Grant>, StoreError> {

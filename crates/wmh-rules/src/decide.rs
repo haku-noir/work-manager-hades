@@ -32,6 +32,7 @@ mod parts;
 mod projects;
 mod questions;
 mod relate;
+mod review;
 mod runs;
 mod special;
 mod tasks;
@@ -55,9 +56,9 @@ pub use links::{
 };
 pub use questions::{
     OptionInput, QuestionAnswer, QuestionAsk, QuestionDraft, QuestionEdit, QuestionTurn,
-    group_title, shows_group_title,
 };
 pub use relate::{LinkRole, LinkStep};
+pub use review::{ProxyReview, ReviewAction, ReviewItem, Unreviewed, remedy, unreviewed};
 pub use runs::{Ending, Reported, RunReport, RunSettle, Settled};
 pub use special::{Special, authorize};
 pub use tasks::{TaskAdd, TaskCheck, TaskEdit, TaskFields, TaskNote, TaskStep, check_task};
@@ -129,6 +130,7 @@ pub enum Op {
     DocRevise(DocRevise),
     LinkAdd(LinkStep),
     LinkRemove(LinkStep),
+    Review(ProxyReview),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -231,6 +233,7 @@ pub fn decide<V: View>(
         Op::DocAdd(add) => add.check()?,
         Op::DocRevise(revise) => revise.check()?,
         Op::LinkAdd(step) | Op::LinkRemove(step) => step.check()?,
+        Op::Review(review) => review.check()?,
         Op::QuestionDefer(defer) => filled(Some(&defer.condition), Input::Condition)?,
         Op::QuestionWithdraw(turn) | Op::QuestionReopen(turn) => {
             filled(Some(&turn.reason), Input::Reason)?;
@@ -284,6 +287,7 @@ pub fn decide<V: View>(
         Op::DocRevise(revise) => desk.revise_doc(revise),
         Op::LinkAdd(step) => desk.relate(step, true),
         Op::LinkRemove(step) => desk.relate(step, false),
+        Op::Review(review) => desk.review(review),
     })
 }
 
@@ -396,7 +400,8 @@ struct Desk<'a, V> {
     record: Option<Ulid>,
     /// 確定した問いと、その答えの行のID。代理の記録は、問いごとに自分の答えを指す。
     concluded: Vec<(Obj, Ulid)>,
-    /// 実行した本人か、本人が任せた相手が、その結果の受入を記録したか。代理の記録に付ける。
+    /// 実行した本人、報告を記録した人、本人が任せた相手のどれかが、その結果の受入を記録したか。代理の記録に
+    /// 付ける。
     own_result: bool,
     warnings: Vec<Warning>,
     /// 対象の値に従う文章か、定義の資料を書いたか。書いたら、対象の値に会話の値を合わせる（WMH-33）。

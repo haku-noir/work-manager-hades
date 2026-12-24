@@ -18,7 +18,7 @@ fn mine(report: &Report, who: ActorId) -> bool {
 }
 
 /// 今も効く許可があるか。許した人の条件は、さかのぼる判定で見る。
-fn permitted(world: &World, who: ActorId, task: TaskId) -> bool {
+pub fn permitted(world: &World, who: ActorId, task: TaskId) -> bool {
     world.live().any(|own| match own {
         Handed::Permit(own) => {
             let giver = own.act.decided_by;
@@ -229,7 +229,7 @@ pub fn check(
 
     // WMH-25
     let noted = proxies(outcome);
-    let marked = decision == Decision::Accept && (act.by == report.executor || trusted(act.by));
+    let marked = decision == Decision::Accept && (mine(&report, act.by) || trusted(act.by));
     let expected = (act.by != act.decided_by).then(|| Proxy {
         id: noted[0].id,
         decision,
@@ -876,6 +876,25 @@ fn wmh_22_25_three_marks() {
             assert_eq!((own.obj, own.decision), (task.into(), Decision::Accept));
             assert_eq!((own.version, own.record), (Ver::new(1), Some(row.id.0)));
         }
+    }
+    // 人が実行し、leadが報告を記録した。記録したleadの受入の記録には、印が付く。leadが任せた相手には付かない
+    let task = world.put_fixed_task(user, Some(user), TaskState::InProgress);
+    let request = Request {
+        source: Ref::parse("acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=2"),
+        ..by(lead)
+    };
+    let report = RunReport {
+        executor: Some(user),
+        ..told(Reported::Task(task), Ending::Succeeded)
+    };
+    world.run(&request, &Op::RunReport(report));
+    for (who, expected) in [(lead, true), (worker, false), (other, false)] {
+        let mut world = world.clone();
+        let outcome = world.run(&proxy(who, user), &accepting(&world, task));
+        let [own] = &proxies(&outcome)[..] else {
+            panic!()
+        };
+        assert_eq!(own.own_result, expected, "{who:?}");
     }
 }
 

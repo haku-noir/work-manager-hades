@@ -318,8 +318,17 @@ fn a_failed_read_is_passed_on() {
         fn related(&self, _: Obj, _: Role) -> Result<Vec<RefId>, Self::Error> {
             Err("related")
         }
-        fn own_values(&self, _: Obj) -> Result<Vec<Audience>, Self::Error> {
-            Err("own_values")
+        fn beside(&self, _: Obj) -> Result<Vec<TextId>, Self::Error> {
+            Err("beside")
+        }
+        fn written(&self, _: TextId) -> Result<Option<(Obj, Field)>, Self::Error> {
+            Err("written")
+        }
+        fn needed(&self, _: TextId, _: Needs) -> Result<Vec<Obj>, Self::Error> {
+            Err("needed")
+        }
+        fn removed(&self, _: RefId) -> Result<Option<(Role, Ref<TextId>)>, Self::Error> {
+            Err("removed")
         }
         fn conclusion(&self, _: QuestionId, _: Ver) -> Result<Option<Conclusion>, Self::Error> {
             Err("conclusion")
@@ -375,6 +384,18 @@ fn a_failed_read_is_passed_on() {
         }
         fn running(&self, _: TaskId) -> Result<Option<RunId>, Self::Error> {
             Err("running")
+        }
+        fn turns(&self, _: Obj) -> Result<Vec<Turned>, Self::Error> {
+            Err("turns")
+        }
+        fn told(&self, _: Obj, _: OpId) -> Result<Vec<Event>, Self::Error> {
+            Err("told")
+        }
+        fn proxy(&self, _: ProxyId) -> Result<Option<(Proxy, Option<Reviewed>)>, Self::Error> {
+            Err("proxy")
+        }
+        fn unreviewed(&self, _: ActorId) -> Result<Vec<Proxy>, Self::Error> {
+            Err("unreviewed")
         }
         fn grants(&self, _: Node) -> Result<Vec<Grant>, Self::Error> {
             Err("grants")
@@ -434,9 +455,20 @@ fn a_failed_read_is_passed_on() {
     let thing = ArtifactId(id(1));
     assert_eq!(over.artifact_version(thing, first), Err("artifact_version"));
     assert_eq!(over.is_accepted(thing, first), Err("is_accepted"));
-    assert_eq!(over.own_values(thing.into()), Err("own_values"));
+    assert_eq!(over.beside(thing.into()), Err("beside"));
+    let gone = Ulid::from_bits(1);
+    assert_eq!(over.written(TextId(gone)), Err("written"));
+    assert_eq!(over.needed(TextId(gone), Needs::Target), Err("needed"));
+    assert_eq!(over.removed(RefId(gone)), Err("removed"));
     assert_eq!(over.doc_body(DocId(id(1)), first), Err("doc_body"));
     assert_eq!(over.citing(DocId(id(1))), Err("citing"));
+    assert_eq!(over.turns(thing.into()), Err("turns"));
+    assert_eq!(
+        over.told(thing.into(), OpId(Ulid::from_bits(1))),
+        Err("told")
+    );
+    assert_eq!(over.proxy(ProxyId(id(1))), Err("proxy"));
+    assert_eq!(over.unreviewed(ActorId(id(1))), Err("unreviewed"));
     let related = over.related(thing.into(), Role::Related);
     assert_eq!(related, Err("related"));
     assert_eq!(over.conclusion(asked, first), Err("conclusion"));

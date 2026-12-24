@@ -22,7 +22,7 @@ use proptest::{
 use wmh_rules::{change::*, ids::*, refs::*, reject::*, rows::*, *};
 
 /// まだ決めていない操作ID。
-const UNNAMED: OpId = OpId(Ulid::from_bits(7));
+pub const UNNAMED: OpId = OpId(Ulid::from_bits(7));
 
 /// 1から順に数えるID。
 #[derive(Clone)]
@@ -42,6 +42,8 @@ pub struct World {
     pub texts: BTreeMap<TextId, NewText>,
     /// 外していない参照。
     pub refs: BTreeMap<RefId, (Obj, Role, Ref<TextId>)>,
+    /// 外した参照。
+    pub removed: BTreeMap<RefId, (Obj, Role, Ref<TextId>)>,
     /// 当てた変更のすべて。
     pub changes: Vec<Change>,
     pub ids: Counter,
@@ -71,7 +73,7 @@ pub struct World {
     pub waits: BTreeMap<WaitId, (Wait, bool)>,
     /// 受入と、まだ取り消していないか。
     pub acceptances: BTreeMap<AcceptanceId, (Acceptance, bool)>,
-    pub integrations: Vec<(ArtifactId, Ver, TextId)>,
+    pub integrations: Vec<(ArtifactId, Ver, TextId, RefId)>,
     /// 条件の評価。後のものほど新しい。
     pub assessments: Vec<Assessment>,
     /// 達成と、まだ取り消していないか。
@@ -80,6 +82,18 @@ pub struct World {
     pub lost: BTreeSet<(Obj, Option<Ver>)>,
     /// 消された文章。
     pub erased: BTreeSet<TextId>,
+    /// 代理の記録と、判断した人が確かめた結果。
+    pub proxies: BTreeMap<ProxyId, (Proxy, Option<Reviewed>)>,
+    /// 対象ごとの、状態が移った履歴。直接置いた分の操作は [`UNNAMED`] とする。
+    pub turned: BTreeMap<Obj, Vec<Turned>>,
+    /// 対象と操作ごとの履歴。
+    pub told: BTreeMap<(Obj, OpId), Vec<Event>>,
+    /// 対象の履歴が指す、理由と、操作の発端。
+    pub reasons: BTreeSet<(Obj, TextId)>,
+    pub origins: BTreeSet<(Obj, RefId)>,
+    /// 当てている操作と、その発端。
+    op: OpId,
+    source: Option<RefId>,
     /// どの種類も合わせた、実際にある版。
     pub versions: Vec<(Obj, Ver)>,
     /// 作った順の、Actor、Project、権利を任せられる対象。
@@ -324,9 +338,47 @@ impl View for World {
         Ok(own.map(|own| *own.0).collect())
     }
 
-    fn own_values(&self, of: Obj) -> Result<Vec<Audience>, Infallible> {
-        let all = self.texts.values().filter(|own| own.of == of);
-        Ok(all.filter_map(|own| own.audience.clone()).collect())
+    fn beside(&self, of: Obj) -> Result<Vec<TextId>, Infallible> {
+        let written = self.texts.values().filter(|own| own.of == of);
+        let mut all: BTreeSet<TextId> = written.map(|own| own.id).collect();
+        all.extend(self.told_words(of));
+        Ok(all.into_iter().collect())
+    }
+
+    fn written(&self, id: TextId) -> Result<Option<(Obj, Field)>, Infallible> {
+        Ok(self.texts.get(&id).map(|own| (own.of, own.field)))
+    }
+
+    fn needed(&self, id: TextId, needs: Needs) -> Result<Vec<Obj>, Infallible> {
+        let target = |own: &(Obj, Role, Ref<TextId>)| match own.2 {
+            Ref::Wmh(obj, ..) if own.1 != Role::Source => Some(obj),
+            _ => None,
+        };
+        Ok(match needs {
+            Needs::Target => {
+                let all = self.refs.values().chain(self.removed.values());
+                let holds = |own: &&(Obj, Role, Ref<TextId>)| {
+                    let mut texts = Vec::new();
+                    let _ = own.2.clone().map(|id| texts.push(id));
+                    texts.contains(&id)
+                };
+                all.filter(holds).filter_map(target).collect()
+            }
+            Needs::Question => {
+                let own = self.waits.values().filter(|own| own.0.text == Some(id));
+                own.filter_map(|own| own.0.on.map(Obj::from)).collect()
+            }
+            Needs::Integrated => {
+                let own = self.integrations.iter().filter(|own| own.2 == id);
+                own.filter_map(|own| target(&self.refs[&own.3])).collect()
+            }
+            other => panic!("{other:?}"),
+        })
+    }
+
+    fn removed(&self, id: RefId) -> Result<Option<(Role, Ref<TextId>)>, Infallible> {
+        let own = self.removed.get(&id);
+        Ok(own.map(|(_, role, to)| (*role, to.clone())))
     }
 
     fn has_version(&self, of: Obj, version: Ver) -> Result<bool, Infallible> {
@@ -339,7 +391,9 @@ impl View for World {
 
     fn dependencies(&self, task: TaskId) -> Result<Vec<(TaskId, Option<TextId>)>, Infallible> {
         let own = self.dependencies.iter().filter(|own| own.0 == task);
-        Ok(own.map(|(_, on, into)| (*on, *into)).collect())
+        // 断るときに示す順にもなるので、IDの順にそろえる
+        let own: BTreeMap<_, _> = own.map(|(_, on, into)| (*on, *into)).collect();
+        Ok(own.into_iter().collect())
     }
 
     fn waits(&self, task: TaskId) -> Result<Vec<Wait>, Infallible> {
@@ -429,6 +483,29 @@ impl View for World {
         });
         let running = runs.find(|own| own.now.state == RunState::Running);
         Ok(running.map(|own| own.id))
+    }
+
+    fn turns(&self, of: Obj) -> Result<Vec<Turned>, Infallible> {
+        Ok(self.turned.get(&of).cloned().unwrap_or_default())
+    }
+
+    fn told(&self, of: Obj, op: OpId) -> Result<Vec<Event>, Infallible> {
+        Ok(self.told.get(&(of, op)).cloned().unwrap_or_default())
+    }
+
+    fn proxy(&self, id: ProxyId) -> Result<Option<(Proxy, Option<Reviewed>)>, Infallible> {
+        Ok(self.proxies.get(&id).cloned())
+    }
+
+    /// 当てた変更の順に返す。
+    fn unreviewed(&self, judge: ActorId) -> Result<Vec<Proxy>, Infallible> {
+        let own = self.changes.iter().filter_map(|change| match change {
+            Change::Add(Fixed::Proxy(own)) => Some(own),
+            _ => None,
+        });
+        let waits = |own: &&Proxy| self.proxies[&own.id].1.is_none();
+        let own = own.filter(|own| own.act.decided_by == judge).filter(waits);
+        Ok(own.cloned().collect())
     }
 
     fn grants(&self, on: Node) -> Result<Vec<Grant>, Infallible> {
@@ -525,6 +602,7 @@ impl World {
             objects: BTreeMap::new(),
             texts: BTreeMap::new(),
             refs: BTreeMap::new(),
+            removed: BTreeMap::new(),
             changes: Vec::new(),
             handed: BTreeMap::new(),
             entrusted: Vec::new(),
@@ -541,6 +619,13 @@ impl World {
             doc_versions: BTreeMap::new(),
             task_versions: BTreeMap::new(),
             versions: Vec::new(),
+            proxies: BTreeMap::new(),
+            turned: BTreeMap::new(),
+            told: BTreeMap::new(),
+            reasons: BTreeSet::new(),
+            origins: BTreeSet::new(),
+            op: UNNAMED,
+            source: None,
             dependencies: Vec::new(),
             waits: BTreeMap::new(),
             acceptances: BTreeMap::new(),
@@ -596,7 +681,8 @@ impl World {
         // 操作IDを決めずに渡されたら、操作ごとに違うものにする。同じ操作で足した行かを見分けるため
         let mut request = request.clone();
         if request.op == UNNAMED {
-            request.op = OpId(Ulid::from_bits(self.ids.0));
+            // 新しいIDを使わない操作もあるので、当てた変更の数から作る
+            request.op = OpId(Ulid::from_bits((1 << 96) + self.changes.len() as u128));
         }
         let decided = decide(self, &mut ids, &request, op);
         self.ids = ids;
@@ -605,13 +691,32 @@ impl World {
 
     /// 変更を順に当てる。当てられないものがあれば、試験を落とす。
     pub fn apply(&mut self, outcome: &Outcome) {
+        (self.op, self.source) = (outcome.act.op, outcome.act.source);
         self.apply_all(&outcome.changes);
+        (self.op, self.source) = (UNNAMED, None);
     }
 
     fn apply_all(&mut self, changes: &[Change]) {
         for change in changes {
             if let Change::Add(own) = change {
                 self.versions.extend(version_made(own));
+            }
+            if let Change::Event(own) = change
+                && let Some(Value::State(to)) = own.to
+            {
+                let from = match own.from {
+                    Some(Value::State(from)) => Some(from),
+                    _ => None,
+                };
+                let op = self.op;
+                let turns = self.turned.entry(own.obj).or_default();
+                turns.push(Turned { op, from, to });
+            }
+            if let Change::Event(own) = change {
+                let told = self.told.entry((own.obj, self.op)).or_default();
+                told.push(own.clone());
+                self.reasons.extend(own.reason.map(|id| (own.obj, id)));
+                self.origins.extend(self.source.map(|id| (own.obj, id)));
             }
             match change.clone() {
                 Change::Text(text) => assert!(self.texts.insert(text.id, text).is_none()),
@@ -699,8 +804,11 @@ impl World {
                     artifact,
                     version,
                     into,
+                    integrated,
                     ..
-                }) => self.integrations.push((artifact, version, into)),
+                }) => self
+                    .integrations
+                    .push((artifact, version, into, integrated)),
                 Change::Add(Fixed::Assessment(own)) => self.assessments.push(own),
                 Change::Add(Fixed::Achievement {
                     id, goal, version, ..
@@ -773,7 +881,18 @@ impl World {
                     let old = self.task_versions.insert((task, version), def);
                     assert_eq!(old, None);
                 }
-                Change::End(End::Ref { id, .. }) => assert!(self.refs.remove(&id).is_some()),
+                Change::Add(Fixed::Proxy(own)) => {
+                    assert!(self.proxies.insert(own.id, (own, None)).is_none());
+                }
+                Change::End(End::Proxy { id, result, .. }) => {
+                    // 確かめるのは、一度だけ
+                    let own = self.proxies.get_mut(&id).unwrap();
+                    assert_eq!(own.1.replace(result), None);
+                }
+                Change::End(End::Ref { id, .. }) => {
+                    let own = self.refs.remove(&id).unwrap();
+                    self.removed.insert(id, own);
+                }
                 Change::Add(_) | Change::End(_) => {}
                 // 成果物の版が失われたかは、版を付けた最後の履歴で決まる
                 Change::Event(own) if own.obj.kind == Kind::Artifact => match own.kind {
@@ -792,6 +911,16 @@ impl World {
         let outcome = outcome.unwrap_or_else(|stop| panic!("{stop:?} {op:?}"));
         self.apply(&outcome);
         outcome
+    }
+
+    /// 対象の履歴が指す文章。
+    pub fn told_words(&self, of: Obj) -> Vec<TextId> {
+        let reasons = self.reasons.iter().filter(|own| own.0 == of);
+        let mut all: Vec<TextId> = reasons.map(|own| own.1).collect();
+        for (_, id) in self.origins.iter().filter(|own| own.0 == of) {
+            let _ = self.refs[id].2.clone().map(|text| all.push(text));
+        }
+        all
     }
 
     /// 取り消していない権利と許可。
@@ -1388,7 +1517,7 @@ impl World {
         id
     }
 
-    fn act(&mut self, by: ActorId) -> Act {
+    pub fn act(&mut self, by: ActorId) -> Act {
         Act {
             by,
             decided_by: by,
@@ -1851,6 +1980,203 @@ impl World {
         .clone()
     }
 
+    /// `with_nodes` に、エージェントが人の判断を代わりに残した記録を、判断の種類ごとに足す。
+    pub fn with_proxies() -> Self {
+        static MADE: OnceLock<World> = OnceLock::new();
+        MADE.get_or_init(|| {
+            let mut world = Self::with_nodes();
+            let [person, lead, worker] = [0, 2, 4].map(|at| world.actors[at]);
+            let told = proxy(lead, person);
+            let ready = |world: &mut World, parent| {
+                let add = TaskAdd {
+                    title: "題".into(),
+                    fields: TaskFields {
+                        purpose: Some("a".into()),
+                        conditions: Some(["a".into()].into()),
+                        ..TaskFields::default()
+                    },
+                    requester: Some(person),
+                    assignee: Some(worker),
+                    parent,
+                    ready: true,
+                    ..TaskAdd::default()
+                };
+                TaskId(world.run(&told, &Op::TaskAdd(add)).items[0].obj.id)
+            };
+            let step = |task| TaskStep { task, expect: None };
+            let hand_in = |world: &mut World, task| {
+                world.run(&by(worker), &Op::TaskTake(step(task)));
+                let report = RunReport {
+                    on: Reported::Task(task),
+                    expect: None,
+                    result: Ending::Succeeded,
+                    summary: "要点".into(),
+                    body: "本文".into(),
+                    checked: None,
+                    unchecked: None,
+                    artifacts: Vec::new(),
+                    corrects: None,
+                    executor: None,
+                    ai: None,
+                    external: None,
+                    derived_from: Vec::new(),
+                };
+                world.run(&by(worker), &Op::RunReport(report));
+            };
+            let accept = |world: &mut World, task: TaskId| {
+                let Object::Task(own) = &world.objects[&task.into()] else {
+                    panic!()
+                };
+                let accept = TaskAccept {
+                    task,
+                    expect: Some(own.now.held.rev),
+                    report: own.now.in_review.unwrap(),
+                    meets_current: false,
+                    note: None,
+                };
+                world.run(&told, &Op::TaskAccept(accept));
+            };
+            // 依頼した親と子、動いている実行のあるもの、受け入れた親と子
+            let top = ready(&mut world, None);
+            let low = ready(&mut world, Some(top));
+            ready(&mut world, Some(low));
+            let busy = ready(&mut world, None);
+            world.run(&by(worker), &Op::TaskTake(step(busy)));
+            world.run(&by(worker), &Op::RunStart(step(busy)));
+            for _ in 0..2 {
+                let parent = ready(&mut world, None);
+                let child = ready(&mut world, Some(parent));
+                for task in [child, parent] {
+                    hand_in(&mut world, task);
+                    accept(&mut world, task);
+                }
+                // 受け入れたものを使い始めたTask
+                let user = ready(&mut world, None);
+                world.put_dependency(user, child, false);
+                world.run(&by(worker), &Op::TaskTake(step(user)));
+                world.run(&by(worker), &Op::RunStart(step(user)));
+            }
+            let done = ready(&mut world, Some(top));
+            hand_in(&mut world, done);
+            accept(&mut world, done);
+            let sent = ready(&mut world, None);
+            hand_in(&mut world, sent);
+            // 中止した親と子
+            for _ in 0..2 {
+                let parent = ready(&mut world, None);
+                let child = ready(&mut world, Some(parent));
+                for task in [child, parent] {
+                    let cancel = TaskCancel {
+                        task,
+                        expect: None,
+                        reason: "理由".into(),
+                        keep: Vec::new(),
+                        end_runs: false,
+                    };
+                    world.run(&told, &Op::TaskCancel(cancel));
+                }
+            }
+            let goal = |world: &mut World, requires: &[GoalId], start: bool| {
+                let add = GoalAdd {
+                    title: "題".into(),
+                    fields: GoalFields {
+                        criteria: Some(
+                            [CriterionInput {
+                                id: None,
+                                text: "一".into(),
+                                requires: Some(requires.into()),
+                            }]
+                            .into(),
+                        ),
+                        ..GoalFields::default()
+                    },
+                    requester: Some(person),
+                    assignee: Some(lead),
+                    ..GoalAdd::default()
+                };
+                let goal = GoalId(world.run(&told, &Op::GoalAdd(add)).items[0].obj.id);
+                if start {
+                    let step = GoalStep { goal, expect: None };
+                    world.run(&told, &Op::GoalStart(step));
+                }
+                goal
+            };
+            let achieve = |world: &mut World, goal: GoalId, evidence: &[Ref]| {
+                let own = |world: &World| match &world.objects[&goal.into()] {
+                    Object::Goal(own) => own.clone(),
+                    other => panic!("{other:?}"),
+                };
+                let assess = GoalAssess {
+                    goal,
+                    expect: None,
+                    criterion: world.goal_now(&own(world)).criteria[0].0,
+                    result: Assessed::Met,
+                    evidence: evidence.into(),
+                    note: None,
+                };
+                world.run(&told, &Op::GoalAssess(assess));
+                let achieve = GoalAchieve {
+                    goal,
+                    expect: Some(own(world).now.held.rev),
+                    note: None,
+                };
+                world.run(&told, &Op::GoalAchieve(achieve));
+            };
+            goal(&mut world, &[], true);
+            let first = goal(&mut world, &[], true);
+            let outside = Ref::parse("git:9f1c2d3@1111aaaa:docs/list.md").unwrap();
+            achieve(&mut world, first, &[outside]);
+            let upper = goal(&mut world, &[first], true);
+            achieve(&mut world, upper, &[]);
+            for start in [true, false] {
+                let turn = GoalTurn {
+                    goal: goal(&mut world, &[], start),
+                    expect: None,
+                    reason: "理由".into(),
+                };
+                world.run(&told, &Op::GoalAbandon(turn));
+            }
+            // 確定した問い、渡した権利と許可、厳しくした対象
+            for _ in 0..2 {
+                let question = world.put_question(lead, person, &[]);
+                let conclude = QuestionConclude {
+                    items: [ConcludeItem {
+                        question,
+                        expect: Some(Rev(1)),
+                        answer: ConclusionInput {
+                            text: Some("答え".into()),
+                            ..ConclusionInput::default()
+                        },
+                        for_old_target: false,
+                    }]
+                    .into(),
+                };
+                world.run(&told, &Op::QuestionConclude(conclude));
+            }
+            for power in [Power::Right(Right::Accept), Power::OwnResults] {
+                let give = GrantGive {
+                    on: Node::Task(sent),
+                    expect: None,
+                    power,
+                    to: worker,
+                    may_delegate: false,
+                    on_behalf_of: None,
+                };
+                world.run(&told, &Op::GrantGive(give));
+            }
+            let close = Visibility {
+                targets: [(first.into(), None), (sent.into(), None)].into(),
+                ai: Some(deny("codex")),
+                external: None,
+                linked: Some(false),
+                reason: None,
+            };
+            world.run(&told, &Op::Visibility(close));
+            world
+        })
+        .clone()
+    }
+
     /// `with_records` に、いろいろな状態の文書と、結び付きを足す。
     pub fn with_docs() -> Self {
         static MADE: OnceLock<World> = OnceLock::new();
@@ -1875,8 +2201,10 @@ impl World {
                 let mut own = DocRevise {
                     doc,
                     expect: Some(own.now.held.rev),
+                    title: None,
                     body: None,
                     summary: None,
+                    projects: None,
                     state: None,
                     replaced_by: None,
                     note: None,
@@ -3365,7 +3693,15 @@ fn read_doc(roll: Roll, world: &World, request: &mut Request) -> Op {
         true => None,
         false => Some(docs[roll(docs.len())]),
     };
-    let own = pick(roll);
+    // たまに、前の版を挙げている相手のいるものを選ぶ
+    let own = match roll(3) == 0 {
+        true => {
+            let cited = |own: &&&Doc| !world.citing(own.id).unwrap().is_empty();
+            let cited: Vec<_> = docs.iter().filter(cited).copied().collect();
+            cited.get(roll(cited.len().max(1))).copied()
+        }
+        false => pick(roll),
+    };
     let given = own.into_iter().flat_map(|own| {
         let grants = world.grants(Node::Doc(own.id)).unwrap().into_iter();
         grants.map(|own| own.to).chain([own.now.held.owner; 2])
@@ -3434,8 +3770,18 @@ fn read_doc(roll: Roll, world: &World, request: &mut Request) -> Op {
             1 => Some(Rev(1)),
             _ => own.map(|own| own.now.held.rev),
         },
+        title: match roll(12) {
+            0 | 1 => Some("別の題".into()),
+            2 => Some("題".into()),
+            3 if roll(4) == 0 => Some(" ".into()),
+            _ => None,
+        },
         body: (roll(2) == 0).then(|| words(roll)),
         summary: summary[roll(5)].clone(),
+        projects: (roll(4) == 0).then(|| {
+            let all = world.projects.iter().copied();
+            all.filter(|_| roll(2) == 0).collect()
+        }),
         state: state.filter(|own| !fits || *own == DocState::Replaced),
         replaced_by: next,
         note: [None, Some("注記".into()), Some(" ".into())][roll(3)].clone(),
@@ -3559,6 +3905,81 @@ fn read_link(roll: Roll, world: &World, request: &mut Request, kind: usize) -> O
         true => Op::LinkAdd(step),
         false => Op::LinkRemove(step),
     }
+}
+
+/// 代理の記録を確かめる。多くは、判断した本人が、まだ確かめていないものを扱う。
+fn read_review(roll: Roll, world: &World, request: &mut Request) -> Op {
+    let fresh = roll(12) > 0;
+    let all = world.proxies.values();
+    let all: Vec<&Proxy> = all
+        .filter(|own| !fresh || own.1.is_none())
+        .map(|own| &own.0)
+        .collect();
+    let judge = (!all.is_empty()).then(|| all[roll(all.len())].act.decided_by);
+    let all: Vec<&Proxy> = all
+        .into_iter()
+        .filter(|own| Some(own.act.decided_by) == judge || roll(16) == 0)
+        .collect();
+    if let Some(judge) = judge.filter(|_| roll(12) > 0) {
+        let given = &mut request.given;
+        let reader = [
+            None,
+            Some(Reader::Human),
+            Some(Reader::Ai(provider("claude"))),
+        ];
+        (given.actor_env, given.actor_arg) = (None, Some(judge));
+        (given.reader_env, given.reader_arg) = (None, reader[roll(3)].clone());
+        request.decided_by = None;
+    }
+    // 取り消すと状態が変わる判断を、多めに選ぶ
+    let strong = |own: &&&Proxy| {
+        let kinds = [
+            Decision::Ready,
+            Decision::Cancel,
+            Decision::Accept,
+            Decision::Achieve,
+            Decision::Conclude,
+            Decision::Grant,
+            Decision::Permit,
+        ];
+        kinds.contains(&own.decision)
+    };
+    let strong: Vec<&Proxy> = all.iter().filter(strong).copied().collect();
+    let count = [1, 1, 1, 2, 2, 3, 4, 0][roll(8)];
+    let mut items = Vec::new();
+    for _ in 0..count {
+        let own = match (all.is_empty(), strong.is_empty() || roll(4) == 0) {
+            (true, _) => None,
+            (_, true) => Some(all[roll(all.len())]),
+            _ => Some(strong[roll(strong.len())]),
+        };
+        let record = own.map_or(ProxyId(Ulid::from_bits(5)), |own| own.id);
+        // 同じ記録を二度挙げるのは、まれにする
+        if items.iter().any(|own: &ReviewItem| own.record == record) && roll(4) > 0 {
+            continue;
+        }
+        items.push(ReviewItem {
+            record,
+            action: match roll(4) {
+                0 => ReviewAction::Confirm,
+                _ => ReviewAction::Cancel,
+            },
+            // 取り違えに気付けるように、記録ごとに変える
+            reason: match roll(6) {
+                4 => None,
+                5 => Some(" ".into()),
+                _ => Some(std::format!("理由{}", record.0)),
+            },
+        });
+    }
+    Op::Review(ProxyReview { items })
+}
+
+/// 今の世界に合わせて、代理の記録を確かめる操作だけを組み立てる。
+pub fn read_only_reviews(dice: &[u8], world: &World) -> (Request, Op) {
+    let mut dice = dice.to_vec();
+    dice.extend([27]);
+    read_all(&dice, world)
 }
 
 fn vec_of<const N: usize>(all: [Option<ActorId>; N]) -> Vec<ActorId> {
@@ -4233,7 +4654,65 @@ fn read_question(roll: Roll, world: &World, request: &mut Request) -> Op {
     }
 }
 
-/// [`read`] に、Task、Goal、問い、成果物、文書、結び付きの操作を混ぜる。
+/// 渡し方の決まりに合う指定に直す。操作する人は、いなければ、最初の管理者にする。
+fn tidy(request: &mut Request, world: &World, turn: u8) {
+    let live = |id: ActorId| match world.objects.get(&id.into()) {
+        Some(Object::Actor(own)) if own.now.state == Life::Active => Some(own.kind),
+        _ => None,
+    };
+    let given = &mut request.given;
+    let by = given.actor_env.or(given.actor_arg);
+    let by = by
+        .filter(|id| live(*id).is_some())
+        .unwrap_or(world.actors[0]);
+    (given.actor_env, given.actor_arg) = (None, Some(by));
+    let claude = Some(Reader::Ai(provider("claude")));
+    given.reader_env = None;
+    given.reader_arg = match live(by) {
+        Some(ActorKind::Person) if turn.is_multiple_of(2) => Some(Reader::Human),
+        Some(ActorKind::Automation) => Some(Reader::Index),
+        _ if turn.is_multiple_of(3) => None,
+        _ => claude,
+    };
+    let agent = live(by) == Some(ActorKind::Agent);
+    let person = |id: &ActorId| live(*id) == Some(ActorKind::Person);
+    request.decided_by = request.decided_by.filter(|id| agent && person(id));
+    if request.source.is_none() {
+        request.source = Ref::parse("git:9f1c2d3@1111aaaa:docs/list.md#sec=a");
+    }
+    if request.conversation == Conversation::Unreadable {
+        request.conversation = Conversation::NotGiven;
+    }
+}
+
+/// すべての操作を、長く続けても通りやすい割合で組み立てる。
+pub fn read_whole(dice: &[u8], world: &World) -> (Request, Op) {
+    // 最後の目を40で割った余りで、操作の種類が決まる。目そのものは、ほかの選び方にも使うので、ばらけさせる
+    let kinds = [
+        0, 0, 0, 3, 3, 3, 3, 3, 3, 3, 9, 9, 9, 9, 8, 8, 8, 17, 7, 7, 27,
+    ];
+    let mut dice = dice.to_vec();
+    let last = dice.pop().unwrap_or(0);
+    let turn = dice.iter().fold(0_u8, |sum, die| sum.wrapping_add(*die));
+    dice.push(kinds[usize::from(last) % kinds.len()] + 40 * (turn % 6));
+    let rare = turn.is_multiple_of(7);
+    let (mut request, mut op) = read_all(&dice, world);
+    if turn % 5 > 0 {
+        tidy(&mut request, world, turn);
+    }
+    match &mut op {
+        // 人もProjectも、活動を終えたままだと、後の操作が通らなくなる
+        Op::ActorEdit(own) if !rare => own.state = own.state.map(|_| Life::Active),
+        // 送れないものばかりになると、同じく通らなくなる
+        Op::Visibility(own) if !rare && own.ai.is_some() => {
+            own.ai = Some(Ai::new(Permission::Allow, BTreeMap::new()));
+        }
+        _ => {}
+    }
+    (request, op)
+}
+
+/// [`read`] に、Task、Goal、問い、成果物、文書、結び付き、代理の記録の操作を混ぜる。
 pub fn read_all(dice: &[u8], world: &World) -> (Request, Op) {
     let (mut request, op) = read(dice, world);
     let last = dice.last().copied().unwrap_or(0);
@@ -4249,6 +4728,7 @@ pub fn read_all(dice: &[u8], world: &World) -> (Request, Op) {
     };
     let op = match last % 10 {
         7 if last % 20 == 17 => read_artifact(&mut roll, world, &mut request),
+        7 if last % 40 == 27 => read_review(&mut roll, world, &mut request),
         7 if last % 40 == 7 => read_doc(&mut roll, world, &mut request),
         4 | 9 => read_goal(&mut roll, world, &mut request),
         8 => read_question(&mut roll, world, &mut request),

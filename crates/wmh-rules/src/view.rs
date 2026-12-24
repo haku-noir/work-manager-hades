@@ -7,11 +7,12 @@ use alloc::{
 
 use crate::{
     audience::{Audience, Reader},
-    change::{Change, NewText},
+    change::{Change, Event, Field, NewText, State},
     ids::*,
     refs::*,
     reject::Stop,
     rows::*,
+    shown::Needs,
 };
 
 /// 今の状態。保存の側がDBの上に作る。
@@ -84,8 +85,16 @@ pub trait View {
     /// `of` から、役割 `role` で結んだ参照。外したものは除く。
     fn related(&self, of: Obj, role: Role) -> Result<Vec<RefId>, Self::Error>;
 
-    /// 対象に書いた文章のうち、対象の値とは別に持つ値。
-    fn own_values(&self, of: Obj) -> Result<Vec<Audience>, Self::Error>;
+    /// 対象と一緒に示すことのある文章。対象に書いたものと、対象の履歴が指すもの（理由と、操作の発端の中の
+    /// 文字）。IDの順に、重ねずに返す。
+    fn beside(&self, of: Obj) -> Result<Vec<TextId>, Self::Error>;
+
+    /// 文章を書いた対象と、項目。
+    fn written(&self, id: TextId) -> Result<Option<(Obj, Field)>, Self::Error>;
+
+    /// 文章を指す行から求めた、一緒に読める必要のある対象。`needs` は、[`Needs::Target`]、
+    /// [`Needs::Question`]、[`Needs::Integrated`] のどれか。外した参照と待つ理由の行も見る。
+    fn needed(&self, id: TextId, needs: Needs) -> Result<Vec<Obj>, Self::Error>;
 
     /// 決まった版の定義。まだ版になっていないものは、[`TaskNow::draft`] にある。
     fn task_def(&self, task: TaskId, version: Ver) -> Result<Option<TaskDef>, Self::Error>;
@@ -147,7 +156,10 @@ pub trait View {
     /// `refs` の行が指す先。
     fn reference(&self, id: RefId) -> Result<Option<Ref<TextId>>, Self::Error>;
 
-    /// `task` が待つ、先のTask。取り込みを待つものには、登録した時の取り込み先を付ける。
+    /// 外した参照の、役割と相手。
+    fn removed(&self, id: RefId) -> Result<Option<(Role, Ref<TextId>)>, Self::Error>;
+
+    /// `task` が待つ、先のTask。取り込みを待つものには、登録した時の取り込み先を付ける。IDの順。
     fn dependencies(&self, task: TaskId) -> Result<Vec<(TaskId, Option<TextId>)>, Self::Error>;
 
     /// 待つ理由。外したものは除く。
@@ -174,6 +186,18 @@ pub trait View {
     /// 動いている実行。
     fn running(&self, task: TaskId) -> Result<Option<RunId>, Self::Error>;
 
+    /// 対象の状態が移った履歴。古い順で、作ったことも含む。
+    fn turns(&self, of: Obj) -> Result<Vec<Turned>, Self::Error>;
+
+    /// 操作 `op` が、その対象に残した履歴。残した順。
+    fn told(&self, of: Obj, op: OpId) -> Result<Vec<Event>, Self::Error>;
+
+    /// 代理の記録と、判断した人が確かめた結果。
+    fn proxy(&self, id: ProxyId) -> Result<Option<(Proxy, Option<Reviewed>)>, Self::Error>;
+
+    /// `judge` の判断として残した代理の記録のうち、まだ確かめていないもの。残した順。
+    fn unreviewed(&self, judge: ActorId) -> Result<Vec<Proxy>, Self::Error>;
+
     /// `on` について任せた権利。取り消したものは除く。
     fn grants(&self, on: Node) -> Result<Vec<Grant>, Self::Error>;
 
@@ -192,6 +216,15 @@ pub trait View {
 
     /// すぐ下にある対象。[`View::above`] の逆。
     fn below(&self, of: Node) -> Result<Vec<Node>, Self::Error>;
+}
+
+/// 状態が移ったこと。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Turned {
+    pub op: OpId,
+    /// 作ったときは、ない。
+    pub from: Option<State>,
+    pub to: State,
 }
 
 /// 内容の元。
@@ -320,7 +353,8 @@ pub fn readable<V: View>(
 /// [`View::integrated_into`]、[`View::used_corrected`]、[`View::users`]、
 /// [`View::assessment`]、[`View::achievement`]、[`View::is_lost`]、[`View::is_erased`]、
 /// [`View::artifact_version`]、[`View::is_accepted`]、[`View::doc_body`]、[`View::citing`]、[`View::related`]、
-/// [`View::own_values`]、[`View::asked_on`]、[`View::conclusion`]、[`View::group`] は、重ねる前の答えを返す。
+/// [`View::turns`]、[`View::told`]、[`View::proxy`]、[`View::unreviewed`]、
+/// [`View::beside`]、[`View::needed`]、[`View::removed`]、[`View::asked_on`]、[`View::conclusion`]、[`View::group`] は、重ねる前の答えを返す。
 pub(crate) struct Overlay<'a, V> {
     base: &'a V,
     objects: BTreeMap<Obj, Object>,
@@ -559,8 +593,23 @@ impl<V: View> View for Overlay<'_, V> {
         self.base.related(of, role)
     }
 
-    fn own_values(&self, of: Obj) -> Result<Vec<Audience>, V::Error> {
-        self.base.own_values(of)
+    fn beside(&self, of: Obj) -> Result<Vec<TextId>, V::Error> {
+        self.base.beside(of)
+    }
+
+    fn written(&self, id: TextId) -> Result<Option<(Obj, Field)>, V::Error> {
+        match self.texts.get(&id) {
+            Some(own) => Ok(Some((own.of, own.field))),
+            None => self.base.written(id),
+        }
+    }
+
+    fn needed(&self, id: TextId, needs: Needs) -> Result<Vec<Obj>, V::Error> {
+        self.base.needed(id, needs)
+    }
+
+    fn removed(&self, id: RefId) -> Result<Option<(Role, Ref<TextId>)>, V::Error> {
+        self.base.removed(id)
     }
 
     fn task_def(&self, of: TaskId, at: Ver) -> Result<Option<TaskDef>, V::Error> {
@@ -705,6 +754,22 @@ impl<V: View> View for Overlay<'_, V> {
 
     fn running(&self, task: TaskId) -> Result<Option<RunId>, V::Error> {
         self.base.running(task)
+    }
+
+    fn turns(&self, of: Obj) -> Result<Vec<Turned>, V::Error> {
+        self.base.turns(of)
+    }
+
+    fn told(&self, of: Obj, op: OpId) -> Result<Vec<Event>, V::Error> {
+        self.base.told(of, op)
+    }
+
+    fn proxy(&self, id: ProxyId) -> Result<Option<(Proxy, Option<Reviewed>)>, V::Error> {
+        self.base.proxy(id)
+    }
+
+    fn unreviewed(&self, judge: ActorId) -> Result<Vec<Proxy>, V::Error> {
+        self.base.unreviewed(judge)
     }
 
     fn grants(&self, on: Node) -> Result<Vec<Grant>, V::Error> {

@@ -28,6 +28,11 @@ fn body_of(world: &World, id: DocId) -> String {
     body(world, world.doc_versions[&(id, version)].0)
 }
 
+fn projects_of(world: &World, id: DocId) -> BTreeSet<ProjectId> {
+    let own = world.project_links.iter().filter(|own| own.1 == id.into());
+    own.map(|own| own.0).collect()
+}
+
 /// 直した後の、状態と後の文書。決まらなければ `None`。
 fn turned(world: &World, own: &DocRevise) -> Option<(DocState, Option<DocId>)> {
     let now = doc(world, own.doc).now;
@@ -110,7 +115,16 @@ pub fn allowed(world: &World, request: &Request, op: &Op, judge: &Actor) -> bool
             Op::DocRevise(own) => {
                 shown(world, own.doc.into(), reader)
                     && own.expect == Some(doc(world, own.doc).now.held.rev)
-                    && own.body.as_ref().is_none_or(|text| filled(text).is_some())
+                    && [&own.title, &own.body]
+                        .into_iter()
+                        .flatten()
+                        .all(|text| filled(text).is_some())
+                    && own.projects.as_ref().is_none_or(|all| {
+                        // 外すものも、読めなければならない
+                        let now = projects_of(world, own.doc);
+                        now.union(&all.iter().copied().collect())
+                            .all(|id| shown(world, (*id).into(), reader))
+                    })
                     && own
                         .replaced_by
                         .is_none_or(|id| shown(world, id.into(), reader))
@@ -276,6 +290,15 @@ fn revised(
     let mut now = was.clone();
     let (mut told, mut texts) = (Vec::new(), Vec::new());
     let words = |id: Option<TextId>| id.map(|id| body(world, id));
+    let title = own.title.clone();
+    let title = title.filter(|to| *to != body(world, was.now.title));
+    if let Some(to) = &title {
+        assert_eq!(body(world, is.now.title), *to);
+        now.now.title = is.now.title;
+        let [from, to_id] = [was.now.title, is.now.title].map(|id| Some(Value::Text(id)));
+        told.push((EventKind::Edited, Some(Field::Title), from, to_id));
+        texts.push((Field::Title, to.clone()));
+    }
     let summary = own.summary.as_deref().map(filled);
     let summary = summary.filter(|to| *to != words(was.now.summary));
     if let Some(to) = &summary {
@@ -321,24 +344,44 @@ fn revised(
         told.push((EventKind::Replaced, None, from, to));
     }
     (now.now.state, now.now.replaced_by) = (to, next);
+    // 足したProject、外したProjectの順に、一つずつ残す
+    let had = projects_of(old, id);
+    let given = own.projects.as_ref();
+    let has = given.map_or(had.clone(), |all| all.iter().copied().collect());
+    assert_eq!(projects_of(world, id), has);
+    let others = |world: &World| {
+        let mut all = world.project_links.clone();
+        all.retain(|own| own.1 != id.into());
+        all
+    };
+    assert_eq!(others(world), others(old));
+    let value = |id: &ProjectId| Some(Value::Obj((*id).into()));
+    let tied = has.difference(&had);
+    told.extend(tied.map(|own| (EventKind::Link, None, None, value(own))));
+    let left = had.difference(&has);
+    told.extend(left.map(|own| (EventKind::Link, None, value(own), None)));
     for origin in &own.derived_from {
         let to = match origin.to {
             Ref::Wmh(obj, ..) => Some(Value::Obj(obj)),
             _ => None,
         };
-        told.push((EventKind::Link, None, None, to));
+        told.push((EventKind::Link, Some(Field::DerivedFrom), None, to));
     }
     let reason = note.clone().filter(|_| grown.is_none() && !told.is_empty());
     texts.extend(reason.clone().map(|text| (Field::Reason, text)));
 
     let before = bits(&was.now.held.audience);
-    let wrote = grown.is_some() || matches!(&summary, Some(Some(_)));
+    let wrote = grown.is_some() || title.is_some() || matches!(&summary, Some(Some(_)));
     let mut closed = match wrote {
         true => both(before, told_limit(request, agent)),
         false => before,
     };
     for origin in &own.derived_from {
         closed = both(closed, from_origin(old, request, agent, origin));
+    }
+    // 新しく結んだProjectの値も合わせる。外しても、緩めない
+    for project in has.difference(&had) {
+        closed = both(closed, bits(&old.project(*project).now.audience));
     }
     assert_eq!(bits(&is.now.held.audience), closed);
     let changes = closed != before;
@@ -362,6 +405,12 @@ fn revised(
             was.now.replaced_by.is_some() && next.is_none(),
         ),
         ("文書を厳しくする", changes),
+        ("文書の題を変える", title.is_some()),
+        (
+            "文書を直してProjectに結ぶ",
+            has.difference(&had).count() > 0,
+        ),
+        ("文書をProjectから外す", had.difference(&has).count() > 0),
     ] {
         seen.extend(happened.then(|| name.into()));
     }
@@ -632,8 +681,10 @@ fn nothing(world: &World, doc: DocId) -> DocRevise {
     DocRevise {
         doc,
         expect: Some(self::doc(world, doc).now.held.rev),
+        title: None,
         body: None,
         summary: None,
+        projects: None,
         state: None,
         replaced_by: None,
         note: None,
@@ -685,7 +736,7 @@ fn reads(who: ActorId, name: &str) -> Request {
     request
 }
 
-/// 例の `doc-add.ok`、`doc-revise.ok`、`link-add.ok`、`link-remove.ok` の返す形。
+/// 例の `doc-add.ok`、`doc-revise.ok`、`doc-revise.title`、`link-add.ok`、`link-remove.ok` の返す形。
 #[test]
 fn answers_look_like_the_examples() {
     let (mut world, [user, _, lead, ..]) = team_of_five();
@@ -707,14 +758,21 @@ fn answers_look_like_the_examples() {
     let outcome = world.run(&by(lead), &Op::DocAdd(own));
     assert_eq!(row(&outcome), (Kind::Doc, "draft", Some(1), 1, true));
     let id = DocId(outcome.items[0].obj.id);
-    // 例の `doc-revise.ok` は、前の版を挙げている対象があるのに、知らせが空になっている。約束の表の
-    // `used_by` に合わせて知らせるので、そこだけが例と違う（`a_new_version_tells_who_cites_the_old_one`）
+    // 例の知らせは、`a_new_version_tells_who_cites_the_old_one` で確かめる
     let op = revise(&world, id, |own| {
         own.body = Some("短くした".into());
         own.note = Some("説明を短くした".into());
     });
     let outcome = world.run(&by(lead), &op);
     assert_eq!(row(&outcome), (Kind::Doc, "draft", Some(2), 2, false));
+    // 例の `doc-revise.title`：題とProjectだけなら、版は増えない
+    let op = revise(&world, id, |own| {
+        own.title = Some("直した題".into());
+        own.projects = Some(vec![]);
+    });
+    let outcome = world.run(&by(lead), &op);
+    assert_eq!(row(&outcome), (Kind::Doc, "draft", Some(2), 3, false));
+    assert_eq!(kinds(&outcome), [EventKind::Edited, EventKind::Link]);
 
     let asked = questions::asked(&mut world, lead, questions::decide_by(user));
     let mut resolved = question(&world, asked);
@@ -765,6 +823,10 @@ fn what_a_document_needs() {
         (
             revise(&world, id, |own| own.body = Some(" ".into())),
             Reason::Missing(Input::Body),
+        ),
+        (
+            revise(&world, id, |own| own.title = Some(" ".into())),
+            Reason::Missing(Input::Title),
         ),
         (
             revise(&world, id, |own| own.state = Some(DocState::Replaced)),
@@ -845,6 +907,54 @@ fn wmh_13_only_a_new_body_makes_a_version() {
     }
     assert!(first.iter().all(|(at, row)| world.doc_versions[at] == *row));
     assert_eq!(doc(&world, id).now.summary, None);
+}
+
+/// 4章、WMH-17、26：題、要点、Projectだけを直しても、版は増えない。結んだProjectの値には合わせ、外しても緩めない。
+/// 読めないProjectは、結ぶことも、外すこともできない。
+#[test]
+fn the_title_and_the_projects_are_not_a_version() {
+    let (mut world, [user, ..]) = team_of_five();
+    for _ in 0..2 {
+        world.run(&by(user), &Op::ProjectAdd(add_project()));
+    }
+    let [one, other] = [0, 1].map(|at| world.projects[at]);
+    let id = register(&mut world, user, DocState::Current);
+    let versions = world.doc_versions.clone();
+    let all = |own: &mut DocRevise, projects: &[ProjectId]| {
+        own.title = Some("直した題".into());
+        own.summary = Some("要点".into());
+        own.projects = Some(projects.into());
+    };
+    let op = revise(&world, id, |own| all(own, &[one, one]));
+    let outcome = world.run(&by(user), &op);
+    assert_eq!(
+        kinds(&outcome),
+        [EventKind::Edited, EventKind::Edited, EventKind::Link]
+    );
+    // 同じ内容なら、何も変わらない
+    let op = revise(&world, id, |own| all(own, &[one]));
+    assert_eq!(world.run(&by(user), &op).changes, []);
+
+    close(&mut world, other, "codex");
+    let op = revise(&world, id, |own| own.projects = Some(vec![other]));
+    let got = why(world.decide(&reads(user, "codex"), &op));
+    assert_eq!(got, (Reason::Withheld, vec![other.into()]));
+    let outcome = world.run(&reads(user, "claude"), &op);
+    assert_eq!(kinds(&outcome)[..2], [EventKind::Link; 2]);
+    assert_eq!(world.projects(id.into()), Ok(vec![other]));
+    let value = |world: &World| doc(world, id).now.held.audience.ai;
+    assert_eq!(value(&world), deny("codex"));
+    // 文書だけを送れるようにしても、読めないProjectは外せない
+    let mut opened = world.clone();
+    let own = opened.objects.get_mut(&id.into()).unwrap();
+    own.audience_mut().unwrap().ai = open();
+    let op = revise(&world, id, |own| own.projects = Some(vec![]));
+    let got = why(opened.decide(&reads(user, "codex"), &op));
+    assert_eq!(got, (Reason::Withheld, vec![other.into()]));
+    world.run(&reads(user, "claude"), &op);
+    assert_eq!(world.projects(id.into()), Ok(vec![]));
+    assert_eq!(value(&world), deny("codex"));
+    assert_eq!(world.doc_versions, versions);
 }
 
 /// 10章：置き換えは、状態と後の文書を分けて残す。やめると、後の文書もなくなる。
@@ -1131,7 +1241,8 @@ fn wmh_26_33_a_document_is_as_closed_as_what_it_came_from() {
     let user_of_it = register(&mut world, worker, DocState::Current);
     world.put_ref(user_of_it.into(), Role::DerivedFrom, id.into());
     type Edit = fn(&mut DocRevise);
-    let steps: [(Edit, bool); 4] = [
+    let steps: [(Edit, bool); 5] = [
+        (|own| own.title = Some("直した題".into()), true),
         (|own| own.state = Some(DocState::Rejected), false),
         (|own| own.summary = Some(" ".into()), false),
         (|own| own.summary = Some("要点".into()), true),

@@ -223,6 +223,7 @@ impl<V: View> Desk<'_, V> {
                 _ => None,
             };
             events.push(Event {
+                field: Some(Field::DerivedFrom),
                 to,
                 ..Event::new(EventKind::Link, obj)
             });

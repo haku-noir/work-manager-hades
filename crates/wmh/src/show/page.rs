@@ -6,7 +6,7 @@ use wmh_rules::refs::{Obj, Ref};
 use wmh_rules::rows::*;
 use wmh_rules::{
     Ai, Audience, CriterionStanding, DependKind, Permission, Reader, Recheck, Review, Standing,
-    View, WaitKind, Waiting, audience_of, criteria_standing, group_title, readable, standing,
+    View, WaitKind, Waiting, audience_of, criteria_standing, readable, standing, text_value,
 };
 use wmh_store::DbView;
 
@@ -243,23 +243,21 @@ impl<'a, 'b> Page<'a, 'b> {
 
     /// 文章。送れなければ、伏せて項目の名前を残す。
     ///
-    /// 発端や理由は、見せている対象とは別の対象に書かれていることがある。いつも、それを書いた対象の値と、
-    /// 文章だけの値の両方を確かめる（WMH-17）
+    /// 文章の中身を読むのは、ここだけにする。送れるかは、元にして書くものの値と同じに、規則の側の
+    /// [`text_value`] で決める（WMH-17）
     pub fn text(
         &mut self,
         name: &'static str,
         id: Option<TextId>,
     ) -> Result<Option<String>, Refusal> {
         let Some(id) = id else { return Ok(None) };
-        let own = self.view.text(id)?.ok_or_else(broken)?;
-        let object = self.view.object(own.of)?.ok_or_else(broken)?;
-        let values = [Some(audience_of(self.view, &object)?), own.audience];
-        let values: Vec<Audience> = values.into_iter().flatten().collect();
-        if values.iter().any(|value| !value.readable(self.reader)) {
+        let value = text_value(self.view, id)?;
+        if !value.readable(self.reader) {
             self.hide(name);
             return Ok(None);
         }
-        values.iter().for_each(|value| self.add(&value.ai));
+        self.add(&value.ai);
+        let own = self.view.text(id)?.ok_or_else(broken)?;
         Ok(Some(own.body))
     }
 
@@ -426,20 +424,10 @@ impl<'a, 'b> Page<'a, 'b> {
             "targets": targets, "reflected_in": reflected,
         });
         if let Some(group) = own.group {
-            value["group_title"] = self.group_title(group)?.into();
+            let (title, _) = view.group(group)?.ok_or_else(broken)?;
+            value["group_title"] = self.text("group_title", Some(title))?.into();
         }
         Ok(value)
-    }
-
-    /// 組の題。組のどの問いも送れる相手にだけ示し、そのどれもの値を残す（WMH-17、34）
-    fn group_title(&mut self, group: GroupId) -> Result<Option<String>, Refusal> {
-        let (title, value) = group_title(self.view, group)?;
-        if !value.readable(self.reader) {
-            self.hide("group_title");
-            return Ok(None);
-        }
-        self.add(&value.ai);
-        Ok(Some(self.view.text(title)?.ok_or_else(broken)?.body))
     }
 
     /// 届いた答えと質問返し。`version` があれば、その版に届いたもの。本文は約束で省けないので、送れなければ、

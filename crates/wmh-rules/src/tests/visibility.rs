@@ -22,26 +22,116 @@ pub fn bits(value: &Audience) -> Bits {
     [a, b, c, d, limited, value.external == External::Public]
 }
 
-/// 内容の元に挙げた対象から引き継ぐ値。会話の値がないとき、エージェントが挙げたなら、その対象に書いた文章のうち、
-/// 書いた人が読んだかもしれないものの値も合わせる（7章）。`old` は、操作の前の世界。
+/// 内容の元に挙げたものから引き継ぐ値。`old` は、操作の前の世界。
 pub fn from_origin(old: &World, request: &Request, agent: bool, origin: &Origin) -> Bits {
-    let mut all = Vec::from_iter(origin.audience.clone());
-    if let Ref::Wmh(obj, ..) = origin.to {
-        all.extend(old.objects[&obj].audience().cloned());
-        if agent && request.conversation == Conversation::NotGiven {
-            let words = old.texts.values().filter(|own| own.of == obj);
-            let words = words.filter_map(|own| own.audience.clone());
-            // どのAIか分からなければ、どれかのAIに送れるものは、読んだかもしれない
-            let reader = match tasks::reader_of(request) {
-                Reader::AnyAi => &Reader::Index,
-                reader => reader,
-            };
-            all.extend(words.filter(|own| flow::sends(own, reader)));
-        }
+    let given = origin.audience.iter().map(bits);
+    given.fold(from_source(old, request, agent, &origin.to), all)
+}
+
+/// 元の対象から引き継ぐ値。会話の値がないとき、エージェントが挙げたなら、その対象と一緒に示す文章のうち、
+/// 書いた人が読んだかもしれないものの値も合わせる（7章）。
+pub fn from_source(old: &World, request: &Request, agent: bool, to: &Ref) -> Bits {
+    let Ref::Wmh(obj, ..) = *to else {
+        return [true; 6];
+    };
+    let own = bits(old.objects[&obj].audience().unwrap());
+    if !agent || request.conversation != Conversation::NotGiven {
+        return own;
     }
-    all.iter().map(bits).fold([true; 6], |now, own| {
-        array::from_fn(|at| now[at] && own[at])
-    })
+    let reads = |value: &Bits| match tasks::reader_of(request) {
+        Reader::Ai(provider) => {
+            let names = ["claude", "codex", "other"];
+            value[names
+                .iter()
+                .position(|own| *own == provider.as_str())
+                .unwrap_or(3)]
+        }
+        // どのAIか分からなければ、どれかのAIに送れるものは、読んだかもしれない
+        Reader::AnyAi => value[..4].contains(&true),
+        other => panic!("{other:?}"),
+    };
+    shown_with(old, obj)
+        .into_iter()
+        .filter(reads)
+        .fold(own, all)
+}
+
+fn all(one: Bits, other: Bits) -> Bits {
+    array::from_fn(|at| one[at] && other[at])
+}
+
+/// `of` と一緒に示す文章に、どれかのAIに送れないものがあるか。
+pub fn hides_words(world: &World, of: Obj) -> bool {
+    let shown = shown_with(world, of);
+    shown.iter().any(|own| own[..4].contains(&false))
+}
+
+/// 文章を示せる相手。文章だけの値、書いた対象、行から求めた、一緒に読む対象の、すべてが許す相手（7章の表）。
+fn text_bits(old: &World, id: TextId) -> Bits {
+    let whole = |of: Obj| {
+        let of = match &old.objects[&of] {
+            Object::Run(own) => own.task.into(),
+            _ => of,
+        };
+        match &old.objects[&of] {
+            // 名前だけの値がなければ、何も指定しないときの値になる
+            Object::Actor(own) => match &old.texts[&own.now.name].audience {
+                Some(own) => bits(own),
+                None => bits(&Audience {
+                    ai: open(),
+                    external: External::None,
+                }),
+            },
+            other => bits(other.audience().unwrap()),
+        }
+    };
+    let own = &old.texts[&id];
+    let mut together = vec![own.of];
+    // 待つ理由の文章は、待つ問いと
+    let waits = old.waits.values().filter(|own| own.0.text == Some(id));
+    together.extend(waits.filter_map(|own| own.0.on.map(Obj::from)));
+    // 参照の中の文字は、相手と。発端は、相手を開けなくても示す
+    let to = |(_, role, to): &(Obj, Role, Ref<TextId>)| match to {
+        Ref::Wmh(obj, ..) if *role != Role::Source => Some(*obj),
+        _ => None,
+    };
+    let refs = old.refs.values().chain(old.removed.values());
+    let refs = refs.filter(|own| tasks::words_in(&own.2).contains(&id));
+    together.extend(refs.filter_map(to));
+    // 取り込み先は、取り込んだ後の版と
+    let rows = old.integrations.iter().filter(|own| own.2 == id);
+    together.extend(rows.filter_map(|own| to(&old.refs[&own.3])));
+    // 組の題は、組の問いのすべてと
+    for (group, _) in old.groups.iter().filter(|own| *own.1 == id) {
+        together.extend(old.objects.values().filter_map(|own| match own {
+            Object::Question(own) if own.group == Some(*group) => Some(Obj::from(own.id)),
+            _ => None,
+        }));
+    }
+    let apart = own.audience.iter().map(bits);
+    apart
+        .chain(together.into_iter().map(whole))
+        .fold([true; 6], all)
+}
+
+/// 対象と一緒に示す文章の一つずつを、示せる相手。
+fn shown_with(old: &World, obj: Obj) -> Vec<Bits> {
+    let mut found: BTreeSet<TextId> = old.told_words(obj).into_iter().collect();
+    let written = old.texts.values().filter(|own| own.of == obj);
+    found.extend(written.map(|own| own.id));
+    match &old.objects[&obj] {
+        Object::Question(own) => found.extend(own.group.map(|group| old.groups[&group])),
+        Object::Task(own) => {
+            let live = old.acceptances.values();
+            let live = live.filter(|(on, live)| *live && on.task == own.id);
+            found.extend(live.filter_map(|(on, _)| on.note));
+        }
+        Object::Report(own) => {
+            found.insert(tasks::task(old, own.task).now.title);
+        }
+        _ => {}
+    }
+    found.into_iter().map(|id| text_bits(old, id)).collect()
 }
 
 /// `of` を、直接か間接に、内容の元にしたもの。自分も含む。
@@ -1178,4 +1268,40 @@ fn wmh_26_a_closed_link_leaves_what_a_person_opened() {
     world.put_ref(tree.report.into(), Role::DerivedFrom, tree.task.into());
     world.run(&by(user), &Op::Visibility(change(tree.task, deny("codex"))));
     assert!(is_denied(&world, tree.artifact, "codex"));
+}
+
+/// WMH-26、33：作った元からも、内容の元と同じに引き継ぐ。
+#[test]
+fn wmh_26_33_made_from_carries_words() {
+    scenes::made_from_carries_words(&mut World::team());
+}
+
+/// WMH-26、33：一つの理由を、どの対象の履歴から読んでも、同じに引き継ぐ。
+#[test]
+fn wmh_26_33_shared_reasons_are_carried() {
+    scenes::shared_reasons_are_carried(&mut World::team());
+}
+
+/// WMH-26、33：操作の発端の中の文字も、変えた対象のどれを元にしても、引き継ぐ。
+#[test]
+fn wmh_26_33_shared_sources_are_carried() {
+    scenes::shared_sources_are_carried(&mut World::team());
+}
+
+/// WMH-17、26：送れない組の題の値は、引き継がない。
+#[test]
+fn wmh_17_26_group_titles_are_carried_when_shown() {
+    scenes::group_titles_are_carried_when_shown(&mut World::team());
+}
+
+/// WMH-26、33：Taskに示す受入の注記と、報告に示すTaskの題の値も、引き継ぐ。
+#[test]
+fn wmh_26_33_notes_and_titles_are_carried() {
+    scenes::notes_and_titles_are_carried(&mut World::team());
+}
+
+/// WMH-17、26：一緒に読める必要のある対象が読めなければ、文章のあることは、値にも知らせにも表れない。
+#[test]
+fn wmh_17_26_words_along_unseen_partners_are_not_carried() {
+    scenes::words_along_unseen_partners_are_not_carried(&mut World::team());
 }

@@ -3,7 +3,11 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 
 use super::*;
-use crate::rights::{may_narrow, reach};
+use crate::{
+    rights::{may_narrow, reach},
+    shown::text_value,
+    view::task,
+};
 
 /// `visibility`。省いた `ai` と `external` は変えない。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,26 +131,63 @@ impl<V: View> Desk<'_, V> {
         let mut values = Vec::new();
         for origin in basis.derived_from {
             values.extend(origin.audience.clone());
-            values.extend(self.source(&origin.to)?);
-            // 会話の値がなければ、元を読んだときに一緒に読んだ文章の値が、どこにも残っていない。読んだ
-            // はずのないものは引き継がない。値から、あることを推し量れるのも防ぐ（WMH-17）
-            let unknown = matches!(self.request.conversation, Conversation::NotGiven);
-            if let Ref::Wmh(obj, ..) = origin.to
-                && unknown
-                && self.by.kind == ActorKind::Agent
-            {
-                let read = self.now.own_values(obj)?.into_iter();
-                values.extend(read.filter(|own| self.may_have_read(own)));
-            }
+            values.extend(self.contents(&origin.to)?);
         }
         for made_from in basis.made_from {
-            values.extend(self.source(made_from)?);
+            values.extend(self.contents(made_from)?);
         }
         for tie in basis.ties {
             let value = self.source(&Ref::Wmh(*tie, None, None))?;
             values.extend(value.filter(|_| hands_down(tie.kind, kind)));
         }
         Ok(values)
+    }
+
+    /// 元に挙げたものの値と、それを読んだときに、一緒に読んだかもしれない文章の値。ほかの製品のものは、数えない。
+    ///
+    /// 会話の値があれば、読んだ文章の値は、そこに残っている。読んだはずのないものは引き継がない。値から、
+    /// あることを推し量れるのも防ぐ（WMH-17）。
+    fn contents(&self, to: &Ref) -> Result<Vec<Audience>, Stop<V::Error>> {
+        let mut values = Vec::from_iter(self.source(to)?);
+        let unknown = matches!(self.request.conversation, Conversation::NotGiven);
+        if let Ref::Wmh(obj, ..) = *to
+            && unknown
+            && self.by.kind == ActorKind::Agent
+        {
+            let shown = self.shown_with(obj)?.into_iter();
+            values.extend(shown.filter(|own| self.may_have_read(own)));
+        }
+        Ok(values)
+    }
+
+    /// 対象と一緒に示すことのある文章の、それぞれを示してよい相手の値。
+    ///
+    /// - 対象に書いた文章と、対象の履歴が指す文章
+    /// - 問い：組の題
+    /// - Task：有効な受入の注記。報告に書いてある
+    /// - 報告：Taskの題。報告の題は、それから作る
+    fn shown_with(&self, obj: Obj) -> Result<Vec<Audience>, Stop<V::Error>> {
+        let now = &self.now;
+        let object = find(now, obj)?.ok_or(Stop::Broken("元の対象がない"))?;
+        let mut texts: BTreeSet<TextId> = now.beside(obj)?.into_iter().collect();
+        match object {
+            Object::Question(own) => {
+                if let Some(group) = own.group {
+                    let (title, _) = now.group(group)?.ok_or(Stop::Broken("組がない"))?;
+                    texts.insert(title);
+                }
+            }
+            Object::Task(own) => {
+                texts.extend(now.accepted(own.id)?.and_then(|own| own.note));
+            }
+            Object::Report(own) => {
+                let task = task(now, own.task)?.ok_or(Stop::Broken("報告のTaskがない"))?;
+                texts.insert(task.now.title);
+            }
+            _ => {}
+        }
+        let values = texts.into_iter().map(|id| text_value(now, id));
+        values.collect()
     }
 
     /// 書いた人が、その値の文章を読んだことがあり得るか。どのAIか分からなければ、どれかのAIに送れるものは、

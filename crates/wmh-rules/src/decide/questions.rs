@@ -3,7 +3,7 @@
 use alloc::collections::BTreeSet;
 
 use super::{conclude::ConclusionInput, parts::*, visibility::Basis, *};
-use crate::view::{TextAudience, question, question_definition};
+use crate::view::{question, question_definition};
 
 /// 選択肢。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -197,33 +197,6 @@ pub(super) fn turn_question(own: &mut Question, to: QuestionState) -> Event {
         to,
         ..Event::new(EventKind::State, own.id.into())
     }
-}
-
-/// 組の題を、`reader` に見せてよいか。題は、組の問いをすべて送れる相手にだけ見せる（WMH-17）。
-pub fn shows_group_title<V: View>(
-    view: &V,
-    reader: &Reader,
-    group: GroupId,
-) -> Result<bool, Stop<V::Error>> {
-    Ok(group_title(view, group)?.1.readable(reader))
-}
-
-/// 組の題と、それを見せてよい相手の値。組の問いのすべてと、題だけの値を合わせる。
-pub fn group_title<V: View>(
-    view: &V,
-    group: GroupId,
-) -> Result<(TextId, Audience), Stop<V::Error>> {
-    let (title, all) = view.group(group)?.ok_or(Stop::Broken("組がない"))?;
-    let mut value = match view.text_audience(title)? {
-        TextAudience::Missing => return Err(Stop::Broken("組の題がない")),
-        TextAudience::Follows => Audience::unrestricted(),
-        TextAudience::Own(own) => own,
-    };
-    for id in all {
-        let own = question(view, id)?.ok_or(Stop::Broken("組の問いがない"))?;
-        value = value.strictest(&own.now.held.audience);
-    }
-    Ok((title, value))
 }
 
 /// 尋ねる前に確かめたこと。

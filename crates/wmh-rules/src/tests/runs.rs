@@ -9,7 +9,7 @@ use std::{
 use super::{
     examples::refused,
     tasks::*,
-    visibility::{Bits, bits, check_values, from_origin, made_with, open},
+    visibility::{Bits, bits, check_values, from_origin, from_source, made_with, open},
     *,
 };
 
@@ -303,13 +303,12 @@ pub fn check(
         let made_from = |one: &ReportedArtifact| match one {
             ReportedArtifact::Listed(..) => vec![],
             ReportedArtifact::Version { content, .. } | ReportedArtifact::New { content, .. } => {
-                let all = content.made_from.iter().flatten();
-                all.filter_map(|to| match to {
-                    Ref::Wmh(obj, ..) => Some(*obj),
-                    _ => None,
-                })
-                .collect()
+                content.made_from.iter().flatten().cloned().collect()
             }
+        };
+        let object = |to: &Ref| match to {
+            Ref::Wmh(obj, ..) => Some(*obj),
+            _ => None,
         };
         let mut used = vec![Obj::from(on)];
         used.extend(replaced.iter().map(|own| Obj::from(own.id)));
@@ -327,7 +326,8 @@ pub fn check(
             let others = told.artifacts.iter().enumerate();
             let others = others
                 .filter(|own| own.0 != at)
-                .flat_map(|own| made_from(own.1));
+                .flat_map(|own| made_from(own.1))
+                .filter_map(|to| object(&to));
             let below = made_with(old, (*artifact).into());
             if used
                 .iter()
@@ -335,9 +335,9 @@ pub fn check(
                 .chain(others)
                 .any(|obj| below.contains(&obj))
             {
-                closed = made_from(one)
-                    .into_iter()
-                    .fold(closed, |now, obj| both(now, value(obj)));
+                closed = made_from(one).iter().fold(closed, |now, to| {
+                    both(now, from_source(old, request, agent, to))
+                });
                 seen.insert("報告に、版の元の値も合わせる".into());
             }
         }

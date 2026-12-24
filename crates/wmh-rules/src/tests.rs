@@ -10,6 +10,7 @@ use world::*;
 
 mod accept;
 mod achieve;
+mod always;
 mod artifacts;
 mod broken;
 mod cancel;
@@ -21,9 +22,12 @@ mod goals;
 mod leaks;
 mod links;
 mod questions;
+mod review;
 mod rights;
 pub(crate) mod runs;
+mod scenes;
 mod tasks;
+mod texts;
 mod visibility;
 
 pub(crate) mod world;

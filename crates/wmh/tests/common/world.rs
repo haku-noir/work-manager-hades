@@ -460,8 +460,10 @@ impl World {
         let revise = |body: Option<String>, summary: Option<String>| DocRevise {
             doc: DocId(obj(key).id),
             expect: None,
+            title: None,
             body,
             summary,
+            projects: None,
             state: None,
             replaced_by: None,
             note: None,

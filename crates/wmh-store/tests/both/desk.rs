@@ -620,7 +620,7 @@ pub fn accepting(desk: &mut Desk, own: &Report) -> Accepting {
     changes.extend(desk.move_task(&task));
     if by != decided_by {
         let mut row = proxied(&task, Decision::Accept, id.0, own.made);
-        (row.id, row.own_result) = (proxy, by == own.executor);
+        (row.id, row.own_result) = (proxy, [own.executor, own.made.by].contains(&by));
         changes.push(Change::Add(Fixed::Proxy(row)));
     }
     Accepting {
