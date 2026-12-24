@@ -121,9 +121,6 @@ impl Refusal {
                 let _ = write!(out, "\n  {label}: {all}");
             }
         }
-        for note in &self.notes {
-            let _ = write!(out, "\n  {note}");
-        }
         plain(&out)
     }
 }

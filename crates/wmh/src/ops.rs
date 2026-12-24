@@ -792,10 +792,13 @@ pub fn init(call: &Call) -> Result<Reply, Refusal> {
         first_admin(view, &mut ids, &first)
     });
     let told = settings_place(&places.config_dir, made)?;
-    let done = done.map_err(|error| Refusal {
-        // 断っても、作った設定ファイルは残る
-        notes: if made { told.clone() } else { Vec::new() },
-        ..error.into()
+    let done = done.map_err(|error| {
+        let mut own = Refusal::from(error);
+        if made {
+            // 断っても、作った設定ファイルは残る
+            own.message += &format!("。{}", told[0]);
+        }
+        own
     })?;
     let (Done::Applied(own) | Done::Replayed(own)) = done;
     // 再送では、`cosmos.toml` の今の様子でなく、最初にしたことを返す（WMH-10）
