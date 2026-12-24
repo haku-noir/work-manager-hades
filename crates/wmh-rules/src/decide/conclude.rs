@@ -181,7 +181,7 @@ impl<V: View> Desk<'_, V> {
     }
 
     /// 確定できる人か。決める問いでは、宛先と、宛先が認めた相手。確かめる問いでは、質問した側（WMH-21）。
-    fn may_conclude(&self, own: &Question) -> Result<(), Stop<V::Error>> {
+    pub(super) fn may_conclude(&self, own: &Question) -> Result<(), Stop<V::Error>> {
         if own.kind == QuestionKind::Fact {
             return self.is_asker(own);
         }

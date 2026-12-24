@@ -180,6 +180,9 @@ pub fn check_source(world: &World, request: &Request, op: &Op, outcome: &Outcome
         Op::ArtifactAdd(_) => made(Kind::Artifact),
         Op::ArtifactVersion(own) => own.artifact.into(),
         Op::ArtifactIntegrated(own) => own.artifact.into(),
+        Op::DocAdd(_) => made(Kind::Doc),
+        Op::DocRevise(own) => own.doc.into(),
+        Op::LinkAdd(own) | Op::LinkRemove(own) => own.from,
         Op::QuestionDefer(own) => own.question.into(),
         Op::QuestionWithdraw(own) | Op::QuestionReopen(own) => own.question.into(),
     };
@@ -285,6 +288,8 @@ pub fn origins_of(op: &Op) -> Vec<&[Origin]> {
         }
         Op::QuestionEdit(own) => vec![&own.derived_from],
         Op::ArtifactAdd(own) => vec![&own.derived_from],
+        Op::DocAdd(own) => vec![&own.derived_from],
+        Op::DocRevise(own) => vec![&own.derived_from],
         _ => vec![],
     }
 }
@@ -345,6 +350,18 @@ pub fn check_refs(world: &World, op: &Op, outcome: &Outcome) {
                 integrated,
                 ..
             }) => list((*artifact).into(), Role::IntegratedAs, &[*integrated]),
+            // 結んだ参照は、履歴が指す
+            Change::Event(own) if own.field == Some(Field::Reference) => {
+                if let (EventKind::Link, Some(Value::Record(id)), Op::LinkAdd(step)) =
+                    (own.kind, &own.to, op)
+                {
+                    let role = match step.role {
+                        LinkRole::ReflectedIn => Role::ReflectedIn,
+                        LinkRole::Related => Role::Related,
+                    };
+                    list(own.obj, role, &[RefId(*id)]);
+                }
+            }
             _ => {}
         }
     }
@@ -799,6 +816,10 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
             op,
             Op::ArtifactAdd(_) | Op::ArtifactVersion(_) | Op::ArtifactIntegrated(_)
         );
+        let is_doc = matches!(
+            op,
+            Op::DocAdd(_) | Op::DocRevise(_) | Op::LinkAdd(_) | Op::LinkRemove(_)
+        );
         let asks = matches!(
             op,
             Op::QuestionAsk(_)
@@ -809,8 +830,10 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                 | Op::QuestionDefer(_)
                 | Op::QuestionReopen(_)
         );
-        if is_task || is_run || judges || is_goal || judges_goal || asks || is_artifact {
+        if is_task || is_run || judges || is_goal || judges_goal || asks || is_artifact || is_doc {
             let allowed = match is_run {
+                _ if is_doc => tasks::people(&old, &request)
+                    .is_some_and(|own| docs::allowed(&old, &request, &op, &own.1)),
                 _ if is_artifact => tasks::people(&old, &request)
                     .is_some_and(|own| artifacts::allowed(&old, &request, &op, own.0.id)),
                 _ if asks => tasks::people(&old, &request)
@@ -843,6 +866,7 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                     _ if is_artifact => {
                         artifacts::check(&world, &old, &request, &op, &outcome, seen);
                     }
+                    _ if is_doc => docs::check(&world, &old, &request, &op, &outcome, seen),
                     _ if asks => {
                         questions::check(&world, &old, &request, &op, &outcome, seen);
                     }
@@ -865,6 +889,7 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
                 tasks::check_tree(&world);
                 goals::check_circles(&world);
                 questions::check_settled(&world);
+                docs::check_successors(&world);
                 achieve::check_standing(&world);
                 visibility::check_sources(&world, &old, &op, &mut loosened);
                 let name = format!("{op:?}");
@@ -891,7 +916,7 @@ fn run(mut world: World, steps: &[Dice], seen: &mut BTreeSet<String>) {
 }
 
 /// 列を始める世界。
-const STARTS: [fn() -> World; 7] = [
+const STARTS: [fn() -> World; 8] = [
     World::team,
     World::with_nodes,
     World::with_records,
@@ -899,6 +924,7 @@ const STARTS: [fn() -> World; 7] = [
     World::with_goals,
     World::with_questions,
     World::with_artifacts,
+    World::with_docs,
 ];
 
 /// 出発の世界ごとに分けて、並べて流す。
@@ -923,19 +949,20 @@ every_step_keeps_the_rules! {
     every_step_on_goals_keeps_the_rules: 4,
     every_step_on_questions_keeps_the_rules: 5,
     every_step_on_artifacts_keeps_the_rules: 6,
+    every_step_on_docs_keeps_the_rules: 7,
 }
 
 /// 上の試験が空振りでないこと。どの操作も通り、どの断る理由も起きる。
 #[test]
 fn every_outcome_happens() {
     // 列は互いに関わらないので、分けて並べて流す
-    let all = fixed(many(dice(), 40), 14_000);
+    let all = fixed(many(dice(), 40), 16_000);
     let seen: Vec<BTreeSet<String>> = std::thread::scope(|scope| {
-        let parts = all.chunks(1_750).map(|part| {
+        let parts = all.chunks(2_000).map(|part| {
             scope.spawn(move || {
                 let mut seen = BTreeSet::new();
                 for (at, steps) in part.iter().enumerate() {
-                    run(STARTS[at % 7](), steps, &mut seen);
+                    run(STARTS[at % 8](), steps, &mut seen);
                 }
                 seen
             })
@@ -1222,6 +1249,41 @@ fn every_outcome_happens() {
         "Unfit(Artifacts)",
         "MalformedOrigin",
         "OriginNotAllowed",
+        "DocAdd",
+        "DocRevise",
+        "LinkAdd",
+        "LinkRemove",
+        "文書を足す",
+        "文書をProjectに結ぶ",
+        "文書の版が増える",
+        "版の注記を残す",
+        "版のない注記を理由に残す",
+        "同じ内容で文書を直す",
+        "文書を置き換える",
+        "後の文書を替える",
+        "置き換えをやめる",
+        "文書を厳しくする",
+        "文書か結び付きを代理で変える",
+        "送れない同じ結び付きがあっても結ぶ",
+        "ほかの製品のものを外す",
+        "projectを結ぶ",
+        "goalを結ぶ",
+        "questionを結ぶ",
+        "taskを結ぶ",
+        "reportを結ぶ",
+        "artifactを結ぶ",
+        "docを結ぶ",
+        "projectから外す",
+        "goalから外す",
+        "questionから外す",
+        "taskから外す",
+        "reportから外す",
+        "artifactから外す",
+        "docから外す",
+        "Unfit(State)",
+        "Unfit(Target)",
+        "Missing(ReplacedBy)",
+        "Unfit(ReplacedBy)",
     ];
     let expected: BTreeSet<_> = expected.map(String::from).into();
     let missing: Vec<_> = expected.difference(&seen).collect();

@@ -4,7 +4,7 @@
 use wmh_rules::View;
 use wmh_rules::change::{Change, Event, EventKind, Field, Value};
 use wmh_rules::ids::*;
-use wmh_rules::refs::Obj;
+use wmh_rules::refs::{Obj, Ref};
 use wmh_rules::rows::*;
 
 mod both;
@@ -461,6 +461,106 @@ fn waits_are_told_one_by_one() {
     desk.hand_every_part("外す", &ending(one));
     let read = desk.read(|view| view.waits(id));
     assert_eq!(read.iter().map(|own| own.id).collect::<Vec<_>>(), [second]);
+}
+
+/// 結んだ参照の履歴。足した行を `to`、外した行を `from` に入れる
+fn relating(obj: impl Into<Obj>, from: Option<RefId>, to: Option<RefId>) -> Change {
+    Change::Event(Event {
+        field: Some(Field::Reference),
+        from: from.map(|id| Value::Record(id.0)),
+        to: to.map(|id| Value::Record(id.0)),
+        ..told(EventKind::Link, obj, None)
+    })
+}
+
+/// 反映した場所と関係するものは、足したことも外したことも、履歴と、更新した対象に、一つずつ合う
+#[test]
+fn related_references_are_told_one_by_one() {
+    let mut desk = Desk::new("related");
+    let (id, act) = (desk.task.id, desk.task.made);
+    // ほかの製品のものと、WMHのもの
+    let (path, text) = desk.text(id, Field::Reference);
+    let first = RefId(desk.both.id());
+    let to = Ref::parse("git:9f1c2d3@1111aaaa:docs/list.md").unwrap();
+    let (from, role) = (id.into(), Role::ReflectedIn);
+    let outside = Change::Add(Fixed::Ref {
+        id: first,
+        from,
+        role,
+        to: to.map(|_| path),
+    });
+    let (second, inside) = desk.input(id, Role::Related);
+    let task = desk.put_task(|_| ());
+    let mut changes = vec![text, outside, relating(id, None, Some(first))];
+    changes.extend([inside, relating(id, None, Some(second))]);
+    changes.extend(desk.move_task(&task));
+    let mut wrong = changes.clone();
+    for (name, told) in [
+        ("足したのに、外した履歴", relating(id, Some(second), None)),
+        (
+            "前と後の両方がある履歴",
+            relating(id, Some(first), Some(second)),
+        ),
+        ("どちらもない履歴", relating(id, None, None)),
+        (
+            "ほかの作業の履歴",
+            relating(desk.other_task(), None, Some(second)),
+        ),
+        // 項目がなければ、内容の元の履歴になる
+        (
+            "項目のない履歴",
+            Change::Event(told(EventKind::Link, id, None)),
+        ),
+    ] {
+        wrong[4] = told;
+        desk.refuse_all(name, &wrong);
+    }
+    desk.hand_every_part("足す", &changes);
+    desk.task = task;
+    let read = |desk: &Desk| {
+        let roles = [Role::ReflectedIn, Role::Related];
+        roles.map(|role| desk.read(|view| view.related(id.into(), role)))
+    };
+    assert_eq!(read(&desk), [vec![first], vec![second]]);
+
+    // 一つを外す。残した参照の履歴では、代えられない
+    let task = desk.put_task(|_| ());
+    let put = desk.move_task(&task);
+    let ending = |own| {
+        let end = Change::End(End::Ref { id: first, act });
+        [vec![end, relating(id, Some(own), None)], put.clone()].concat()
+    };
+    desk.refuse_all("残した参照の履歴", &ending(second));
+    desk.hand_every_part("外す", &ending(first));
+    desk.task = task;
+    assert_eq!(read(&desk), [vec![], vec![second]]);
+    let again = desk.put_task(|_| ());
+    let put = desk.move_task(&again);
+    let end = Change::End(End::Ref { id: first, act });
+    let twice = [vec![end, relating(id, Some(first), None)], put].concat();
+    desk.refuse_because("二度外す", "外せる参照がない", &twice);
+
+    // 内容の元は、結び付きではないので、外せない
+    let (source, change) = desk.input(id, Role::DerivedFrom);
+    let child = Some(Value::Obj(desk.child().into()));
+    let linked = Change::Event(Event {
+        to: child,
+        ..told(EventKind::Link, id, None)
+    });
+    let task = desk.put_task(|_| ());
+    let put = desk.move_task(&task);
+    desk.hand(&[vec![change, linked], put].concat());
+    desk.task = task;
+    let put = desk.move_task(&desk.put_task(|_| ()));
+    let end = Change::End(End::Ref { id: source, act });
+    let wrong = [vec![end, relating(id, Some(source), None)], put].concat();
+    desk.refuse_because("内容の元を外す", "外せる参照がない", &wrong);
+    // 外したことは、DBでも、戻すことも書き換えることもできない
+    let conn = desk.both.raw();
+    for own in ["NULL", "op_id"] {
+        let sql = format!("UPDATE refs SET ended_op = {own} WHERE id = ?1");
+        assert!(conn.execute(&sql, [first.0.to_string()]).is_err(), "{own}");
+    }
 }
 
 /// WMH-5、12、13。形の合わない版、並び、結び付きは、何も残さない

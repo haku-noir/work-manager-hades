@@ -134,7 +134,7 @@ fn askers(own: &Question) -> BTreeSet<ActorId> {
 }
 
 /// 5章「問いの答え」：確定できる人か。
-fn concludes(world: &World, own: &Question, who: ActorId) -> bool {
+pub fn concludes(world: &World, own: &Question, who: ActorId) -> bool {
     if own.kind == QuestionKind::Fact {
         return own.now.held.requester == Some(who);
     }

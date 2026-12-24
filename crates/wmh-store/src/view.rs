@@ -799,6 +799,20 @@ impl View for DbView<'_> {
         Ok(self.0.query_row(sql, own, |row| row.get(0))?)
     }
 
+    fn doc_body(&self, doc: DocId, version: Ver) -> Result<Option<TextId>, StoreError> {
+        let sql = "SELECT body FROM document_versions WHERE doc = ?1 AND version = ?2";
+        let own = (doc.0.to_string(), version.number());
+        let found = self.all(sql, own, |row| Ok(TextId(ulid(row, "body")?)))?;
+        Ok(found.into_iter().next())
+    }
+
+    fn related(&self, of: Obj, role: Role) -> Result<Vec<RefId>, StoreError> {
+        let sql = "SELECT id FROM refs WHERE from_kind = ?1 AND from_id = ?2 AND role = ?3
+                   AND ended_op IS NULL ORDER BY id";
+        let own = (of.kind.name(), of.id.to_string(), role.name());
+        self.all(sql, own, |row| Ok(RefId(ulid(row, "id")?)))
+    }
+
     fn own_values(&self, of: Obj) -> Result<Vec<Audience>, StoreError> {
         let sql = "SELECT ai, external FROM texts
                    WHERE of_kind = ?1 AND of_id = ?2 AND ai IS NOT NULL";

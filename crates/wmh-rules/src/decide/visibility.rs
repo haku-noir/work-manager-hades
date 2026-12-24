@@ -128,13 +128,15 @@ impl<V: View> Desk<'_, V> {
         for origin in basis.derived_from {
             values.extend(origin.audience.clone());
             values.extend(self.source(&origin.to)?);
-            // 会話の値がなければ、元を読んだときに一緒に読んだ文章の値が、どこにも残っていない
+            // 会話の値がなければ、元を読んだときに一緒に読んだ文章の値が、どこにも残っていない。送れない
+            // 文章は読んでいないので、引き継がない。値から、あることを推し量れるのも防ぐ（WMH-17）
             let unknown = matches!(self.request.conversation, Conversation::NotGiven);
             if let Ref::Wmh(obj, ..) = origin.to
                 && unknown
                 && self.by.kind == ActorKind::Agent
             {
-                values.extend(self.now.own_values(obj)?);
+                let read = self.now.own_values(obj)?.into_iter();
+                values.extend(read.filter(|own| own.readable(&self.reader)));
             }
         }
         for made_from in basis.made_from {

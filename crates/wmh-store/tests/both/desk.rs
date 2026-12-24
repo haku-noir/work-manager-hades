@@ -751,7 +751,7 @@ fn stamp(changes: &[Change], act: Act) -> Vec<Change> {
                 | Fixed::QuestionVersion { act: own, .. },
             ) => own,
             Change::End(End::Achievement { act: own, .. }) => own,
-            Change::End(End::Wait { act: own, .. }) => own,
+            Change::End(End::Wait { act: own, .. } | End::Ref { act: own, .. }) => own,
             Change::End(
                 End::Acceptance { act: own, .. }
                 | End::Report { act: own, .. }

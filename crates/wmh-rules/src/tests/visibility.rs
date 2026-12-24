@@ -22,15 +22,17 @@ pub fn bits(value: &Audience) -> Bits {
     [a, b, c, d, limited, value.external == External::Public]
 }
 
-/// 内容の元に挙げた対象から引き継ぐ値。会話の値がないとき、エージェントが挙げたなら、その対象に書いた文章の値も
-/// 合わせる（7章）。`old` は、操作の前の世界。
+/// 内容の元に挙げた対象から引き継ぐ値。会話の値がないとき、エージェントが挙げたなら、その対象に書いた文章のうち、
+/// 読む相手に送れるものの値も合わせる（7章）。`old` は、操作の前の世界。
 pub fn from_origin(old: &World, request: &Request, agent: bool, origin: &Origin) -> Bits {
     let mut all = Vec::from_iter(origin.audience.clone());
     if let Ref::Wmh(obj, ..) = origin.to {
         all.extend(old.objects[&obj].audience().cloned());
         if agent && request.conversation == Conversation::NotGiven {
             let words = old.texts.values().filter(|own| own.of == obj);
-            all.extend(words.filter_map(|own| own.audience.clone()));
+            let words = words.filter_map(|own| own.audience.clone());
+            let reader = tasks::reader_of(request);
+            all.extend(words.filter(|own| flow::sends(own, reader)));
         }
     }
     all.iter().map(bits).fold([true; 6], |now, own| {
@@ -240,7 +242,7 @@ pub fn check_sources(world: &World, old: &World, op: &Op, loosened: &mut Loosene
 }
 
 /// 5章の表：公開範囲を厳しくできる人。
-fn narrows(world: &World, who: ActorId, obj: Obj) -> bool {
+pub fn narrows(world: &World, who: ActorId, obj: Obj) -> bool {
     let of_task = |id: TaskId| match &world.objects[&id.into()] {
         Object::Task(own) => own.now.assignee == Some(who) || own.now.held.owner == who,
         other => panic!("{other:?}"),

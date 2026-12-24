@@ -14,6 +14,7 @@ mod artifacts;
 mod broken;
 mod cancel;
 mod conclude;
+mod docs;
 mod examples;
 mod flow;
 mod goals;

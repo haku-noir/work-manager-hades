@@ -71,6 +71,12 @@ pub trait View {
     /// 取り消していない受入が、成果物のその版を挙げているか。
     fn is_accepted(&self, artifact: ArtifactId, version: Ver) -> Result<bool, Self::Error>;
 
+    /// 文書の、その版の本文。
+    fn doc_body(&self, doc: DocId, version: Ver) -> Result<Option<TextId>, Self::Error>;
+
+    /// `of` から、役割 `role` で結んだ参照。外したものは除く。
+    fn related(&self, of: Obj, role: Role) -> Result<Vec<RefId>, Self::Error>;
+
     /// 対象に書いた文章のうち、対象の値とは別に持つ値。
     fn own_values(&self, of: Obj) -> Result<Vec<Audience>, Self::Error>;
 
@@ -233,6 +239,7 @@ macro_rules! typed {
 typed! {
     artifact: ArtifactId => Artifact,
     actor: ActorId => Actor,
+    doc: DocId => Doc,
     project: ProjectId => Project,
     task: TaskId => Task,
     question: QuestionId => Question,
@@ -305,7 +312,8 @@ pub fn readable<V: View>(
 /// [`View::tasks_of`]、[`View::running`]、[`View::dependencies`]、[`View::waits`]、[`View::accepted`]、
 /// [`View::integrated_into`]、[`View::used_corrected`]、[`View::users`]、
 /// [`View::assessment`]、[`View::achievement`]、[`View::is_lost`]、[`View::is_erased`]、
-/// [`View::artifact_version`]、[`View::is_accepted`]、[`View::own_values`]、[`View::asked_on`]、[`View::conclusion`]、[`View::group`] は、重ねる前の答えを返す。
+/// [`View::artifact_version`]、[`View::is_accepted`]、[`View::doc_body`]、[`View::related`]、
+/// [`View::own_values`]、[`View::asked_on`]、[`View::conclusion`]、[`View::group`] は、重ねる前の答えを返す。
 pub(crate) struct Overlay<'a, V> {
     base: &'a V,
     objects: BTreeMap<Obj, Object>,
@@ -530,6 +538,14 @@ impl<V: View> View for Overlay<'_, V> {
 
     fn is_accepted(&self, of: ArtifactId, at: Ver) -> Result<bool, V::Error> {
         self.base.is_accepted(of, at)
+    }
+
+    fn doc_body(&self, of: DocId, at: Ver) -> Result<Option<TextId>, V::Error> {
+        self.base.doc_body(of, at)
+    }
+
+    fn related(&self, of: Obj, role: Role) -> Result<Vec<RefId>, V::Error> {
+        self.base.related(of, role)
     }
 
     fn own_values(&self, of: Obj) -> Result<Vec<Audience>, V::Error> {

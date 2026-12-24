@@ -1017,6 +1017,22 @@ fn wmh_8_who_records_an_integration() {
     let got = later.decide(&by(other), &integrate(shared, 1));
     assert_eq!(why(got).0, Reason::NotEntrusted);
     assert!(later.decide(&by(worker), &integrate(shared, 1)).is_ok());
+    // 前の版に関わったTaskの人も、後の版を作ったTaskの人も、どの版の取り込みも記録できる
+    let last = later.put_fixed_task(user, Some(user), TaskState::InProgress);
+    later.put_running(last, user);
+    let revised = ReportedArtifact::Version {
+        artifact: shared,
+        content: at("c"),
+    };
+    later.run(&by(user), &Op::RunReport(told(last, vec![revised])));
+    for no in [1, 2, 3] {
+        for who in [lead, worker, user] {
+            let got = later.decide(&by(who), &integrate(shared, no));
+            assert!(got.is_ok(), "{no} {got:?}");
+        }
+        let got = later.decide(&by(other), &integrate(shared, no));
+        assert_eq!(why(got).0, Reason::NotEntrusted);
+    }
     for right in [Right::Plan, Right::Accept] {
         let mut world = world.clone();
         let give = rights::give(on, Power::Right(right), other);
@@ -1356,8 +1372,8 @@ fn wmh_26_what_a_report_tightens_stays_tight() {
     }
 }
 
-/// 7章、WMH-26、33：会話の値がないとき、エージェントが元に挙げた対象に、それより厳しい文章があれば、その値も
-/// 引き継ぐ。値があるときと、人が書くときは、対象の値だけ。
+/// 7章、WMH-17、26、33：会話の値がないとき、エージェントが元に挙げた対象に、それより厳しい文章があれば、その値も
+/// 引き継ぐ。読む相手に送れない文章は、読んでいないので引き継がない。値があるときと、人が書くときは、対象の値だけ。
 #[test]
 fn wmh_26_33_an_origin_brings_its_stricter_words() {
     let (mut world, [user, _, _, worker, _]) = team_of_five();
@@ -1381,9 +1397,21 @@ fn wmh_26_33_an_origin_brings_its_stricter_words() {
         ..add(at("a"))
     };
     let op = Op::ArtifactAdd(own);
-    let mut given = by(worker);
+    let reads = |who, name| {
+        let mut request = by(who);
+        request.given.reader_arg = Some(Reader::Ai(provider(name)));
+        request
+    };
+    let mut given = reads(worker, "claude");
     given.conversation = Conversation::Value(open());
-    for (request, expected) in [(by(worker), deny("d")), (given, open()), (by(user), open())] {
+    for (request, expected) in [
+        (reads(worker, "claude"), deny("d")),
+        // 送れない文章があることは、値に表れない
+        (reads(worker, "d"), open()),
+        (by(worker), open()),
+        (given, open()),
+        (reads(user, "claude"), open()),
+    ] {
         let mut world = world.clone();
         let outcome = world.run(&request, &op);
         let id = ArtifactId(outcome.items[0].obj.id);
@@ -1395,16 +1423,14 @@ fn wmh_26_33_an_origin_brings_its_stricter_words() {
         derived_from: vec![origin(question.into())],
         ..edit(task)
     };
-    world.run(&by(worker), &Op::TaskEdit(edit));
+    world.run(&reads(worker, "claude"), &Op::TaskEdit(edit));
     assert_eq!(self::task(&world, task).now.held.audience.ai, deny("d"));
     // 元に挙げていない対象の文章は、関わらない
     let ask = QuestionDraft {
         derived_from: vec![origin(task.into())],
         ..questions::decide_by(user)
     };
-    let mut reads = by(worker);
-    reads.given.reader_arg = Some(Reader::Ai(provider("claude")));
-    let outcome = world.run(&reads, &questions::ask_one(ask));
+    let outcome = world.run(&reads(worker, "claude"), &questions::ask_one(ask));
     let other = QuestionId(outcome.items[0].obj.id);
     let value = questions::question(&world, other).now.held.audience.ai;
     assert_eq!(value, deny("d"));

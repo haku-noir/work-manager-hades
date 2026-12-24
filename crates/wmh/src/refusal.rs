@@ -219,6 +219,8 @@ pub fn label(input: Input) -> &'static str {
         Input::Place => "場所",
         Input::Into => "取り込み先",
         Input::Artifacts => "成果物",
+        Input::State => "状態",
+        Input::ReplacedBy => "後の文書",
     }
 }
 

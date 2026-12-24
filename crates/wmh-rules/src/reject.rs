@@ -61,6 +61,8 @@ names! {
         Place = "place",
         Into = "into",
         Artifacts = "artifacts",
+        State = "state",
+        ReplacedBy = "replaced_by",
     }
     /// 次にできること。
     Next {

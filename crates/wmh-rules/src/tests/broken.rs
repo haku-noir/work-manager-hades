@@ -28,6 +28,9 @@ struct Broken {
     asked: Vec<(QuestionId, Node)>,
     conclusions: Vec<Conclusion>,
     artifact_versions: Vec<ArtifactVersion>,
+    doc_versions: BTreeMap<(DocId, Ver), (TextId, Option<TextId>)>,
+    /// 結んだ参照の行、結ぶ側、役割。
+    related: Vec<(RefId, Obj, Role)>,
     groups: BTreeMap<GroupId, (TextId, Vec<QuestionId>)>,
     criteria: BTreeMap<(CriterionId, u32), (TextId, Vec<GoalId>)>,
     refs: BTreeMap<RefId, (Obj, Role, Ref<TextId>)>,
@@ -134,6 +137,16 @@ impl View for Broken {
 
     fn is_accepted(&self, artifact: ArtifactId, _: Ver) -> Result<bool, Self::Error> {
         self.read(artifact.0.bits().is_multiple_of(2))
+    }
+
+    fn doc_body(&self, doc: DocId, version: Ver) -> Result<Option<TextId>, Self::Error> {
+        self.read(self.doc_versions.get(&(doc, version)).map(|own| own.0))
+    }
+
+    fn related(&self, of: Obj, role: Role) -> Result<Vec<RefId>, Self::Error> {
+        let own = self.related.iter();
+        let own = own.filter(|own| (own.1, own.2) == (of, role));
+        self.read(own.map(|own| own.0).collect())
     }
 
     fn own_values(&self, _: Obj) -> Result<Vec<Audience>, Self::Error> {
@@ -299,6 +312,8 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
     });
     let achieved = world.achievements.iter().filter(|(_, own)| own.2);
     let achieved = achieved.map(|(id, own)| (own.0, *id));
+    let related = world.refs.iter();
+    let related = related.map(|(id, (from, role, _))| (*id, *from, *role));
     let mut broken = Broken {
         objects: objs.iter().map(|obj| (*obj, object(*obj))).collect(),
         admins: world.admins().unwrap(),
@@ -315,6 +330,8 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
         asked: world.question_links.clone(),
         conclusions: world.conclusions.clone(),
         artifact_versions: world.artifact_versions.clone(),
+        doc_versions: world.doc_versions.clone(),
+        related: related.collect(),
         groups: world
             .groups
             .keys()
@@ -337,7 +354,7 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
         let node = |die: usize| world.nodes[usize::from(fault[die]) % world.nodes.len()];
         let person = |die: usize| world.actors[usize::from(fault[die]) % world.actors.len()];
         let project = |die: usize| world.projects[usize::from(fault[die]) % world.projects.len()];
-        match fault[0] % 37 {
+        match fault[0] % 39 {
             28 if fault[1].is_multiple_of(2) => broken.criteria.clear(),
             28 => broken.achieved.clear(),
             29 => broken.goal_versions.clear(),
@@ -345,6 +362,18 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
             32 => broken.conclusions.clear(),
             33 => broken.groups.clear(),
             36 => broken.artifact_versions.clear(),
+            37 => broken.doc_versions.clear(),
+            // 後の文書が、ないか、自分に戻る
+            38 => {
+                for own in broken.objects.values_mut() {
+                    if let Object::Doc(own) = own {
+                        own.now.replaced_by = Some(match fault[1].is_multiple_of(2) {
+                            true => own.id,
+                            false => DocId(Ulid::from_bits(5)),
+                        });
+                    }
+                }
+            }
             // 組に、ない問いがある。題の文章がない
             34 => {
                 for (title, all) in broken.groups.values_mut() {
@@ -407,6 +436,7 @@ fn damage(world: &World, faults: &[Dice]) -> Broken {
                     let version = match own {
                         Object::Task(own) => &mut own.now.version,
                         Object::Question(own) => &mut own.now.version,
+                        Object::Doc(own) => &mut own.now.version,
                         _ => continue,
                     };
                     version.used = u32::MAX;
@@ -606,7 +636,8 @@ fn judge_goal_known(dice: &[u8], world: &World) -> (Request, Op) {
 
 /// 起きたことの名前を返す。
 fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'static str> {
-    let mut world = match last[2] % 5 {
+    let mut world = match last[2] % 6 {
+        5 => World::with_docs(),
         3 => World::with_artifacts(),
         0 => World::with_tasks(),
         1 => World::with_records(),
@@ -619,7 +650,7 @@ fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'stat
             world.apply(&outcome);
         }
     }
-    let (request, op) = match last[4] % 15 {
+    let (request, op) = match last[4] % 17 {
         0 | 1 => leaks::replace_inputs(last, &world),
         2 => turn_known(last, &world),
         3 | 5 => cancel_known(last, &world),
@@ -629,6 +660,7 @@ fn run(steps: &[Dice], faults: &[Dice], last: &Dice, repeat: bool) -> Vec<&'stat
         10 | 12 => read_only_questions(last, &world),
         11 => settle_known(last, &world),
         13 => read_only_artifacts(last, &world),
+        15 | 16 => read_only_docs(last, &world),
         7 | 9 => judge_goal_known(last, &world),
         _ => read_all(last, &world),
     };
@@ -730,6 +762,8 @@ fn every_way_to_stop_happens() {
         "問いの定義がない",
         "問いの版がない",
         "成果物の版がない",
+        "文書の版がない",
+        "後の文書がない",
         "決める問いに宛先がない",
         "終結した問いに答えがない",
         "組がない",
