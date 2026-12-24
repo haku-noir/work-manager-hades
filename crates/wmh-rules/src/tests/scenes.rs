@@ -1554,6 +1554,7 @@ pub fn turns_are_restored(stage: &mut dyn Stage) {
             Ok(None),
             "{op:?}"
         );
+        let started = own;
         let reopen = match kind {
             Kind::Goal => Op::GoalReopen(turn_goal(obj)),
             Kind::Question => Op::QuestionReopen(turn_question(obj)),
@@ -1564,6 +1565,11 @@ pub fn turns_are_restored(stage: &mut dyn Stage) {
                 detach: false,
             }),
         };
+        // 本人が戻したなら、起票ではなく、戻した判断で続いている
+        pass(stage, &person(user), &reopen);
+        let got = remedy(stage.world(), &Reader::Human, &started);
+        assert_eq!(got, Ok(None), "{op:?}");
+        pass(stage, &person(user), &undo);
         leads_to(stage, obj, &reopen, undo, to);
     }
     for (op, expected) in [
