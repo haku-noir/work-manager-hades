@@ -435,12 +435,12 @@ impl Store {
         // 前の操作で書けなかった分は、この控えの後に書くと、人が緩めたものまで、戻すときに厳しくなる。書け
         // なくても、控えは使える。控えが覚えている行は、写したときのまま
         let line = to_note(&own).to_string();
-        let (behind, written) = notes::beside(making.tx, &self.folder, || {
+        let written = notes::beside(making.tx, &self.folder, || {
             notes::note(making.tx, &self.folder, making.at, &Effect::default())?;
             notes::write(making.tx, &self.folder, making.at, 0, &[line])
         })?;
         if written {
-            notes::remember(making.tx, &conn, !behind)?;
+            notes::remember(making.tx, &conn)?;
         }
         finish(conn, &part, &own)?;
         #[cfg(test)]
@@ -477,7 +477,7 @@ impl Store {
         let line = json!({"kind": "copy", "id": id.to_string(), "at": number(making.at.0)?,
                           "by": making.by.map(|own| own.0.to_string()),
                           "place": whole.to_string_lossy()});
-        let (behind, written) = notes::beside(making.tx, &self.folder, || {
+        let written = notes::beside(making.tx, &self.folder, || {
             notes::note(making.tx, &self.folder, making.at, &Effect::default())?;
             notes::write(making.tx, &self.folder, making.at, 0, &[line.to_string()])
         })?;
@@ -496,7 +496,7 @@ impl Store {
         crate::stop::at("copy:created");
         let conn = self.copy(&self.db, &part, making.deadline)?;
         let own = mark(&conn, id, making, &name)?;
-        notes::remember(making.tx, &conn, !behind)?;
+        notes::remember(making.tx, &conn)?;
         finish(conn, &part, &own)?;
         notes::copy(&self.folder, making.at, &record_part)?;
         #[cfg(test)]
@@ -619,7 +619,7 @@ impl Store {
             }
             let tell = |line: String| {
                 let write = || notes::write(tx, &self.folder, at, 0, &[line]);
-                Ok::<_, StoreError>(notes::beside(tx, &self.folder, write)?.1)
+                notes::beside(tx, &self.folder, write)
             };
             if !tell(json!({"kind": "broken_gone", "folder": name}).to_string())? {
                 continue;

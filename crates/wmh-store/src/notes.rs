@@ -178,19 +178,19 @@ pub(crate) fn read(folder: &Path) -> io::Result<Record> {
 }
 
 /// 控えを作る処理の中で、記録に書く。記録がDBより先に進んでいれば、まだ当てていない行があるので、DBが覚えて
-/// いる行を、書いた後も進めない。先に進んでいたかも返す
+/// いる行を、書いた後も進めない。控えに覚えさせる行も、同じになる
 pub(crate) fn beside<T>(
     tx: &Transaction,
     folder: &Path,
     write: impl FnOnce() -> Result<T, StoreError>,
-) -> Result<(bool, T), StoreError> {
+) -> Result<T, StoreError> {
     let (ahead, whole) = read(folder).unwrap_or_default().ahead(tx)?;
     let origin = Memory::read(tx)?.filter(|_| !(whole && ahead.is_empty()));
     let done = write();
-    if let Some(own) = &origin {
+    if let Some(own) = origin {
         own.keep(tx)?;
     }
-    Ok((origin.is_some(), done?))
+    done
 }
 
 /// 今のDBが読めずに戻すとき、控えが覚えていた行の続きにする。`limit` は、使ったかもしれない番号の上限
@@ -308,17 +308,8 @@ pub(crate) fn copy(folder: &Path, at: Time, to: &Path) -> Result<(), StoreError>
 
 /// 控えに、今の記録の最後の行を覚えさせる。写した後に始め直した記録でも、その後をたどれる。まだ書けて
 /// いない分も、今と同じにする。残っていれば、その控えの当て直しには欠けがある
-///
-/// `origin` が偽なら、覚えている行は、写した内容のままにする。その行より後に、写した内容にまだ当てていない
-/// 行があるとき
-pub(crate) fn remember(
-    tx: &Transaction,
-    copy: &Connection,
-    origin: bool,
-) -> Result<(), StoreError> {
-    if origin {
-        Memory::read(tx)?.ok_or_else(broken)?.keep(copy)?;
-    }
+pub(crate) fn remember(tx: &Transaction, copy: &Connection) -> Result<(), StoreError> {
+    Memory::read(tx)?.ok_or_else(broken)?.keep(copy)?;
     if !tx.prepare("SELECT 1 FROM unsaid")?.exists([])? {
         copy.execute("DELETE FROM unsaid", [])?;
     }
