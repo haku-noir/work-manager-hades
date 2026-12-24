@@ -70,6 +70,10 @@ add("G5", "goal", 14, "印刷する写真を選べる", "achieved", 1, 5, 29, "�
 add("G6", "goal", 15, "アルバムを注文できる", "active", 1, 3, 26, "選んだ写真で、アルバムを注文する", owner="U", by="U", source=None, assignee="L",
     projects=["P"], outcome="選んだ写真から、アルバムの注文まで進める", scope=None, out=None,
     criteria=[("c7", "印刷する写真を選べるようになっている", "unknown", [], None)])
+add("G7", "goal", 16, "写真を消す前に確かめられる", "active", 1, 3, 56, "消す写真を、消す前に見直せる", owner="U", by="U", source=None, assignee="L",
+    projects=["P"], outcome="消す前に、消す写真の一覧を見直せる", scope=None, out=None,
+    criteria=[("c8", "消す前に、消す写真の一覧が出る", "unmet", [], "U",
+               dict(recorded="D", at=56, record="rec3", source=turn("D", 13), note="一覧の出ない画面が一つあった"))])
 REQUIRES = {"c7": ["G5"]}
 
 # ---- Task ----
@@ -131,7 +135,7 @@ def report(key, minute, rkey, state, summary, body, artifacts=(), checked=None, 
     judged = returned["at"] if returned else judged
     add(key, "report", minute, W[rkey]["title"], state, None, 2 if judged else 1, judged or minute, summary, run=rkey, body=body,
         artifacts=list(artifacts), checked=checked, unchecked=unchecked, returned=returned, by=r["executor"], owner=W[r["task"]]["owner"],
-        source=r["source"])
+        source=turn(r["executor"], minute // 5))
 
 
 run("E0", 40, "T5", 1, "K", "interrupted", 44, "R0")
@@ -169,7 +173,7 @@ question("Q1", 66, "撮影日のない写真を、どこに並べるか", "open"
          targets=[("N1", 2)], links=["T3"], summary="並べ替えの作業が、この答えを待っている")
 question("Q2", 62, "撮影日のない写真は、どのくらいあるか", "open", 1, 2, 64, "fact", "L", "K", "手元の写真で、撮影日のないものの割合を知りたい。",
          links=["T1"], answers=[("answer", "1000枚のうち34枚だった。", "K", 1, 64)])
-question("Q3", 47, "並べ替えの初めの順を、新しい順にするか", "resolved", 1, 2, 53, "decide", "L", "U", "一覧を開いたときの初めの順を決めてください。",
+question("Q3", 47, "並べ替えの初めの順を、新しい順にするか", "resolved", 1, 3, 54, "decide", "L", "U", "一覧を開いたときの初めの順を決めてください。",
          options=["新しい順", "古い順"], recommended=1, reason="最近の写真を探すことが多いため", links=["T1"],
          conclusion=dict(choice=1, text="新しい順にする。", decided="U", recorded="D", source=turn("D", 12), at=53, record="rec1"),
          reflected=["git:%s@%s:docs/list.md" % (REPO, C1)])
@@ -177,6 +181,22 @@ question("Q4", 81, "測り終わった写真の写しを消してよいか", "op
          options=["消してよい", "残す"], recommended=2, reason="もう一度測ることがあるため", links=["T5"], person_only=True)
 question("Q5", 59, "読み取り方の案を採ってよいか", "open", 1, 1, 59, "decide", "L", "U", "読み取り方の検討の結論を採ってよいかを決めてください。",
          options=["採る", "採らない"], recommended=1, reason="読み取れない写真が最も少ないため", targets=[("N1", 1)], links=["T2"])
+
+# 一つの組にして尋ねた問い。先の問いには、リードが、codex に送れない会話の中で答えたので、答えの本文は codex に送れない
+GROUP = ("group1", "一覧の操作")
+question("Q7", 67, "並べ替えの選択を、どこに置くか", "resolved", 1, 2, 68, "decide", "K", "U", "並べ替えの選択を置く場所を決めてください。",
+         options=["右上", "左上"], recommended=1, reason="ほかの画面とそろうため", links=["T3"], group=GROUP,
+         conclusion=dict(choice=1, text="試した人の画面に合わせて、右上に置く。", decided="L", recorded="L", source=turn("L", 13), at=68, record=None,
+                         ai=NO_CODEX, on_behalf_of="U"))
+question("Q9", 67, "選んだ順の名前を、見出しに出すか", "withdrawn", 1, 2, 69, "decide", "K", "U", "選んでいる順の名前を、見出しに出すかを決めてください。",
+         options=["出す", "出さない"], recommended=2, reason="見出しが長くなるため", links=["T3"], group=GROUP,
+         withdrawn=dict(at=69, reason="見出しの案がまとまってから尋ねる"))
+# 質問返しを受けて直した問い。答えは、どの版に届いたかを持つ。質問返しは代理の記録
+question("Q8", 49, "取り込む形式はいくつあるか", "resolved", 2, 5, 53, "fact", "L", None, "取り込みの対象になる、写真の形式の数を知りたい。動画は数えない。",
+         texts={1: "取り込みの対象になる形式の数を知りたい。"}, edited=51, links=["T6"],
+         answers=[("counter", "動画も数えますか。", "U", 1, 50, dict(recorded="D", record="rec2", source=turn("D", 11))),
+                  ("answer", "3種類だった。", "K", 2, 52, dict(evidence=["git:%s@%s:docs/formats.md" % (REPO, C1)]))],
+         conclusion=dict(choice=None, text="3種類とする。", decided="L", recorded="L", source=turn("L", 10), at=53, record=None))
 
 # ---- 文書と成果物 ----
 def doc(key, minute, title, state, version, rev, updated, summary, body, by, ai=ALLOW, replaced_by=None):
@@ -189,9 +209,10 @@ doc("N1", 42, "撮影日の読み取り方の検討", "current", 2, 3, 61, "写�
 doc("N2", 41, "撮影日の読み取り方の初めの案", "replaced", 1, 2, 42, "ファイルの更新日を使う案", "# 初めの案\n\nファイルの更新日を撮影日とみなす。\n", "L",
     replaced_by="N1")
 doc("N3", 37, "預かった写真の一覧", "current", 1, 1, 37, "試すために預かった写真の一覧", "# 預かった写真\n\n架空の一覧。\n", "U", ai=NO_CODEX)
-add("A1", "artifact", 55, "撮影日の読み取り", "available", 2, 3, 90, "撮影日を読み取る変更一式", akind="code", owner="L", by="K",
+# 報告と一緒に登録した成果物には、要点を付けられない
+add("A1", "artifact", 55, "撮影日の読み取り", "available", 2, 2, 90, None, akind="code", owner="L", by="K",
     source=turn("K", 11), places={1: "git:%s@%s" % (REPO, C1), 2: "git:%s@%s" % (REPO, C2)}, made={1: "E1", 2: "E2"}, integrated=[])
-add("A2", "artifact", 70, "取り込み中の表示", "available", 1, 2, 76, "取り込み中の一覧の変更一式", akind="code", owner="L", by="K",
+add("A2", "artifact", 70, "取り込み中の表示", "available", 1, 2, 76, None, akind="code", owner="L", by="K",
     source=turn("K", 14), places={1: "git:%s@%s" % (REPO, C1)}, made={1: "E4"},
     integrated=[(1, "写真整理アプリ main", "git:%s@%s" % (REPO, C3), 76)])
 
@@ -213,4 +234,5 @@ doc("N6", 17, "並べ替えの手引き", "current", 4, 9, 19, "並べ替えの�
 GRANTS = [("g1", "T1", "plan", "U", "L", False, 21), ("g2", "G1", "plan", "U", "L", False, 14),
           ("g3", "G2", "plan", "U", "L", False, 14), ("g4", "G1", "answer", "U", "L", False, 15),
           ("g5", "T13", "accept", "U", "L", False, 39), ("g6", "T8", "accept", "U", "D", True, 40),
-          ("g7", "T2", "plan", "L", "U", False, 26), ("g8", "T2", "manage", "L", "U", False, 26)]
+          ("g7", "T2", "plan", "L", "U", False, 26), ("g8", "T2", "manage", "L", "U", False, 26),
+          ("g9", "G1", "plan", "U", "D", False, 14), ("g10", "G2", "plan", "U", "D", False, 14), ("g11", "T8", "plan", "U", "L", False, 33)]

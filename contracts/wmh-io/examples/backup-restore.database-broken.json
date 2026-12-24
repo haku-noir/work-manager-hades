@@ -46,7 +46,12 @@
    },
    "previous_place": "backups/broken-20300401-1040"
   },
-  "warnings": [],
+  "warnings": [
+   {
+    "code": "restore_may_miss",
+    "message": "今のDBが読めないまま戻した。控えの場所の記録に書けなかったことがあれば、当て直せていない"
+   }
+  ],
   "more": {
    "limited": 0,
    "withheld": 0,

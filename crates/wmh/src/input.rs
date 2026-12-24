@@ -291,6 +291,11 @@ impl Fields {
         self.0.contains_key(name)
     }
 
+    /// どの製品のものでもよい参照
+    pub fn reference(&mut self, name: &'static str) -> Result<Option<Ref>, Refusal> {
+        self.read(name, |own| Ref::parse(own.as_str()?))
+    }
+
     /// 参照する資料
     pub fn refs(&mut self, name: &'static str) -> Result<Option<Vec<Ref>>, Refusal> {
         self.all(name, |own| Ref::parse(own.as_str()?))

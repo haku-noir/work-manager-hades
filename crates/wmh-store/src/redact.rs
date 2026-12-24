@@ -1050,29 +1050,3 @@ fn read_reply(own: &Value) -> Option<Redacted> {
         troubles: Vec::new(),
     })
 }
-
-/// 本文の全体が消されているか。報告と、文書と成果物のその版だけにある
-impl DbView<'_> {
-    pub fn is_wholly_erased(&self, of: Obj, version: Option<Ver>) -> Result<bool, StoreError> {
-        let sql = match of.kind {
-            Kind::Report => {
-                "SELECT texts.body AS body FROM reports JOIN texts ON texts.id = reports.body
-                 WHERE reports.id = ?1 AND ?2 IS NULL AND erasures > 0"
-            }
-            Kind::Doc => {
-                "SELECT texts.body AS body FROM document_versions own
-                 JOIN texts ON texts.id = own.body
-                 WHERE doc = ?1 AND own.version = ?2 AND erasures > 0"
-            }
-            Kind::Artifact => {
-                "SELECT texts.body AS body FROM artifact_versions own
-                 JOIN texts ON texts.id = own.place
-                 WHERE artifact = ?1 AND own.version = ?2 AND erasures > 0"
-            }
-            _ => return Ok(false),
-        };
-        let own = (of.id.to_string(), version.map(Ver::number));
-        let found = self.all(sql, own, |row| Ok(row.get::<_, String>("body")?))?;
-        Ok(found.iter().any(|own| own == ERASED))
-    }
-}

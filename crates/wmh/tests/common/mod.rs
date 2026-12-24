@@ -219,3 +219,13 @@ pub fn contract(path: &str) -> Value {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts");
     serde_json::from_str(&fs::read_to_string(root.join(path)).unwrap()).unwrap()
 }
+
+/// まだ確かめていない代理の記録のIDを、残した順に返す。確かめる番のものを並べる操作は、まだない
+pub fn records(place: &Place) -> Vec<String> {
+    let conn = rusqlite::Connection::open(place.db()).unwrap();
+    let sql = "SELECT id FROM proxy_reviews JOIN acts USING (op_id)
+               WHERE ended_op IS NULL ORDER BY seq, id";
+    let mut all = conn.prepare(sql).unwrap();
+    let all = all.query_map([], |row| row.get(0)).unwrap();
+    all.map(Result::unwrap).collect()
+}

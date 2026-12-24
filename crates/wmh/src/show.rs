@@ -6,14 +6,14 @@ use wmh_rules::ids::{TaskId, Ulid};
 use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::rows::Object;
 use wmh_rules::{
-    Ai, Conversation, Permission, Reader, TaskNote, View, audience_of, caller, check_task,
+    Ai, Conversation, Given, Permission, ProxyReview, Reader, ReviewAction, TaskNote, View,
+    audience_of, caller, check_task, readable, remedy,
 };
-use wmh_store::{DbView, StoreError};
+use wmh_store::{DbView, Store, StoreError};
 
 use crate::call::Call;
 use crate::refusal::{Refusal, label, warning};
 use crate::reply::{Reply, reference};
-use crate::unsupported::Part;
 use crate::value_file::{ValueFile, ai_json};
 
 mod events;
@@ -52,10 +52,6 @@ fn opened(call: &Call, detail: bool) -> Result<Reply, Refusal> {
     let (given, file, store) = (call.given()?, ValueFile::read(), call.store()?);
     let (reader, mut items) = store.read(|view| {
         let reader = caller(view, &given)?.reader;
-        // あるかも、送れるかも見ずに、種類だけで断る
-        if detail {
-            refs.iter().try_for_each(can_show)?;
-        }
         let items = asked.iter().zip(&refs);
         let items = items.map(|(asked, own)| open(view, &reader, asked, own, detail));
         let items: Vec<Item> = items.collect::<Result<_, Refusal>>()?;
@@ -204,11 +200,35 @@ fn parse(text: &str) -> Result<Ref, Refusal> {
     }
 }
 
-fn can_show(own: &Ref) -> Result<(), Refusal> {
-    match own {
-        Ref::Wmh(obj, ..) if obj.kind == Kind::Doc => Err(Part::ShowKind(obj.kind).into()),
-        _ => Ok(()),
-    }
+/// 「認めない」と印を付けただけで、まだ残っている判断と、それを直す操作（WMH-25）。
+///
+/// 今のものを読むので、送り直しで、もう直してあれば出ない。取り消しはもう確定しているので、読めなくても
+/// 失敗にはしない
+pub fn remedies(store: &Store, given: &Given, review: &ProxyReview) -> Vec<Value> {
+    let rejected = review.items.iter();
+    let rejected = rejected.filter(|own| own.action == ReviewAction::Cancel);
+    let found = store.read(|view| {
+        let reader = caller(view, given)?.reader;
+        let mut all = Vec::new();
+        for own in rejected {
+            let (proxy, _) = view.proxy(own.record)?.ok_or_else(broken)?;
+            let object = view.object(proxy.obj)?.ok_or_else(broken)?;
+            if !readable(view, &object, &reader)? {
+                continue;
+            }
+            if let Some(then) = remedy(view, &reader, &proxy)? {
+                let message = format!(
+                    "「認めない」と印を付けたが、この判断は取り消していない。直すには {then} を使う"
+                );
+                all.push(json!({
+                    "code": "not_undone", "message": message, "next": [then],
+                    "ref": reference(proxy.obj, None),
+                }));
+            }
+        }
+        Ok::<_, Refusal>(all)
+    });
+    found.unwrap_or_default()
 }
 
 /// AIに返す前に、会話の値のファイルへ書き足す。読めないか、書けなければ、制限のあるものを返さない（WMH-34）。

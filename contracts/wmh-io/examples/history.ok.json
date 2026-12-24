@@ -108,11 +108,11 @@
      "reason": null
     },
     {
-     "at": "2030-04-01T10:00:00.000Z",
+     "at": "2030-04-01T10:02:00.000Z",
      "type": "version",
      "ref": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@2",
      "actor": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
-     "op": "01QAP6EQ80X5CGR16EMN5YPXMT",
+     "op": "01QAP6JCE0X5CGR16EMN5YPXMT",
      "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=12",
      "decided_by": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
      "from": "1",

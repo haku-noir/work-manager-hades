@@ -14,7 +14,6 @@ use crate::input::TITLE;
 use crate::refusal::Refusal;
 use crate::reply::reference;
 use crate::stamp::rfc3339;
-use crate::unsupported::Part;
 use crate::value_file::ai_json;
 
 /// 返す1件
@@ -129,8 +128,8 @@ pub fn open(
         Some(own) => !view.has_version(obj, own)?,
         None => false,
     };
-    // 本文の全体を消した版も、題のほかは返せない
-    let lost = lost || view.is_wholly_erased(obj, version.or(versions.now))?;
+    // 本文をまとめて消した版も、同じに示す。一部だけを消したものは、残りを返す
+    let lost = lost || view.is_emptied(obj, version.or(versions.now))?;
     let mut page = Page::new(view, reader);
     page.add(&ai);
     let title = match &object {
@@ -183,9 +182,7 @@ pub fn open(
             Object::Artifact(own) => page.artifact(own, version)?,
             Object::Goal(own) => page.goal(own, version)?,
             Object::Question(own) => page.question(own, version)?,
-            Object::Doc(_) => {
-                return Err(Part::ShowKind(obj.kind).into());
-            }
+            Object::Doc(own) => page.doc(own, version)?,
         };
     }
     if !page.hidden.is_empty() {
@@ -760,6 +757,21 @@ impl<'a, 'b> Page<'a, 'b> {
             "place": self.text("place", row.place)?, "digest": self.text("digest", row.digest)?,
             "made_from": made_from, "made_by": self.link("made_by", row.made_by)?,
             "integrations": integrations,
+        }))
+    }
+
+    /// 文書の、その版の本文と注記
+    fn doc(&mut self, own: &Doc, version: Option<Ver>) -> Result<Value, Refusal> {
+        let at = version.or(own.now.version.now).ok_or_else(broken)?;
+        let row = self.view.doc_text(own.id, at)?.ok_or_else(broken)?;
+        let projects = self.view.projects(own.id.into())?.into_iter();
+        let held = &own.now.held;
+        Ok(json!({
+            "requester": held.requester.map(actor_ref), "owner": actor_ref(held.owner),
+            "created_by": actor_ref(own.made.by), "created_at": rfc3339(own.made.at),
+            "source": self.source(own.made)?, "body": self.text("body", Some(row.body))?,
+            "projects": self.links("projects", projects.map(Obj::from))?,
+            "note": self.text("note", row.note)?,
         }))
     }
 

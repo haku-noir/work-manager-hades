@@ -358,3 +358,167 @@ fn wmh_28_every_operation_checks_its_words() {
     assert!(supported >= 40, "{supported}");
     assert_absent(&place.root(), &key);
 }
+
+/// 成果物、文書、結び付き、代理の記録の確認でも、入力のどの文章も見る。何も保存しない
+#[test]
+fn wmh_28_artifacts_documents_and_links_are_watched() {
+    let place = Place::new();
+    let own = place.with(&[]);
+    let person = place.init();
+    let me = ["--as", person.as_str()];
+    let key = key();
+    let path = format!("git:example@abcdef0:docs/{key}.md");
+    let artifact = own.make(
+        "artifact add",
+        &me,
+        json!({"title": "図", "kind": "図", "place": "x"}),
+    );
+    let doc = own.make("doc add", &me, json!({"title": "題", "body": "本文"}));
+    let ready = json!({"title": "題", "purpose": "目的", "conditions": ["条件"], "start": true});
+    let task = own.make("task add", &me, ready);
+    let version = format!("{artifact}@1");
+    let at = || own.ok("changes", &me, None)["data"]["position"].take();
+    let before = at();
+    let new = |field: &str| {
+        let mut one = json!({"title": "図", "kind": "図", "place": "x"});
+        one[field] = json!(key);
+        json!({"result": "failed", "summary": "要点", "body": "本文", "artifacts": [{"ref": version}, one]})
+    };
+    let cases = [
+        (
+            "artifact add",
+            None,
+            json!({"title": key, "kind": "図"}),
+            "title の",
+        ),
+        (
+            "artifact add",
+            None,
+            json!({"title": "図", "kind": key}),
+            "kind の",
+        ),
+        (
+            "artifact add",
+            None,
+            json!({"title": "図", "kind": "図", "summary": key}),
+            "summary の",
+        ),
+        (
+            "artifact add",
+            None,
+            json!({"title": "図", "kind": "図", "place": format!("file:{key}")}),
+            "place の",
+        ),
+        (
+            "artifact add",
+            None,
+            json!({"title": "図", "kind": "図", "digest": key}),
+            "digest の",
+        ),
+        (
+            "artifact add",
+            None,
+            json!({"title": "図", "kind": "図", "made_from": [path]}),
+            "made_from の1件目",
+        ),
+        (
+            "artifact version",
+            Some(&artifact),
+            json!({"place": key}),
+            "place の",
+        ),
+        (
+            "artifact version",
+            Some(&artifact),
+            json!({"place": "y", "made_from": [path]}),
+            "made_from の1件目",
+        ),
+        (
+            "artifact integrated",
+            Some(&version),
+            json!({"into": key, "as": "git:example@abcdef0:a"}),
+            "into の",
+        ),
+        (
+            "artifact integrated",
+            Some(&version),
+            json!({"into": "本体", "as": path}),
+            "as の",
+        ),
+        ("run report", Some(&task), new("title"), "artifacts の2件目"),
+        ("run report", Some(&task), new("kind"), "artifacts の2件目"),
+        ("run report", Some(&task), new("place"), "artifacts の2件目"),
+        (
+            "run report",
+            Some(&task),
+            new("digest"),
+            "artifacts の2件目",
+        ),
+        (
+            "doc add",
+            None,
+            json!({"title": key, "body": "本文"}),
+            "title の",
+        ),
+        (
+            "doc add",
+            None,
+            json!({"title": "題", "body": format!("本文\n{key}")}),
+            "body の2行目",
+        ),
+        (
+            "doc add",
+            None,
+            json!({"title": "題", "body": "本文", "summary": key}),
+            "summary の",
+        ),
+        ("doc revise", Some(&doc), json!({"title": key}), "title の"),
+        ("doc revise", Some(&doc), json!({"body": key}), "body の"),
+        (
+            "doc revise",
+            Some(&doc),
+            json!({"summary": key}),
+            "summary の",
+        ),
+        (
+            "doc revise",
+            Some(&doc),
+            json!({"body": "次", "note": key}),
+            "note の",
+        ),
+        (
+            "link add",
+            Some(&doc),
+            json!({"to": path, "role": "related"}),
+            "to の",
+        ),
+        (
+            "link remove",
+            Some(&doc),
+            json!({"to": path, "role": "related"}),
+            "to の",
+        ),
+        (
+            "review",
+            None,
+            json!({"items": [{"record": OP, "action": "cancel", "reason": key}]}),
+            "items の1件目",
+        ),
+    ];
+    for (op, on, input, wanted) in cases {
+        let mut args: Vec<&str> = on.map(String::as_str).into_iter().chain(me).collect();
+        if op == "doc revise" {
+            args.extend(["--expect", "1"]);
+        }
+        let error = own.refused(op, &args, Some(&input.to_string()), "blocked");
+        let told = error["message"].as_str().unwrap();
+        assert!(told.starts_with(wanted), "{op} {input}: {told}");
+        assert_eq!(
+            (&error["rule"], &error["next"]),
+            (&json!("WMH-28"), &json!([format!("{op} --secret-checked")]))
+        );
+        assert!(!told.contains("a1"));
+    }
+    assert_eq!(at(), before);
+    assert_absent(&place.root(), "a1B2");
+}

@@ -11,12 +11,12 @@ use crate::call::{Call, troubles};
 use crate::refusal::Refusal;
 use crate::reply::{Reply, reference};
 use crate::stamp::rfc3339;
-use crate::unsupported::Part;
+use crate::unsupported::DryRun;
 
 /// 控えを作る。`to` があれば、ほかの場所に、控えの後の記録と一緒に書く
 pub fn create(call: &Call) -> Result<Reply, Refusal> {
     if call.args.has("dry-run") {
-        return Err(Part::BackupDryRun.into());
+        return Err(DryRun::Backup.into());
     }
     let mut fields = call.fields()?;
     let content = json!({"fields": fields.value()});
@@ -41,7 +41,7 @@ pub fn create(call: &Call) -> Result<Reply, Refusal> {
 /// 控えから戻す。番号か、ほかの場所のファイルの、どちらか一つで示す
 pub fn restore(call: &Call) -> Result<Reply, Refusal> {
     if call.args.has("dry-run") {
-        return Err(Part::RestoreDryRun.into());
+        return Err(DryRun::Restore.into());
     }
     let mut fields = call.fields()?;
     let content = json!({"fields": fields.value()});

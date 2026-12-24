@@ -9,7 +9,7 @@ mod common;
 
 use std::fs;
 
-use common::{Caller, Place, no_codex};
+use common::{Caller, Place, no_codex, records};
 use serde_json::{Value, json};
 
 /// 二人の会話で書いた文章に、必ず入れる語。codex には、どこにも出てはいけない
@@ -745,4 +745,288 @@ fn a_task_starts_when_its_question_is_settled() {
     let shown = look(&mut own, "resolved", true, &["state"]);
     assert_eq!(shown[0]["detail"]["conclusion"]["choice"], 2);
     own.agent("worker").ok("run start", &start, None);
+}
+
+fn of(done: &Value, kind: &str) -> String {
+    let items = done["data"]["items"].as_array().unwrap().iter();
+    let mut items = items.map(|own| own["ref"].as_str().unwrap());
+    let own = items.find(|own| own.starts_with(kind));
+    own.unwrap_or_else(|| panic!("{kind} がない: {done}"))
+        .into()
+}
+
+/// 成果物を作って報告し、受け入れ、文書に結び、取り込みを記録すると、取り込みを待っていたTaskを始められる
+/// （WMH-1、13、15、16）
+#[test]
+fn an_artifact_is_made_accepted_linked_and_integrated() {
+    let mut own = Round::new();
+    let (person, worker) = (own.person.clone(), own.worker.clone());
+    let me = ["--as", person.as_str()];
+    let open = json!({"all": "allow"});
+    let ready = |title: &str, more: Value| {
+        let mut input = json!({
+            "title": title, "purpose": "見やすくする", "conditions": ["崩れない"], "ready": true,
+            "assignee": worker, "ai": open,
+        });
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        input
+    };
+    own.task = own.person().make(
+        "task add",
+        &me,
+        ready("一覧を直す", json!({"integrate_into": "本体 main"})),
+    );
+    let after = own
+        .person()
+        .make("task add", &me, ready("一覧を配る", json!({})));
+    let depend = [
+        after.as_str(),
+        "--as",
+        &person,
+        "--on",
+        &own.task,
+        "--kind",
+        "integrated",
+    ];
+    own.person().ok("task depend", &depend, None);
+    let doc = json!({"title": "一覧の見せ方", "body": "案を比べる", "ai": open});
+    let doc = own.person().make("doc add", &me, doc);
+    for task in [&own.task, &after] {
+        own.agent("worker").ok("task take", &[task], None);
+    }
+    let waits = |own: &Round| own.agent("worker").call("run start", &[&after], None);
+    assert_eq!(waits(&own)["error"]["rule"], "WMH-15");
+
+    // 実行が作ったものを、報告と一緒に登録する。会話の値を、報告と一緒に受け継ぐ（WMH-26、33）
+    own.by_agent("worker", "run start", &[]);
+    let place = "git:abcdef0@abcdef0:list.md";
+    let input = json!({
+        "result": "succeeded", "summary": format!("{SECRET}要点"), "body": format!("{SECRET}本文"),
+        "artifacts": [{"title": format!("{SECRET}変更一式"), "kind": "code", "place": place}],
+    });
+    let task = own.task.clone();
+    let done = own
+        .agent("worker")
+        .ok("run report", &[&task], Some(&input.to_string()));
+    let (report, made) = (of(&done, "wmh:report/"), of(&done, "wmh:artifact/"));
+    let artifact = made.split('@').next().unwrap().to_owned();
+    let [human, claude, codex] = own.see(&[&artifact, &report, &task]);
+    for seen in [&human, &claude] {
+        assert_eq!(
+            (&seen.items[0]["ai"], &seen.items[0]["detail"]["place"]),
+            (&no_codex(), &json!(place))
+        );
+        assert_eq!(seen.items[1]["detail"]["artifacts"], json!([made]));
+        assert!(seen.changes.contains(&("created".into(), artifact.clone())));
+    }
+    assert_eq!(
+        (&codex.items[0]["status"], &codex.items[1]["status"]),
+        (&json!("withheld"), &json!("withheld"))
+    );
+    assert_eq!(codex.items[2]["hidden"], json!(["report_in_review"]));
+
+    // 受け入れただけでは、取り込みを待つTaskは始められない。文書に結ぶのは、作った人でもできる
+    own.judge("task accept", &task, &["--report", &report]);
+    assert_eq!(waits(&own)["error"]["refs"], json!([task]));
+    let link = [
+        doc.as_str(),
+        "--as",
+        &person,
+        "--to",
+        &made,
+        "--role",
+        "reflected_in",
+    ];
+    own.person().ok("link add", &link, None);
+    let body = [
+        doc.as_str(),
+        "--as",
+        &person,
+        "--expect",
+        "2",
+        "--body",
+        "二つ目の案にする",
+        "--state",
+        "current",
+    ];
+    own.person().ok("doc revise", &body, None);
+    let [human, _, codex] = own.see(&[&doc, &artifact]);
+    assert_eq!(
+        (&human.items[0]["version"], &human.items[0]["state"]),
+        (&json!(2), &json!("current"))
+    );
+    // 送れない成果物に結んだことは、履歴でも相手を伏せる（WMH-17）
+    let history = own
+        .place
+        .with(&[("WMH_FOR", "ai:codex")])
+        .ok("history", &[&doc], None);
+    let events = history["data"]["events"].as_array().unwrap().iter();
+    let tied: Vec<Value> = events
+        .filter(|own| own["type"] == "link")
+        .map(|own| json!([own["field"], own["to"], own["hidden"]]))
+        .collect();
+    assert_eq!(tied, [json!(["reference", null, ["to"]])]);
+    assert_eq!(codex.items[1]["status"], "withheld");
+
+    // 依頼で決めた取り込み先に、受け入れた版を取り込む
+    let input = |into: &str| json!({"into": into, "as": "git:abcdef0@1234567:list.md"}).to_string();
+    own.person().ok(
+        "artifact integrated",
+        &[&made, "--as", &person],
+        Some(&input("別の枝")),
+    );
+    assert_eq!(waits(&own)["error"]["rule"], "WMH-15");
+    let done = own.person().ok(
+        "artifact integrated",
+        &[&made, "--as", &person],
+        Some(&input("本体 main")),
+    );
+    assert_eq!(done["warnings"], json!([]));
+    let [human, _, codex] = own.see(&[&artifact, &after]);
+    let into = human.items[0]["detail"]["integrations"]
+        .as_array()
+        .unwrap()
+        .iter();
+    assert_eq!(
+        into.map(|own| (&own["into"], &own["accepted"]))
+            .collect::<Vec<_>>(),
+        [
+            (&json!("別の枝"), &json!(true)),
+            (&json!("本体 main"), &json!(true))
+        ]
+    );
+    // 依存が解けたことは、先のTaskを送れれば分かる。どの成果物かは分からない
+    assert_eq!(codex.items[1]["detail"]["depends_on"][0]["met"], true);
+    assert_eq!(waits(&own)["ok"], true);
+}
+
+/// 人の受入を代理で記録し、本人が取り消すと、報告は受入待ちに戻る。受け入れ直すと、完了する
+/// （WMH-3、18、22、25）
+#[test]
+fn a_recorded_acceptance_is_taken_back_by_the_person() {
+    let mut own = Round::new();
+    let person = own.person.clone();
+    let me = ["--as", person.as_str()];
+    let goal = json!({"title": "見やすくする", "assignee": person, "criteria": [{"text": "崩れない"}], "ai": {"all": "allow"}});
+    let goal = own.person().make("goal add", &me, goal);
+    own.person()
+        .ok("goal start", &[&goal, "--as", &person], None);
+    let task = json!({
+        "title": "一覧を直す", "purpose": "見やすくする", "conditions": ["崩れない"], "ready": true,
+        "assignee": own.worker, "goals": [goal], "ai": {"all": "allow"},
+    });
+    own.task = own.person().make("task add", &me, task);
+    let task = own.task.clone();
+    own.by_agent("worker", "task take", &[]);
+    own.by_agent("worker", "run start", &[]);
+    let report = own.report(1);
+
+    // 会話で聞いた受入を、受け入れる担当が記録する。発端が要る
+    let source = "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=5";
+    let rev = own.rev();
+    let accept = [
+        task.as_str(),
+        "--expect",
+        &rev,
+        "--report",
+        &report,
+        "--decided-by",
+        &person,
+    ];
+    own.agent("reviewer")
+        .refused("task accept", &accept, None, "invalid_input");
+    own.agent("reviewer").ok(
+        "task accept",
+        &[&accept[..], &["--source", source]].concat(),
+        None,
+    );
+    let shown = own.person().ok("show", &[&goal, "--as", &person], None);
+    let id = shown["data"]["items"][0]["detail"]["criteria"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let input = json!({"evidence": [report]}).to_string();
+    let assess = [
+        goal.as_str(),
+        "--as",
+        &person,
+        "--criterion",
+        &id,
+        "--result",
+        "met",
+    ];
+    own.person().ok("goal assess", &assess, Some(&input));
+    let [human, claude, codex] = own.see(&[&task, &report, &goal]);
+    for seen in [&human, &claude] {
+        let judged = &seen.items[0]["detail"]["acceptance"];
+        assert_eq!(
+            (
+                &judged["decided_by"],
+                &judged["recorded_by"],
+                &judged["proxy"]
+            ),
+            (&json!(person), &json!(own.reviewer), &json!("unreviewed"))
+        );
+    }
+    assert_eq!(
+        (&codex.items[0]["state"], &codex.items[0]["hidden"]),
+        (&json!("done"), &json!(["acceptance"]))
+    );
+
+    // 本人だけが、確かめる
+    let [record] = &records(&own.place)[..] else {
+        panic!()
+    };
+    let cancel = json!({"items": [{"record": record, "action": "cancel", "reason": format!("{SECRET}受け入れていない")}]}).to_string();
+    own.agent("reviewer")
+        .refused("review", &[], Some(&cancel), "needs_person");
+    let done = own.person().ok("review", &me, Some(&cancel));
+    // 取り消した受入を根拠にした目標を知らせる。判断そのものを取り消したので、直す操作は要らない
+    let told: Vec<&Value> = done["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|own| &own["code"])
+        .collect();
+    assert_eq!(told, ["used_by"]);
+    let [human, claude, codex] = own.see(&[&task, &report, &goal]);
+    for seen in [&human, &claude] {
+        assert_eq!(
+            (&seen.items[0]["state"], &seen.items[1]["state"]),
+            (&json!("in_review"), &json!("pending"))
+        );
+        assert_eq!(
+            (
+                &seen.items[0]["detail"]["acceptance"],
+                &seen.items[0]["detail"]["report_in_review"]
+            ),
+            (&Value::Null, &json!(report))
+        );
+        assert_eq!(standing(&seen.items[2]).1, ["report_not_accepted"]);
+    }
+    assert_eq!(
+        (&codex.items[0]["state"], standing(&codex.items[2]).1),
+        (&json!("in_review"), vec![])
+    );
+    assert_eq!(records(&own.place), [""; 0]);
+    let again = own
+        .person()
+        .refused("review", &me, Some(&cancel), "blocked");
+    assert_eq!(again["refs"], json!([task]));
+
+    // 本人が受け入れ直す
+    own.judge("task accept", &task, &["--report", &report]);
+    let [human, ..] = own.see(&[&task, &report, &goal]);
+    let judged = &human.items[0]["detail"]["acceptance"];
+    assert_eq!(
+        (
+            &human.items[0]["state"],
+            &judged["recorded_by"],
+            &judged["proxy"]
+        ),
+        (&json!("done"), &json!(person), &Value::Null)
+    );
 }

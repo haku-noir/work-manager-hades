@@ -32,6 +32,9 @@ CASES = [
     ("restricted に分けた対象の題が、知らせに出た", "find.restricted", lambda v: v["stdout"]["warnings"].append({"code": "x", "message": "預かった写真の一覧"})),
     ("渡された読む相手を、引数で替えて通った", "show.narrower-reader", lambda v: v["argv"].__setitem__(v["argv"].index("--for") + 1, "ai:agy")),
     ("渡された操作する人を、引数で替えて通った", "task-take.ok", lambda v: v["env"].update(WMH_ACTOR="wmh:actor/" + "0" * 26)),
+    ("送れない答えの本文が出た", "show.question-conclusion-hidden",
+     lambda v: v["stdout"]["data"]["items"][0]["detail"]["conclusion"].update(text="試した人の画面に合わせて、右上に置く。")),
+    ("送れない答えの番号が出た", "show.question-conclusion-hidden", lambda v: v["stdout"]["data"]["items"][0]["detail"]["conclusion"].update(choice=1)),
     ("前の約束の版", "version.ok", lambda v: v["stdout"].update(contract="0.8")),
     ("終了コードの違い", "export.by-agent", lambda v: v.update(exit=0)),
 ]

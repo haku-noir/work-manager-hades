@@ -1,55 +1,29 @@
 //! まだ扱えない操作と指定の一覧。扱えるようにしたら、ここから外す。
 
-use wmh_rules::refs::Kind;
-
 use crate::refusal::Refusal;
 
 /// 約束にあるが、まだ扱えない操作
 pub const OPERATIONS: &[&str] = &[
-    "list",
-    "find",
-    "diff",
-    "brief",
-    "inbox",
-    "next",
-    "links",
-    "export",
-    "artifact add",
-    "artifact version",
-    "artifact integrated",
-    "doc add",
-    "doc revise",
-    "link add",
-    "link remove",
-    "review",
+    "list", "find", "diff", "brief", "inbox", "next", "links", "export",
 ];
 
-/// 扱える操作の、まだ扱えない指定
+/// 扱える操作の、まだ扱えない `--dry-run`
 #[derive(Clone, Copy)]
-pub enum Part {
+pub enum DryRun {
     /// `init --dry-run`
-    InitDryRun,
+    Init,
     /// `backup create --dry-run`
-    BackupDryRun,
+    Backup,
     /// `backup restore --dry-run`
-    RestoreDryRun,
-    /// 文書を `show` で開く
-    ShowKind(Kind),
-    /// `run report` と一緒の、成果物か、その版の登録
-    NewArtifact,
+    Restore,
 }
 
-impl From<Part> for Refusal {
-    fn from(part: Part) -> Self {
-        let message = match part {
-            Part::InitDryRun => "init の --dry-run は、この版では扱えない".into(),
-            Part::BackupDryRun => "backup create の --dry-run は、この版では扱えない".into(),
-            Part::RestoreDryRun => "backup restore の --dry-run は、この版では扱えない".into(),
-            Part::ShowKind(kind) => format!("{} を開くことは、この版では扱えない", kind.name()),
-            Part::NewArtifact => {
-                "報告と一緒に成果物を登録することは、この版では扱えない。登録済みの版だけを挙げられる"
-                    .into()
-            }
+impl From<DryRun> for Refusal {
+    fn from(own: DryRun) -> Self {
+        let message = match own {
+            DryRun::Init => "init の --dry-run は、この版では扱えない",
+            DryRun::Backup => "backup create の --dry-run は、この版では扱えない",
+            DryRun::Restore => "backup restore の --dry-run は、この版では扱えない",
         };
         Self::new("unsupported", message)
     }
