@@ -75,7 +75,7 @@ impl Reply {
         if self.limited > 0 {
             let _ = writeln!(out, "上限で省いた件数: {}", self.limited);
         }
-        if self.withheld > 0 {
+        if self.withheld > 0 && !self.untold {
             let _ = writeln!(out, "送れずに省いた件数: {}", self.withheld);
         }
         if let Some(next) = &self.next {

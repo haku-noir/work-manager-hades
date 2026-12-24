@@ -206,7 +206,7 @@ fn listing(call: &Call, kind: Kind, filter: &Filter, order: Order) -> Result<Rep
     Ok(paging.deliver(reply, items, &reader, &file))
 }
 
-/// どこから、何件返すか。一覧と検索で使う
+/// どこから、何件返すか。一覧、検索、使っている所、任せた権利で使う
 pub struct Paging {
     limit: usize,
     /// 前の返事の `next`
@@ -224,13 +224,21 @@ impl Paging {
         })
     }
 
+    pub fn after(&self) -> Option<&str> {
+        self.after.as_deref()
+    }
+
+    /// 続きの位置に使えないもの。送れないものと、ないものを、同じ文で断る
+    pub fn unknown() -> Refusal {
+        Refusal::invalid("続きの位置が分からない。初めから読み直す")
+    }
+
     /// 続きの位置までを除く。`all` には、送れるものだけを、返す順に渡す。送れないものの位置も、ないものと
     /// 同じに断るため（WMH-17）
     pub fn skip<T>(&self, all: &mut Vec<T>, place: impl Fn(&T) -> String) -> Result<(), Refusal> {
         if let Some(after) = &self.after {
             let at = all.iter().position(|own| place(own) == *after);
-            let unknown = || Refusal::invalid("続きの位置が分からない。初めから読み直す");
-            all.drain(..=at.ok_or_else(unknown)?);
+            all.drain(..=at.ok_or_else(Self::unknown)?);
         }
         Ok(())
     }

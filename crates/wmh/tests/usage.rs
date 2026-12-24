@@ -2924,6 +2924,9 @@ fn grants_are_given_listed_and_stopped() {
     );
     human.refused("grant revoke", &[&base[..], &[]].concat(), None, "blocked");
     assert!(!ids(&list(&claude, &[])).contains(&second));
+    // 前の頁で返した後に取り消しても、続きを読める
+    let rest = list(&claude, &["--after", &second]);
+    assert_eq!(ids(&rest), ids(&list(&claude, &[]))[1..]);
 
     let effective = || list(&claude, &["--to", &person])["data"]["grants"][0]["effective"].take();
     assert_eq!(effective(), true);
