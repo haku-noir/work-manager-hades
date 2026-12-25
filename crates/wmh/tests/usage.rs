@@ -6080,6 +6080,49 @@ fn wmh_25_a_proxied_change_asks_for_review() {
     assert_eq!(records(&place).len(), 4);
 }
 
+/// 代わりに記録した差し戻しは、報告を開いても、本人が確かめたかが分かる。本人の差し戻しには付かない
+#[test]
+fn wmh_25_a_proxied_return_shows_its_review() {
+    let (place, person, agent) = team();
+    let (human, claude) = (place.with(&HUMAN), place.with(&CLAUDE));
+    let task = human.make(
+        "task add",
+        &["--as", &person],
+        ready_task(json!({"all": "allow"})),
+    );
+    claude.ok("task take", &[&task, "--as", &agent], None);
+    let hand_in = || {
+        let input = json!({"result": "succeeded", "summary": "要点", "body": "本文"}).to_string();
+        let own = claude.ok("run report", &[&task, "--as", &agent], Some(&input));
+        let items = own["data"]["items"].as_array().unwrap().iter();
+        let mut items = items.map(|own| own["ref"].as_str().unwrap());
+        let own = items.find(|own| own.starts_with("wmh:report/"));
+        own.unwrap().to_owned()
+    };
+    let send_back = |own: &Caller, by: &[&str]| {
+        let rev = show(&place, &HUMAN, &[&task, "--as", &person])[0]["rev"].to_string();
+        let args = [&task, "--expect", &rev, "--reason", "足りない"];
+        own.ok("task return", &[&args[..], by].concat(), None);
+    };
+    let returned = |report: &str| {
+        show(&place, &HUMAN, &[report, "--as", &person])[0]["detail"]["returned"].take()
+    };
+    let first = hand_in();
+    let source = "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=3";
+    let proxied = ["--as", &agent, "--decided-by", &person, "--source", source];
+    send_back(&claude, &proxied);
+    assert_eq!(returned(&first)["proxy"], "unreviewed");
+    let [record] = &records(&place)[..] else {
+        panic!()
+    };
+    let input = json!({"items": [{"record": record, "action": "confirm"}]}).to_string();
+    human.ok("review", &["--as", &person], Some(&input));
+    assert_eq!(returned(&first)["proxy"], "confirmed");
+    let second = hand_in();
+    send_back(&human, &["--as", &person]);
+    assert_eq!(returned(&second).get("proxy"), None);
+}
+
 /// WMH-25。まだ有効な判断は取り消す。ほかの判断は、印を付け、直す操作を知らせる
 #[test]
 fn wmh_25_a_person_reviews_what_was_recorded_for_them() {
