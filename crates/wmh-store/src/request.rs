@@ -85,6 +85,8 @@ fn digest(content: &Value) -> [u8; 32] {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reply {
     pub items: Vec<Item>,
+    /// 一緒に変わった、送れないものの件数。公開範囲を変える操作のほかでは0
+    pub withheld: usize,
     pub grant: Option<Ulid>,
     pub warnings: Vec<Warning>,
     /// この呼び出しの間に、控えの場所で起きたこと。残さないので、再送では空

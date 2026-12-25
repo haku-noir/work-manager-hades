@@ -749,11 +749,12 @@ impl<V: View> Desk<'_, V> {
         let changed = !self.touched.is_empty();
         // 相手は、変わらなくても返す
         let others = self.touched.iter().filter(|obj| !targets.contains(obj));
-        let mut items = Vec::new();
+        let (mut items, mut unseen) = (Vec::new(), 0);
         for obj in targets.iter().chain(others) {
             let new = find(&self.now, *obj)?.ok_or(Stop::Broken("変えた対象がない"))?;
-            if self.shown(*obj)? {
-                items.push(new.item(find(self.now.base(), *obj)?.is_none()));
+            match self.shown(*obj)? {
+                true => items.push(new.item(find(self.now.base(), *obj)?.is_none())),
+                false => unseen += 1,
             }
         }
         let mut warnings = Vec::new();
@@ -802,6 +803,10 @@ impl<V: View> Desk<'_, V> {
                 false => Vec::new(),
             },
             items,
+            withheld: match decision {
+                Decision::Audience => unseen,
+                _ => 0,
+            },
             grant: self.grant,
             warnings,
         })

@@ -453,7 +453,7 @@ pub fn check(
         }
     }
     let mut events = Vec::new();
-    let mut items = Vec::new();
+    let (mut items, mut unseen) = (Vec::new(), 0);
     let (mut closed, mut opened, mut told) = (false, false, [false; 2]);
     for (obj, before) in &old.objects {
         let after = &world.objects[obj];
@@ -473,6 +473,7 @@ pub fn check(
         if from == to {
             continue;
         }
+        unseen += usize::from(!sends(from, reader));
         let reason = reason.filter(|_| direct || untouched).map(|text| text.id);
         events.push((*obj, version_of(after), from.clone(), to.clone(), reason));
         let [closes, opens] = [within(from, to), within(to, from)].map(|same| !same);
@@ -540,6 +541,9 @@ pub fn check(
         items.into_iter().collect()
     );
 
+    // WMH-17：前から送れないものが一緒に変わったら、件数だけを示す
+    assert_eq!(outcome.withheld, unseen);
+
     // WMH-25：代理なら、変わった相手ごとに、確かめを待つ記録が残る
     let proxies = outcome.changes.iter().filter_map(|change| match change {
         Change::Add(Fixed::Proxy(own)) => Some((own.obj, own.decision, own.record, own.act)),
@@ -577,6 +581,7 @@ pub fn check(
         ("結び付きで開く", told[1]),
         ("下だけを閉じる", closed && untouched),
         ("代理で閉じる", closed && !own),
+        ("送れないものも閉じる", unseen > 0),
         ("理由を残す", wanted.is_some()),
         (
             "変わらず理由を残さない",

@@ -628,6 +628,7 @@ fn every_kind_of_reply_is_read_back() {
         });
     let mut reply = Reply {
         items: items.collect(),
+        withheld: 3,
         grant: Some(id),
         warnings: warnings.collect(),
         troubles: Vec::new(),

@@ -66,6 +66,7 @@ fn outcome(act: Act, changes: Vec<Change>) -> Outcome {
         act,
         changes,
         items: Vec::new(),
+        withheld: 0,
         grant: None,
         warnings: Vec::new(),
     }
@@ -559,6 +560,7 @@ impl Both {
             (Ok(expected), Ok(Done::Applied(reply))) => {
                 assert_eq!(decided.as_ref(), Some(&expected));
                 assert_eq!(reply.items, expected.items);
+                assert_eq!(reply.withheld, expected.withheld);
                 assert_eq!(reply.grant, expected.grant);
                 assert_eq!(reply.warnings, expected.warnings);
                 self.apply(&expected);

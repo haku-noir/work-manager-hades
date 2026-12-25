@@ -102,6 +102,24 @@ fn wmh_17_unseen_changes_are_not_returned() {
     assert_eq!(world.project(secret).now.rev, Rev(2));
     let items = outcome.items.iter().map(|item| item.obj);
     assert_eq!(items.collect::<Vec<_>>(), [source, open].map(Obj::from));
+    // 内容を直したために厳しくなったのなら、件数も示さない。公開範囲を変えたときだけ示す
+    assert_eq!(outcome.withheld, 0);
+    let close = |names: &[&str]| {
+        Op::Visibility(Visibility {
+            targets: vec![(source.into(), None)],
+            ai: Some(super::scenes::deny_all(names)),
+            external: None,
+            linked: Some(false),
+            reason: None,
+        })
+    };
+    let reader = reads(by(admin), "codex");
+    // 直したときに、どれも `claude` に送れなくなっている。変わらなければ、数えない
+    for (names, count) in [(&["claude"][..], 0), (&["claude", "agy"], 1)] {
+        let outcome = world.clone().run(&reader, &close(names));
+        assert_eq!(outcome.withheld, count, "{names:?}");
+        assert!(outcome.items.iter().all(|item| item.obj != secret.into()));
+    }
     // 新しく作ったものは、送れなくても返す
     let hidden = ProjectAdd {
         ai: Some(deny("codex")),

@@ -299,7 +299,7 @@ fn is_outdated(view: &DbView, own: &str) -> Result<bool, StoreError> {
     Ok(object.is_some_and(|own| versions(&own).now != Some(version)))
 }
 
-/// 変更の返事
+/// 変更の返事。一緒に変わった、送れないものは、公開範囲を変えたときだけ、件数を示す（WMH-17）
 fn changed(done: Done) -> Reply {
     let (Done::Applied(own) | Done::Replayed(own)) = done;
     let items = own.items.iter().map(|item| {
@@ -313,6 +313,7 @@ fn changed(done: Done) -> Reply {
         data["grant"] = grant.to_string().into();
     }
     Reply {
+        withheld: own.withheld,
         warnings: warnings(&own),
         ..Reply::new(data)
     }

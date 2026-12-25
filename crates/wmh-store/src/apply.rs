@@ -42,6 +42,7 @@ pub(crate) fn apply(
     }
     let mut reply = Reply {
         items: outcome.items.clone(),
+        withheld: outcome.withheld,
         grant: outcome.grant,
         warnings: outcome.warnings.clone(),
         troubles: Vec::new(),

@@ -1004,6 +1004,9 @@ fn walk(
                 check_source(&world, &request, &op, &outcome);
                 check_words(&outcome);
                 check_refs(&world, &op, &outcome);
+                // WMH-17：公開範囲を変える操作のほかでは、送れないものが一緒に変わったことを示さない
+                let changes = matches!(op, Op::Visibility(_));
+                assert!(changes || outcome.withheld == 0, "{op:?}");
                 match &op {
                     Op::Visibility(change) => {
                         visibility::check(&world, &old, &request, change, &outcome, seen);
@@ -1152,6 +1155,7 @@ fn every_outcome_happens() {
         "結び付きで開く",
         "下だけを閉じる",
         "代理で閉じる",
+        "送れないものも閉じる",
         "理由を残す",
         "変わらず理由を残さない",
         "TaskAdd",

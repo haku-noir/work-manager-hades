@@ -162,6 +162,7 @@ impl Store {
             let outcome = decide(view)?;
             Ok(Done::Applied(Reply {
                 items: outcome.items,
+                withheld: outcome.withheld,
                 grant: outcome.grant,
                 warnings: outcome.warnings,
                 troubles: Vec::new(),

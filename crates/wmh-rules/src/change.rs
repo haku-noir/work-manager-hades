@@ -242,6 +242,9 @@ pub struct Outcome {
     pub changes: Vec<Change>,
     /// 変わった対象のうち、操作の前に読む相手が読めたものと、この操作で作ったもの。
     pub items: Vec<Item>,
+    /// 公開範囲を変える操作で、一緒に変わった、操作の前から読む相手に送れないものの件数。ほかの操作では、
+    /// 送れないものが変わっても、いつも0にする。変えずに試すだけで、送れないものがあることが分かるため（WMH-17）。
+    pub withheld: usize,
 
     /// `grant give` で作った権利か許可のID。
     pub grant: Option<Ulid>,

@@ -1656,3 +1656,117 @@ fn wmh_17_typed_changes_tell_only_what_can_be_sent() {
         }
     }
 }
+
+/// WMH-17。公開範囲を変えたとき、前から送れないもので一緒に変わったものは、件数だけが分かる。
+///
+/// 分かってよいこと：
+/// - 元にした、送れないものが、いくつ厳しくなったか。`--dry-run` で相手を変えて試せば、そのうちいくつが、どの
+///   プロバイダに送れるか。試せるのは、対象の公開範囲を変えてよい人だけ
+/// - 変えた後なら、その参照。`changes` は、公開範囲の変化を、写しを片付ける合図として、参照だけ示す
+///
+/// 分かってはならないこと：試したときの参照と、題と中身。ほかの操作で、送れないものが一緒に変わったこと
+#[test]
+fn wmh_17_closing_tells_only_how_many_unseen_ones_follow() {
+    let mut own = Twin::build(&["mid_child"]);
+    let deny = |names: &[&str]| {
+        let except = names
+            .iter()
+            .map(|name| (Provider::parse(name).unwrap(), Permission::Deny));
+        Ai::new(Permission::Allow, except.collect())
+    };
+    let doc = |own: &Twin, title: &str, ai: Ai, from: Option<&str>| {
+        Op::DocAdd(DocAdd {
+            title: title.into(),
+            summary: None,
+            body: "本文".into(),
+            state: None,
+            projects: vec![],
+            ai: Some(ai),
+            external: None,
+            derived_from: from
+                .map(|from| Origin {
+                    to: Ref::Wmh(own.obj(from), None, None),
+                    audience: None,
+                })
+                .into_iter()
+                .collect(),
+        })
+    };
+    let first = doc(&own, "元の控え", everyone(), None);
+    own.make("Da", K, false, first);
+    for (name, ai) in [("Db", deny(&["codex"])), ("Dc", deny(&["codex", "gemini"]))] {
+        let copy = doc(&own, "秘密の写し", ai, Some("Da"));
+        own.make(name, U, true, copy);
+    }
+    let (on, me) = (own.text("Da"), own.who(K));
+    let call = |op: &str, args: &[&str], input: Value| {
+        own.place
+            .with(&CODEX)
+            .call(op, args, Some(&input.to_string()))
+    };
+    let close = |names: &[&str], more: &[&str]| {
+        let except: BTreeMap<&str, &str> = names.iter().map(|name| (*name, "deny")).collect();
+        let input = json!({"ai": {"all": "allow", "except": except}});
+        let got = call(
+            "visibility",
+            &[&[on.as_str(), "--as", &me], more].concat(),
+            input,
+        );
+        assert_eq!(got["data"]["items"].as_array().unwrap().len(), 1, "{got}");
+        for secret in ["Db", "Dc"] {
+            assert!(
+                !got.to_string().contains(&own.obj(secret).id.to_string()),
+                "{got}"
+            );
+        }
+        assert!(!got.to_string().contains("秘密"));
+        got["more"]["withheld"].clone()
+    };
+    for (names, count) in [
+        (&["gemini"][..], 1),
+        (&["agy"], 2),
+        (&["agy", "gemini"], 2),
+        // もう送れないので、変わらない
+        (&["codex"], 0),
+    ] {
+        assert_eq!(close(names, &["--dry-run"]), json!(count), "{names:?}");
+    }
+    // 変えてよい人でなければ、件数の前に断る
+    let other = own.who(D);
+    let got = call(
+        "visibility",
+        &[&on, "--as", &other, "--dry-run"],
+        json!({"ai": {"all": "deny"}}),
+    );
+    assert_eq!(got["error"]["code"], "not_permitted");
+    assert_eq!(got.get("more"), None);
+
+    // 送り直しでも、最初と同じ数を返す。別の操作なら、もう変わるものがない
+    let id = "01QAP8QZ00YYPN7BZNJT28ZW05";
+    for _ in 0..2 {
+        assert_eq!(close(&["gemini"], &["--op", id]), json!(1));
+    }
+    assert_eq!(close(&["gemini"], &[]), json!(0));
+    let start = format!("{}:0", common::world::GENERATION);
+    let args = ["--after", &start, "--type", "visibility", "--limit", "200"];
+    let told = own.see("changes", &args).to_string();
+    assert!(told.contains(&own.obj("Db").id.to_string()) && !told.contains("秘密"));
+
+    // 送れない子も一緒に中止するが、件数は示さない。変えずに試すだけで、子があることが分かるため
+    let args = [
+        &own.text("Tp"),
+        "--as",
+        &own.who(U),
+        "--reason",
+        "理由",
+        "--end-runs",
+    ];
+    let dry = [&args[..], &["--dry-run"]].concat();
+    for args in [&dry[..], &args] {
+        let got = own.place.with(&CODEX).call("task cancel", args, None);
+        assert_eq!(
+            (&got["ok"], &got["more"]["withheld"]),
+            (&json!(true), &json!(0))
+        );
+    }
+}

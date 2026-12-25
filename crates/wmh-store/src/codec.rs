@@ -151,6 +151,10 @@ pub(crate) fn reply_text(reply: &Reply) -> String {
         "grant": reply.grant.map(|id| id.to_string()),
         "warnings": reply.warnings.iter().map(warning).collect::<Vec<_>>(),
     });
+    // ほとんどの操作では0なので、あるときだけ残す
+    if reply.withheld > 0 {
+        text["withheld"] = reply.withheld.into();
+    }
     if let Some(settings) = reply.settings {
         text["settings"] = settings.name().into();
     }
@@ -183,6 +187,10 @@ pub(crate) fn read_reply(text: &str) -> Option<Reply> {
             .iter()
             .map(item)
             .collect::<Option<_>>()?,
+        withheld: match value.get("withheld") {
+            None => 0,
+            Some(own) => own.as_u64()?.try_into().ok()?,
+        },
         grant: match &value["grant"] {
             Json::Null => None,
             id => Some(Ulid::parse(id.as_str()?)?),
