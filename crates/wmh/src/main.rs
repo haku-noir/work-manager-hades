@@ -47,8 +47,7 @@ fn main() -> ExitCode {
     }
     let result = call.and_then(|call| {
         let reply = call.run()?;
-        let tried = call.args.has("dry-run");
-        let shown = (!as_json).then(|| human::body(call.args.operation, &reply.data, tried));
+        let shown = (!as_json).then(|| human::body(call.args.operation, &reply));
         Ok((reply, shown.flatten()))
     });
     let exit = result.as_ref().map_or_else(|own| own.exit_code(), |_| 0);

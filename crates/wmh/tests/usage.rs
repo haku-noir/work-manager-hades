@@ -1092,6 +1092,32 @@ fn people_see_what_they_need_and_where_the_rest_is() {
         &tried,
         &["変える  ref: ", &agent, "rev: 2", "保存していない"],
     );
+    let grant = ["grant", "give", &task, "--right", "plan", "--to", &agent];
+    let new = json!({"title": "題", "ai": no_codex()}).to_string();
+    fs::write(place.dir.join("new.json"), new).unwrap();
+    // これから作るもののIDは、実際に作ると変わるので示さない
+    for (args, kind) in [
+        (
+            &["task", "add", "--input", "new.json"][..],
+            "作る  task  state: draft",
+        ),
+        (&grant, "grant: 作る"),
+    ] {
+        let args = [args, &me, &["--dry-run"]].concat();
+        let tried = read(&args);
+        has(&tried, &[kind, "IDは、保存するときに決まる"]);
+        let json = own.run(&[&args[..], &["--json"]].concat(), None).json();
+        let made = &json["data"]["items"][0];
+        let own = match made["made"] == true {
+            true => made["ref"].as_str(),
+            false => json["data"]["grant"].as_str(),
+        };
+        let id = own.unwrap().trim_start_matches("wmh:task/").len();
+        assert!(id == 26, "{json}");
+        let ids = tried.split(|c: char| !c.is_ascii_alphanumeric());
+        let ids: Vec<&str> = ids.filter(|own| own.len() == 26).collect();
+        assert!(ids.iter().all(|own| task.contains(own)), "{tried}");
+    }
     let done = read(&edit);
     has(&done, &["変えた  ref: ", &agent, "state: active", "rev: 2"]);
     assert_eq!(done.lines().count(), 1, "{done}");

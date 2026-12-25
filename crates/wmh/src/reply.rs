@@ -28,6 +28,8 @@ pub struct Reply {
     pub text: Option<String>,
     /// 人向けの文にだけ足す行。約束の形にないので、JSONには出さない
     pub notes: Vec<String>,
+    /// 試しただけで、保存していない
+    pub tried: bool,
 }
 
 impl Reply {
@@ -41,6 +43,7 @@ impl Reply {
             next: None,
             text: None,
             notes: Vec::new(),
+            tried: false,
         }
     }
 
@@ -66,8 +69,15 @@ impl Reply {
         for note in &self.notes {
             let _ = writeln!(out, "{note}");
         }
+        // 試しただけなら、これから作るもののIDは、保存するときに変わるので示さない
+        let items = self.data["items"].as_array().into_iter().flatten();
+        let made = items.filter(|own| self.tried && own["made"] == true);
+        let made: Vec<&str> = made.filter_map(|own| own["ref"].as_str()).collect();
         for warning in &self.warnings {
-            let part = |key: &str| warning[key].as_str().unwrap_or_default();
+            let part = |key: &str| match warning[key].as_str().unwrap_or_default() {
+                own if key == "ref" && made.contains(&own) => kind_of(own),
+                own => own,
+            };
             let _ = writeln!(
                 out,
                 "知らせ: {}（{}）{}",
@@ -133,6 +143,12 @@ impl Refusal {
 
 fn op_text(op: Option<OpId>) -> Option<String> {
     op.map(|op| op.0.to_string())
+}
+
+/// 参照の、対象の種類
+pub fn kind_of(own: &str) -> &str {
+    let own = own.strip_prefix("wmh:").unwrap_or(own);
+    own.split('/').next().unwrap_or_default()
 }
 
 /// WMHの対象の参照

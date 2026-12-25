@@ -54,6 +54,14 @@ impl Call {
     }
 
     pub fn run(&self) -> Result<Reply, Refusal> {
+        self.work()
+            .map(|own| Reply {
+                tried: self.args.has("dry-run"),
+                ..own
+            })
+    }
+
+    fn work(&self) -> Result<Reply, Refusal> {
         match self.args.operation.run {
             Run::Version => Ok(ops::version()),
             Run::Init => ops::init(self),

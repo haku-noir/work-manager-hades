@@ -6,6 +6,7 @@
 use serde_json::{Map, Value};
 
 use crate::ops::{Operation, Run};
+use crate::reply::{Reply, kind_of};
 
 /// 省いた項目の見方
 const REST: &str = "（省いた項目は --json で見られる）";
@@ -94,8 +95,9 @@ const LEADS: [&str; 4] = ["title", "label", "text", "message"];
 /// 文と同じ行に並べる、短い値の数
 const FEW: usize = 3;
 
-/// 操作の返事の本文。人向けの形を持たない操作では `None`。`tried` は、試しただけで保存していないとき
-pub fn body(operation: &Operation, data: &Value, tried: bool) -> Option<String> {
+/// 操作の返事の本文。人向けの形を持たない操作では `None`
+pub fn body(operation: &Operation, reply: &Reply) -> Option<String> {
+    let (data, tried) = (&reply.data, reply.tried);
     let mut page = Page::default();
     let all = |name: &str| data[name].as_array().map_or(&[][..], Vec::as_slice);
     match operation.name {
@@ -391,14 +393,23 @@ impl Page {
                 (true, true) => "作る",
                 (false, true) => "変える",
             };
-            let all = words(own, &["ref", "state", "rev"]).join("  ");
+            // これから作るもののIDは、保存するときに変わるので示さない
+            let all = match own["ref"].as_str().filter(|_| made == "作る") {
+                Some(on) => format!("{}  {}", kind_of(on), words(own, &["state"]).join("  ")),
+                None => words(own, &["ref", "state", "rev"]).join("  "),
+            };
             self.line(0, &format!("{made}  {all}"));
         }
         self.none("変わったものはない");
         if let Some(grant) = data["grant"].as_str() {
+            let grant = if tried { "作る" } else { grant };
             self.line(0, &format!("grant: {grant}"));
         }
         if tried {
+            let mut items = data["items"].as_array().into_iter().flatten();
+            if !data["grant"].is_null() || items.any(|own| own["made"] == true) {
+                self.line(0, "作るもののIDは、保存するときに決まる");
+            }
             self.line(
                 0,
                 "試しただけで、保存していない。--dry-run を外すと保存する",
@@ -559,7 +570,7 @@ mod tests {
 
     fn shown(name: &str, data: Value) -> String {
         let operation = OPERATIONS.iter().find(|own| own.name == name).unwrap();
-        body(operation, &data, false).unwrap()
+        body(operation, &Reply::new(data)).unwrap()
     }
 
     /// 文の中身が、参照や番号の後ろに続く値にも、別の1件にも見えない
