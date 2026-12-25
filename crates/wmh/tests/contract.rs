@@ -262,6 +262,171 @@ fn every_operation_works() {
     assert!(UNSUPPORTED.iter().all(|own| !own.1.is_empty()));
 }
 
+/// 成功の例から項目を一つ除いた呼び方。除けなければ `None`
+fn without(example: &Value, args: &[String], name: &str) -> Option<(Value, Vec<String>)> {
+    let (mut example, mut args) = (example.clone(), args.to_vec());
+    let given = example["input"].as_object_mut();
+    let given = given.and_then(|own| own.remove(name)).is_some();
+    let option = format!("--{}", name.replace('_', "-"));
+    let at = args.iter().position(|own| *own == option);
+    if let Some(at) = at {
+        args.drain(at..at + 2);
+    }
+    (given || at.is_some()).then_some((example, args))
+}
+
+/// どの成功の例でも、除くと断られるが、場面によっては要らない項目と、そのわけ
+const SOMETIMES: [(&str, &str, &str); 2] = [
+    ("question edit", "recommended", "推奨する理由を直すときだけ"),
+    ("visibility", "ai", "external か、どちらか"),
+];
+
+/// 使い方に「必ず要る」とある項目は、除けば、足りないものとして断られ、渡し方が出る。書いていない項目は、除いても
+/// 断られない呼び方がある
+#[test]
+fn required_items_are_marked_in_the_help() {
+    let examples = examples();
+    let listed = contract("wmh-io/ops.json");
+    let defs = contract("wmh-io/wmh.schema.json")["$defs"].take();
+    let ops = listed["ops"].as_array().unwrap();
+    let place = Place::new();
+    World::full(&place);
+    let apart = Place::new();
+    let work = |ops: &[Value]| {
+        let mut marked = 0;
+        for own in ops {
+            let op = own["op"].as_str().unwrap();
+            // `init` は設定ファイルも作り、ほかの操作の行き先を変えるので、場所を分ける
+            let place = if op == "init" { &apart } else { &place };
+            let words: Vec<&str> = op.split(' ').chain(["--help"]).collect();
+            let help = place.run(&words).stdout;
+            // `artifact integrated` の項目の `as` は、指定の `--as` と、別の行にある
+            let line = |heads: &[String]| {
+                let mut lines = help.lines().map(str::trim_start);
+                let own = lines.find(|own| heads.iter().any(|head| own.starts_with(head)));
+                own.unwrap_or_default().to_owned()
+            };
+            let mut names: BTreeSet<&str> = BTreeSet::from(["expect"]);
+            let shape = own["input"].as_str().map(|own| &defs[own]);
+            let each = shape.and_then(|own| own["anyOf"].as_array());
+            for own in each.map_or(Vec::from_iter(shape), |all| all.iter().collect()) {
+                names.extend(
+                    own["properties"]
+                        .as_object()
+                        .unwrap()
+                        .keys()
+                        .map(|own| &own[..]),
+                );
+            }
+            let ok = examples
+                .values()
+                .filter(|own| own["op"] == op && own["stdout"]["ok"] == true);
+            let calls: Vec<_> = ok
+                .map(|own| {
+                    let mut args = argv(place, own);
+                    let dry = args.iter().any(|own| own == "--dry-run");
+                    let can = !UNSUPPORTED
+                        .iter()
+                        .any(|own| own.0 == format!("{op} --dry-run"));
+                    // `redact` は、試すだけなら理由が要らない
+                    if own_changes(&listed, op) && can && !dry && op != "redact" {
+                        args.push("--dry-run".into());
+                    }
+                    // 一度済んだ操作の、送り直しにしない
+                    args.drain(
+                        args.iter()
+                            .position(|own| own == "--op")
+                            .map_or(0..0, |at| at..at + 2),
+                    );
+                    args.push("--json".into());
+                    (own, args)
+                })
+                .collect();
+            // 足りないと言われた項目の、説明
+            let lacks = |example: &Value, args: &[String], name: &str| {
+                let own = call(place, example, args).json();
+                let missing = own["error"]["missing"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                let mut missing = missing.iter().filter(|own| own["field"] == name);
+                let told = missing
+                    .next()
+                    .map(|own| own["message"].as_str().unwrap().to_owned());
+                told.filter(|_| own["error"]["code"] == "invalid_input")
+            };
+            for name in names {
+                let option = format!("--{} ", name.replace('_', "-"));
+                let told = line(&match name {
+                    "as" => vec!["as ".into()],
+                    _ => vec![option.clone(), format!("{name} ")],
+                });
+                let needs = told.contains("必ず要る");
+                // 印に添えた、要らなくなる項目か指定を使っているか
+                let unless = told.split_once("必ず要る（").map(|own| own.1);
+                let unless = unless.and_then(|own| own.split(' ').next());
+                let unless = unless.map(|own| own.trim_start_matches("--"));
+                let uses = |example: &Value, args: &[String]| {
+                    unless.is_some_and(|own| {
+                        !example["input"][own].is_null() || args.contains(&format!("--{own}"))
+                    })
+                };
+                let mut free = false;
+                for (example, args) in &calls {
+                    let other = uses(example, args);
+                    match without(example, args, name) {
+                        None => {
+                            assert!(!needs || other, "{op}: なくても通る {name}");
+                            free = true;
+                        }
+                        Some((example, args)) => match lacks(&example, &args, name) {
+                            Some(hint) if needs => {
+                                let way = [option.trim_end(), &format!("JSONの {name} ")];
+                                let has = way.iter().any(|own| hint.contains(own));
+                                assert!(has, "{op} {name}: {hint}");
+                                marked += 1;
+                            }
+                            Some(_) => {}
+                            None => {
+                                assert!(!needs || other, "{op}: 断られない {name}");
+                                free = true;
+                            }
+                        },
+                    }
+                }
+                let either = SOMETIMES.iter().any(|own| (own.0, own.1) == (op, name));
+                assert!(
+                    needs || either || free || calls.is_empty(),
+                    "{op}: 印がない {name}"
+                );
+            }
+            // 操作する人
+            let needs = line(&["--as ".into()]).contains("必ず要る");
+            for (example, args) in &calls {
+                let mut example = Value::clone(example);
+                example["env"].as_object_mut().unwrap().remove("WMH_ACTOR");
+                example["env"]["WMH_FOR"] = "ai:claude".into();
+                let args = without(&json!({}), args, "as").map_or(args.clone(), |own| own.1);
+                let own = call(place, &example, &args).stdout;
+                let told = own.contains("\"field\":\"as\"");
+                assert_eq!(told, needs, "{op} --as: {own}");
+            }
+        }
+        marked
+    };
+    let marked: usize = std::thread::scope(|scope| {
+        let parts = ops.chunks(ops.len().div_ceil(6));
+        let parts: Vec<_> = parts.map(|own| scope.spawn(|| work(own))).collect();
+        parts.into_iter().map(|own| own.join().unwrap()).sum()
+    });
+    assert!(marked > 60, "{marked}");
+}
+
+fn own_changes(listed: &Value, op: &str) -> bool {
+    let mut all = listed["ops"].as_array().unwrap().iter();
+    all.any(|own| own["op"] == op && own["type"] == "change")
+}
+
 /// 断る例は、`--json` を付けなければ、同じ終了コードで、理由を標準エラーに出す。標準出力には何も出さない。
 /// 終了コードの0から4までが、どれも一度は出る
 #[test]

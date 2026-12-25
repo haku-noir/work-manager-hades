@@ -72,6 +72,10 @@ pub struct Operation {
     pub flags: &'static [&'static str],
     /// `--input` のJSONでだけ渡せる項目
     pub only_json: &'static [&'static str],
+    /// 場面によらず、必ず要る項目。使い方と、断る文に出す。断ること自体は、規則か、入力から操作を作る所がする
+    pub needs: &'static [&'static str],
+    /// これを使うときは、[`Operation::needs`] と更新番号が要らない。並べて渡すときは、1件ごとに書く
+    pub unless: Option<&'static str>,
     /// 読んだときの更新番号が、必ず要るか（WMH-11）
     pub needs_expect: bool,
     /// その操作にだけある、項目でない指定
@@ -91,6 +95,8 @@ const fn op(name: &'static str, about: &'static str, run: Run, refs: Refs) -> Op
         numbers: &[],
         flags: &[],
         only_json: &[],
+        needs: &[],
+        unless: None,
         needs_expect: false,
         options: &[],
         names_version: false,
@@ -110,6 +116,16 @@ impl Operation {
 
     const fn flags(mut self, all: &'static [&'static str]) -> Self {
         self.flags = all;
+        self
+    }
+
+    const fn needs(mut self, all: &'static [&'static str]) -> Self {
+        self.needs = all;
+        self
+    }
+
+    const fn unless(mut self, name: &'static str) -> Self {
+        self.unless = Some(name);
         self
     }
 
@@ -141,7 +157,9 @@ pub const OPERATIONS: &[Operation] = &[
         Run::Version,
         Refs::None,
     ),
-    op("init", "領域と、最初の管理者を作る", Run::Init, Refs::None).texts(&["admin_name"]),
+    op("init", "領域と、最初の管理者を作る", Run::Init, Refs::None)
+        .texts(&["admin_name"])
+        .needs(&["admin_name"]),
     op(
         "backup create",
         "控えを作る。to があれば、ほかの場所に書く",
@@ -212,7 +230,8 @@ pub const OPERATIONS: &[Operation] = &[
         "担当のTaskと、始められない理由",
         Run::Read(show::next),
         Refs::None,
-    ),
+    )
+    .needs(&["as"]),
     op(
         "redact",
         "誤って書いた本文を消す。消す文字列は、標準入力から渡す",
@@ -220,14 +239,17 @@ pub const OPERATIONS: &[Operation] = &[
         Refs::None,
     )
     .texts(&["reason", "target"])
-    .options(&["match", "count"]),
+    .options(&["match", "count"])
+    .needs(&["reason"])
+    .unless("dry-run"),
     op(
         "export",
         "すべての内容を、1行に1件のJSONで、ファイルに書き出す",
         Run::Act(export::run),
         Refs::None,
     )
-    .texts(&["to"]),
+    .texts(&["to"])
+    .needs(&["to"]),
     op(
         "actor add",
         "人、エージェント、自動処理を登録する",
@@ -235,7 +257,8 @@ pub const OPERATIONS: &[Operation] = &[
         Refs::None,
     )
     .texts(&["name", "kind"])
-    .flags(&["admin"]),
+    .flags(&["admin"])
+    .needs(&["name", "kind"]),
     op(
         "actor edit",
         "Actorの名前、管理者の印、状態を変える",
@@ -258,7 +281,8 @@ pub const OPERATIONS: &[Operation] = &[
         Refs::None,
     )
     .texts(&["title", "summary", "parent", "external"])
-    .only_json(&["ai", "derived_from"]),
+    .only_json(&["ai", "derived_from"])
+    .needs(&["title"]),
     op(
         "project edit",
         "Projectの題、要点、親、状態を変える",
@@ -290,7 +314,8 @@ pub const OPERATIONS: &[Operation] = &[
         "assignee",
         "external",
     ])
-    .only_json(&["criteria", "projects", "ai", "derived_from"]),
+    .only_json(&["criteria", "projects", "ai", "derived_from"])
+    .needs(&["title"]),
     op(
         "goal edit",
         "目標の内容、達成条件、担当、結び付きを変える",
@@ -321,7 +346,8 @@ pub const OPERATIONS: &[Operation] = &[
         Refs::One,
     )
     .texts(&["criterion", "child"])
-    .flags(&["remove"]),
+    .flags(&["remove"])
+    .needs(&["criterion", "child"]),
     op(
         "goal assess",
         "条件を満たしたかを、根拠を付けて評価する",
@@ -329,7 +355,8 @@ pub const OPERATIONS: &[Operation] = &[
         Refs::One,
     )
     .texts(&["criterion", "result", "note"])
-    .only_json(&["evidence"]),
+    .only_json(&["evidence"])
+    .needs(&["criterion", "result"]),
     op(
         "goal achieve",
         "目標の達成を確定する",
@@ -344,14 +371,16 @@ pub const OPERATIONS: &[Operation] = &[
         Run::Change(make::goal_abandon),
         Refs::One,
     )
-    .texts(&["reason"]),
+    .texts(&["reason"])
+    .needs(&["reason"]),
     op(
         "goal reopen",
         "達成を取り消すか、中止した目標を戻す",
         Run::Change(make::goal_reopen),
         Refs::One,
     )
-    .texts(&["reason"]),
+    .texts(&["reason"])
+    .needs(&["reason"]),
     op(
         "task add",
         "作業を起票する",
@@ -378,7 +407,8 @@ pub const OPERATIONS: &[Operation] = &[
         "projects",
         "ai",
         "derived_from",
-    ]),
+    ])
+    .needs(&["title"]),
     op(
         "task edit",
         "作業の内容、担当、結び付きを変える",
@@ -423,7 +453,9 @@ pub const OPERATIONS: &[Operation] = &[
         Refs::One,
     )
     .texts(&["kind", "on", "text", "clear"])
-    .flags(&["blocks"]),
+    .flags(&["blocks"])
+    .needs(&["kind", "blocks"])
+    .unless("clear"),
     op(
         "task depend",
         "先の作業への依存を足す。remove で外す",
@@ -431,7 +463,8 @@ pub const OPERATIONS: &[Operation] = &[
         Refs::One,
     )
     .texts(&["on", "kind", "reason"])
-    .flags(&["remove"]),
+    .flags(&["remove"])
+    .needs(&["on", "kind"]),
     op(
         "task accept",
         "受入待ちの報告を受け入れ、作業を完了する",
@@ -440,7 +473,8 @@ pub const OPERATIONS: &[Operation] = &[
     )
     .texts(&["report", "note"])
     .flags(&["meets_current"])
-    .needs_expect(),
+    .needs_expect()
+    .needs(&["report"]),
     op(
         "task return",
         "受入待ちの報告を差し戻す",
@@ -448,14 +482,16 @@ pub const OPERATIONS: &[Operation] = &[
         Refs::One,
     )
     .texts(&["reason"])
-    .needs_expect(),
+    .needs_expect()
+    .needs(&["reason"]),
     op(
         "task correct",
         "受入を取り消し、作業中に戻す",
         Run::Change(make::task_correct),
         Refs::One,
     )
-    .texts(&["reason"]),
+    .texts(&["reason"])
+    .needs(&["reason"]),
     op(
         "task cancel",
         "作業を中止する",
@@ -464,7 +500,8 @@ pub const OPERATIONS: &[Operation] = &[
     )
     .texts(&["reason"])
     .flags(&["end_runs"])
-    .only_json(&["keep"]),
+    .only_json(&["keep"])
+    .needs(&["reason"]),
     op(
         "task reopen",
         "中止した作業を、下書きに戻す",
@@ -472,7 +509,8 @@ pub const OPERATIONS: &[Operation] = &[
         Refs::One,
     )
     .texts(&["reason"])
-    .flags(&["detach"]),
+    .flags(&["detach"])
+    .needs(&["reason"]),
     op(
         "question ask",
         "問いを尋ねる。questions に並べると、一つの組にする",
@@ -500,7 +538,9 @@ pub const OPERATIONS: &[Operation] = &[
         "questions",
         "ai",
         "derived_from",
-    ]),
+    ])
+    .needs(&["kind", "title", "text"])
+    .unless("questions"),
     op(
         "question edit",
         "問いの内容、選択肢、結び付きを変える",
@@ -518,7 +558,8 @@ pub const OPERATIONS: &[Operation] = &[
         Refs::One,
     )
     .texts(&["kind", "text"])
-    .only_json(&["evidence"]),
+    .only_json(&["evidence"])
+    .needs(&["kind", "text"]),
     op(
         "question conclude",
         "問いの答えを確定する。items に並べると、まとめて確定する",
@@ -529,28 +570,32 @@ pub const OPERATIONS: &[Operation] = &[
     .numbers(&["choice"])
     .flags(&["for_old_target"])
     .only_json(&["evidence", "items"])
-    .needs_expect(),
+    .needs_expect()
+    .unless("items"),
     op(
         "question defer",
         "問いを保留にする",
         Run::Change(make::question_defer),
         Refs::One,
     )
-    .texts(&["condition", "reason"]),
+    .texts(&["condition", "reason"])
+    .needs(&["condition"]),
     op(
         "question withdraw",
         "問いを取り下げる",
         Run::Change(make::question_withdraw),
         Refs::One,
     )
-    .texts(&["reason"]),
+    .texts(&["reason"])
+    .needs(&["reason"]),
     op(
         "question reopen",
         "終わったか保留の問いを、未解決に戻す",
         Run::Change(make::question_reopen),
         Refs::One,
     )
-    .texts(&["reason"]),
+    .texts(&["reason"])
+    .needs(&["reason"]),
     op(
         "run start",
         "実行を始める",
@@ -574,14 +619,16 @@ pub const OPERATIONS: &[Operation] = &[
         "external",
     ])
     .only_json(&["artifacts", "ai", "derived_from"])
-    .names_version(),
+    .names_version()
+    .needs(&["result", "summary", "body"]),
     op(
         "run settle",
         "報告の届かない実行の結果を決める",
         Run::Change(make::run_settle),
         Refs::One,
     )
-    .texts(&["to", "reason"]),
+    .texts(&["to", "reason"])
+    .needs(&["to", "reason"]),
     op(
         "artifact add",
         "成果物を登録する",
@@ -597,7 +644,8 @@ pub const OPERATIONS: &[Operation] = &[
         "availability",
         "external",
     ])
-    .only_json(&["made_from", "ai", "derived_from"]),
+    .only_json(&["made_from", "ai", "derived_from"])
+    .needs(&["title", "kind"]),
     op(
         "artifact version",
         "成果物に新しい版を足す。内容が今の版と同じなら、状態だけを変える",
@@ -605,7 +653,8 @@ pub const OPERATIONS: &[Operation] = &[
         Refs::One,
     )
     .texts(&["place", "digest", "availability"])
-    .only_json(&["made_from"]),
+    .only_json(&["made_from"])
+    .needs(&["place"]),
     // 項目の `as` は、操作する人の `--as` と重なるので、JSONでだけ渡せる
     op(
         "artifact integrated",
@@ -615,7 +664,8 @@ pub const OPERATIONS: &[Operation] = &[
     )
     .texts(&["into"])
     .only_json(&["as"])
-    .names_version(),
+    .names_version()
+    .needs(&["into", "as"]),
     op(
         "doc add",
         "文書を足す",
@@ -623,7 +673,8 @@ pub const OPERATIONS: &[Operation] = &[
         Refs::None,
     )
     .texts(&["title", "body", "summary", "state", "external"])
-    .only_json(&["projects", "ai", "derived_from"]),
+    .only_json(&["projects", "ai", "derived_from"])
+    .needs(&["title", "body"]),
     op(
         "doc revise",
         "文書を直す。本文を変えると、新しい版になる",
@@ -639,21 +690,24 @@ pub const OPERATIONS: &[Operation] = &[
         Run::Change(make::link_add),
         Refs::One,
     )
-    .texts(&["to", "role"]),
+    .texts(&["to", "role"])
+    .needs(&["to", "role"]),
     op(
         "link remove",
         "結び付きを外す",
         Run::Change(make::link_remove),
         Refs::One,
     )
-    .texts(&["to", "role"]),
+    .texts(&["to", "role"])
+    .needs(&["to", "role"]),
     op(
         "review",
         "自分の判断として代わりに記録されたものを、認めるか、取り消す",
         Run::Change(make::review),
         Refs::None,
     )
-    .only_json(&["items"]),
+    .only_json(&["items"])
+    .needs(&["items"]),
     op(
         "visibility",
         "公開範囲を変える",
@@ -670,14 +724,16 @@ pub const OPERATIONS: &[Operation] = &[
         Refs::One,
     )
     .texts(&["right", "to", "on_behalf_of"])
-    .flags(&["may_delegate"]),
+    .flags(&["may_delegate"])
+    .needs(&["right", "to"]),
     op(
         "grant revoke",
         "任せた権利を取り消すか、返す",
         Run::Change(make::grant_revoke),
         Refs::Inside,
     )
-    .texts(&["grant", "reason"]),
+    .texts(&["grant", "reason"])
+    .needs(&["grant"]),
     op(
         "grant take-over",
         "管理者が、対象の権利を引き取る",
@@ -708,7 +764,8 @@ pub const OPERATIONS: &[Operation] = &[
         "自分の番のもの。答える問い、受入と達成の判断、確かめる代理の記録。--as が要る",
         Run::Read(show::inbox),
         Refs::None,
-    ),
+    )
+    .needs(&["as"]),
     op(
         "changes",
         "位置の後に変わったものを読む。--after がなければ、今の位置だけを示す",
@@ -762,7 +819,8 @@ pub fn init(call: &Call) -> Result<Reply, Refusal> {
     let admin_name = fields.line("admin_name", TITLE)?.unwrap_or_default();
     fields.finish()?;
     if admin_name.trim().is_empty() {
-        return Err(Reason::Missing(Item::AdminName).into());
+        let own = Refusal::from(Reason::Missing(Item::AdminName));
+        return Err(own.with_ways(call.args.operation, |_| false));
     }
     let reader = reader_only(call.reader_arg()?)?;
     let conversation = ValueFile::read().conversation;

@@ -10,6 +10,7 @@ use wmh_rules::reject::{Input, Needed, Reason, Reject, Stop};
 use wmh_rules::rows::{ReportState, Right};
 use wmh_store::{ChangeError, ConfigError, StoreError, Trouble};
 
+use crate::about::about;
 use crate::args::way;
 use crate::ops::Operation;
 use crate::reply::reference;
@@ -70,6 +71,45 @@ impl Refusal {
             missing: vec![(field.into(), hint.into())],
             ..Self::invalid(message)
         }
+    }
+
+    /// 足りない項目に、渡し方を足す。`has` は、その項目を渡されたか
+    pub fn with_ways(mut self, operation: &Operation, has: impl Fn(&str) -> bool) -> Self {
+        let inside = operation.unless.filter(|own| {
+            let listed = operation.only_json.contains(own);
+            listed && has(own)
+        });
+        for (field, hint) in &mut self.missing {
+            let known = [
+                operation.texts,
+                operation.numbers,
+                operation.flags,
+                operation.only_json,
+            ];
+            let known = known.into_iter().flatten().any(|own| own == field);
+            let way = match (&**field, inside) {
+                (field, Some(list)) if field != list && (known || field == "expect") => {
+                    format!("{list} の1件ごとに、{field} を書く")
+                }
+                ("expect", _) => "--expect <rev> で渡す。rev は、show <対象> で分かる".into(),
+                // 足りないのは、ほかの製品のものに添える値
+                ("derived_from", _) => {
+                    r#"参照に、値を添える。形は {"ref": "<参照>", "ai": {"all": "allow"}, "external": "none"}"#.into()
+                }
+                ("source", _) => "--source で渡す".into(),
+                (field, _) if known => {
+                    let own = about(operation.name, field);
+                    // どこを見れば分かるかが書いてあれば、それも示す
+                    match own.contains("にある") || own.contains("list の") {
+                        true => format!("{}（{own}）", way(operation.name, field)),
+                        false => way(operation.name, field),
+                    }
+                }
+                _ => continue,
+            };
+            *hint += &format!("。{way}");
+        }
+        self
     }
 
     pub fn exit_code(&self) -> u8 {
@@ -223,7 +263,12 @@ impl From<ChangeError> for Refusal {
 }
 
 /// 規則が断った変更。`items` に並べるものの呼び名と、断った後にできることは、操作ごとに違う
-pub fn refused(operation: &Operation, op: &Op, error: ChangeError) -> Refusal {
+pub fn refused(
+    operation: &Operation,
+    op: &Op,
+    error: ChangeError,
+    has: impl Fn(&str) -> bool,
+) -> Refusal {
     let reason = match &error {
         ChangeError::Refused(reject) => Some(reject.reason),
         _ => None,
@@ -300,12 +345,17 @@ pub fn refused(operation: &Operation, op: &Op, error: ChangeError) -> Refusal {
             format!("同じ{listed}を、2回以上並べている"),
             format!("{listed}を、1回ずつ並べる"),
         ),
+        Some(Reason::Missing(_)) => return own.with_ways(operation, has),
         _ => return own,
     };
-    Refusal {
+    let own = Refusal {
         message,
         missing: vec![(Input::Items.name().into(), hint)],
         ..own
+    };
+    match reason {
+        Some(Reason::Missing(_)) => own.with_ways(operation, has),
+        _ => own,
     }
 }
 

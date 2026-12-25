@@ -211,6 +211,36 @@ fn long(name: &str) -> String {
     name.replace('_', "-")
 }
 
+/// 必ず要る項目か指定に付ける説明。要らないものは `None`。`name` は、JSONでだけ渡す項目なら `json` を真にする。
+/// 項目の `as` と、操作する人の `--as` を分けるため
+fn demand(operation: &Operation, name: &str, json: bool) -> Option<String> {
+    let changes = matches!(
+        operation.run,
+        Run::Act(_) | Run::Change(_) | Run::ChangeEach(_)
+    );
+    if name == "as" && !json {
+        let needs = changes || operation.needs.contains(&name);
+        return needs.then(|| "必ず要る（人でなければ、WMH_ACTOR でも渡せる）".into());
+    }
+    let needs = operation.needs.contains(&name) || name == "expect" && operation.needs_expect;
+    needs.then(|| match operation.unless {
+        None => "必ず要る".into(),
+        Some(other) if operation.only_json.contains(&other) => {
+            format!("必ず要る（{other} に並べるときは、1件ごとに書く）")
+        }
+        Some(other) => format!("必ず要る（--{other} のときは要らない）"),
+    })
+}
+
+/// 使い方に出す説明。必ず要るものには、その印を付ける
+fn told(operation: &Operation, name: &str, json: bool) -> String {
+    let own = about(operation.name, name);
+    match demand(operation, name, json) {
+        Some(demand) => format!("{own}。{demand}"),
+        None => own.into(),
+    }
+}
+
 /// 項目 `item` を、操作 `op` に渡す書き方
 pub fn way(op: &str, item: &str) -> String {
     let own = OPERATIONS.iter().find(|own| own.name == op);
@@ -362,7 +392,9 @@ fn overview(group: &str) -> String {
         all = OPERATIONS.iter().collect();
     }
     let mut out = String::from("使い方: wmh <操作> [対象] [指定]\n\n操作:\n");
-    let rows = all.iter().map(|own| (own.name.to_owned(), own.about));
+    let rows = all
+        .iter()
+        .map(|own| (own.name.to_owned(), own.about.into()));
     table(&mut out, rows.collect());
     out + "\n操作ごとの使い方: wmh <操作> --help"
 }
@@ -377,12 +409,18 @@ fn usage(operation: &Operation) -> String {
     let (name, about_it) = (operation.name, operation.about);
     let mut out = format!("{about_it}\n\n使い方: wmh {name}{target} [指定]\n");
     let reads = matches!(operation.run, Run::Read(_) | Run::Version);
-    let value = |own: &&str| (format!("--{} <値>", long(own)), about(name, own));
+    let value = |own: &&str| {
+        let told = told(operation, own, false);
+        (format!("--{} <値>", long(own)), told)
+    };
     let valued = operation.texts.iter().chain(operation.numbers);
     let mut items: Vec<_> = valued.map(value).collect();
     items.extend(operation.flags.iter().map(|own| {
         let values = if reads { "" } else { " [yes|no]" };
-        (format!("--{}{values}", long(own)), about(name, own))
+        (
+            format!("--{}{values}", long(own)),
+            told(operation, own, false),
+        )
     }));
     if !reads && !items.is_empty() {
         out += "\n項目（--input のJSONでも渡せる。名前の - は _ にする）:\n";
@@ -391,13 +429,13 @@ fn usage(operation: &Operation) -> String {
     if !operation.only_json.is_empty() {
         out += "\nJSONでだけ渡せる項目と、その形（--input で渡す）:\n";
         let all = operation.only_json.iter();
-        let all = all.map(|own| ((*own).to_owned(), about(name, own)));
+        let all = all.map(|own| ((*own).to_owned(), told(operation, own, true)));
         table(&mut out, all.collect());
     }
     let (options, switches) = common(operation);
     items.extend(operation.options.iter().chain(options).map(value));
     let switches = switches.iter().chain(&["json", "help"]);
-    items.extend(switches.map(|own| (format!("--{own}"), about(name, own))));
+    items.extend(switches.map(|own| (format!("--{own}"), about(name, own).into())));
     items.push(value(&"space"));
     out += "\n指定:\n";
     table(&mut out, items);
@@ -405,7 +443,7 @@ fn usage(operation: &Operation) -> String {
 }
 
 /// 名前と説明を、説明の始まりをそろえて並べる
-fn table(out: &mut String, rows: Vec<(String, &str)>) {
+fn table(out: &mut String, rows: Vec<(String, String)>) {
     // `値` は、端末で2文字分の幅を取る
     let width = |own: &str| {
         own.chars()

@@ -147,7 +147,16 @@ const EACH: &[(&str, &str, &str)] = &[
     ("question edit", "text", "問いの文"),
     ("question answer", "kind", "answer、counter（質問を返す）"),
     ("question answer", "text", "答えか、質問の文"),
-    ("question conclude", "text", "答えの文"),
+    (
+        "question conclude",
+        "choice",
+        "選択肢の番号。1から。text か、どちらかは要る",
+    ),
+    (
+        "question conclude",
+        "text",
+        "答えの文。choice か、どちらかは要る",
+    ),
     (
         "question conclude",
         "items",
@@ -195,7 +204,22 @@ const EACH: &[(&str, &str, &str)] = &[
         "to",
         "控えを書くフォルダ。省くと、いつもの場所",
     ),
+    (
+        "backup restore",
+        "backup",
+        "控えの番号。backup list の id。place か、どちらかは要る",
+    ),
     ("backup restore", "place", "ほかの場所の控えのファイル"),
+    (
+        "visibility",
+        "ai",
+        r#"{"all": "allow", "except": {"codex": "deny"}}。external か、どちらかは要る"#,
+    ),
+    (
+        "visibility",
+        "external",
+        "外に出してよいか。none、limited、public。ai か、どちらかは要る",
+    ),
     ("export", "to", "書き出すファイル。まだない名前"),
     ("list", "state", "状態。コンマで区切って、いくつでも"),
     (

@@ -1175,6 +1175,27 @@ fn refusals_tell_only_what_can_be_done_next() {
         &["goal edit の --assignee", "達成条件", "--input"],
     );
 
+    // 渡し方の見本は、参照を入れれば、そのまま通る
+    let to = "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=1";
+    let own = json!({"title": "題", "body": "文", "derived_from": [to]});
+    let own = no(&worker, "doc add", &[], own, "invalid_input");
+    let hint = own["missing"][0]["message"].as_str().unwrap();
+    let shape = hint.split_once("形は ").unwrap().1.replace("<参照>", to);
+    let shape: Value = serde_json::from_str(&shape).unwrap();
+    worker.make(
+        "doc add",
+        &[],
+        json!({"title": "題", "body": "文", "derived_from": [shape]}),
+    );
+    // 値の分かる所も示す
+    let own = human.refused(
+        "goal achieve",
+        &[&[&goal[..]][..], &me].concat(),
+        None,
+        "invalid_input",
+    );
+    check(own, json!([]), &["--expect <rev>", "show <対象>"]);
+
     // 尋ねる前の問いは、取り下げられない
     let ask = |more: Value| {
         let mut own = json!({"kind": "decide", "title": "問い", "text": "文", "to": person,

@@ -17,8 +17,10 @@ pub fn run(call: &Call) -> Result<Reply, Refusal> {
     let to = fields.text("to")?;
     fields.finish()?;
     let to = to.filter(|own| !own.trim().is_empty());
-    let to =
-        to.ok_or_else(|| Refusal::lacking("to", "書き出すファイルがない", "まだないファイル"))?;
+    let to = to.ok_or_else(|| {
+        let own = Refusal::lacking("to", "書き出すファイルがない", "まだないファイル");
+        own.with_ways(call.args.operation, |_| false)
+    })?;
     let (request, store) = (call.request()?, call.store()?);
     let (source, conversation) = (request.source.as_ref(), &request.conversation);
     if let Some(refusal) = call.secret(&content["fields"], source, conversation) {

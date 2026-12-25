@@ -208,7 +208,8 @@ impl Call {
             }
             Some(all) => all.iter().map(|(own, rev)| (own.as_str(), *rev)).collect(),
         };
-        let op = made(&targets)?;
+        let has = |name: &str| fields.has(name);
+        let op = made(&targets).map_err(|own| own.with_ways(operation, has))?;
         let named = fields.named_versions();
         let (request, store) = (self.request()?, self.store()?);
         let (input, mut ids) = (
@@ -249,7 +250,7 @@ impl Call {
         match secret.filter(|_| stopped.get()) {
             Some(refusal) => Err(refusal),
             None => {
-                let mut reply = changed(done.map_err(|error| refused(operation, &op, error))?);
+                let mut reply = changed(done.map_err(|error| refused(operation, &op, error, has))?);
                 if let (Op::Review(review), false) = (&op, self.args.has("dry-run")) {
                     let told = show::remedies(&store, &request.given, review);
                     reply.warnings.extend(told);

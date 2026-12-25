@@ -23,7 +23,8 @@ pub fn run(call: &Call) -> Result<Reply, Refusal> {
     let reason = reason.filter(|own| !own.trim().is_empty());
     if reason.is_none() && !looks {
         let hint = "なぜ消すか。消す文字列は書かない";
-        return Err(Refusal::lacking("reason", "理由がない", hint));
+        let own = Refusal::lacking("reason", "理由がない", hint);
+        return Err(own.with_ways(call.args.operation, |_| false));
     }
     let words = match (given, &target) {
         (Some("-"), None) if call.args.value("input") == Some("-") => {
