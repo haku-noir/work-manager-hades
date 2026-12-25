@@ -28,6 +28,7 @@ pub fn sends(value: &Audience, reader: &Reader) -> bool {
     let mut providers = ["claude", "codex", "other", "newcomer"].iter();
     match reader {
         Reader::Human => true,
+        Reader::Within(_) => unreachable!("操作する人の指定からは作らない"),
         Reader::Index => providers.any(|to| allows(value, to)),
         Reader::AnyAi => providers.all(|to| allows(value, to)),
         Reader::Ai(provider) => allows(value, provider.as_str()),

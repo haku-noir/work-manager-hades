@@ -123,10 +123,15 @@ fn search(
     let mut hits: BTreeMap<Obj, Hit> = BTreeMap::new();
     let mut stopped = None;
     let hit = |body: &str| words.within(body).next().is_some();
+    // 当たった所は、対象の値を付けて返すので、それより厳しい文章は使わない
+    let inside = known
+        .iter()
+        .map(|(obj, own)| (*obj, reader.within(&own.audience)));
+    let inside: BTreeMap<Obj, Reader> = inside.collect();
     view.search(kind, hit, |obj, field, id, body| {
-        if stopped.is_some() || !known.contains_key(&obj) {
+        let Some(reader) = inside.get(&obj).filter(|_| stopped.is_none()) else {
             return;
-        }
+        };
         let value = match text_value(view, id) {
             Ok(value) if value.readable(reader) => value,
             Ok(_) => return,

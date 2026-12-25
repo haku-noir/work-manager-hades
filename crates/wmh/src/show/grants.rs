@@ -4,7 +4,7 @@ use serde_json::json;
 use wmh_rules::ids::{ActorId, Ulid};
 use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::rows::Handed;
-use wmh_rules::{Power, View, caller, in_force, readable};
+use wmh_rules::{Audience, Power, View, caller, in_force, readable};
 
 use super::list::Paging;
 use super::page::{Page, actor_ref, broken};
@@ -26,7 +26,8 @@ pub fn grants(call: &Call) -> Result<Reply, Refusal> {
     reply.untold = to.is_some();
     store.read(|view| {
         let reader = caller(view, &given)?.reader;
-        let page = Page::new(view, &reader);
+        // 文章も参照も通さない
+        let page = Page::new(view, &reader, &Audience::unrestricted());
         let sends = |own: &Handed| -> Result<bool, Refusal> {
             let object = view.object(own.on().into())?.ok_or_else(broken)?;
             Ok(readable(view, &object, &reader)?)

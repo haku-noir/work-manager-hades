@@ -59,7 +59,7 @@ pub fn brief(call: &Call) -> Result<Reply, Refusal> {
 
 /// 読む相手に見える、まだ満たしたと言えない条件の一つ。送れない根拠が崩れていることは、含めない（WMH-17）
 pub fn left(view: &DbView, reader: &Reader, own: &Goal) -> Result<Option<CriterionId>, Refusal> {
-    let mut page = Page::new(view, reader);
+    let mut page = Page::new(view, reader, &own.now.held.audience);
     let def = page.goal_shown(own, None)?;
     let all = criteria(&mut page, own, &def)?.into_iter();
     let mut all = all.filter(|own| own["result"] != "met" || own["needs_recheck"] == true);
@@ -104,8 +104,9 @@ fn open(
     {
         return Err(Refusal::on(Reason::NotFound, obj, Some(version)));
     }
-    let mut page = Page::new(view, reader);
-    page.add(&audience_of(view, &object)?);
+    let audience = audience_of(view, &object)?;
+    let mut page = Page::new(view, reader, &audience);
+    page.add(&audience);
     let mut all = Sections::default();
     let title = page.title(&object)?.ok_or_else(broken)?;
     all.text("title", Some(title));
@@ -167,7 +168,7 @@ fn task(
     all.items("acceptors", people(page, "acceptors", acceptors)?);
 
     let mut waits = Vec::new();
-    let standing = shown_standing(view, page.reader, own.id)?;
+    let standing = shown_standing(view, &page.reader, own.id)?;
     if standing.hides() {
         page.hide("waits");
     }
@@ -244,7 +245,7 @@ fn criteria(page: &mut Page, own: &Goal, def: &GoalDef) -> Result<Vec<Value>, Re
         let last = view.assessment(*id, *revision)?;
         let result = last.as_ref().map_or(Assessed::Unknown, |own| own.result);
         // 数だけを返すので、根拠の文字は、返すものの値に入れない
-        let (mut apart, mut evidence) = (Page::new(view, page.reader), 0);
+        let (mut apart, mut evidence) = (page.apart(), 0);
         for (id, _) in last.iter().flat_map(|own| &own.evidence) {
             evidence += usize::from(apart.cited("evidence", *id)?.is_some());
         }
@@ -252,7 +253,7 @@ fn criteria(page: &mut Page, own: &Goal, def: &GoalDef) -> Result<Vec<Value>, Re
             .iter()
             .filter(|own| (own.id, own.revision) == (*id, *revision));
         let fallen = match now.next() {
-            Some(own) => !own.recheck_for(view, page.reader)?.is_empty(),
+            Some(own) => !own.recheck_for(view, &page.reader)?.is_empty(),
             None => false,
         };
         criteria.push(json!({

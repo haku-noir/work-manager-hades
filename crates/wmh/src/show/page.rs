@@ -156,7 +156,7 @@ pub fn open(
     };
     // 本文をまとめて消した版も、同じに示す。一部だけを消したものは、残りを返す
     let lost = lost || view.is_emptied(obj, version.or(versions.now))?;
-    let mut page = Page::new(view, reader);
+    let mut page = Page::new(view, reader, &value);
     page.add(&value);
     let title = page.title(&object)?;
     let Some(title) = title else {
@@ -219,7 +219,8 @@ fn actor(own: &Actor) -> Value {
 /// 1件を書き出す間の、返す文章の値と、伏せた項目
 pub struct Page<'a, 'b> {
     pub view: &'a DbView<'b>,
-    pub reader: &'a Reader,
+    /// 索引に返すときは、1件の値の内側だけを読む相手
+    pub reader: Reader,
     pub values: Vec<Ai>,
     /// 返す中身のすべてを合わせた値。まだ何も返していなければ、制限しない
     pub whole: Audience,
@@ -227,10 +228,12 @@ pub struct Page<'a, 'b> {
 }
 
 impl<'a, 'b> Page<'a, 'b> {
-    pub fn new(view: &'a DbView<'b>, reader: &'a Reader) -> Self {
+    /// `item` は、1件に付けて返す値。値を付けない操作では、参照する対象の値。索引を作る製品は、その値だけを見て
+    /// 後から絞るので、それより厳しいものは、送れないものと同じに扱う（WMH-17）
+    pub fn new(view: &'a DbView<'b>, reader: &Reader, item: &Audience) -> Self {
         Self {
             view,
-            reader,
+            reader: reader.within(item),
             values: Vec::new(),
             whole: Audience::unrestricted(),
             hidden: Vec::new(),
@@ -289,7 +292,7 @@ impl<'a, 'b> Page<'a, 'b> {
 
     pub fn can_read(&self, obj: Obj) -> Result<bool, Refusal> {
         let object = self.view.object(obj)?.ok_or_else(broken)?;
-        Ok(readable(self.view, &object, self.reader)?)
+        Ok(readable(self.view, &object, &self.reader)?)
     }
 
     /// 文章。送れなければ、伏せて項目の名前を残す。
@@ -303,7 +306,7 @@ impl<'a, 'b> Page<'a, 'b> {
     ) -> Result<Option<String>, Refusal> {
         let Some(id) = id else { return Ok(None) };
         let value = text_value(self.view, id)?;
-        if !value.readable(self.reader) {
+        if !value.readable(&self.reader) {
             self.hide(name);
             return Ok(None);
         }
@@ -599,7 +602,7 @@ impl<'a, 'b> Page<'a, 'b> {
 
     /// 送れない相手に何かが起きたことは、伏せた印も付けずに省く
     fn needs_recheck(&self, goal: GoalId, own: &CriterionStanding) -> Result<Vec<Value>, Refusal> {
-        let all = own.recheck_for(self.view, self.reader)?.into_iter();
+        let all = own.recheck_for(self.view, &self.reader)?.into_iter();
         let all = all.map(|own| {
             let (code, on, version) = match own {
                 Recheck::ChildReopened(id) => ("child_reopened", id.into(), None),
@@ -630,7 +633,7 @@ impl<'a, 'b> Page<'a, 'b> {
         let children = self.tied_by_others(children)?;
         let projects = view.projects(obj)?.into_iter().map(Obj::from);
         let runs = view.runs_of(own.id)?.into_iter().map(Obj::from);
-        let standing = shown_standing(view, self.reader, own.id)?;
+        let standing = shown_standing(view, &self.reader, own.id)?;
         Ok(json!({
             "requester": now.held.requester.map(actor_ref), "owner": actor_ref(now.held.owner),
             "created_by": actor_ref(own.made.by), "created_at": rfc3339(own.made.at),
@@ -931,7 +934,13 @@ impl<'a, 'b> Page<'a, 'b> {
 
     /// 1件だけを書き出す頁。伏せた項目を、全体でなく、その1件に示すときに使う。終わったら [`Page::absorb`] に渡す
     pub fn apart(&self) -> Self {
-        Self::new(self.view, self.reader)
+        Self {
+            view: self.view,
+            reader: self.reader.clone(),
+            values: Vec::new(),
+            whole: Audience::unrestricted(),
+            hidden: Vec::new(),
+        }
     }
 
     /// 1件だけの頁に出したものの値を合わせ、伏せた項目があれば、その1件の直下に示す

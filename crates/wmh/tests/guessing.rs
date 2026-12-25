@@ -2086,3 +2086,320 @@ fn wmh_17_closing_tells_only_how_many_unseen_ones_follow() {
         );
     }
 }
+
+// ---- 索引を作る製品 ----
+
+/// `at` に、`value` の中の、文字と真を足す。伏せた項目の名前、値、数は、送れない中身ではないので除く
+fn leaves(value: &Value, at: &str, out: &mut BTreeSet<(String, String)>) {
+    match value {
+        Value::Object(all) => {
+            for (name, own) in all {
+                if !["hidden", "ai", "external"].contains(&name.as_str()) {
+                    leaves(own, &format!("{at}.{name}"), out);
+                }
+            }
+        }
+        Value::Array(all) => all.iter().for_each(|own| leaves(own, at, out)),
+        Value::String(own) => _ = out.insert((at.into(), own.clone())),
+        Value::Bool(true) => _ = out.insert((at.into(), "true".into())),
+        _ => {}
+    }
+}
+
+/// 付いた値だけを見て、`codex` に送れるとみなすか。索引を作る製品がすることと同じ
+fn sends_codex(ai: &Value) -> bool {
+    ai["except"].get("codex").unwrap_or(&ai["all"]) == "allow"
+}
+
+impl Twin {
+    fn to_index(&self, op: &str, args: &[&str]) -> Value {
+        let who = Obj::from(self.world.actors[4]).to_string();
+        let args = [args, &["--as", &who]].concat();
+        let caller = self.place.with(&[("WMH_FOR", "index")]);
+        caller.call(op, &args, None)
+    }
+
+    /// 公開範囲のある対象のそれぞれを、`seed` で決まる値に変える
+    fn shuffle(&mut self, mut seed: u64) {
+        let ai = |all: Permission, names: &[&str]| {
+            let other = match all {
+                Permission::Allow => Permission::Deny,
+                Permission::Deny => Permission::Allow,
+            };
+            let names = names.iter().map(|name| Provider::parse(name).unwrap());
+            Ai::new(all, names.map(|name| (name, other)).collect())
+        };
+        let all: Vec<Obj> = self.names.values().copied().collect();
+        for obj in all {
+            let mut pick = |many: u64| {
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                (seed >> 33) % many
+            };
+            // 広く送れるものを多くして、結んだ相手だけが厳しい組を増やす
+            let value = match pick(8) {
+                0..=3 => everyone(),
+                4 | 5 => codex_no(),
+                6 => ai(Permission::Allow, &["gemini"]),
+                _ => ai(Permission::Deny, &["codex", "claude"]),
+            };
+            let external = [External::None, External::None, External::Public][pick(3) as usize];
+            self.minute += 1;
+            self.act(
+                U,
+                false,
+                Op::Visibility(Visibility {
+                    targets: vec![(obj, None)],
+                    ai: Some(value),
+                    external: Some(external),
+                    linked: Some(false),
+                    reason: None,
+                }),
+            );
+        }
+    }
+
+    /// 索引に返した1件ずつが、付いた値（なければ、参照する対象の値）で `codex` に絞っても、`codex` が直に読める
+    /// ものだけになる。比べた件数を返す
+    fn check_index(&self) -> usize {
+        let names: Vec<(String, Kind)> = self
+            .names
+            .values()
+            .map(|own| (own.to_string(), own.kind))
+            .collect();
+        let shown = self.to_index("show", &names.iter().map(|own| &*own.0).collect::<Vec<_>>());
+        let items = shown["data"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), names.len());
+        let open: BTreeSet<&str> = items
+            .iter()
+            .filter(|own| own["status"] == "ok" && sends_codex(&own["ai"]))
+            .map(|own| own["ref"].as_str().unwrap())
+            .collect();
+        let sends = |own: &Value| {
+            let on = own.as_str().unwrap();
+            open.contains(on.split('@').next().unwrap())
+        };
+        let mut count = 0;
+        // 同じものを同じ操作で開いて、項目ごとに比べる
+        let mut compare = |op: &str, args: &[&str], one: &Value, two: &Value| {
+            let (mut got, mut may) = (BTreeSet::new(), BTreeSet::new());
+            leaves(one, "", &mut got);
+            leaves(two, "", &mut may);
+            if one["hidden"]
+                .as_array()
+                .is_some_and(|own| own.contains(&json!("title")))
+            {
+                got.retain(|own| own != &(".title".into(), "報告".into()));
+            }
+            let more: Vec<_> = got.difference(&may).collect();
+            assert!(more.is_empty(), "{op} {args:?}: {more:?}");
+            count += 1;
+        };
+        for (on, kind) in &names {
+            for op in ["show", "resolve", "history", "brief", "diff", "task check"] {
+                let fits = match op {
+                    "brief" => matches!(kind, Kind::Goal | Kind::Task),
+                    "task check" => *kind == Kind::Task,
+                    "diff" => matches!(kind, Kind::Doc | Kind::Artifact),
+                    _ => true,
+                };
+                if !fits || !open.contains(on.as_str()) {
+                    continue;
+                }
+                let versions = [format!("{on}@1"), format!("{on}@2")];
+                let args = match op {
+                    "diff" => versions.iter().map(String::as_str).collect(),
+                    _ => vec![on.as_str()],
+                };
+                let (one, two) = (self.to_index(op, &args), self.see(op, &args));
+                // 版が一つだけのもの
+                if op == "diff" && one["ok"] == false {
+                    continue;
+                }
+                assert_eq!(
+                    (&one["ok"], &two["ok"]),
+                    (&json!(true), &json!(true)),
+                    "{op} {on}"
+                );
+                let item = |own: &Value| match own["data"]["items"].as_array() {
+                    Some(all) => all[0].clone(),
+                    None => own["data"].clone(),
+                };
+                compare(op, &args, &item(&one), &item(&two));
+            }
+            if !open.contains(on.as_str()) {
+                continue;
+            }
+            let (one, two) = (self.to_index("links", &[on]), self.see("links", &[on]));
+            for own in one["data"]["items"].as_array().unwrap() {
+                if sends(&own["ref"]) {
+                    let place = |own: &Value| json!([own["ref"], own["role"], own["to"]]);
+                    let mut all = two["data"]["items"].as_array().unwrap().iter();
+                    let same = all.find(|two| place(two) == place(own));
+                    compare("links", &[on], own, same.unwrap_or(&Value::Null));
+                }
+            }
+        }
+        for kind in Kind::ALL {
+            let args = [kind.name(), "--limit", "200"];
+            let (one, two) = (self.to_index("list", &args), self.see("list", &args));
+            let direct = two["data"]["items"].as_array().unwrap();
+            for own in one["data"]["items"].as_array().unwrap() {
+                if sends_codex(&own["ai"]) {
+                    let same = direct.iter().find(|two| two["ref"] == own["ref"]);
+                    compare("list", &args, own, same.unwrap_or(&Value::Null));
+                }
+            }
+        }
+        // 当たった所は、索引と `codex` で違ってよいので、`codex` が直に読めるどれかの文章の中にあるかを見る
+        let mut corpus = String::new();
+        for (on, _) in &names {
+            for op in ["show", "history"] {
+                corpus += &self.see(op, &[on]).to_string();
+            }
+        }
+        let known = |own: &str| {
+            let own = own.trim_matches('…');
+            let own = serde_json::to_string(own).unwrap();
+            corpus.contains(&own[1..own.len() - 1])
+        };
+        // 「別の言葉」は、送れない文章にだけある
+        for word in ["共通語", "別の言葉", "見える", "本文", "条件", "理由"] {
+            let args = [
+                word,
+                "--kind",
+                "decision,report,doc,goal,task,question",
+                "--all",
+            ];
+            let got = self.to_index("find", &[&args[..], &["--limit", "200"]].concat());
+            for own in got["data"]["items"].as_array().unwrap() {
+                if sends_codex(&own["ai"]) {
+                    let excerpt = own["hit"]["excerpt"].as_str().unwrap();
+                    assert!(known(excerpt), "find {word}: {own}");
+                    let title = own["title"].as_str().unwrap();
+                    assert!(title == "報告" || known(title), "find {word}: {own}");
+                    count += 1;
+                }
+            }
+        }
+        // 値の付かない変化は、参照する対象の値で絞る
+        let now = self.to_index("changes", &[])["data"]["position"].clone();
+        let mut after = format!("{}:0", now.as_str().unwrap().split_once(':').unwrap().0);
+        loop {
+            let got = self.to_index("changes", &["--after", &after, "--limit", "200"]);
+            for own in got["data"]["items"].as_array().unwrap() {
+                if let Some(source) = own["source"].as_str().filter(|_| sends(&own["ref"])) {
+                    assert!(known(source), "changes: {own}");
+                    count += 1;
+                }
+            }
+            match got["more"]["next"].as_str() {
+                Some(next) => after = next.into(),
+                None => break,
+            }
+        }
+        count
+    }
+}
+
+/// WMH-17。索引に返す1件は、付いた値だけで後から絞っても、送れない文章と参照が残らない
+#[test]
+fn wmh_17_what_the_index_gets_is_covered_by_its_value() {
+    let flags: [&[&str]; 3] = [
+        &[
+            "texts",
+            "alt",
+            "mid_docs",
+            "mid_upper",
+            "mid_child",
+            "fix",
+            "fixed",
+        ],
+        &["texts", "alt", "mid_run", "ht_done", "hq_done", "hr_fallen"],
+        &[
+            "mid_low",
+            "late_child",
+            "mid_subproject",
+            "mid_docs",
+            "hn_new",
+        ],
+    ];
+    std::thread::scope(|scope| {
+        for (seed, flags) in (1..).zip(flags.iter().cycle().take(6)) {
+            scope.spawn(move || {
+                let mut own = Twin::build(flags);
+                own.shuffle(seed);
+                // 会話の値が厳しいときに作った文書の、発端の文字。文書だけを緩めても、厳しいまま残る
+                own.minute += 1;
+                own.talk = Conversation::Value(codex_no());
+                own.source = Some("file:別の場所.md".into());
+                let add = Op::DocAdd(DocAdd {
+                    title: "発端のある文書".into(),
+                    summary: None,
+                    body: "本文".into(),
+                    state: Some(DocState::Current),
+                    projects: vec![],
+                    ai: None,
+                    external: None,
+                    derived_from: vec![],
+                });
+                let made = own.make("Xs", K, false, add);
+                let loosen = Op::Visibility(Visibility {
+                    targets: vec![(made, None)],
+                    ai: Some(everyone()),
+                    external: None,
+                    linked: Some(false),
+                    reason: None,
+                });
+                own.act(U, false, loosen);
+                let count = own.check_index();
+                assert!(count > 100, "{seed}: {count}");
+            });
+        }
+    });
+}
+
+/// WMH-17。作業を送れない相手がいて、報告だけをすべての相手に緩めたとき、索引に返す報告に、作業の題を入れない。
+/// 付いた値だけを見ると、作業を送れない相手にも送れることになるため
+#[test]
+fn wmh_17_a_report_for_the_index_does_not_carry_the_title_of_its_task() {
+    let mut own = Twin::build(&[]);
+    for (name, ai) in [("T4", codex_no()), ("R4", everyone())] {
+        own.minute += 1;
+        let op = Op::Visibility(Visibility {
+            targets: vec![(own.obj(name), None)],
+            ai: Some(ai),
+            external: None,
+            linked: Some(false),
+            reason: None,
+        });
+        own.act(U, false, op);
+    }
+    let (report, task) = (own.text("R4"), own.text("T4"));
+    let words = ["共通語", "--kind", "report"];
+    let title = "見える作業 T4";
+    for (op, args) in [
+        ("show", vec![report.as_str()]),
+        ("resolve", vec![&report]),
+        ("list", vec!["report"]),
+        ("find", words.to_vec()),
+    ] {
+        let got = own.to_index(op, &args);
+        let mut items = got["data"]["items"].as_array().unwrap().iter();
+        let item = items.find(|own| own["ref"] == report).unwrap();
+        assert_eq!(
+            (&item["title"], &item["status"]),
+            (&json!("報告"), &json!("ok")),
+            "{op}"
+        );
+        assert_eq!(item["ai"], json!({"all": "allow", "except": {}}), "{op}");
+        assert!(
+            item["hidden"].as_array().unwrap().contains(&json!("title")),
+            "{op}"
+        );
+        assert!(!item.to_string().contains(title), "{op}: {item}");
+    }
+    // 作業そのものは、厳しい値を付けて、題も返す
+    let item = own.to_index("show", &[&task])["data"]["items"][0].take();
+    assert_eq!(item["title"], title);
+    assert!(!sends_codex(&item["ai"]));
+}

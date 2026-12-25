@@ -80,10 +80,10 @@ fn tasks(view: &DbView, reader: &Reader, who: ActorId) -> Result<(Vec<Item>, usi
             continue;
         }
         let id = TaskId(own.obj.id);
-        let mut page = Page::new(view, reader);
+        let mut page = Page::new(view, reader, &own.audience);
         let (object, title) = page.titled("title", id)?.ok_or_else(broken)?;
-        page.add(&audience_of(view, &object)?);
-        let standing = shown_standing(view, reader, id)?;
+        page.add(&own.audience);
+        let standing = shown_standing(view, &page.reader, id)?;
         let (reasons, can_start) = reasons(&mut page, id, state, &standing)?;
         let now = reference(own.obj, versions(&object).now);
         let mut json = json!({
@@ -118,7 +118,8 @@ fn aside(view: &DbView, reader: &Reader, who: ActorId, own: &str) -> Result<Asid
     let running = view.running(TaskId(obj.id))?;
     let running = running.map(|id| view.object(id.into())).transpose()?;
     let working = matches!(running.flatten(), Some(Object::Run(own)) if own.executor == who);
-    let page = Page::new(view, reader);
+    let object = view.object(obj)?.ok_or_else(broken)?;
+    let page = Page::new(view, reader, &audience_of(view, &object)?);
     let asked = asked(&page, obj, &[QuestionState::Open])?.into_iter();
     Ok(Aside {
         working,
@@ -244,7 +245,8 @@ fn goals(
         let mut tasks = view.overview_of(Kind::Task, &tasks)?;
         let open = own.audience.readable(reader);
         if open {
-            tasks.retain(|own| own.audience.readable(reader));
+            let inside = reader.within(&own.audience);
+            tasks.retain(|own| own.audience.readable(&inside));
         }
         let over = [TaskState::Done, TaskState::Cancelled].map(State::Task);
         if !tasks.iter().all(|own| over.contains(&own.state)) {
@@ -254,7 +256,7 @@ fn goals(
             withheld += 1;
             continue;
         }
-        let mut page = Page::new(view, reader);
+        let mut page = Page::new(view, reader, &own.audience);
         let (object, title) = page
             .titled("title", GoalId(own.obj.id))?
             .ok_or_else(broken)?;

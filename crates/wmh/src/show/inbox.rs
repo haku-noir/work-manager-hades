@@ -6,7 +6,7 @@ use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj};
 use wmh_rules::reject::{Input, Reason};
 use wmh_rules::rows::*;
-use wmh_rules::{Reader, Turn, View, caller, criteria_standing, readable, turn_of, unreviewed};
+use wmh_rules::{Reader, Turn, View, audience_of, caller, criteria_standing, turn_of, unreviewed};
 use wmh_store::DbView;
 
 use super::deliver;
@@ -66,18 +66,15 @@ fn collect(view: &DbView, reader: &Reader, who: &Actor) -> Result<(Vec<Item>, us
         let Some(turn) = turn_of(view, who, obj, !answers.is_empty())? else {
             continue;
         };
+        let object = view.object(obj)?.ok_or_else(broken)?;
+        let audience = audience_of(view, &object)?;
+        let mut page = Page::new(view, reader, &audience);
         // 受け入れるには、報告も読めなければならない
-        let mut needs = vec![obj];
-        if let Turn::Review { report, .. } = turn {
-            needs.push(report.into());
-        }
-        let mut can = true;
-        for obj in needs {
-            let object = view.object(obj)?.ok_or_else(broken)?;
-            can = can && readable(view, &object, reader)?;
-        }
-        if can {
-            let mut page = Page::new(view, reader);
+        let report = match turn {
+            Turn::Review { report, .. } => page.can_read(report.into())?,
+            _ => true,
+        };
+        if audience.readable(reader) && report {
             let own = waiting(&mut page, obj, turn, answers.last())?;
             match item(page, obj, own)? {
                 Some(own) => all.push(own),
@@ -100,7 +97,9 @@ fn collect(view: &DbView, reader: &Reader, who: &Actor) -> Result<(Vec<Item>, us
             from: own.act.by,
             more,
         };
-        match item(Page::new(view, reader), own.obj, waiting)? {
+        let object = view.object(own.obj)?.ok_or_else(broken)?;
+        let page = Page::new(view, reader, &audience_of(view, &object)?);
+        match item(page, own.obj, waiting)? {
             Some(own) => all.push(own),
             None => withheld += 1,
         }
@@ -192,7 +191,7 @@ fn asked(
         let mut changed = false;
         for id in def.ok_or_else(broken)?.targets {
             // 参照の中の文字は返さないので、値には数えない
-            let mut apart = Page::new(page.view, page.reader);
+            let mut apart = page.apart();
             let target = apart.compared("targets", id)?;
             changed |= target.is_some_and(|own| own["changed"] == true);
         }

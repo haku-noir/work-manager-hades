@@ -323,6 +323,24 @@ fn every_value_and_reader() {
     }
 }
 
+/// WMH-17：索引に返す1件には、付けた値で後から誰に絞っても、その相手に送れるものだけが入る。`external` も同じ。
+#[test]
+fn wmh_17_what_is_within_an_item_goes_wherever_the_item_goes() {
+    for item in EVERY.iter() {
+        let reader = Reader::Index.within(item);
+        for own in EVERY.iter() {
+            let covered = both(bits(item), bits(own)) == bits(item);
+            let some = bits(own)[..4].contains(&true);
+            assert_eq!(own.readable(&reader), covered && some, "{item:?} {own:?}");
+        }
+        // 索引のほかの相手では、変わらない。入れ子では、内側の値に替わる
+        for reader in [Reader::Human, Reader::AnyAi, Reader::Ai(provider("claude"))] {
+            assert_eq!(reader.within(item), reader);
+        }
+        assert_eq!(reader.within(&EVERY[0]), Reader::Index.within(&EVERY[0]));
+    }
+}
+
 /// WMH-26、33：指定した値、元の値、会話の値のどれよりも緩くならない。会話の値は `external` を変えない。
 #[test]
 fn every_written_value_keeps_all_limits() {

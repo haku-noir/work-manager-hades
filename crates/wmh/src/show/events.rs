@@ -7,7 +7,7 @@ use serde_json::{Value as Json, json};
 use wmh_rules::change::{EventKind, Field, Value};
 use wmh_rules::ids::RefId;
 use wmh_rules::refs::{Kind, Obj, Ref};
-use wmh_rules::{Given, Reader, View, audience_of, caller};
+use wmh_rules::{Audience, Given, Reader, View, audience_of, caller};
 use wmh_store::{DbView, Position, Recorded};
 
 use super::page::{self, Item, Page, actor_ref, broken, is_limited, versions};
@@ -153,7 +153,11 @@ fn shows(view: &DbView, reader: &Reader, kind: EventKind, obj: Obj) -> Result<bo
 /// 発端には、パスや見出しのような、人の書いた文字が入ることがある。AIには、制限のあるものを出さない。
 /// 変化を見ただけで、会話の値が厳しくならないようにするため（WMH-39）
 fn change(view: &DbView, reader: &Reader, own: Recorded) -> Result<Json, Refusal> {
-    let mut page = Page::new(view, reader);
+    // 受け取る側は、対象を開き直した値で絞る。失われた対象は開けないので、すべてに送れるものだけにする
+    let object = view.object(own.event.obj)?;
+    let audience = object.map(|own| audience_of(view, &own)).transpose()?;
+    let audience = audience.unwrap_or_else(Audience::unrestricted);
+    let mut page = Page::new(view, reader, &audience);
     let mut source = match own.origin {
         Some(origin) => page.words("source", origin)?,
         None => None,
@@ -195,9 +199,9 @@ pub fn history(call: &Call) -> Result<Reply, Refusal> {
         let own = view.history(obj, after, limit)?;
         reply.limited = own.remaining as usize;
         reply.next = (own.remaining > 0).then(|| own.position.to_string());
-        let (mut events, mut values) = (Vec::new(), vec![audience.ai]);
+        let (mut events, mut values) = (Vec::new(), vec![audience.ai.clone()]);
         for own in own.items {
-            let mut page = Page::new(view, &reader);
+            let mut page = Page::new(view, &reader, &audience);
             events.push(event(&mut page, own)?);
             for value in page.values {
                 if !values.contains(&value) {

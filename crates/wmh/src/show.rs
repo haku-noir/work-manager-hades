@@ -109,8 +109,14 @@ pub fn check(call: &Call) -> Result<Reply, Refusal> {
     let (given, store) = (call.given()?, call.store()?);
     store.read(|view| {
         let reader = caller(view, &given)?.reader;
-        let found = check_task(view, &reader, TaskId(own.id))?;
-        let Some(Object::Task(task)) = view.object(own)? else {
+        let object = view.object(own)?;
+        // 知らせは、この作業の値で絞っても、送れない資料や相手のことを含まない（WMH-17）
+        let inside = match &object {
+            Some(Object::Task(task)) => reader.within(&task.now.held.audience),
+            _ => reader,
+        };
+        let found = check_task(view, &inside, TaskId(own.id))?;
+        let Some(Object::Task(task)) = object else {
             return Err(broken());
         };
         if version.is_some() && version != task.now.version.now {

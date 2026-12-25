@@ -40,8 +40,9 @@ pub fn diff(call: &Call) -> Result<Reply, Refusal> {
                 return Err(Refusal::on(Reason::NotFound, on, Some(version)));
             }
         }
-        let mut page = Page::new(view, &reader);
-        page.add(&audience_of(view, &object)?);
+        let audience = audience_of(view, &object)?;
+        let mut page = Page::new(view, &reader, &audience);
+        page.add(&audience);
         let before = fields(&mut page, &object, from)?;
         let after = fields(&mut page, &object, to)?;
         let pairs = before.into_iter().zip(after);

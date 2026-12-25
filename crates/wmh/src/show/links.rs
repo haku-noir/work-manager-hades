@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj, Ref, Spot};
 use wmh_rules::reject::Reason;
-use wmh_rules::{Audience, Reader, audience_of, caller};
+use wmh_rules::{Audience, Reader, View, audience_of, caller};
 use wmh_store::{DbView, Used};
 
 use super::list::Paging;
@@ -181,7 +181,7 @@ fn search(view: &DbView, reader: &Reader, asked: &Ref) -> Result<(Vec<Found>, us
     let mut found: BTreeMap<(Obj, &str, String), Found> = BTreeMap::new();
     for (by, used, role, to) in uses {
         let own = known.get(&by).ok_or_else(broken)?;
-        let mut page = Page::new(view, reader);
+        let mut page = Page::new(view, reader, &own.audience);
         let to = match own.audience.readable(reader) {
             true => page.words("to", to)?,
             false => None,
@@ -228,23 +228,29 @@ fn search(view: &DbView, reader: &Reader, asked: &Ref) -> Result<(Vec<Found>, us
 }
 
 fn item(view: &DbView, reader: &Reader, asked: &Ref, own: &Found) -> Result<Item, Refusal> {
-    let mut page = Page::new(view, reader);
-    let (object, title) = page.titled("title", own.by)?.ok_or_else(broken)?;
+    let object = view.object(own.by)?.ok_or_else(broken)?;
+    let audience = audience_of(view, &object)?;
+    let mut page = Page::new(view, reader, &audience);
+    let title = page.title(&object)?.ok_or_else(broken)?;
     let version = match own.used {
         Used::Unversioned => None,
         Used::Version(version) => Some(version),
         Used::Now => versions(&object).now,
     };
     let at = reference(own.by, version);
-    page.add(&audience_of(view, &object)?);
+    page.add(&audience);
     page.add(&own.value);
     let (asked, to) = (version_of(asked), version_of(&own.to));
     let other = asked.is_some() && to.is_some() && asked != to;
+    let mut json = json!({
+        "ref": at, "role": own.role, "title": title, "state": head(&object).state,
+        "to": own.to.to_string(), "match": own.how.name(), "other_version": other,
+    });
+    if !page.hidden.is_empty() {
+        json["hidden"] = page.hidden.into();
+    }
     Ok(Item {
-        json: json!({
-            "ref": at, "role": own.role, "title": title, "state": head(&object).state,
-            "to": own.to.to_string(), "match": own.how.name(), "other_version": other,
-        }),
+        json,
         own: at,
         values: page.values,
     })

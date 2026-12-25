@@ -61,7 +61,7 @@ impl Key {
         let id = |id: Option<ActorId>| id.map(|id| id.0.to_string());
         let reader = match reader {
             Reader::Human => "human".into(),
-            Reader::Index => "index".into(),
+            Reader::Index | Reader::Within(_) => "index".into(),
             Reader::AnyAi => "ai".into(),
             Reader::Ai(provider) => format!("ai:{}", provider.as_str()),
         };

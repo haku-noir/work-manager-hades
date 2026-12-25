@@ -3,6 +3,7 @@
 //! どの計算も、二つの値の両方が許すものだけを残す形で書く。緩む向きの計算はない。
 
 use alloc::{
+    boxed::Box,
     collections::{BTreeMap, BTreeSet},
     string::String,
     vec::Vec,
@@ -178,7 +179,7 @@ impl Audience {
     /// - 会話の値を使うのは、AIが読むときだけ。`human` と `index` では分けない。
     /// - ファイルが読めなければ、制限のあるものをすべて分ける。指定がなければ分けない。
     pub fn set_apart(&self, reader: &Reader, conversation: &Conversation) -> bool {
-        if matches!(reader, Reader::Human | Reader::Index) {
+        if matches!(reader, Reader::Human | Reader::Index | Reader::Within(_)) {
             return false;
         }
         match conversation {
@@ -194,6 +195,7 @@ impl Audience {
         match reader {
             Reader::Human => true,
             Reader::Index => all || mixed,
+            Reader::Within(item) => (all || mixed) && item.strictest(self) == **item,
             Reader::AnyAi => all && !mixed,
             Reader::Ai(provider) => self.ai.get(provider) == Permission::Allow,
         }
@@ -216,9 +218,22 @@ pub enum Reader {
     Human,
     /// 索引を作る製品。どれかのプロバイダに送れるものを読める。
     Index,
+    /// 索引を作る製品に返す1件の、中に入れるものを決めるとき。受け取る側は、1件に付けた値だけを見て後から
+    /// 絞るので、合わせてもその値が変わらないものだけを読める。操作する人の指定からは作らない。
+    Within(Box<Audience>),
     /// プロバイダの分からないAI。すべてに送れるものだけを読める。
     AnyAi,
     Ai(Provider),
+}
+
+impl Reader {
+    /// 値が `item` の1件の中に入れるものを決めるときの、読む相手。索引のほかでは変わらない（WMH-17）。
+    pub fn within(&self, item: &Audience) -> Self {
+        match self {
+            Self::Index | Self::Within(_) => Self::Within(Box::new(item.clone())),
+            Self::Human | Self::AnyAi | Self::Ai(_) => self.clone(),
+        }
+    }
 }
 
 /// 会話の値。渡されたファイルを読んだ結果。
