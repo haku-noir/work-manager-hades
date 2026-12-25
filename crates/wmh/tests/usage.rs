@@ -3544,6 +3544,47 @@ fn help_is_shown_for_every_operation() {
     assert_eq!(fs::read_dir(&place.dir).unwrap().count(), 0);
 }
 
+/// 操作の使い方は、その操作だけのものと、必ず要るものを詳しく書き、ほかの共通の指定は、名前と、説明のある所だけを
+/// 示す。どの共通の指定の説明も、`wmh --help` にある
+#[test]
+fn help_puts_what_is_common_in_one_place() {
+    let place = Place::new();
+    let help = |words: &str| {
+        let words = words.split(' ').filter(|own| !own.is_empty());
+        place
+            .run(&words.chain(["--help"]).collect::<Vec<_>>())
+            .stdout
+    };
+    let all = help("");
+    let explained = |text: &str, name: &str| {
+        let head = format!("--{name} ");
+        text.lines().any(|own| own.trim_start().starts_with(&head))
+    };
+    let mut seen = 0;
+    for own in contract("wmh-io/ops.json")["ops"].as_array().unwrap() {
+        let op = own["op"].as_str().unwrap();
+        let own = help(op);
+        let (_, rest) = own.split_once("\nほかの共通の指定: ").unwrap();
+        let (names, place) = rest.split_once('\n').unwrap();
+        assert!(place.contains("wmh --help"), "{op}");
+        for name in names.split('、').map(|own| own.trim_start_matches("--")) {
+            assert!(explained(&all, name), "{op} --{name}");
+            assert!(!explained(&own, name), "{op} --{name}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 400, "{seen}");
+    // 必ず要る共通の指定は、詳しい側に出す
+    for (op, name) in [
+        ("task take", "as"),
+        ("task accept", "expect"),
+        ("next", "as"),
+    ] {
+        assert!(explained(&help(op), name), "{op} --{name}");
+    }
+    assert!(!explained(&help("task take"), "expect"));
+}
+
 /// 選べる値は、約束にあるものがすべて載り、JSONの形は、そのまま約束に合う
 #[test]
 fn help_tells_what_to_write() {

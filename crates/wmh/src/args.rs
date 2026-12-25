@@ -407,7 +407,28 @@ fn overview(group: &str) -> String {
         .iter()
         .map(|own| (own.name.to_owned(), own.about.into()));
     table(&mut out, rows.collect());
-    out + "\n操作ごとの使い方: wmh <操作> --help"
+    out += "\n操作ごとの使い方: wmh <操作> --help\n";
+    if all.len() < OPERATIONS.len() {
+        return out + "進め方と、共通の指定: wmh --help";
+    }
+    out += "\n共通の指定（操作の名前の後に書く）:\n";
+    let row = |name: &&str| (option(name), about_option(name).into());
+    let anywhere = ["as", "for", "data", "space", "json", "help"];
+    table(&mut out, anywhere.iter().map(row).collect());
+    out += "\n変更の操作だけの、共通の指定:\n";
+    let changes = CHANGE.iter().chain(&SWITCHES);
+    let changes = changes.filter(|own| !anywhere.contains(own));
+    table(&mut out, changes.map(row).collect());
+    out.trim_end().into()
+}
+
+/// 共通の指定の書き方
+fn option(name: &str) -> String {
+    let switch = SWITCHES.contains(&name) || ["json", "help"].contains(&name);
+    match switch {
+        true => format!("--{name}"),
+        false => format!("--{name} <値>"),
+    }
 }
 
 fn usage(operation: &Operation) -> String {
@@ -443,14 +464,20 @@ fn usage(operation: &Operation) -> String {
         let all = all.map(|own| ((*own).to_owned(), told(operation, own, true)));
         table(&mut out, all.collect());
     }
+    // この操作だけのものと、必ず要るものを書き、ほかの共通のものは、名前だけにする
     let (options, switches) = common(operation);
-    items.extend(operation.options.iter().chain(options).map(value));
-    let switches = switches.iter().chain(&["json", "help"]);
-    items.extend(switches.map(|own| (format!("--{own}"), about(name, own).into())));
-    items.push(value(&"space"));
-    out += "\n指定:\n";
-    table(&mut out, items);
-    out.trim_end().into()
+    let (needed, rest): (Vec<&str>, Vec<&str>) = options
+        .iter()
+        .partition(|own| demand(operation, own, false).is_some());
+    items.extend(operation.options.iter().chain(&needed).map(value));
+    if !items.is_empty() {
+        out += "\n指定:\n";
+        table(&mut out, items);
+    }
+    let rest = rest.into_iter().chain(switches.iter().copied());
+    let rest: Vec<_> = rest.chain(["space", "json", "help"]).collect();
+    out += &format!("\nほかの共通の指定: --{}\n", rest.join("、--"));
+    out + "  説明は、wmh --help の後半にある"
 }
 
 /// 名前と説明を、説明の始まりをそろえて並べる
