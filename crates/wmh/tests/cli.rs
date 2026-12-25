@@ -150,6 +150,91 @@ fn wmh_17_refusals_never_echo_the_input() {
     }
 }
 
+/// どの指定が悪いかを、名前で示す。値は出さない（WMH-17）
+#[test]
+fn wmh_17_bad_options_are_told_by_name() {
+    const VALUE: &str = "ひみつの値";
+    let told = |args: &[&str]| {
+        let own = wmh(args);
+        assert_eq!(own.status.code(), Some(2), "{args:?}");
+        let own = String::from_utf8(own.stderr).unwrap();
+        assert!(!own.contains(VALUE), "{args:?}: {own}");
+        own
+    };
+    for (args, wanted) in [
+        // JSONでだけ渡せるものは、形まで示す
+        (
+            &["task", "add", "--goals", "wmh:goal/A"][..],
+            &["--goals", "--input", r#"["wmh:goal/<ID>"]"#][..],
+        ),
+        (
+            &["task", "edit", "A", "--conditions=x"],
+            &["--conditions", "--input", r#"["<受入条件>"]"#],
+        ),
+        (
+            &["goal", "add", "--derived-from", VALUE],
+            &["--derived-from", "derived_from", "--input"],
+        ),
+        // 似た名前
+        (&["task", "add", "--titel", VALUE], &["--titel", "--title"]),
+        (&["list", "task", "--stat=x"], &["--stat", "--state"]),
+        // その操作にないもの、どこにもないもの
+        (
+            &["task", "take", "A", "--purpose", VALUE],
+            &["--purpose", "task take --help"],
+        ),
+        (
+            &["version", "--frobnicate"],
+            &["知らない指定", "--frobnicate"],
+        ),
+        // 操作の名前より前に書いた
+        (&["--as", VALUE, "next"], &["--as", "操作の名前の後"]),
+        // 値がない
+        (&["task", "add", "--title"], &["--title", "値がない"]),
+        (
+            &["task", "add", "--title", "--purpose", VALUE],
+            &["--title", "値がない"],
+        ),
+        (
+            &["task", "add", "--title", "--secret-word"],
+            &["--title", "値がない", "--title=<値>"],
+        ),
+        // 二度書いた
+        (
+            &["task", "add", "--title", VALUE, "--title", VALUE],
+            &["--title", "二度"],
+        ),
+        (&["task", "add", "--ready", "--ready"], &["--ready", "二度"]),
+        (
+            &["version", "--space", "main", "--space", "main"],
+            &["--space", "二度"],
+        ),
+        // 値を取らないもの、決まった値だけを取るもの
+        (
+            &["task", "add", "--dry-run=yes"],
+            &["--dry-run", "値を取らない"],
+        ),
+        (
+            &["task", "add", "--ready=ひみつの値"],
+            &["--ready", "yes か no"],
+        ),
+        // 余分な語
+        (&["task", "add", VALUE], &["引用符"]),
+    ] {
+        let own = told(args);
+        for word in wanted {
+            assert!(own.contains(word), "{args:?}: {word}: {own}");
+        }
+    }
+    // 値の要る指定の後に続いた、`-` で始まる語は、値の書き損じかもしれないので出さない
+    let own = told(&["task", "add", "--title", "--secret-word"]);
+    assert!(!own.contains("secret-word"), "{own}");
+    // 名前らしくない語も出さない
+    for bad in ["--ひみつの値", "--sk-1234567890", "-x9"] {
+        assert!(!told(&["version", bad]).contains(&bad[2..]), "{bad}");
+    }
+}
+
 /// `--` を挟んでも、同じ指定を操作名の前後に分けても、確かめを飛び越せない
 #[test]
 fn double_dash_and_repeated_options_are_refused() {

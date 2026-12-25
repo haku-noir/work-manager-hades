@@ -46,13 +46,12 @@ impl Args {
         // 操作名の前後に分けて重ねた指定は、clap では後の値が勝つので、ここで断る
         for name in GLOBAL {
             if args.iter().filter(|a| is_option(a, name)).count() > 1 {
-                return Err(Refusal::invalid(format!(
-                    "同じ指定が重なっている: --{name}"
-                )));
+                return Err(Refusal::invalid(twice(&format!("--{name}"))));
             }
         }
         let args = joined(args);
-        let own = command().try_get_matches_from(args).map_err(bad_usage)?;
+        let own = command().try_get_matches_from(&args);
+        let own = own.map_err(|error| bad_usage(&error, &args))?;
         let (mut words, mut at) = (Vec::new(), own);
         while let Some((word, below)) = at.remove_subcommand() {
             words.push(word);
@@ -212,32 +211,118 @@ fn long(name: &str) -> String {
     name.replace('_', "-")
 }
 
-/// clap が返す指定の名前は、渡された値のことがある。知っている名前だけを文に出す（WMH-17）
-fn bad_usage(error: clap::Error) -> Refusal {
+/// 項目 `item` を、操作 `op` に渡す書き方
+pub fn way(op: &str, item: &str) -> String {
+    let own = OPERATIONS.iter().find(|own| own.name == op);
+    match own.is_some_and(|own| own.only_json.contains(&item)) {
+        true => format!("--input のJSONの {item} に書く。形は {}", about(op, item)),
+        false => format!("--{} で渡す", long(item)),
+    }
+}
+
+fn twice(name: &str) -> String {
+    format!("同じ指定を、二度書いている: {name}")
+}
+
+/// clap の誤りを、どの指定が悪いかを示す文にする。clap が返す名前は、渡された値のことがあるので、値は出さない
+/// （WMH-17）
+fn bad_usage(error: &clap::Error, args: &[OsString]) -> Refusal {
     // 省けない引数は、対象だけ
     if error.kind() == ErrorKind::MissingRequiredArgument {
         return no_target("対象を、操作の名前の後に書く。書き方は --help で分かる");
     }
-    let fields = OPERATIONS.iter().flat_map(|own| {
-        own.texts
-            .iter()
-            .chain(own.numbers)
-            .chain(own.flags)
-            .chain(own.options)
-    });
-    let all = GLOBAL.iter().chain(&CHANGE).chain(&SWITCHES).chain(fields);
-    let mut all = all.map(|name| format!("--{}", long(name)));
-    let known = match error.get(ContextKind::InvalidArg) {
-        Some(ContextValue::String(arg)) => {
-            let head = arg.split([' ', '=', '[']).next();
-            all.find(|name| head == Some(name))
-        }
-        _ => None,
+    let of = |kind| match error.get(kind) {
+        Some(ContextValue::String(own)) => own.as_str(),
+        _ => "",
     };
-    Refusal::invalid(match known {
-        Some(name) => format!("指定の書き方が合わない: {name}"),
-        None => "指定の書き方が合わない".into(),
+    let operation = operation_in(args).1;
+    let given = of(ContextKind::InvalidArg);
+    if error.kind() == ErrorKind::UnknownArgument {
+        let like = named(of(ContextKind::SuggestedArg));
+        return Refusal::invalid(unknown(operation, given, like, args));
+    }
+    let Some(name) = named(given) else {
+        return Refusal::invalid("指定の書き方が合わない");
+    };
+    let is_flag = operation.is_some_and(|own| own.flags.iter().any(|own| long(own) == name[2..]));
+    Refusal::invalid(match error.kind() {
+        ErrorKind::ArgumentConflict => twice(name),
+        ErrorKind::TooManyValues => format!("{name} は、値を取らない"),
+        ErrorKind::InvalidValue if is_flag => format!("{name} の値は、yes か no"),
+        ErrorKind::InvalidValue => format!("{name} に、値がない"),
+        _ => format!("指定の書き方が合わない: {name}"),
     })
+}
+
+/// 使えない引数の文。`like` は、似た名前の指定
+fn unknown(
+    operation: Option<&Operation>,
+    given: &str,
+    like: Option<&str>,
+    args: &[OsString],
+) -> String {
+    if !given.starts_with('-') {
+        return "対象が多いか、空白のある値が引用符で囲まれていない".into();
+    }
+    // 値の要る指定の、すぐ後にあれば、値のつもりで書いたもの
+    let at = args.iter().position(|own| {
+        let own = own.to_str().unwrap_or_default();
+        own == given || own.split('=').next() == Some(given)
+    });
+    let before = at.and_then(|at| args.get(at.checked_sub(1)?)?.to_str());
+    let before = before.and_then(|own| own.strip_prefix("--"));
+    if let Some(name) = before.filter(|name| operation.is_some_and(|own| takes_value(own, name))) {
+        return format!("--{name} に、値がない。- で始まる値は、--{name}=<値> の形で渡す");
+    }
+    let Some(name) = named(given) else {
+        return "知らない指定がある。指定は -- で始まる".into();
+    };
+    let item = name[2..].replace('-', "_");
+    let all = OPERATIONS.iter().flat_map(|own| {
+        let all = [
+            own.texts,
+            own.numbers,
+            own.flags,
+            own.only_json,
+            own.options,
+        ];
+        all.into_iter().flatten()
+    });
+    let mut all = all.chain(&CHANGE).chain(&SWITCHES);
+    let known = all.any(|own| long(own) == name[2..]);
+    let Some(operation) = operation else {
+        return match known {
+            true => format!("{name} は、操作の名前の後に書く"),
+            false => format!("知らない指定: {name}"),
+        };
+    };
+    let op = operation.name;
+    if operation.only_json.contains(&item.as_str()) {
+        return format!("{name} は、引数では渡せない。{}", way(op, &item));
+    }
+    let first = match known {
+        true => format!("{op} では使えない指定: {name}"),
+        false => format!("知らない指定: {name}"),
+    };
+    let like = like.map(|like| format!("。似た指定: {like}"));
+    let like = like.unwrap_or_default();
+    format!("{first}{like}。使える指定は wmh {op} --help で分かる")
+}
+
+/// 文に出してよい、指定の名前。値を書き損じたものは、名前に見えないので出さない（WMH-17）
+fn named(given: &str) -> Option<&str> {
+    let head = given.split([' ', '=', '[']).next()?;
+    let own = head.strip_prefix("--")?;
+    let fits = (1..=30).contains(&own.len());
+    let plain = |c: char| c.is_ascii_alphabetic() || c == '-' || c == '_';
+    (fits && own.chars().all(plain)).then_some(head)
+}
+
+/// 値の要る指定か。`name` は `--` を除いたもの
+fn takes_value(operation: &Operation, name: &str) -> bool {
+    let own = [operation.texts, operation.numbers, operation.options];
+    let mut all = own.into_iter().flatten().chain(common(operation).0);
+    name == "space" || all.any(|own| long(own) == name)
 }
 
 // ---- 使い方 ----
@@ -247,6 +332,12 @@ pub fn help(args: &[OsString]) -> Option<String> {
     if !args.iter().any(|own| own == "--help") {
         return None;
     }
+    let (first, found) = operation_in(args);
+    Some(found.map_or_else(|| overview(first), usage))
+}
+
+/// 引数の始めの語と、それが示す操作
+fn operation_in(args: &[OsString]) -> (&str, Option<&'static Operation>) {
     let mut words = Vec::new();
     let mut args = args.iter().filter_map(|own| own.to_str());
     while let Some(own) = args.next() {
@@ -258,10 +349,9 @@ pub fn help(args: &[OsString]) -> Option<String> {
     }
     let first = words.first().copied().unwrap_or_default();
     let two = words.get(..2).unwrap_or_default().join(" ");
-    let found = OPERATIONS
-        .iter()
-        .find(|own| own.name == two || own.name == first);
-    Some(found.map_or_else(|| overview(first), usage))
+    let mut all = OPERATIONS.iter();
+    let found = all.find(|own| own.name == two || own.name == first);
+    (first, found)
 }
 
 /// 操作の一覧。`group` の操作があれば、それだけ

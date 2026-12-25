@@ -11,7 +11,7 @@ authors = ["haku-noir"]
 publish = false
 
 [workspace.dependencies]
-clap = { version = "4", default-features = false, features = ["std", "error-context", "string"] }
+clap = { version = "4", default-features = false, features = ["std", "error-context", "string", "suggestions"] }
 getrandom = { version = "0.4", default-features = false }
 proptest = { version = "1", default-features = false, features = ["std"] }
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "backup", "cache", "fallible_uint"] }
