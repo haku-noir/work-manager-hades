@@ -244,7 +244,7 @@ impl<V: View> Desk<'_, V> {
         self.expect(report.expect, item)?;
         self.is_settled(named, (old.id.into(), old.task_version), own.id)?;
         if old.result != report.result.into() {
-            return Err(Reason::ResultFixed.about(refs()));
+            return Err(Reason::ResultFixed(old.now.state).about(refs()));
         }
         if let Some(by) = old.now.corrected_by {
             let shown = self.shown(by.into())?.then_some((by.into(), None));

@@ -1609,7 +1609,7 @@ fn wmh_13_a_correction_keeps_the_result() {
                 result: Ending::Succeeded,
                 ..right.clone()
             },
-            Reason::ResultFixed,
+            Reason::ResultFixed(ReportState::Recorded),
         ),
         (
             RunReport {

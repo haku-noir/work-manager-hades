@@ -7,9 +7,11 @@ use wmh_rules::change::WarningCode;
 use wmh_rules::ids::Ver;
 use wmh_rules::refs::{Kind, Obj};
 use wmh_rules::reject::{Input, Needed, Reason, Reject, Stop};
-use wmh_rules::rows::Right;
+use wmh_rules::rows::{ReportState, Right};
 use wmh_store::{ChangeError, ConfigError, StoreError, Trouble};
 
+use crate::args::way;
+use crate::ops::Operation;
 use crate::reply::reference;
 
 #[derive(Debug)]
@@ -220,13 +222,61 @@ impl From<ChangeError> for Refusal {
     }
 }
 
-/// 規則が断った変更。`items` に並べるものの呼び名は、操作ごとに違う
-pub fn refused(op: &Op, error: ChangeError) -> Refusal {
+/// 規則が断った変更。`items` に並べるものの呼び名と、断った後にできることは、操作ごとに違う
+pub fn refused(operation: &Operation, op: &Op, error: ChangeError) -> Refusal {
     let reason = match &error {
         ChangeError::Refused(reject) => Some(reject.reason),
         _ => None,
     };
     let own = Refusal::from(error);
+    let lacking = match reason {
+        Some(Reason::NotReady(lack)) => lack.inputs(),
+        Some(Reason::GoalNotReady(lack)) => lack.inputs(),
+        _ => Vec::new(),
+    };
+    if !lacking.is_empty() {
+        let missing = lacking.into_iter().map(|input| {
+            let hint = format!("{}がない。{}", label(input), how_to_give(operation, input));
+            (input.name().into(), hint)
+        });
+        return Refusal {
+            missing: missing.collect(),
+            next: match op {
+                // まだ起票していないので、直す相手がない
+                Op::TaskAdd(_) => Vec::new(),
+                _ => own.next,
+            },
+            ..own
+        };
+    }
+    // 起票と一緒にしようとしたことなど、断った後には、いつもの直し方ができないもの
+    let other: Option<(&str, &[&'static str])> = match (op, reason) {
+        (Op::QuestionAsk(_), Some(Reason::AskerCannotConclude)) => Some((
+            "決める問いの答えは、宛先が確定する。conclusion を外して尋ねてください",
+            &[],
+        )),
+        (Op::QuestionAsk(_), Some(Reason::TargetChanged)) => Some((
+            "挙げた対象に、もう新しい版が出ている。今の版を挙げてください",
+            &["show"],
+        )),
+        // 取り下げられるのは、答えが決まる前だけ
+        (Op::QuestionReopen(_), Some(Reason::AskerCannotConclude)) => Some((
+            "決める問いを未解決に戻せるのは、宛先か、宛先が認めた相手。決め直してほしければ、新しく尋ねてください",
+            &["question ask"],
+        )),
+        (Op::Review(_), Some(Reason::RunsLeft)) => Some((
+            "依頼を取り消す作業に、動いている実行がある。先に終わらせてください",
+            &["run settle"],
+        )),
+        _ => None,
+    };
+    if let Some((message, next)) = other {
+        return Refusal {
+            message: message.into(),
+            next: next.into(),
+            ..own
+        };
+    }
     let listed = match op {
         Op::Review(_) => "確かめる記録",
         _ => "確定する問い",
@@ -256,6 +306,23 @@ pub fn refused(op: &Op, error: ChangeError) -> Refusal {
         message,
         missing: vec![(Input::Items.name().into(), hint)],
         ..own
+    }
+}
+
+/// 依頼か取り組みに足りない項目の渡し方
+fn how_to_give(operation: &Operation, input: Input) -> String {
+    // 状態を進めるだけの操作では、項目を渡せない
+    let (op, first) = match operation.name {
+        "task ready" => ("task edit", "task edit の "),
+        "goal start" => ("goal edit", "goal edit の "),
+        own => (own, ""),
+    };
+    let way = way(op, input.name());
+    match input {
+        Input::Requester => {
+            format!("依頼した人を、{first}{way}（自分が依頼するなら、自分のID）")
+        }
+        _ => format!("{first}{way}"),
     }
 }
 
@@ -425,8 +492,14 @@ fn sentence(reason: Reason) -> String {
         Reason::RunsLeft => {
             "動いている実行がある。先に終わらせるか、分からなければ end_runs を付けてください"
         }
-        Reason::ResultFixed => {
+        Reason::ResultFixed(ReportState::Pending) => {
             "実行の結果は、訂正では変えられない。違っていたら、差し戻してもらってください"
+        }
+        Reason::ResultFixed(ReportState::Accepted) => {
+            "実行の結果は、訂正では変えられない。違っていたら、受入を取り消してもらってください"
+        }
+        Reason::ResultFixed(_) => {
+            "実行の結果は、訂正では変えられない。違っていたら、新しく報告してください"
         }
         Reason::AlreadyCorrected => "もう訂正してある。直すなら、その訂正を直してください",
         Reason::OtherReport => "Taskが今指している、受入待ちの報告ではない",

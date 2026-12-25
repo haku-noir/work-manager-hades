@@ -1110,6 +1110,148 @@ fn people_see_as_much_as_the_json_has() {
     }
 }
 
+/// 断った後にできない操作は、次にできることに挙げない。足りないものは、渡し方まで示す
+#[test]
+fn refusals_tell_only_what_can_be_done_next() {
+    let (place, person, agent) = team();
+    let human = place.with(&HUMAN);
+    let worker = place.with(&[("WMH_FOR", "ai:claude"), ("WMH_ACTOR", &agent)]);
+    let me = ["--as", person.as_str()];
+    let open = || json!({"all": "allow"});
+    let check = |own: Value, next: Value, words: &[&str]| {
+        assert_eq!(own["next"], next, "{own}");
+        for word in words {
+            assert!(own.to_string().contains(word), "{word}: {own}");
+        }
+    };
+    let no = |by: &Caller, op: &str, args: &[&str], input: Value, code: &str| {
+        by.refused(op, args, Some(&input.to_string()), code)
+    };
+
+    // まだ起票していないので、直す相手がない
+    let lacking = json!({"title": "題", "purpose": "目的", "ready": true});
+    let own = no(&worker, "task add", &[], lacking, "blocked");
+    let words = [
+        "requester",
+        "--requester",
+        "自分のID",
+        "conditions",
+        "--input",
+    ];
+    check(own, json!([]), &words);
+    // 起票してあれば、直せる
+    let draft = human.make("task add", &me, json!({"title": "題"}));
+    let own = human.refused(
+        "task ready",
+        &[&[&draft[..]][..], &me].concat(),
+        None,
+        "blocked",
+    );
+    check(
+        own,
+        json!(["task edit"]),
+        &["task edit の --purpose", "task edit の --input"],
+    );
+    let goal = human.make("goal add", &me, json!({"title": "目標"}));
+    let own = human.refused(
+        "goal start",
+        &[&[&goal[..]][..], &me].concat(),
+        None,
+        "blocked",
+    );
+    check(
+        own,
+        json!(["goal edit"]),
+        &["goal edit の --assignee", "達成条件", "--input"],
+    );
+
+    // 尋ねる前の問いは、取り下げられない
+    let ask = |more: Value| {
+        let mut own = json!({"kind": "decide", "title": "問い", "text": "文", "to": person,
+            "options": [{"label": "甲"}, {"label": "乙"}]});
+        own.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        own
+    };
+    let own = ask(json!({"conclusion": {"choice": 1}}));
+    let own = no(&worker, "question ask", &[], own, "not_permitted");
+    check(own, json!([]), &["conclusion を外して"]);
+    let doc = human.make(
+        "doc add",
+        &me,
+        json!({"title": "文書", "body": "一", "state": "current"}),
+    );
+    let revise = [&[&doc[..], "--body", "二", "--expect", "1"][..], &me].concat();
+    human.ok("doc revise", &revise, None);
+    let own = ask(json!({"conclusion": {"choice": 1}, "targets": [format!("{doc}@1")]}));
+    let own = no(&human, "question ask", &me, own, "conflict");
+    check(own, json!(["show"]), &["今の版"]);
+    // 決まった問いも、取り下げられない
+    let question = worker.make("question ask", &[], ask(json!({})));
+    let own = [&question[..], "--choice", "1", "--expect", "1"];
+    human.ok("question conclude", &[&own[..], &me].concat(), None);
+    let own = [&question[..], "--reason", "違った"];
+    let own = worker.refused("question reopen", &own, None, "not_permitted");
+    check(own, json!(["question ask"]), &["新しく尋ねて"]);
+
+    // 代わりに依頼した作業が動いている。確かめる操作では、実行を一緒に終わらせられない
+    let mut own = ready_task(open());
+    own["assignee"] = agent.as_str().into();
+    own["requester"] = person.as_str().into();
+    let proxy = ["--decided-by", person.as_str(), "--source", "memo:会話"];
+    let task = worker.make("task add", &proxy, own);
+    worker.ok("task take", &[&task], None);
+    worker.ok("run start", &[&task], None);
+    let inbox = human.ok("inbox", &me, None);
+    let mut all = inbox["data"]["items"].as_array().unwrap().iter();
+    let mine = all.find(|own| own["kind"] == "proxy_review").unwrap();
+    let own = json!({"items": [{"record": mine["record"], "action": "cancel", "reason": "違う"}]});
+    let own = no(&human, "review", &me, own, "blocked");
+    check(own, json!(["run settle"]), &["先に終わらせて"]);
+
+    // 結果の違う訂正。直し方は、報告の状態で違う
+    let report = |result: &str, more: &[&str]| {
+        let own = [
+            &task[..],
+            "--result",
+            result,
+            "--summary",
+            "要点",
+            "--body",
+            "本文",
+        ];
+        [&own[..], more]
+            .concat()
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let send = |result: &str| {
+        let own = report(result, &[]);
+        let own: Vec<&str> = own.iter().map(String::as_str).collect();
+        let own = worker.ok("run report", &own, None);
+        let mut all = own["data"]["items"].as_array().unwrap().iter();
+        let own = all.find_map(|own| own["ref"].as_str().filter(|own| own.contains("report")));
+        own.unwrap().to_owned()
+    };
+    let correct = |result: &str, old: &str, next: &str| {
+        let own = report(result, &["--corrects", old]);
+        let own: Vec<&str> = own.iter().map(String::as_str).collect();
+        let own = worker.refused("run report", &own, None, "blocked");
+        check(own, json!([next]), &["訂正では変えられない"]);
+    };
+    let failed = send("failed");
+    correct("succeeded", &failed, "run report");
+    let sent = send("succeeded");
+    correct("failed", &sent, "task return");
+    let rev = human.ok("show", &[&[&task[..]][..], &me].concat(), None);
+    let rev = rev["data"]["items"][0]["rev"].to_string();
+    let accept = [&task[..], "--report", &sent, "--expect", &rev];
+    human.ok("task accept", &[&accept[..], &me].concat(), None);
+    correct("failed", &sent, "task correct");
+}
+
 // ---- 作業を進める ----
 
 /// 3章「親と子」。中止で変わるものを `--dry-run` で見てから、残すものを選ぶ

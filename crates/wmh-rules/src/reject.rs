@@ -6,7 +6,7 @@ use crate::{
     ids::*,
     names::names,
     refs::{Kind, Obj},
-    rows::Right,
+    rows::{ReportState, Right},
 };
 
 names! {
@@ -77,6 +77,7 @@ names! {
         BackupCreate = "backup create",
         TaskEdit = "task edit",
         TaskReturn = "task return",
+        TaskCorrect = "task correct",
         AcceptMeetsCurrent = "task accept --meets-current",
         GrantGive = "grant give",
         GoalEdit = "goal edit",
@@ -226,8 +227,9 @@ pub enum Reason {
     NothingToIntegrate,
     /// 中止するTaskに、動いている実行が残っている。
     RunsLeft,
-    /// 実行の結果は、訂正では変えられない。違っていたら、差し戻してもらう。
-    ResultFixed,
+    /// 実行の結果は、訂正では変えられない。直し方は、報告の今の状態で決まる。受入待ちなら差し戻し、受け入れて
+    /// あれば受入の取り消し、ほかは、新しい報告。
+    ResultFixed(ReportState),
     /// もう訂正してある。直すなら、その訂正を直す。
     AlreadyCorrected,
     /// Taskが今指している、受入待ちの報告ではない。
@@ -352,7 +354,9 @@ impl Reason {
             Self::AlreadyRunning => (Blocked, Some(19), &[Next::RunReport, Next::RunSettle]),
             Self::StillWaiting | Self::NothingToIntegrate => (Blocked, Some(15), &[]),
             Self::RunsLeft => (Blocked, Some(2), &[Next::RunSettle, Next::CancelEndRuns]),
-            Self::ResultFixed => (Blocked, Some(13), &[Next::TaskReturn]),
+            Self::ResultFixed(ReportState::Pending) => (Blocked, Some(13), &[Next::TaskReturn]),
+            Self::ResultFixed(ReportState::Accepted) => (Blocked, Some(13), &[Next::TaskCorrect]),
+            Self::ResultFixed(_) => (Blocked, Some(13), &[Next::RunReport]),
             Self::AlreadyCorrected => (Blocked, Some(13), &[Next::Show]),
             Self::OtherReport => (Blocked, Some(1), &[Next::Show]),
             Self::OldVersion => (

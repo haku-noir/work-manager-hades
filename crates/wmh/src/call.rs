@@ -249,7 +249,7 @@ impl Call {
         match secret.filter(|_| stopped.get()) {
             Some(refusal) => Err(refusal),
             None => {
-                let mut reply = changed(done.map_err(|error| refused(&op, error))?);
+                let mut reply = changed(done.map_err(|error| refused(operation, &op, error))?);
                 if let (Op::Review(review), false) = (&op, self.args.has("dry-run")) {
                     let told = show::remedies(&store, &request.given, review);
                     reply.warnings.extend(told);
