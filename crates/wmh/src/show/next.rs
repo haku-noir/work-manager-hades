@@ -5,7 +5,7 @@ use std::cmp::Reverse;
 use serde_json::{Value, json};
 use wmh_rules::change::State;
 use wmh_rules::ids::*;
-use wmh_rules::refs::Kind;
+use wmh_rules::refs::{Kind, Ref};
 use wmh_rules::reject::{Input, Reason};
 use wmh_rules::rows::*;
 use wmh_rules::{
@@ -13,11 +13,13 @@ use wmh_rules::{
 };
 use wmh_store::DbView;
 
+use super::brief::{asked, left};
 use super::deliver;
 use super::page::{Item, Page, broken, head, needs_review, versions};
+use super::then::Trial;
 use crate::call::Call;
 use crate::refusal::Refusal;
-use crate::reply::{Reply, reference};
+use crate::reply::{Aside, Reply, reference};
 use crate::value_file::ValueFile;
 
 /// 担当のTaskと、結んだTaskがないか、すべて終わったのに、取り組み中のままのGoal。送れないものは、件数だけを
@@ -25,12 +27,19 @@ use crate::value_file::ValueFile;
 pub fn next(call: &Call) -> Result<Reply, Refusal> {
     let (given, file, store) = (call.given()?, ValueFile::read(), call.store()?);
     let mut reply = Reply::new(Value::Null);
+    let mut trial = Trial::new(&given, &file.conversation)?;
     let (reader, tasks, goals) = store.read(|view| {
         let own = caller(view, &given)?;
         let who = own.actor.ok_or(Reason::Missing(Input::As))?;
         let (tasks, closed) = tasks(view, &own.reader, who.id)?;
         reply.withheld = closed;
-        let (goals, closed) = goals(view, &own.reader, &who)?;
+        if !call.args.has("json") {
+            for item in &tasks {
+                let aside = aside(view, &own.reader, who.id, &item.own)?;
+                reply.asides.insert(item.own.clone(), aside);
+            }
+        }
+        let (goals, closed) = goals(view, &own.reader, &who, &mut trial)?;
         reply.withheld += closed;
         Ok::<_, Refusal>((own.reader, tasks, goals))
     })?;
@@ -99,6 +108,22 @@ fn tasks(view: &DbView, reader: &Reader, who: ActorId) -> Result<(Vec<Item>, usi
     }
     all.sort_by_key(|own| (own.0, own.1));
     Ok((all.into_iter().map(|own| own.2).collect(), withheld))
+}
+
+/// 人向けの表示にだけ足す、担当の作業の様子。問いは参照だけを示し、送れない問いは、あることも示さない
+fn aside(view: &DbView, reader: &Reader, who: ActorId, own: &str) -> Result<Aside, Refusal> {
+    let Some(Ref::Wmh(obj, ..)) = Ref::parse(own) else {
+        return Err(broken());
+    };
+    let running = view.running(TaskId(obj.id))?;
+    let running = running.map(|id| view.object(id.into())).transpose()?;
+    let working = matches!(running.flatten(), Some(Object::Run(own)) if own.executor == who);
+    let page = Page::new(view, reader);
+    let asked = asked(&page, obj, &[QuestionState::Open])?.into_iter();
+    Ok(Aside {
+        working,
+        questions: asked.map(|own| reference(own.id.into(), None)).collect(),
+    })
 }
 
 /// 今すぐ `run start` ができるかと、できない理由。送れない相手を待つ結び付きがあれば、終わったかどうかに
@@ -197,7 +222,12 @@ pub fn waiting(
 
 /// 推進する担当の、取り組み中のGoalで、結んだTaskがないか、すべて終わったもの。送れないTaskのことは、あっても
 /// なくても、同じに答える
-fn goals(view: &DbView, reader: &Reader, who: &Actor) -> Result<(Vec<Item>, usize), Refusal> {
+fn goals(
+    view: &DbView,
+    reader: &Reader,
+    who: &Actor,
+    trial: &mut Trial,
+) -> Result<(Vec<Item>, usize), Refusal> {
     let mut all = Vec::new();
     let mut withheld = 0;
     for own in view.overview(Kind::Goal)? {
@@ -235,9 +265,20 @@ fn goals(view: &DbView, reader: &Reader, who: &Actor) -> Result<(Vec<Item>, usiz
             false => "結んだTaskは、すべて終わっている",
         };
         // 確定できる人にだけ示す。ほかの人には、送れない根拠が崩れたことが、文の変わり方から分かる（WMH-17）
+        let goal = match &object {
+            Object::Goal(goal) => goal,
+            _ => return Err(broken()),
+        };
         let then = match turn_of(view, who, own.obj, false)? {
             Some(Turn::Achieve) => "条件は、すべて満たした。達成を確定できる",
-            _ => "次の手を決める",
+            // 作業がなければ、評価するより先に、作業を足す
+            _ if tasks.is_empty() => "次の手を決める",
+            _ => match left(view, reader, goal)? {
+                Some(id) if trial.can_assess(view, goal.id, id)? => {
+                    "まだ満たしたと言えない条件がある。goal assess で評価するか、次の手を決める"
+                }
+                _ => "次の手を決める",
+            },
         };
         let json = json!({
             "ref": now, "title": title, "rev": head(&object).rev.0,

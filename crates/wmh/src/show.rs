@@ -26,6 +26,7 @@ mod links;
 mod list;
 mod next;
 mod page;
+mod then;
 mod unified;
 mod words;
 
@@ -41,6 +42,7 @@ pub use list::{actors, list, projects};
 pub use next::next;
 use page::{Item, broken, is_limited, open};
 pub use page::{head, versions};
+pub use then::after;
 
 /// 一度に開ける参照の数
 const MOST_REFS: usize = 50;

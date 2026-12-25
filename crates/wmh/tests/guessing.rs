@@ -918,8 +918,36 @@ impl Twin {
     fn see_all(&self, calls: &[Call]) -> Vec<Value> {
         many(calls, |(op, args)| {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            self.see(op, &args)
+            let mut own = self.see(op, &args);
+            own["text"] = self.told(op, &args).into();
+            own
         })
+    }
+
+    /// 人向けの文にだけ、次に打つものを足す操作の、文。件数の行を除く。`brief` は、読む人ごとに違うので、人を
+    /// 替えて読む
+    fn told(&self, op: &str, args: &[&str]) -> Vec<String> {
+        let people = match op {
+            _ if self.has("limits") => vec![],
+            "brief" => [U, L, K].map(|at| vec!["--as".into(), self.who(at)]).into(),
+            "next" | "inbox" => vec![vec![]],
+            _ => vec![],
+        };
+        let told = people.iter().map(|more: &Vec<String>| {
+            let more = more.iter().map(String::as_str);
+            let args: Vec<&str> = [op]
+                .into_iter()
+                .chain(args.iter().copied())
+                .chain(more)
+                .collect();
+            let own = self.place.with(&CODEX).run(&args, None);
+            let own = own.stdout + &own.stderr;
+            let lines = own
+                .lines()
+                .filter(|own| !own.contains("送れずに省いた件数"));
+            lines.collect::<Vec<_>>().join("\n")
+        });
+        told.collect()
     }
 
     fn count(&self, op: &str, args: &[&str]) -> Value {
@@ -1259,6 +1287,23 @@ fn compare(base: &[&'static str], variants: &[&[&'static str]], calls: fn(&Twin)
     });
 }
 
+/// 案内も比べていることを確かめる
+#[test]
+fn what_to_do_next_is_compared_too() {
+    let own = Twin::build(&[]);
+    let calls = few(&own);
+    let all: Vec<Value> = own.see_all(&calls);
+    let all = Value::from(all).to_string();
+    for word in [
+        "次に打てるもの:",
+        "wmh task",
+        "wmh run",
+        "goal assess で評価",
+    ] {
+        assert!(all.contains(word), "{word}");
+    }
+}
+
 /// 件数のほかの違い
 fn differences(one: &Value, two: &Value) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
@@ -1583,6 +1628,19 @@ fn a_fallen_hidden_ground_ends_the_turn() {
         let mut own = own.clone();
         if let Some(items) = own["data"]["items"].as_array_mut() {
             items.retain(|own| own["kind"] != "goal_judge");
+        }
+        // 人向けの文の、番の2行と、確定の案内も同じ。案内がほかになければ、見出しも消える
+        for own in own["text"].as_array_mut().into_iter().flatten() {
+            let (mut kept, mut skip) = (Vec::new(), false);
+            for line in own.as_str().unwrap().lines() {
+                let judge = line.contains("（goal_judge）");
+                let achieve = line.starts_with("  wmh goal achieve ") || line == "次に打てるもの:";
+                if !judge && !skip && !achieve {
+                    kept.push(line);
+                }
+                skip = judge;
+            }
+            *own = kept.join("\n").into();
         }
         own
     };

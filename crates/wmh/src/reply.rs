@@ -1,5 +1,6 @@
 //! 返事の外側と、人向けの表示。
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use serde_json::{Value, json};
@@ -12,6 +13,15 @@ use crate::refusal::Refusal;
 pub const CONTRACT: &str = "0.9";
 /// 扱う領域。一つだけ
 pub const SPACE: &str = "main";
+
+/// 人向けの表示にだけ足す、担当の作業の様子
+#[derive(Default)]
+pub struct Aside {
+    /// 読んでいる人の実行が動いているか
+    pub working: bool,
+    /// 作業に結んだ、答えの決まっていない問い
+    pub questions: Vec<String>,
+}
 
 /// 操作の返事
 pub struct Reply {
@@ -28,6 +38,8 @@ pub struct Reply {
     pub text: Option<String>,
     /// 人向けの文にだけ足す行。約束の形にないので、JSONには出さない
     pub notes: Vec<String>,
+    /// 同じく、`next` の作業ごとの様子。鍵は、返す参照
+    pub asides: BTreeMap<String, Aside>,
     /// 試しただけで、保存していない
     pub tried: bool,
 }
@@ -43,6 +55,7 @@ impl Reply {
             next: None,
             text: None,
             notes: Vec::new(),
+            asides: BTreeMap::new(),
             tried: false,
         }
     }

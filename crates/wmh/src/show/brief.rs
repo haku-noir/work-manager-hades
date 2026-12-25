@@ -12,6 +12,7 @@ use wmh_store::DbView;
 
 use super::next::waiting;
 use super::page::{Item, Page, actor_ref, broken, given, head, merge, versions};
+use super::then::Trial;
 use super::{one, parse};
 use crate::call::Call;
 use crate::refusal::Refusal;
@@ -29,13 +30,41 @@ pub fn brief(call: &Call) -> Result<Reply, Refusal> {
         _ => return Err(wrong()),
     };
     let (given, file, store) = (call.given()?, ValueFile::read(), call.store()?);
-    let (reader, item) = store.read(|view| {
+    let (reader, item, notes) = store.read(|view| {
         let own = caller(view, &given)?;
         let who = own.actor.map(|own| own.id);
         let item = open(view, &own.reader, who, on, version)?;
-        Ok::<_, Refusal>((own.reader, item))
+        // 人向けの表示にだけ、今打てるものを足す
+        let notes = match who.is_some() && !call.args.has("json") {
+            true => {
+                let mut trial = Trial::new(&given, &file.conversation)?;
+                match view.object(on.into())?.ok_or_else(broken)? {
+                    Object::Task(own) => trial.task(view, &own)?,
+                    Object::Goal(goal) => {
+                        let left = left(view, &own.reader, &goal)?;
+                        trial.goal(view, &goal, left)?
+                    }
+                    _ => return Err(broken()),
+                }
+            }
+            false => Vec::new(),
+        };
+        Ok::<_, Refusal>((own.reader, item, notes))
     })?;
-    one(item, &reader, &file)
+    Ok(Reply {
+        notes,
+        ..one(item, &reader, &file)?
+    })
+}
+
+/// 読む相手に見える、まだ満たしたと言えない条件の一つ。送れない根拠が崩れていることは、含めない（WMH-17）
+pub fn left(view: &DbView, reader: &Reader, own: &Goal) -> Result<Option<CriterionId>, Refusal> {
+    let mut page = Page::new(view, reader);
+    let def = page.goal_shown(own, None)?;
+    let all = criteria(&mut page, own, &def)?.into_iter();
+    let mut all = all.filter(|own| own["result"] != "met" || own["needs_recheck"] == true);
+    let id = all.next().and_then(|own| Ulid::parse(own["id"].as_str()?));
+    Ok(id.map(CriterionId))
 }
 
 fn wrong() -> Refusal {
@@ -182,6 +211,29 @@ fn goal(
     let out = page.text("out_of_scope", def.out_of_scope)?;
     all.text("out_of_scope", out);
 
+    let criteria = criteria(page, own, &def)?;
+    all.items("criteria", criteria);
+    all.items("assignee", people(page, "assignee", own.now.assignee)?);
+    let deciders = holders(view, Right::Achieve, Node::Goal(own.id))?;
+    all.items("deciders", people(page, "deciders", deciders)?);
+
+    let node = Node::Goal(own.id);
+    let mut related = from_others(page, "parent", view.above(node)?)?;
+    let (goals, tasks) = view
+        .below(node)?
+        .into_iter()
+        .partition::<Vec<_>, _>(|on| matches!(on, Node::Goal(_)));
+    related.extend(beside(page, "child", goals)?);
+    related.extend(from_others(page, "task", tasks)?);
+    related.extend(settled(page, own.id.into())?);
+    related.extend(linked(page, own.id.into())?);
+    all.items("related", related);
+    Ok(())
+}
+
+/// 達成条件と、読む相手に見える評価の様子
+fn criteria(page: &mut Page, own: &Goal, def: &GoalDef) -> Result<Vec<Value>, Refusal> {
+    let view = page.view;
     let standing = criteria_standing(view, own.id)?;
     let mut criteria = Vec::new();
     for (id, revision) in &def.criteria {
@@ -208,23 +260,7 @@ fn goal(
             "needs_recheck": fallen,
         }));
     }
-    all.items("criteria", criteria);
-    all.items("assignee", people(page, "assignee", own.now.assignee)?);
-    let deciders = holders(view, Right::Achieve, Node::Goal(own.id))?;
-    all.items("deciders", people(page, "deciders", deciders)?);
-
-    let node = Node::Goal(own.id);
-    let mut related = from_others(page, "parent", view.above(node)?)?;
-    let (goals, tasks) = view
-        .below(node)?
-        .into_iter()
-        .partition::<Vec<_>, _>(|on| matches!(on, Node::Goal(_)));
-    related.extend(beside(page, "child", goals)?);
-    related.extend(from_others(page, "task", tasks)?);
-    related.extend(settled(page, own.id.into())?);
-    related.extend(linked(page, own.id.into())?);
-    all.items("related", related);
-    Ok(())
+    Ok(criteria)
 }
 
 /// 参照、題、今の状態。相手を送れなければ、項目 `name` を伏せる
@@ -323,7 +359,7 @@ fn settled(page: &mut Page, on: Obj) -> Result<Vec<Value>, Refusal> {
 
 /// 直接結んだ、状態が `states` のどれかの問い。IDの順に並べる。送れない問いは、あることも示さない。問いの側の
 /// 結び付きで、この対象を見ても分からないため（WMH-17）
-fn asked(page: &Page, on: Obj, states: &[QuestionState]) -> Result<Vec<Question>, Refusal> {
+pub fn asked(page: &Page, on: Obj, states: &[QuestionState]) -> Result<Vec<Question>, Refusal> {
     let mut all = page.view.linked(on)?;
     all.retain(|own| own.kind == Kind::Question);
     all.sort();

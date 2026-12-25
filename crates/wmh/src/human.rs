@@ -3,10 +3,12 @@
 //! 一覧は1件を1〜2行にし、空の項目は書かない。省いたものは `--json` で見られる。人が書いた文は、行の終わりか、
 //! 字下げした次の行に置く。文の中身で、後ろに続く参照や番号に見せかけられないようにするため。
 
+use std::collections::BTreeMap;
+
 use serde_json::{Map, Value};
 
 use crate::ops::{Operation, Run};
-use crate::reply::{Reply, kind_of};
+use crate::reply::{Aside, Reply, kind_of};
 
 /// 省いた項目の見方
 const REST: &str = "（省いた項目は --json で見られる）";
@@ -119,11 +121,18 @@ pub fn body(operation: &Operation, reply: &Reply) -> Option<String> {
         "inbox" => {
             all("items").iter().for_each(|own| page.turn(own));
             page.none("自分の番のものはない");
+            page.groups(all("items"));
         }
         "next" => {
-            all("tasks").iter().for_each(|own| page.task(own));
+            for own in all("tasks") {
+                let aside = own["ref"].as_str().and_then(|own| reply.asides.get(own));
+                page.task(own, aside.unwrap_or(&Aside::default()));
+            }
             all("goals").iter().for_each(|own| page.goal(own));
-            page.none("担当の作業も、次の手を待つ目標もない");
+            page.none(
+                "担当の作業も、次の手を待つ目標もない\n\
+                 任せた作業の様子は、wmh list task --goal <目標> か、wmh list task --assignee <相手> で見られる",
+            );
         }
         "history" => {
             all("events").iter().for_each(|own| page.item(0, own));
@@ -345,8 +354,22 @@ impl Page {
         self.hidden(own);
     }
 
-    /// 担当の作業と、始められない理由
-    fn task(&mut self, own: &Value) {
+    /// 同じ組の問いが並んでいれば、まとめて開く書き方
+    fn groups(&mut self, all: &[Value]) {
+        let mut groups: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for own in all {
+            if let (Some(group), Some(on)) = (own["group"].as_str(), own["ref"].as_str()) {
+                groups.entry(group).or_default().push(on);
+            }
+        }
+        for own in groups.values().filter(|own| own.len() > 1) {
+            let all = own.join(" ");
+            self.line(0, &format!("同じ組の問いを、まとめて開く: wmh show {all}"));
+        }
+    }
+
+    /// 担当の作業と、始められない理由。読んでいる人の実行が動いていれば、理由でなく、作業中と示す
+    fn task(&mut self, own: &Value, aside: &Aside) {
         let state = own["state"].as_str().unwrap_or("-");
         let start = if own["can_start"] == true {
             "はい"
@@ -354,10 +377,22 @@ impl Page {
             "いいえ"
         };
         let mut all = words(own, &["ref", "rev"]);
-        all.push(format!("can_start: {start}"));
+        if !aside.working {
+            all.push(format!("can_start: {start}"));
+        }
         all.extend(words(own, &["returned"]));
         let reasons = own["reasons"].as_array().into_iter().flatten();
-        let mut reasons = reasons.map(|own| {
+        let reasons = reasons.filter(|own| !(aside.working && own["code"] == "running"));
+        let reasons = Vec::from_iter(reasons);
+        // 理由に出ている問いは、繰り返さない
+        let told = |on: &&String| !reasons.iter().any(|own| own["ref"] == on.as_str());
+        let asked: Vec<&str> = aside
+            .questions
+            .iter()
+            .filter(told)
+            .map(|own| &own[..])
+            .collect();
+        let mut reasons = reasons.iter().map(|own| {
             let on = own["ref"].as_str().map(|on| format!("on: {on}  "));
             let why = own["message"].as_str().map(one_line);
             format!(
@@ -366,8 +401,16 @@ impl Page {
                 why.unwrap_or_default()
             )
         });
-        let first = reasons.next();
+        let working = own["ref"].as_str().filter(|_| aside.working);
+        let working = working.map(|on| {
+            let on = on.split('@').next().unwrap_or(on);
+            format!("作業中。終わったら、wmh run report {on} で報告する")
+        });
+        let first = working.or_else(|| reasons.next());
         self.entry(state, &own["title"], all, first);
+        if !asked.is_empty() {
+            self.line(1, &format!("答えを待っている問い: {}", asked.join("、")));
+        }
         reasons.for_each(|own| self.line(1, &own));
         self.hidden(own);
         if !is_empty("needs_review", &own["needs_review"]) {

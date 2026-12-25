@@ -266,7 +266,17 @@ impl Call {
         match secret.filter(|_| stopped.get()) {
             Some(refusal) => Err(refusal),
             None => {
-                let mut reply = changed(done.map_err(|error| refused(operation, &op, error, has))?);
+                let done = done.map_err(|error| refused(operation, &op, error, has))?;
+                let (Done::Applied(own) | Done::Replayed(own)) = &done;
+                let all: Vec<Obj> = own.items.iter().map(|own| own.obj).collect();
+                let notes = match self.args.has("dry-run") {
+                    true => Vec::new(),
+                    false => show::after(&op, &all),
+                };
+                let mut reply = Reply {
+                    notes,
+                    ..changed(done)
+                };
                 if let (Op::Review(review), false) = (&op, self.args.has("dry-run")) {
                     let told = show::remedies(&store, &request.given, review);
                     reply.warnings.extend(told);

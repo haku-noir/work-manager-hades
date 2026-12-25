@@ -1146,6 +1146,157 @@ fn people_see_what_they_need_and_where_the_rest_is() {
     }
 }
 
+/// 人向けの表示は、読んでいる人が次に打てるものを示す。示したものは、そのまま打てる
+#[test]
+fn people_are_told_what_to_do_next() {
+    let (place, person, agent) = team();
+    let (boss, worker) = (["--as", person.as_str()], ["--as", agent.as_str()]);
+    let human = place.with(&HUMAN);
+    let claude = place.with(&CLAUDE);
+    let read = |own: &Caller, args: &[&str], me: &[&str]| {
+        let own = own.run(&[args, me].concat(), None);
+        assert_eq!(own.code, 0, "{args:?}: {}", own.stderr);
+        own.stdout
+    };
+    // 示したもののうち、埋める所のないものを試す。操作の名前を返す
+    let ways = |own: &Caller, text: &str, me: &[&str]| {
+        let (_, all) = text.split_once("次に打てるもの:\n").unwrap_or_default();
+        let all = all.lines().map_while(|own| own.strip_prefix("  wmh "));
+        let all = all.map(|own| own.split("  ").next().unwrap());
+        let all: Vec<&str> = all.collect();
+        for line in all.iter().filter(|own| !own.contains(['<', '（'])) {
+            let args: Vec<&str> = line.split(' ').collect();
+            let report = ["--result", "failed", "--summary", "要点", "--body", "本文"];
+            let more = if line.starts_with("run report") {
+                &report[..]
+            } else {
+                &[]
+            };
+            read(own, &[&args[..], more, &["--dry-run"]].concat(), me);
+        }
+        let name = |own: &&str| own.split(' ').take(2).collect::<Vec<_>>().join(" ");
+        all.iter().map(name).collect::<Vec<_>>()
+    };
+    let empty = read(&claude, &["next"], &worker);
+    assert!(empty.contains("wmh list task --goal <目標>"), "{empty}");
+
+    let criteria = json!([{"text": "条件"}]);
+    let goal = json!({"title": "目標", "assignee": person, "criteria": criteria});
+    let goal = human.make("goal add", &boss, goal);
+    let brief = |on: &str| read(&human, &["brief", on], &boss);
+    assert_eq!(ways(&human, &brief(&goal), &boss), ["goal start"]);
+    human.ok("goal start", &[&[&goal[..]][..], &boss].concat(), None);
+    assert_eq!(ways(&human, &brief(&goal), &boss), ["goal assess"]);
+
+    let mut task = ready_task(json!({"all": "allow"}));
+    (task["assignee"], task["goals"]) = (agent.as_str().into(), json!([goal]));
+    let task = human.make("task add", &boss, task);
+    let mine = |on: &str| ways(&claude, &read(&claude, &["brief", on], &worker), &worker);
+    assert_eq!(mine(&task), ["task take", "question ask"]);
+    // 担当でない人は、引き受けられない
+    assert_eq!(ways(&human, &brief(&task), &boss), [""; 0]);
+
+    let next = || read(&claude, &["next"], &worker);
+    let took = read(&claude, &["task", "take", &task], &worker);
+    assert!(took.contains(&format!("wmh run start {task}")), "{took}");
+    assert_eq!(mine(&task), ["run start", "question ask"]);
+    assert!(next().contains("can_start: はい"));
+    let begun = read(&claude, &["run", "start", &task], &worker);
+    assert!(begun.contains(&format!("wmh run report {task}")), "{begun}");
+    assert_eq!(mine(&task), ["run report", "question ask"]);
+    let own = next();
+    assert!(
+        own.contains("作業中。") && !own.contains("can_start"),
+        "{own}"
+    );
+
+    // 問いを結ぶと、待っていることが分かる。待つ理由の足し方も、そのまま打てる
+    let one = |title: &str| json!({"kind": "decide", "to": person, "title": title, "text": "文", "links": [task]});
+    let ask = json!({"group_title": "組", "questions": [one("一"), one("二")]});
+    fs::write(place.dir.join("ask.json"), ask.to_string()).unwrap();
+    let asked = read(
+        &claude,
+        &["question", "ask", "--input", "ask.json"],
+        &worker,
+    );
+    let waits = asked.lines().filter_map(|own| own.strip_prefix("  wmh "));
+    let waits: Vec<Vec<&str>> = waits.map(|own| own.split(' ').collect()).collect();
+    assert_eq!(waits.len(), 2);
+    for own in &waits {
+        assert!(read(&claude, own, &worker).contains("自動で外れる"));
+    }
+    // 待つ相手は、尋ねた問いの一つずつ
+    let shown = claude.ok("show", &[&[&task[..]][..], &worker].concat(), None);
+    let own = shown["data"]["items"][0]["detail"]["waits"]
+        .as_array()
+        .unwrap();
+    let own: std::collections::BTreeSet<&str> =
+        own.iter().map(|own| own["on"].as_str().unwrap()).collect();
+    assert_eq!(own.len(), 2);
+    assert!(next().contains("答えを待っている問い: wmh:question/"));
+    // 送れない問いは、結んであることも示さない（WMH-17）
+    let mut secret = one("秘密");
+    secret["ai"] = no_codex();
+    let secret = human.make("question ask", &boss, secret);
+    let codex = read(&place.with(&[("WMH_FOR", "ai:codex")]), &["next"], &worker);
+    assert!(
+        next().contains(&secret) && !codex.contains(&secret),
+        "{codex}"
+    );
+    // 組の問いは、まとめて開ける
+    let inbox = read(&human, &["inbox"], &boss);
+    let (_, show) = inbox.split_once("まとめて開く: wmh ").unwrap();
+    let show: Vec<&str> = show.lines().next().unwrap().split(' ').collect();
+    assert_eq!(show.len(), 3);
+    let shown = read(&human, &show, &boss);
+    assert!(shown.contains("open  一") && shown.contains("open  二"));
+
+    let report = [
+        "--result",
+        "succeeded",
+        "--summary",
+        "要点",
+        "--body",
+        "本文",
+    ];
+    claude.ok(
+        "run report",
+        &[&[&task[..]][..], &report, &worker].concat(),
+        None,
+    );
+    assert_eq!(mine(&task), [""; 0]);
+    assert_eq!(
+        ways(&human, &brief(&task), &boss),
+        ["task accept", "task return"]
+    );
+    let shown = human.ok("show", &[&[&task[..]][..], &boss].concat(), None);
+    let shown = &shown["data"]["items"][0];
+    let (rev, report) = (
+        shown["rev"].to_string(),
+        text_of(&shown["detail"]["report_in_review"]),
+    );
+    let accept = [&task[..], "--expect", &rev, "--report", &report];
+    human.ok("task accept", &[&accept[..], &boss].concat(), None);
+
+    // 作業が終わっても、条件が残っていれば、評価を促す
+    let own = read(&human, &["next"], &boss);
+    assert!(own.contains("goal assess で評価するか"), "{own}");
+    let goal_shown = human.ok("show", &[&[&goal[..]][..], &boss].concat(), None);
+    let id = text_of(&goal_shown["data"]["items"][0]["detail"]["criteria"][0]["id"]);
+    let assess = [&goal[..], "--criterion", &id, "--result", "met"];
+    let evidence = json!({"evidence": [report]}).to_string();
+    human.ok(
+        "goal assess",
+        &[&assess[..], &boss].concat(),
+        Some(&evidence),
+    );
+    assert_eq!(ways(&human, &brief(&goal), &boss), ["goal achieve"]);
+}
+
+fn text_of(own: &Value) -> String {
+    own.as_str().unwrap().to_owned()
+}
+
 /// 二つを一度にする操作を断ったら、どちらも残らず、そのことを示す（WMH-12）
 #[test]
 fn wmh_12_refused_changes_say_that_nothing_is_saved() {
