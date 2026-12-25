@@ -7,6 +7,7 @@ mod args;
 mod backup;
 mod call;
 mod export;
+mod human;
 mod input;
 mod ops;
 mod place;
@@ -44,11 +45,16 @@ fn main() -> ExitCode {
         // 途中で切れても、同じ操作IDで送り直せるように、実行の前に知らせる
         let _ = writeln!(std::io::stderr(), "op: {}", op.0);
     }
-    let result = call.and_then(|call| call.run());
+    let result = call.and_then(|call| {
+        let reply = call.run()?;
+        let tried = call.args.has("dry-run");
+        let shown = (!as_json).then(|| human::body(call.args.operation, &reply.data, tried));
+        Ok((reply, shown.flatten()))
+    });
     let exit = result.as_ref().map_or_else(|own| own.exit_code(), |_| 0);
     let written = match result {
-        Ok(reply) if as_json => writeln!(std::io::stdout(), "{}", reply.json(op)),
-        Ok(reply) => writeln!(std::io::stdout(), "{}", reply.text(op)),
+        Ok((reply, _)) if as_json => writeln!(std::io::stdout(), "{}", reply.json(op)),
+        Ok((reply, shown)) => writeln!(std::io::stdout(), "{}", reply.text(shown)),
         Err(refusal) if as_json => {
             // ほかの領域を指定されたときと、決まる前に断ったときは、どの領域とも言わない
             let decided = !refusal.before_space && !args::asks_other_space(&args);

@@ -6,7 +6,7 @@ mod common;
 use std::collections::BTreeMap;
 use std::fs;
 
-use common::Place;
+use common::{Place, told};
 
 /// `lang` の囲みの中身を、上から順に
 fn blocks<'a>(text: &'a str, lang: &str) -> Vec<&'a str> {
@@ -53,26 +53,23 @@ fn the_first_steps_work_as_written() {
         }
         let out = human.run(&args, None);
         assert_eq!(out.code, 0, "{line}: {}", out.stderr);
-        let find = |head: &str| {
-            let mut lines = out.stdout.lines().map(str::trim);
-            lines.find_map(|own| own.strip_prefix(head).map(str::to_owned))
-        };
+        let find = |name: &str| told(&out.stdout, name);
         let op = args[..2].join(" ");
         let learned: &[(&str, &str)] = match op.as_str() {
-            "init --admin-name" => &[("<自分>", "admin: ")],
-            "task add" => &[("<作業>", "ref: ")],
-            "backup create" => &[("<控え>", "id: ")],
-            _ if args[0] == "show" => &[("<報告>", "report_in_review: "), ("<更新番号>", "rev: ")],
+            "init --admin-name" => &[("<自分>", "admin")],
+            "task add" => &[("<作業>", "ref")],
+            "backup create" => &[("<控え>", "id")],
+            _ if args[0] == "show" => &[("<報告>", "report_in_review"), ("<更新番号>", "rev")],
             _ => &[],
         };
         for (name, head) in learned {
             known.insert(name, find(head).unwrap_or_else(|| panic!("{head} {line}")));
         }
         if op == "task accept" {
-            assert_eq!(find("state: ").unwrap(), "done");
+            assert_eq!(find("state").unwrap(), "done");
         }
         if op == "backup verify" {
-            assert_eq!(find("good: ").unwrap(), "はい");
+            assert_eq!(find("good").unwrap(), "はい");
         }
         done.push(args[0].to_owned());
     }

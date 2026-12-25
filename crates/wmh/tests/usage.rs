@@ -1038,62 +1038,72 @@ fn show_stops_at_four_megabytes() {
 
 // ---- 人向けの表示 ----
 
-/// 返事にある値を、すべて並べる
-fn leaves(own: &Value, out: &mut Vec<String>) {
-    match own {
-        Value::Array(all) => all.iter().for_each(|own| leaves(own, out)),
-        Value::Object(all) => all.iter().for_each(|(key, own)| {
-            out.push(key.clone());
-            leaves(own, out);
-        }),
-        Value::String(own) => out.extend(own.lines().map(Into::into)),
-        Value::Number(own) => out.push(own.to_string()),
-        Value::Null | Value::Bool(_) => {}
-    }
-}
-
+/// 人向けの文は、空の項目を省く。題、本文、次に使う参照と番号は残し、省いたものの見方を示す
 #[test]
-fn people_see_as_much_as_the_json_has() {
+fn people_see_what_they_need_and_where_the_rest_is() {
     let (place, person, agent) = team();
     let mut task = ready_task(no_codex());
     task["purpose"] = "一行目\n二行目\u{1b}[2J".into();
     let task = place
         .with(&HUMAN)
         .make("task add", &["--as", &person], task);
-    for args in [
-        vec!["show", &task, &agent],
-        vec!["actor", "list", "--limit", "1"],
-        vec![
-            "actor",
-            "edit",
-            &agent,
-            "--as",
-            &person,
-            "--name",
-            "次の名前",
-            "--op",
-            OP,
+    let own = place.with(&CLAUDE);
+    let read = |args: &[&str]| {
+        let own = own.run(args, None);
+        assert_eq!(own.code, 0, "{}", own.stderr);
+        // 端末を操作する文字は、そのまま出さない
+        assert!(!own.stdout.contains('\u{1b}'));
+        assert!(!own.stdout.contains("なし"), "{}", own.stdout);
+        own.stdout
+    };
+    let has = |text: &str, words: &[&str]| {
+        for own in words {
+            assert!(text.contains(own), "{own} がない:\n{text}");
+        }
+    };
+    let id = format!("ref: {task}");
+    let shown = read(&["show", &task, &agent]);
+    has(
+        &shown,
+        &[
+            "ready  架空の題",
+            &id,
+            "rev: 1",
+            "一行目\n",
+            "二行目\u{fffd}[2J",
+            "text: 条件",
+            "ai: all=allow,codex=deny",
+            "active agent  実装担当",
+            "--json",
+            // 元にして書くときに要る知らせ
+            "cite_source",
         ],
-    ] {
-        let own = place.with(&CLAUDE);
-        let text = own.run(&args, None);
-        assert_eq!(text.code, 0);
-        let json = own.run(&[&args[..], &["--json"]].concat(), None).json();
-        let mut all = Vec::new();
-        ["data", "warnings", "op"]
-            .iter()
-            .for_each(|key| leaves(&json[key], &mut all));
-        all.retain(|own| !["code", "message"].contains(&own.as_str()));
-        if json["more"]["limited"] != 0 {
-            leaves(&json["more"]["next"], &mut all);
-        }
-        for own in all {
-            // 端末を操作する文字は、そのまま出さない
-            let own = own.replace('\u{1b}', "\u{fffd}");
-            assert!(text.stdout.contains(&own), "{own} がない:\n{}", text.stdout);
-        }
-        assert!(!text.stdout.contains('\u{1b}'));
-    }
+    );
+    // 一覧は、1件が2行まで。続きの示し方もある
+    let listed = read(&["actor", "list", "--limit", "1"]);
+    has(&listed, &["active person", &person, "--json", "--after"]);
+    assert_eq!(listed.lines().count(), 4, "{listed}");
+
+    // 変更は、何がどうなったかを1件1行で示す
+    let me = ["--as", person.as_str()];
+    let edit = [&["actor", "edit", &agent, "--name", "次の名前"][..], &me].concat();
+    let tried = read(&[&edit[..], &["--dry-run"]].concat());
+    has(
+        &tried,
+        &["変える  ref: ", &agent, "rev: 2", "保存していない"],
+    );
+    let done = read(&edit);
+    has(&done, &["変えた  ref: ", &agent, "state: active", "rev: 2"]);
+    assert_eq!(done.lines().count(), 1, "{done}");
+    let made = read(&[&["project", "add", "--title", "題"][..], &me].concat());
+    has(&made, &["作った  ref: wmh:project/", "rev: 1"]);
+    let goal = place
+        .with(&HUMAN)
+        .make("goal add", &me, json!({"title": "目標"}));
+    let give = ["grant", "give", &goal, "--right", "plan", "--to", &agent];
+    let given = read(&[&give[..], &me].concat());
+    let grant = common::told(&given, "grant").unwrap();
+    has(&read(&["grant", "list"]), &["plan  wmh:goal/", &grant]);
 
     let other = "01QAP8QZ00KS6GDKDDSRFWKH94";
     let refused = place

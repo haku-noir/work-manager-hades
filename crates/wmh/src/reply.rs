@@ -53,13 +53,16 @@ impl Reply {
         })
     }
 
-    /// 人向けの文章。返事と同じだけの情報と、`notes` を出す
-    pub fn text(&self, op: Option<OpId>) -> String {
+    /// 人向けの文章。`shown` は、[`crate::human`] で作った本文。なければ、返事の項目をすべて縦に並べる
+    pub fn text(&self, shown: Option<String>) -> String {
         if let Some(text) = &self.text {
             return text.clone();
         }
-        let mut out = String::new();
-        lines(&self.data, 0, &mut out);
+        let mut out = shown.unwrap_or_else(|| {
+            let mut out = String::new();
+            lines(&self.data, 0, &mut out);
+            out
+        });
         for note in &self.notes {
             let _ = writeln!(out, "{note}");
         }
@@ -73,17 +76,19 @@ impl Reply {
                 part("ref")
             );
         }
-        if self.limited > 0 {
-            let _ = writeln!(out, "上限で省いた件数: {}", self.limited);
+        // 続きの位置は、上限で切ったときだけある
+        match &self.next {
+            Some(next) => {
+                let left = self.limited;
+                let _ = writeln!(out, "続きがある（あと{left}件）: --after {next} を付ける");
+            }
+            None if self.limited > 0 => {
+                let _ = writeln!(out, "上限で省いた件数: {}", self.limited);
+            }
+            None => {}
         }
         if self.withheld > 0 && !self.untold {
             let _ = writeln!(out, "送れずに省いた件数: {}", self.withheld);
-        }
-        if let Some(next) = &self.next {
-            let _ = writeln!(out, "続きを読む位置: {next}");
-        }
-        if let Some(op) = op_text(op) {
-            let _ = writeln!(out, "操作ID: {op}");
         }
         plain(out.trim_end())
     }

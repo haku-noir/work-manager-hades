@@ -126,19 +126,17 @@ impl<'a> Desk<'a> {
     }
 }
 
-/// 文の並びの、`word` を含む一つ。`-` の行で分ける
+/// 一覧の、`word` が始めの行にある1件。続きの行は、字下げしてある
 fn part(told: &str, word: &str) -> String {
-    let depth = |own: &str| own.len() - own.trim_start().len();
-    let marks = told.lines().filter(|own| own.trim() == "-").map(depth);
-    let outer = marks.min().unwrap_or_else(|| panic!("並びがない: {told}"));
-    let mut all = vec![String::new()];
+    let mut all: Vec<String> = Vec::new();
     for line in told.lines() {
-        match line.trim() == "-" && depth(line) == outer {
-            true => all.push(String::new()),
-            false => *all.last_mut().unwrap() += &format!("{line}\n"),
+        match (line.starts_with(' '), all.last_mut()) {
+            (true, Some(last)) => *last += &format!("{line}\n"),
+            _ => all.push(format!("{line}\n")),
         }
     }
-    let mut found = all[1..].iter().filter(|own| own.contains(word));
+    let first = |own: &&String| own.lines().next().unwrap().contains(word);
+    let mut found = all.iter().filter(first);
     let own = found.next().unwrap_or_else(|| panic!("{word}: {told}"));
     assert!(found.next().is_none(), "二つある {word}: {told}");
     own.clone()
@@ -146,10 +144,7 @@ fn part(told: &str, word: &str) -> String {
 
 /// 項目の値。始めに出てくるもの
 fn field(told: &str, name: &str) -> String {
-    let mut lines = told.lines().map(str::trim_start);
-    let head = format!("{name}: ");
-    let own = lines.find_map(|own| own.strip_prefix(&head));
-    own.unwrap_or_else(|| panic!("{name}: {told}")).to_owned()
+    common::told(told, name).unwrap_or_else(|| panic!("{name}: {told}"))
 }
 
 /// 参照から、版を除く
@@ -159,9 +154,9 @@ fn plain(own: &str) -> String {
 
 /// 達成条件の一つのID。条件の文で選ぶ
 fn criterion(goal: &str, word: &str) -> String {
-    let from = goal.find("criteria:").unwrap();
-    let to = goal.find("out_of_scope:").unwrap();
-    field(&part(&goal[from..to], word), "id")
+    let (_, all) = goal.split_once("  criteria:\n").unwrap();
+    let mut all = all.split("    - ").filter(|own| own.contains(word));
+    field(all.next().unwrap_or_else(|| panic!("{word}: {goal}")), "id")
 }
 
 /// 番のもののうち、題が合う一つ
@@ -232,8 +227,8 @@ fn people_make_a_film_from_init_to_achievement() {
 
     // 編集の人は、自分の番を `next` で知る
     let told = editor.read("next", &[]);
-    assert!(part(&told, "title: 試写をする").contains("「編集する」が終わるのを待っている"));
-    let mine = part(&told, "title: 編集する");
+    assert!(part(&told, "試写をする").contains("「編集する」が終わるのを待っている"));
+    let mine = part(&told, "編集する");
     assert!(mine.contains("まだ引き受けていない"), "{mine}");
     let task = field(&mine, "ref");
     editor.read("task take", &[&task]);
@@ -259,7 +254,7 @@ fn people_make_a_film_from_init_to_achievement() {
         ],
         Some(question),
     );
-    let mine = part(&boss.read("inbox", &[]), "kind: question_decide");
+    let mine = part(&boss.read("inbox", &[]), "question_decide");
     let on = field(&mine, "ref");
     assert!(boss.read("show", &[&on]).contains("label: 速い曲"));
     let args = [
@@ -307,8 +302,8 @@ fn people_make_a_film_from_init_to_achievement() {
     // 監督が見て、差し戻す
     let review = |title: &str| {
         let told = boss.read("inbox", &[]);
-        let mine = part(&told, &format!("title: {title}"));
-        assert_eq!(field(&mine, "kind"), "task_review");
+        let mine = part(&told, title);
+        assert!(mine.contains("（task_review）"), "{mine}");
         let on = field(&mine, "ref");
         let shown = boss.read("show", &[&on]);
         let report = field(&shown, "report_in_review");
@@ -327,7 +322,7 @@ fn people_make_a_film_from_init_to_achievement() {
         "task edit",
         &[&on, "--assignee", &second.me, "--reason", "応援を頼む"],
     );
-    let mine = part(&second.read("next", &[]), "title: 編集する");
+    let mine = part(&second.read("next", &[]), "編集する");
     assert_eq!(field(&mine, "can_start"), "はい");
     let task = field(&mine, "ref");
     // 差し戻された理由と、直す成果物は、`next` が示す、前の報告にある
@@ -348,7 +343,7 @@ fn people_make_a_film_from_init_to_achievement() {
 
     // 編集が終わったので、試写ができる
     let watch = |title: &str, body: &str| {
-        let mine = part(&editor.read("next", &[]), &format!("title: {title}"));
+        let mine = part(&editor.read("next", &[]), title);
         let task = field(&mine, "ref");
         editor.read("task take", &[&task]);
         editor.read("run start", &[&task]);
@@ -380,14 +375,14 @@ fn people_make_a_film_from_init_to_achievement() {
     // 同じ試写から、もう一つの目標は達成と判断できる
     assess(&ways, "感想がそろう", "met", &seen);
     let achieve = |title: &str| {
-        let mine = part(&boss.read("inbox", &[]), &format!("title: {title}"));
-        assert_eq!(field(&mine, "kind"), "goal_judge");
+        let mine = part(&boss.read("inbox", &[]), title);
+        assert!(mine.contains("（goal_judge）"), "{mine}");
         let on = field(&mine, "ref");
         let own = boss.read("goal achieve", &[&on, "--expect", &field(&mine, "rev")]);
         assert_eq!(field(&own, "state"), "achieved");
     };
     achieve("試写の進め方をよくする");
-    assert_eq!(field(&boss.read("show", &[&film]), "state"), "active");
+    assert!(boss.read("show", &[&film]).starts_with("active  "));
 
     // もう一度試写をして、達成する
     ask(
@@ -399,8 +394,8 @@ fn people_make_a_film_from_init_to_achievement() {
     let seen = watch("試写をやり直す", "3人とも、見どころを言えた");
     assess(&film, "見どころ", "met", &seen);
     achieve("予告編を公開できる形にする");
-    assert!(boss.read("inbox", &[]).contains("items: なし"));
-    assert!(boss.read("next", &[]).contains("tasks: なし"));
+    assert!(boss.read("inbox", &[]).starts_with("自分の番のものはない"));
+    assert!(boss.read("next", &[]).starts_with("担当の作業も"));
 
     ends_well(&place, &boss, LEAK);
 }

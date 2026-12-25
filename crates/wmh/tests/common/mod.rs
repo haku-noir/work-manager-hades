@@ -228,6 +228,14 @@ impl Caller<'_> {
     }
 }
 
+/// 人向けの文にある、`名前: 値` の値。始めに出てくるもの。値は、行の終わりか、空白二つまで
+pub fn told(text: &str, name: &str) -> Option<String> {
+    let head = format!("{name}: ");
+    let parts = text.lines().flat_map(|own| own.split("  "));
+    let mut parts = parts.map(|own| own.strip_prefix("- ").unwrap_or(own));
+    parts.find_map(|own| own.strip_prefix(&head).map(str::to_owned))
+}
+
 /// codex にだけ送れない値
 pub fn no_codex() -> Value {
     json!({"all": "allow", "except": {"codex": "deny"}})
