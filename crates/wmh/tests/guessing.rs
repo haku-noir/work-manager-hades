@@ -532,10 +532,58 @@ impl Twin {
             };
             self.add_task("Xc", own, true);
         }
+        if self.has("mid_subproject") {
+            let op = Op::ProjectAdd(ProjectAdd {
+                title: "秘密の下のProject".into(),
+                parent: Some(p),
+                ai: Some(codex_no()),
+                ..ProjectAdd::default()
+            });
+            self.make("Xp", U, true, op);
+        }
+        if self.has("fix") {
+            // 読める作業に付いた、受入待ちでない、送れない報告
+            self.hidden_report("HF", None);
+        }
+    }
+
+    /// 作業 T2 への、送れない報告。`old` があれば、その訂正
+    fn hidden_report(&mut self, name: &'static str, old: Option<&str>) {
+        let op = Op::RunReport(RunReport {
+            on: Reported::Task(self.task("T2"), None),
+            expect: None,
+            result: Ending::Failed,
+            summary: "秘密の要点".into(),
+            body: "秘密の本文 共通語".into(),
+            checked: None,
+            unchecked: None,
+            checks: Vec::new(),
+            artifacts: vec![],
+            corrects: old.map(|old| ReportId(self.obj(old).id)),
+            executor: None,
+            ai: Some(codex_no()),
+            external: None,
+            derived_from: vec![],
+        });
+        let done = self.act(K, old.is_some(), op);
+        let mut made = done.items.iter().filter(|own| own.made);
+        let made = made.find(|own| own.obj.kind == Kind::Report);
+        self.names.insert(name, made.unwrap().obj);
     }
 
     /// 前からある、送れないものの変化
     fn late(&mut self) {
+        if self.has("late_child") {
+            let own = TaskAdd {
+                parent: Some(self.task("T5")),
+                assignee: Some(self.actor(D)),
+                ..TaskAdd::default()
+            };
+            self.add_task("Xl", own, true);
+        }
+        if self.has("fixed") {
+            self.hidden_report("HF2", Some("HF"));
+        }
         if self.has("ht_done") {
             self.report("HTr", "HT", K, Ending::Succeeded, true);
             self.accept("HT", "HTr", true);
@@ -1135,6 +1183,13 @@ fn calls(own: &Twin) -> Vec<Call> {
         add("brief", &[&format!("{on}@1"), "--as", &actors[K]]);
         add("diff", &[&format!("{on}@1"), &format!("{on}@1")]);
     }
+    for name in SEEN {
+        add("show", &[&own.text(name)]);
+        add("resolve", &[&own.text(name)]);
+    }
+    for run in own.runs() {
+        add("show", &[&run]);
+    }
     for on in [&n, &a] {
         add("diff", &[&format!("{on}@1"), &format!("{on}@2")]);
     }
@@ -1217,8 +1272,13 @@ const VARIANTS: [&[&str]; 20] = [
     &["g2_task"],
 ];
 
+/// 読めるものの更新番号が進む違い。結んだのは、送れないものの側。`docs/detail.md` の7章に書いたとおり、番号のほかは
+/// 変わらない
+const LINKED: [&[&str]; 3] = [&["mid_child"], &["late_child"], &["mid_subproject"]];
+
 /// ふだんの試験で呼ぶ、代表の呼び方
-fn few(own: &Twin) -> Vec<Call> {
+fn few(own_twin: &Twin) -> Vec<Call> {
+    let own = own_twin;
     let [u, l, k] = [U, L, K].map(|at| own.who(at));
     let [p, g, n, a] = ["P", "G", "N", "A"].map(|name| own.text(name));
     let id = own.obj("T3").id.to_string();
@@ -1227,7 +1287,7 @@ fn few(own: &Twin) -> Vec<Call> {
         format!("{THREAD}#turn=13"),
         "decision,report,doc,goal,task,question",
     );
-    let briefs = ["G", "G2", "G3", "T1", "T2", "T3", "T8"].map(|name| own.text(name));
+    let briefs = ["G", "G2", "G3", "T1", "T2", "Tp", "T3", "T5", "T8"].map(|name| own.text(name));
     let (old, new) = (format!("{g}@1"), format!("{n}@2"));
     let mut calls: Vec<(&'static str, Vec<&str>)> = vec![
         ("list", vec!["task"]),
@@ -1259,9 +1319,52 @@ fn few(own: &Twin) -> Vec<Call> {
         ("grant list", vec![]),
     ];
     calls.extend(briefs.iter().map(|on| ("brief", vec![on.as_str()])));
+    let shown = [
+        "P", "N", "A", "Gs", "G", "Tp", "T2", "T3", "T4", "T5", "R4", "Q1",
+    ];
+    let shown = shown.map(|name| own.text(name));
+    calls.push(("show", shown.iter().map(String::as_str).collect()));
     let own =
         |(op, args): (&'static str, Vec<&str>)| (op, args.into_iter().map(String::from).collect());
-    calls.into_iter().map(own).collect()
+    calls.into_iter().map(own).chain(tries(own_twin)).collect()
+}
+
+/// 試すだけの変更。通るか、断られるときの文、返す対象、知らせが、送れないものに依らないかを見る
+fn tries(own: &Twin) -> Vec<Call> {
+    let [l, k] = [L, K].map(|at| own.who(at));
+    let next = own.text("N3");
+    let ways: [(&'static str, &str, &[&str]); 18] = [
+        ("task cancel", "Tp", &["--reason", "理由"]),
+        ("task cancel", "T3", &["--reason", "理由"]),
+        ("task cancel", "T5", &["--reason", "理由"]),
+        ("task edit", "T3", &["--title", "別の題"]),
+        ("task edit", "Tp", &["--assignee", &k]),
+        ("task reopen", "T7", &["--reason", "理由"]),
+        ("task correct", "T4", &["--reason", "理由"]),
+        ("goal abandon", "G", &["--reason", "理由"]),
+        ("goal abandon", "Gs", &["--reason", "理由"]),
+        ("goal edit", "Gs", &["--title", "別の題"]),
+        ("goal edit", "G", &["--assignee", &k]),
+        ("doc revise", "N", &["--replaced-by", &next]),
+        ("doc revise", "N", &["--body", "次の本文"]),
+        ("project edit", "P", &["--state", "retired"]),
+        ("question withdraw", "Q1", &["--reason", "理由"]),
+        ("question defer", "Q1", &["--condition", "後で"]),
+        ("grant give", "Tp", &["--right", "plan", "--to", &l]),
+        ("task take", "T1", &[]),
+    ];
+    let me = own.who(U);
+    let ways = ways.into_iter().map(|(op, on, more)| {
+        let mut args = vec![own.text(on)];
+        args.extend(more.iter().map(|own| String::from(*own)));
+        // 更新番号を渡すのは、送れないものが結ばれても番号の変わらない対象だけにする
+        if op == "doc revise" {
+            args.extend(["--expect".into(), own.rev(on).0.to_string()]);
+        }
+        args.extend(["--dry-run".into(), "--as".into(), me.clone()]);
+        (op, args)
+    });
+    ways.collect()
 }
 
 /// `variants` のどれでも、件数のほかの返事が、`base` と一字も違わず、送れないもののIDも出ない
@@ -1277,8 +1380,13 @@ fn compare(base: &[&'static str], variants: &[&[&'static str]], calls: fn(&Twin)
                 while let Some(own) = variants.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let twin = Twin::build(&[base, *own].concat());
                     let after = twin.see_all(&calls);
+                    // 更新番号が進むと分かっている違いでは、番号のほかを比べる
+                    let bumps = LINKED.contains(own) || *own == ["fixed"];
                     for (call, (one, two)) in calls.iter().zip(before.iter().zip(&after)) {
-                        let out = differences(one, two);
+                        let out = match bumps {
+                            true => differences(&unnumbered(one), &unnumbered(two)),
+                            false => differences(one, two),
+                        };
                         assert!(out.is_empty(), "{own:?} {call:?}: {out:?}");
                         twin.shows_no_secret(call, two);
                     }
@@ -1297,6 +1405,7 @@ fn what_to_do_next_is_compared_too() {
     let all = Value::from(all).to_string();
     for word in [
         "次に打てるもの:",
+        "wmh task accept",
         "wmh task",
         "wmh run",
         "goal assess で評価",
@@ -1305,15 +1414,56 @@ fn what_to_do_next_is_compared_too() {
     }
 }
 
+/// 更新番号を除く。人向けの文の中の番号も除く
+fn unnumbered(own: &Value) -> Value {
+    match own {
+        Value::Object(all) => {
+            let all = all.iter().map(|(name, value)| match name.as_str() {
+                "rev" => (name.clone(), Value::Null),
+                _ => (name.clone(), unnumbered(value)),
+            });
+            all.collect()
+        }
+        Value::Array(all) => all.iter().map(unnumbered).collect(),
+        Value::String(text) => {
+            let (mut out, mut number) = (String::new(), false);
+            for part in text.split_inclusive(['\n', ' ']) {
+                let word = part.trim_end();
+                match number && word.parse::<u64>().is_ok() {
+                    true => out += &part.replace(word, "*"),
+                    false => out += part,
+                }
+                number = matches!(word, "rev:" | "--expect");
+            }
+            out.into()
+        }
+        _ => own.clone(),
+    }
+}
+
 /// 件数のほかの違い
 fn differences(one: &Value, two: &Value) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     differ("", one, two, &mut out);
-    out.retain(|own| !own.starts_with(".more.withheld:"));
+    // 試すだけの変更の、操作と作る権利のIDは、呼ぶたびに違う
+    let apart = [".more.withheld:", ".op:", ".data.grant:"];
+    out.retain(|own| !apart.iter().any(|name| own.starts_with(name)));
     out
 }
 
 impl Twin {
+    /// 読めるTaskの、実行のすべて
+    fn runs(&self) -> Vec<String> {
+        let tasks = SEEN.iter().filter(|name| self.obj(name).kind == Kind::Task);
+        let all = tasks.flat_map(|name| {
+            let own = self.see("show", &[&self.text(name)])["data"]["items"][0].take();
+            let runs = own["detail"]["runs"].as_array().unwrap().iter();
+            runs.map(|own| own.as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        });
+        all.collect()
+    }
+
     fn shows_no_secret(&self, call: &Call, reply: &Value) {
         let text = reply.to_string();
         for (name, obj) in &self.names {
@@ -1572,52 +1722,71 @@ fn wmh_17_untold_counts_are_not_in_the_text() {
 
 // ---- 分かってしまうこと（`docs/detail.md` の7章） ----
 
-/// 送れない子が増えると、読める親の更新番号、更新時刻、並びだけが変わる
+/// 送れないものが、読めるものに結ばれても、変わるのは更新番号だけ。更新日時、並び、続きの位置、印は変わらない
+/// （WMH-17）。更新番号は、読んだ後に変わったことを `--expect` で気付けるように、進める
 #[test]
-fn a_hidden_child_moves_only_the_place_of_its_parent() {
-    let (one, two) = (Twin::build(&[]), Twin::build(&["mid_child"]));
-    let calls = few(&one);
-    for (call, (one, two)) in calls
-        .iter()
-        .zip(one.see_all(&calls).iter().zip(&two.see_all(&calls)))
-    {
-        let still = |own: &Value| {
-            let mut own = own.clone();
-            place_of_all(&mut own);
-            own
-        };
-        // 並びが動くと、上限で切る所も変わる
-        if !call
-            .1
-            .iter()
-            .any(|own| own == "--limit" || own == "--after")
-        {
-            let out = differences(&still(one), &still(two));
-            assert!(out.is_empty(), "{call:?}: {out:?}");
-        }
+fn wmh_17_what_is_tied_from_the_other_side_moves_only_the_number() {
+    compare(&[], &LINKED, few);
+    // 送れない報告が訂正されたか
+    compare(&["fix"], &[&["fixed"]], few);
+    let base = Twin::build(&["fix"]);
+    for (own, name, by) in [
+        (Twin::build(&["mid_child"]), "Tp", 1),
+        (Twin::build(&["late_child"]), "T5", 1),
+        (Twin::build(&["mid_subproject"]), "P", 1),
+        (Twin::build(&["fix", "fixed"]), "T2", 1),
+    ] {
+        let see = |own: &Twin| own.see("show", &[&own.text(name)])["data"]["items"][0].take();
+        let (one, two) = (see(&base), see(&own));
+        let rev = |own: &Value| own["rev"].as_u64().unwrap();
+        assert_eq!(rev(&two), rev(&one) + by, "{name}");
+        assert_eq!(one["updated_at"], two["updated_at"], "{name}");
     }
-    let tp = two.text("Tp");
-    let revs = [&one, &two].map(|own| own.see("show", &[&tp])["data"]["items"][0]["rev"].clone());
-    assert_eq!(revs, [json!(3), json!(4)]);
 }
 
-/// 更新番号と時刻を除き、参照の順に並べる
-fn place_of_all(own: &mut Value) {
-    match own {
-        Value::Object(all) => {
-            for (name, value) in all {
-                match name.as_str() {
-                    "rev" | "updated_at" => *value = Value::Null,
-                    _ => place_of_all(value),
-                }
-            }
-        }
-        Value::Array(all) => {
-            all.iter_mut().for_each(place_of_all);
-            all.sort_by_key(|own| own.to_string());
-        }
-        _ => {}
-    }
+/// 呼び方のすべて
+#[test]
+#[ignore = "数分かかる"]
+fn wmh_17_no_reply_depends_on_what_is_tied_from_the_other_side() {
+    compare(&[], &LINKED, calls);
+    compare(&["fix"], &[&["fixed"]], calls);
+}
+
+/// WMH-17。送れない子だけが妨げなら、断り方は、状態が合わないときと少しも違わない。試すだけでも、同じ
+#[test]
+fn wmh_17_hidden_blockers_look_like_a_wrong_state() {
+    let own = Twin::build(&["late_child", "mid_child"]);
+    let me = own.who(U);
+    let wrong = |on: &str| {
+        json!({
+            "code": "blocked", "message": "今の状態では、その操作ができない", "refs": [on],
+            "rule": "WMH-18",
+        })
+    };
+    let refused = |own: &Twin, op: &str, args: &[&str]| {
+        let mut error = own.see(op, &[args, &["--as", &me, "--dry-run"]].concat())["error"].take();
+        let all = error.as_object_mut().unwrap();
+        all.retain(|name, _| ["code", "message", "refs", "rule"].contains(&name.as_str()));
+        error
+    };
+    let accept = |own: &Twin, task: &str, report: &str| {
+        let (on, report) = (own.text(task), own.text(report));
+        let rev = own.rev(task).0.to_string();
+        let args = [&*on, "--report", &report, "--expect", &rev];
+        refused(own, "task accept", &args)
+    };
+    let hidden = accept(&own, "T5", "R5");
+    assert_eq!(hidden, wrong(&own.text("T5")));
+    // 本当に状態が合わないとき
+    assert_eq!(accept(&own, "T4", "R4"), wrong(&own.text("T4")));
+
+    // 送れない子の実行だけが動いている
+    let mut own = own;
+    own.take("Xc", D, true);
+    own.start("Xc", D, true);
+    let tp = own.text("Tp");
+    let cancel = refused(&own, "task cancel", &[&tp, "--reason", "理由"]);
+    assert_eq!(cancel, wrong(&tp));
 }
 
 /// 送れない根拠が崩れると、目標が番から消える。確定できる人には、`goal achieve` でも分かる
