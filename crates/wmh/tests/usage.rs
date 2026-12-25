@@ -928,7 +928,7 @@ fn wmh_17_nothing_of_a_withheld_object_is_shown() {
     assert_eq!(own["more"]["withheld"], 1);
     assert_eq!(
         (&items[0]["detail"]["children"], &items[0]["hidden"]),
-        (&json!([]), &json!(["children"]))
+        (&json!([]), &Value::Null)
     );
     let detail = &items[2]["detail"];
     assert_eq!(detail["parent"], Value::Null);
@@ -2882,7 +2882,7 @@ fn wmh_17_history_hides_what_was_written_elsewhere() {
 }
 
 /// WMH-17。Taskを渡した報告では、実行の発端が、報告の側に書かれる。報告を送れなければ、実行を開いても
-/// 発端のパスを出さない
+/// 発端のパスを出さない。報告は、報告の側から実行に結ぶので、あることも示さない
 #[test]
 fn wmh_17_a_run_hides_the_source_written_on_its_report() {
     let place = Place::new();
@@ -2909,7 +2909,8 @@ fn wmh_17_a_run_hides_the_source_written_on_its_report() {
         (&codex[0]["status"], &codex[0]["detail"]["source"]),
         (&json!("ok"), &Value::Null)
     );
-    assert_eq!(codex[0]["hidden"], json!(["report", "source"]));
+    assert_eq!(codex[0]["detail"]["report"], Value::Null);
+    assert_eq!(codex[0]["hidden"], json!(["source"]));
     assert_eq!(
         show(&place, &HUMAN, &[run, "--as", &person])[0]["detail"]["source"],
         "file:預かった場所.md"
@@ -4619,13 +4620,13 @@ fn wmh_17_a_goal_shows_only_what_the_reader_may_know() {
     assert_eq!(item["detail"]["projects"], json!([]));
     assert_eq!(item["hidden"], json!(["requires", "note", "projects"]));
 
-    // 親は、子の側に、送れるときだけ出る
+    // 親は、子の側に、送れるときだけ出る。結んだのは親の側なので、伏せた印も付けない（WMH-17）
     set_ai(&mut world, &[&goal], without_codex(), None);
     set_ai(&mut world, &[&hidden], open_ai(), None);
     let own = &show(&place, &[("WMH_FOR", "ai:codex")], &[&hidden])[0];
     assert_eq!(
         (&own["detail"]["parents"], &own["hidden"]),
-        (&json!([]), &json!(["parents"]))
+        (&json!([]), &Value::Null)
     );
 }
 

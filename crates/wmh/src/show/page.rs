@@ -341,6 +341,15 @@ impl<'a, 'b> Page<'a, 'b> {
             .collect())
     }
 
+    /// 相手の側が結んだものへの参照。送れない相手は、あることも示さないように、伏せた印も付けずに省く（WMH-17）
+    fn tied_by_others(&self, all: impl IntoIterator<Item = Obj>) -> Result<Vec<String>, Refusal> {
+        let mut own = Vec::new();
+        for obj in all {
+            own.extend(self.can_read(obj)?.then(|| reference(obj, None)));
+        }
+        Ok(own)
+    }
+
     /// 参照の全体。中の文字（パスや見出し）が送れなければ、伏せる
     fn reference(&mut self, name: &'static str, id: RefId) -> Result<Option<Ref>, Refusal> {
         let (.., to) = self.view.reference(id)?.ok_or_else(broken)?;
@@ -413,6 +422,7 @@ impl<'a, 'b> Page<'a, 'b> {
         let def = self.goal_shown(own, version)?;
         let criteria = self.criteria(own.id, &def.criteria)?;
         let parents = view.above(Node::Goal(own.id))?.into_iter().map(Obj::from);
+        let parents = self.tied_by_others(parents)?;
         let projects = view.projects(obj)?.into_iter().map(Obj::from);
         let achievement = match view.achieved(own.id)? {
             None => Value::Null,
@@ -433,7 +443,7 @@ impl<'a, 'b> Page<'a, 'b> {
             "outcome": self.text("outcome", def.outcome)?, "scope": self.text("scope", def.scope)?,
             "out_of_scope": self.text("out_of_scope", def.out_of_scope)?,
             "assignee": now.assignee.map(actor_ref), "criteria": criteria,
-            "parents": self.links("parents", parents)?,
+            "parents": parents,
             "projects": self.links("projects", projects)?, "achievement": achievement,
         }))
     }
@@ -617,6 +627,7 @@ impl<'a, 'b> Page<'a, 'b> {
             .filter(|on| matches!(on, Node::Goal(_)))
             .map(Obj::from);
         let children = view.below(Node::Task(own.id))?.into_iter().map(Obj::from);
+        let children = self.tied_by_others(children)?;
         let projects = view.projects(obj)?.into_iter().map(Obj::from);
         let runs = view.runs_of(own.id)?.into_iter().map(Obj::from);
         let standing = shown_standing(view, self.reader, own.id)?;
@@ -630,7 +641,7 @@ impl<'a, 'b> Page<'a, 'b> {
             "integrate_into": self.text("integrate_into", def.integrate_into)?,
             "assignee": now.assignee.map(actor_ref),
             "parent": self.link("parent", now.parent)?,
-            "children": self.links("children", children)?,
+            "children": children,
             "goals": self.links("goals", goals)?,
             "projects": self.links("projects", projects)?,
             "depends_on": self.depends_on(own.id, &standing)?,
@@ -742,12 +753,13 @@ impl<'a, 'b> Page<'a, 'b> {
     }
 
     fn run(&mut self, own: &Run) -> Result<Value, Refusal> {
-        let report = self.view.report_of(own.id)?;
+        let report = self.view.report_of(own.id)?.map(Obj::from);
+        let report = self.tied_by_others(report)?;
         Ok(json!({
             "task": reference(own.task.into(), Some(own.task_version)),
             "executor": actor_ref(own.executor), "started_at": rfc3339(own.made.at),
             "ended_at": own.now.ended_at.map(rfc3339),
-            "report": self.link("report", report)?, "source": self.source(own.made)?,
+            "report": report.first(), "source": self.source(own.made)?,
         }))
     }
 
