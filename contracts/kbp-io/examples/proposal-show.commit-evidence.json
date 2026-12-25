@@ -68,7 +68,9 @@
      "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa",
      "ai": {
       "all": "allow",
-      "except": {}
+      "except": {
+       "codex": "deny"
+      }
      }
     }
    ],

@@ -97,6 +97,75 @@
        "excerpt": "…000枚のうち34枚に、撮影日の記録がなかった。",
        "bytes": 72
       }
+     },
+     {
+      "ref": "kbp:knowledge/01QAP5WDA0RTFV0V8ZCQZMGR7F@1",
+      "title": "元の写真ファイルを書き換えない",
+      "summary": "直した結果は別に持つ。書き換えると、元の写真に戻せない",
+      "kind": "method",
+      "works": [
+       "build",
+       "fix",
+       "migrate"
+      ],
+      "topics": [
+       "写真ファイル"
+      ],
+      "applies_when": "写真の向きや日付を直す機能を作るとき",
+      "has_exceptions": false,
+      "has_conflict": false,
+      "support": "confirmed",
+      "state": "current",
+      "impact": "high",
+      "marks": [],
+      "version": 1,
+      "current_version": 1,
+      "updated_at": "2030-04-01T09:58:00.000Z",
+      "ai": {
+       "all": "allow",
+       "except": {}
+      },
+      "external": "none",
+      "hit": {
+       "ref": "kbp:knowledge/01QAP5WDA0RTFV0V8ZCQZMGR7F@1#sec=%E3%82%84%E3%82%8A%E6%96%B9",
+       "heading": "やり方",
+       "excerpt": "直した結果は、別のファイルか、アプリの記録に持つ。",
+       "bytes": 75
+      }
+     },
+     {
+      "ref": "kbp:knowledge/01QAP63QP0RW8FGP0885WWP7PX@3",
+      "title": "取り込みは、1枚ずつ保存する",
+      "summary": "途中で止まっても、読み終わった写真が残る",
+      "kind": "method",
+      "works": [
+       "build",
+       "improve"
+      ],
+      "topics": [
+       "取り込み"
+      ],
+      "applies_when": "多くの写真を取り込むとき",
+      "has_exceptions": false,
+      "has_conflict": false,
+      "support": "confirmed",
+      "state": "current",
+      "impact": "normal",
+      "marks": [],
+      "version": 3,
+      "current_version": 3,
+      "updated_at": "2030-04-01T10:29:00.000Z",
+      "ai": {
+       "all": "allow",
+       "except": {}
+      },
+      "external": "none",
+      "hit": {
+       "ref": "kbp:knowledge/01QAP63QP0RW8FGP0885WWP7PX@3#sec=%E3%82%84%E3%82%8A%E6%96%B9",
+       "heading": "やり方",
+       "excerpt": "1枚ごとに保存し、止まった所から続ける。",
+       "bytes": 58
+      }
      }
     ],
     "limited": 0,
@@ -104,6 +173,29 @@
    },
    "documents": {
     "items": [
+     {
+      "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa:docs/design/DATES.md",
+      "class": "design",
+      "title": "撮影日の扱い",
+      "summary": "撮影日を読む順と、日付のない写真の出し方を決める。",
+      "state": "available",
+      "collection": "写真整理アプリ",
+      "updated_at": "2030-04-01T10:16:00.000Z",
+      "frozen": false,
+      "branch": null,
+      "other_versions": 0,
+      "ai": {
+       "all": "allow",
+       "except": {}
+      },
+      "external": "none",
+      "hit": {
+       "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa:docs/design/DATES.md#sec=%E6%92%AE%E5%BD%B1%E6%97%A5%E3%81%AE%E6%89%B1%E3%81%84",
+       "heading": "撮影日の扱い",
+       "excerpt": "撮影日を読む順と、日付のない写真の出し方を決める。",
+       "bytes": 75
+      }
+     },
      {
       "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
       "class": "document",
@@ -124,17 +216,17 @@
        "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2#sec=%E6%92%AE%E5%BD%B1%E6%97%A5%E3%81%AE%E8%AA%AD%E3%81%BF%E5%8F%96%E3%82%8A%E6%96%B9%E3%81%AE%E6%A4%9C%E8%A8%8E",
        "heading": "撮影日の読み取り方の検討",
        "excerpt": "写真の中の記録を先に見る。なければ、日付なしとする。ファイルの更新日は使わない。",
-       "bytes": 121
+       "bytes": 120
       }
      },
      {
-      "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa:docs/design/DATES.md",
-      "class": "design",
-      "title": "撮影日の扱い",
-      "summary": "撮影日を読む順と、日付のない写真の出し方",
+      "ref": "kbp:source/01QAP3A0K06JSCTAZEK032FHAW@1",
+      "class": "paper",
+      "title": "写真に残る日付の記録のしかた",
+      "summary": "形式ごとに、日付が残る場所をまとめた架空の論文",
       "state": "available",
-      "collection": "写真整理アプリ",
-      "updated_at": "2030-04-01T10:16:00.000Z",
+      "collection": null,
+      "updated_at": "2030-04-01T09:05:00.000Z",
       "frozen": false,
       "branch": null,
       "other_versions": 0,
@@ -143,11 +235,72 @@
        "except": {}
       },
       "external": "none",
+      "place": "<資料の場所>/dates.pdf",
+      "caution": null,
+      "terms": "引用だけ可",
+      "own": false,
+      "version_check": null,
       "hit": {
-       "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa:docs/design/DATES.md#sec=%E6%92%AE%E5%BD%B1%E6%97%A5%E3%81%AE%E6%89%B1%E3%81%84",
-       "heading": "撮影日の扱い",
-       "excerpt": "撮影日を読む順と、日付のない写真の出し方を決める。",
-       "bytes": 76
+       "ref": "kbp:source/01QAP3A0K06JSCTAZEK032FHAW@1",
+       "heading": null,
+       "excerpt": "形式ごとに、日付が残る場所をまとめた架空の論文",
+       "bytes": 69
+      }
+     },
+     {
+      "ref": "kbp:source/01QAP3DNS0XC2DVQC66XSASYRM@1",
+      "class": "skill",
+      "title": "photo-check",
+      "summary": "写真の扱いを変える前に、確かめる手順",
+      "state": "available",
+      "collection": null,
+      "updated_at": "2030-04-01T09:07:00.000Z",
+      "frozen": false,
+      "branch": null,
+      "other_versions": 0,
+      "ai": {
+       "all": "allow",
+       "except": {}
+      },
+      "external": "none",
+      "place": "<home>/skills/photo-check",
+      "caution": null,
+      "terms": null,
+      "own": true,
+      "version_check": null,
+      "hit": {
+       "ref": "kbp:source/01QAP3DNS0XC2DVQC66XSASYRM@1",
+       "heading": null,
+       "excerpt": "写真の扱いを変える前に、確かめる手順",
+       "bytes": 54
+      }
+     },
+     {
+      "ref": "kbp:source/01QAP3BV60VACMXJJDJ8XR35HH@2",
+      "class": "tool",
+      "title": "datepeek",
+      "summary": "写真の中の日付の記録を一覧にする",
+      "state": "available",
+      "collection": null,
+      "updated_at": "2030-04-01T09:06:00.000Z",
+      "frozen": false,
+      "branch": null,
+      "other_versions": 0,
+      "ai": {
+       "all": "allow",
+       "except": {}
+      },
+      "external": "none",
+      "place": "datepeek <写真>",
+      "caution": "日本語のフォルダ名では、引用符で囲む",
+      "terms": "MIT",
+      "own": false,
+      "version_check": "datepeek --version",
+      "hit": {
+       "ref": "kbp:source/01QAP3BV60VACMXJJDJ8XR35HH@2",
+       "heading": null,
+       "excerpt": "写真の中の日付の記録を一覧にする",
+       "bytes": 48
       }
      }
     ],
@@ -157,10 +310,33 @@
    "past": {
     "items": [
      {
+      "ref": "kbp:source/01QAP3FGC06M7H1FGQYFKAETK5@1",
+      "class": "archive",
+      "title": "日付の読み取りの相談",
+      "summary": "前のアプリで、日付の読み方を相談した会話",
+      "state": "available",
+      "collection": null,
+      "updated_at": "2030-04-01T09:08:00.000Z",
+      "frozen": false,
+      "branch": null,
+      "other_versions": 0,
+      "ai": {
+       "all": "allow",
+       "except": {}
+      },
+      "external": "none",
+      "hit": {
+       "ref": "kbp:source/01QAP3FGC06M7H1FGQYFKAETK5@1#line=41-47",
+       "heading": null,
+       "excerpt": "…写しを作ると変わるので、写真の中の記録を先に見ます。",
+       "bytes": 164
+      }
+     },
+     {
       "ref": "git:7c6b5a49382716055f4e3d2c1b0a99887766554a@8888aaaa9999bbbb0000cccc1111dddd2222eeee:docs/design/OLD_DATES.md",
       "class": "design",
       "title": "日付の決め方",
-      "summary": "撮影日を、更新日から決める前の案",
+      "summary": "撮影日の記録がなければ、更新日を使う。",
       "state": "available",
       "collection": "前のアプリ",
       "updated_at": "2030-04-01T09:01:00.000Z",
@@ -176,14 +352,33 @@
        "ref": "git:7c6b5a49382716055f4e3d2c1b0a99887766554a@8888aaaa9999bbbb0000cccc1111dddd2222eeee:docs/design/OLD_DATES.md#sec=%E6%97%A5%E4%BB%98%E3%81%AE%E6%B1%BA%E3%82%81%E6%96%B9",
        "heading": "日付の決め方",
        "excerpt": "撮影日の記録がなければ、更新日を使う。",
-       "bytes": 58
+       "bytes": 57
       }
      }
     ],
     "limited": 0,
     "next": null
    },
-   "restricted": []
+   "restricted": [
+    {
+     "ref": "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1",
+     "ai": {
+      "all": "allow",
+      "except": {
+       "codex": "deny"
+      }
+     }
+    },
+    {
+     "ref": "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE@1",
+     "ai": {
+      "all": "allow",
+      "except": {
+       "codex": "deny"
+      }
+     }
+    }
+   ]
   },
   "warnings": [],
   "more": {
@@ -223,7 +418,14 @@
     }
    },
    {
-    "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
+    "ref": "kbp:knowledge/01QAP5WDA0RTFV0V8ZCQZMGR7F@1",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:knowledge/01QAP63QP0RW8FGP0885WWP7PX@3",
     "ai": {
      "all": "allow",
      "except": {}
@@ -231,6 +433,41 @@
    },
    {
     "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa:docs/design/DATES.md",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:source/01QAP3A0K06JSCTAZEK032FHAW@1",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:source/01QAP3DNS0XC2DVQC66XSASYRM@1",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:source/01QAP3BV60VACMXJJDJ8XR35HH@2",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:source/01QAP3FGC06M7H1FGQYFKAETK5@1",
     "ai": {
      "all": "allow",
      "except": {}

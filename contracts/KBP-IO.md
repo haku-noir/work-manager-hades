@@ -8,13 +8,13 @@
 |---|---|
 | `kbp-io/kbp.schema.json` | 形の定義（JSON Schema）。返事の外側、操作ごとの `data` と入力 |
 | `kbp-io/ops.json` | 操作の一覧。読む・変えるの別、引数、使う形、`--expect` の要否、断る記号と終了コードの対応 |
-| `kbp-io/examples/*.json` | 例146件。一つのファイルに一回の呼び出し。名前は `操作.場面.json` |
+| `kbp-io/examples/*.json` | 例148件。一つのファイルに一回の呼び出し。名前は `操作.場面.json` |
 | `kbp-io/visibility-cases.json` | 公開範囲の計算の試験データ。3製品が、同じ答えになることを確かめる |
 | `kbp-io/check.py`、`test_check.py` | 例が形と約束に合うかを確かめる。検査が誤りを見つけるかも、壊した例で確かめる |
 | `kbp-io/cross_check.py` | WMHとACZの例と突き合わせる。同じ案件の参照か、共通の部分の形が同じか |
 
 - 例は、WMHの例と同じ「写真整理アプリ」の続きで、同じ参照を使う。**どの例も、`world.py` の同じ状態から一回だけ呼んだ結果を表す。**
-- 例の答えは、手で書かずに `rules.py`（照合と公開範囲の規則をそのまま書いた参照用）で計算した。
+- 例の答えは、手で書かずに `rules.py`（照合、検索、公開範囲の規則をそのまま書いた参照用）で計算した。
 - 例のファイルの項目は、WMHと同じ。`ai_file` は、会話の値のファイルの、呼ぶ前と後の行。
 
 ## 2　読む操作
@@ -22,7 +22,7 @@
 | 操作 | 引数と主な指定 | `data` |
 |---|---|---|
 | `resolve`、`show` | 参照を50件まで。旧い参照と裸のIDも受ける | `items`。`show` は `detail` に全体を入れる。投入の `detail.source` は発端で、なければ `null`。担当のない会話が書いた投入では、`detail.created_by` がその会話になる。どちらも、送れないと分かっている会話なら `null` にし、件の `hidden` に示す（例は `show.hidden-refs`、`show.hidden-thread`）。`created_by` は、発端が同じ会話のTurnなら、そのTurnの値で決め、`source` と一緒に伏せるか返す。片方だけを伏せても、もう片方から会話が分かるため |
-| `search <語>` | `--in knowledge,documents,past` `--class` `--collection` `--all` `--show-restricted` `--limit` `--after` | `knowledge`、`documents`、`past` の三つの欄と、`restricted`、`words`、`partial`、`indexed_at` |
+| `search <語>` | `--in knowledge,documents,past` `--class` `--collection` `--all` `--show-restricted` `--limit` `--after` | `knowledge`、`documents`、`past` の三つの欄と、`restricted`、`words`、`partial`、`indexed_at`。並び方と `--after` は、下の「`search` の並び方と続き」 |
 | `match` | 入力：`title` `purpose` `scope` `text` `works` `topics` `env` `project`。どれか一つは要る。`--limit` | `picked`（拾った語）、`items` |
 | `open <参照>` | `--level 1..5`（省くと2） `--all` `--show-restricted` `--after` | `heading`、`parts`、`next`。段4では `restricted` も。原本がほかの製品にあれば `owner` |
 | `links <参照>...` | 箇所を省くと、その対象の全部。`--same-version` `--show-restricted` | `results`。参照ごとに `items` と `restricted` |
@@ -37,6 +37,11 @@
 - 一覧は、欄ごとに10件まで返す。`--limit` で50件まで増やせる。
 - `search` は有効な知識だけを返す。`--all` を付けると、置き換え済みと廃止も返し、`state` で分かる。
 - **`more.withheld`** は、`search` と `match` では `null`（示さない）。決まった一覧（`resolve`、`open` の根拠、`links`、`visibility`、`changes`）では件数を示す。`changes` に `--type` を付けたときは、絞り込みに当たるので `null`。
+
+### `search` の並び方と続き
+
+- どの欄も、題に当たるもの、見出しに当たるもの（知識では対象の語、資料では目次）、ほかの文だけに当たるものの順に並べ、その中は新しい順にする。語が二つ以上なら、当たった語の種類が多いものを先にし、題と見出しでも種類の多さで比べる。Gitの文書の日時は、取り込み元で読んだコミットの日時。
+- 欄に続きがあれば、`next` に位置を返す。**`--after` には、返された位置の中身を読まず、そのまま渡す。** このときは `--in` で欄を一つに決める。知識や索引が変わって並びが違えば、`resync` で断るので、初めから探す（例は `search.resync`）。
 
 ### `resolve` の項目
 
@@ -60,17 +65,19 @@
 | `result` | `match`（一致）、`check`（要確認） |
 | `reasons` | `axis` が `topic`（対象の語）、`cue`（場面の語）、`work`（作業の種類）。`word` は、文の中で当たった語 |
 | `unknown` | 要確認の訳。`topic`、`work`、`env`（環境の条件） |
-| `marks` | 見直しの印。`scope` `counter` `conflict` `source_changed` `source_lost` `example` `manual`。送れない知識か根拠から付いた印は、読む相手に見せない（約束の4章）。`has_conflict` も同じ |
+| `marks` | 見直しの印。`scope` `counter` `conflict` `source_changed` `source_lost` `example` `manual`。送れない知識か根拠から付いた印は、読む相手に見せない（約束の4章）。`has_conflict` と、`proposal show` の `needed`・`why` も同じで、送れない矛盾があるために人が決めることになる変更案では、採用のときに初めて `needs_person` で断る。文には、矛盾のためだと書かない |
 
 ### `open` の `parts`
 
 | 段 | `name` |
 |---|---|
-| 2 | `applies_when` `not_when` `env_note` `exceptions` `checked_scope` `toc` `evidence_counts` |
+| 2 | 知識は `applies_when` `not_when` `env_note` `exceptions` `checked_scope` `toc` `evidence_counts`。文書は `toc`。台帳の資料は `toc` `caution`（使い方の注意） `terms`（利用条件） |
 | 3 | `section` |
-| 4 | `evidence`。`now` は、今の版でも同じか（`same` `changed` `missing` `unknown`） |
+| 4 | 知識は `evidence`。`now` は、今の版でも同じか（`same` `changed` `missing` `unknown`）。文書と資料は `cited_by`。それを根拠にしている有効な知識を、`ref` `title` `role` `to`（指している所） `other_version`（違う版を指すか） `ai` で返す |
 | 5 | `section` `before` `after` `whole` |
 
+- 中身のない部分は、省くことがある。
+- 節を見出しで選ぶと、`text` は、見出しの行と前後の空行を除いた文になる。`whole` は、書かれたままの全部。`bytes` と、目次、`next`、`search` の `hit` の大きさは、どれも、その参照を開いたときに返る文の大きさ。
 - パスのないGitの参照（コミットの全体）を根拠にしたものは、`excerpt` が `null`、`depth` が `checked` 以外になる。該当箇所がなく、原文と照らせないため。
 
 ### `links` の項目
@@ -121,6 +128,10 @@
 | `stale_source` | WMHかACZに届かず、最後に確かめた値で答えた。操作する人を、最後に確かめた状態で決めたときも付ける（例は `capture.actor-remembered`） |
 | `product_mismatch` | WMHかACZの約束の版が合わず、読んでいない。更新する製品を示す。操作する人は、最後に確かめた状態で決める |
 | `collection_unreadable` | 取り込み元が読めず、前の索引で答えた |
+| `index_stale` | `search` が、取り込み元をまだ読めていないか、時間内に読み直せなかった。まだ読めていない取り込み元の文書は探せておらず、ほかは前の索引で答えた。`sync` で読み直す |
+| `index_unavailable` | 索引を開けないか、壊れている。`search` は、知識と台帳の資料だけで答えた（例は `search.index-unavailable`）。取り込み元の一覧では、最後に読めたコミットを示せない。`sync` で直す |
+| `index_remade` | `sync` が、壊れていたか前の形の索引を、消して作り直した。読めない取り込み元と、指さなかった取り込み元の文書は、次に読めるまで探せない |
+| `collection_too_strict` | `backup restore` が、控えの後に厳しくした取り込み元の公開範囲を当て直した。どのパスの型の分かが残っていないので、全体とすべての型を厳しくした。厳しすぎれば、人が取り込み元の設定で直す |
 | `no_words` | 照合で、対象の語を拾えなかった |
 | `not_in_archive` | 旧い参照の番号が、写しにない |
 | `proxy_unreviewed` | 代理の記録として残した |
@@ -177,7 +188,7 @@
 | 記号 | 例 | 触れる決まり |
 |---|---|---|
 | `invalid_input` | `match.empty`、`capture.no-actor`、`proposal-return.no-reason`、`proposal-accept.proxy-no-source` | KBP-31 |
-| `not_found` | `open.not-found`、`open.lost-version` | KBP-33 |
+| `not_found` | `open.not-found`、`open.lost-version`、`search.collection-hidden` | KBP-11、33 |
 | `withheld` | `open.withheld`、`links.withheld`、`proposal-accept.withheld` | KBP-11 |
 | `not_permitted` | `proposal-accept.own`、`proposal-accept.proxy-for-agent`、`proposal-reject.persons`、`open.reader-changed` | KBP-6、7、31、35 |
 | `needs_person` | `proposal-accept.needs-person`、`proposal-accept.proxy-loosen`、`proposal-reject.proxy-hidden`、`visibility.loosen-agent`、`review.agent`、`review.by-proxy`、`redact.agent`、`backup-restore.agent`、`backup-create.to-by-agent`、`export.agent` | KBP-2、7、31、34、37 |
@@ -185,4 +196,4 @@
 | `conflict` | `proposal-accept.conflict`、`proposal-accept.stale` | KBP-3 |
 | `op_mismatch` | `capture.op-mismatch`、`redact.op-mismatch` | KBP-5 |
 | `resync` | `search.resync`、`changes.resync` | — |
-| `busy`、`unavailable`、`internal`、`unsupported` | `capture.busy`、`capture.value-file-unreadable`、`open.value-file-failed`、`proposal-accept.source-unknown`、`search.internal`、`search.unsupported`、`capture.wmh-mismatch`、`init.wmh-mismatch` | KBP-8、28、29 |
+| `busy`、`unavailable`、`internal`、`unsupported` | `capture.busy`、`capture.value-file-unreadable`、`open.value-file-failed`、`proposal-accept.source-unknown`、`resolve.internal`、`search.unsupported`、`capture.wmh-mismatch`、`init.wmh-mismatch` | KBP-8、28、29 |

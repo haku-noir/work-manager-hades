@@ -1,4 +1,4 @@
-"""例と試験データの答えを計算する規則。KBP-DETAIL.md の5章と8章をそのまま書いた参照用で、製品のコードではない。"""
+"""例と試験データの答えを計算する規則。KBP-DETAIL.md の5章、7章「探し方」、8章をそのまま書いた参照用で、製品のコードではない。"""
 import re
 import unicodedata
 
@@ -156,3 +156,65 @@ def session_value(lines):
 def write_value(own, basis_values, lines):
     """エージェントが書いたものの値。自分の値、元にした資料、会話の値のうち、最も厳しいもの。"""
     return combine([own] + list(basis_values) + ([session_value(lines)] if lines else []))
+
+
+# ---- 検索（7章「探し方」） ----
+def pieces(words):
+    """文を、漢字、カタカナ、英数字の続きに分け、2文字以上のものを、初めから20個まで返す。"""
+    runs = re.compile("[々\u3400-\u9fff]{2,}|[ァ-ヺー]{2,}|[^\\W々\u3040-\u30ff\u3400-\u9fff_]{2,}")
+    return list(dict.fromkeys(x for w in words for x in runs.findall(norm(w))))[:20]
+
+
+def tied(word, topics):
+    """語と同じに探す語。対象の語か同義語なら、結ばれた語のすべて。"""
+    w = norm(word)
+    return [w] + [norm(x) for name, words in topics.items() if w in map(norm, [name] + words) for x in [name] + words]
+
+
+def kinds(query, *texts):
+    """文のどれかに含まれる、語の種類。語は、そのまま含まれるかだけを見る。"""
+    return {i for i, words in enumerate(query) if any(w in norm(t) for w in words for t in texts)}
+
+
+def search(words, topics, columns):
+    """columns は {欄: [もの]}。ものは title、heads（見出し。知識では対象の語、資料では目次）、texts（ほかの文）、updated、ref を持つ。
+    読む相手に送れるものだけを渡す。(返す words, 一部だけの語で探したか, 探した語, {欄: 並べたもの}) を返す。"""
+    def look(query, partial):
+        out = {}
+        for column, things in columns.items():
+            rows = []
+            for x in things:
+                title, near = kinds(query, x["title"]), kinds(query, x["title"], *x["heads"])
+                every = near | kinds(query, *x["texts"])
+                if len(every) == len(query) or partial and every:
+                    rows.append(((-len(every), -len(title), -len(near)), x))
+            rows.sort(key=lambda r: r[1]["ref"])                    # 後の並べ替えほど強い。同じなら、前の順のまま
+            rows.sort(key=lambda r: r[1]["updated"], reverse=True)
+            rows.sort(key=lambda r: r[0])
+            out[column] = [x for _, x in rows]
+        return out
+    query = [tied(w, topics) for w in words]
+    found, parts = look(query, False), pieces(words)
+    if not any(found.values()) and parts and parts != [norm(w) for w in words]:
+        split = [tied(w, topics) for w in parts]
+        some = look(split, True)
+        if any(some.values()):
+            return parts, True, split, some
+    return list(words), False, query, found
+
+
+def hit(query, sections):
+    """当たった所：語の種類を最も多く含む節のうち、初めのもの。sections は (見出し, 文) の並び。(何番目か, 抜粋) を返す。
+    抜粋は、文の中で当たった所の12字前から60字まで。文に当たらなければ、文の始めから。"""
+    at = max(range(len(sections)), key=lambda i: (len(kinds(query, sections[i][0] or "", sections[i][1])), -i))
+    text = sections[at][1].strip()
+    if len(norm(text)) != len(text):
+        raise ValueError("文字をそろえると長さが変わる文は、この参照用の計算では扱わない")
+    for line in text.split("\n"):
+        places = [norm(line).find(w) for words in query for w in words if w in norm(line)]
+        if places:
+            start = max(0, text.index(line) + min(places) - 12)
+            break
+    else:
+        start = 0
+    return at, ("…" if start else "") + text[start:start + 60].strip().replace("\n", " ")

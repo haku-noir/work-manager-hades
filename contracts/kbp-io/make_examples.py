@@ -1,16 +1,18 @@
 """examples/ の例を書き出す。使い方: python -I -B make_examples.py"""
+import hashlib
 import json
 import os
 import re
 import sys
+from fnmatch import fnmatchcase
 from urllib.parse import quote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 import rules  # noqa: E402
-from world import (ALLOW, BACKUP, COMMIT_MINUTE, PATH_VALUES, EVENTS, GENERATION, C1, C3, C8, CONTRACT, DENY, DOCS, E, K, NO_CODEX, NOW, OLD, OLD_IDS, P, REPO, S, SPACE, TOPICS, WORKS, WORK_WORDS,  # noqa: E402
-                   at, eref, kref, pref, sref, thread, ulid, wmh)
+from world import (ALLOW, BACKUP, COMMIT_MINUTE, PATH_VALUES, EVENTS, GENERATION, C1, C3, C8, CONTRACT, DENY, DOCS, E, K, NO_CODEX, NOW, OLD, OLD_IDS, P, PEER_VALUES, REPO, S, SPACE, TOPICS, WORKS, WORK_WORDS,  # noqa: E402
+                   at, eref, kref, pref, sref, thread, ulid, wmh, written)
 
 OUT, EX = os.path.join(HERE, "examples"), {}
 size = lambda x: len((x if isinstance(x, str) else json.dumps(x, ensure_ascii=False, separators=(",", ":"))).encode("utf-8"))
@@ -54,7 +56,7 @@ def ex(name, op, about, args, data=None, error=None, who=None, reader="ai:claude
     argv += ["--space", SPACE, "--json"]
     out = {"contract": CONTRACT, "ok": error is None, "space": SPACE, "op": opid}
     if error is None:
-        out.update(data=data, warnings=[dict(zip(("code", "message", "ref"), w)) for w in warnings],
+        out.update(data=data, warnings=[w if isinstance(w, dict) else dict(zip(("code", "message", "ref"), w)) for w in warnings],
                    more={"limited": limited, "withheld": withheld, "next": nxt})
         code = 0
     else:
@@ -87,7 +89,7 @@ def head_s(key):
     s = S[key]
     h = {"ref": sref(key), "class": s["kind"], "title": s["title"], "summary": s["summary"], "state": s["state"], "collection": None,
          "updated_at": at(s["minute"]), "frozen": False, "branch": None, "other_versions": 0, "ai": s["ai"], "external": "none"}
-    if s["kind"] in ("tool", "skill"):
+    if s["kind"] != "archive":              # 原本がKBPの外にあるので、場所と使い方を示す
         h.update(place=s["place"], caution=s["caution"], terms=s["terms"], own=s["own"], version_check=s.get("version_check"))
     return h
 
@@ -100,19 +102,6 @@ def sections(key):
 
 def sec_ref(base, heading):
     return "%s#sec=%s" % (base, quote(heading))
-
-
-def hit(base, heading, text, word):
-    i = text.find(word)
-    s = max(0, i - 12)
-    return {"ref": sec_ref(base, heading), "heading": heading, "excerpt": ("…" if s else "") + text[s:s + 60].strip().replace("\n", " "), "bytes": size(text)}
-
-
-def found(key, word):
-    head, base = (head_d(key), DOCS[key]["ref"]) if key in DOCS else (head_k(key), kref(key))
-    secs = sections(key)
-    h, text = next(((h, t) for h, t in secs if word in t), secs[0])
-    return dict(head, hit=hit(base, h, text, word))
 
 
 def item(reference, title, summary, state, version, current, rev, updated, ai=ALLOW, replaced_by=None, changed=None, status="ok", **more):
@@ -130,11 +119,6 @@ def k_item(key, version=None, **more):
 
 def group(items, limited=0, nxt=None):
     return {"items": items, "limited": limited, "next": nxt}
-
-
-def searched(words, knowledge=(), documents=(), past=(), restricted=(), partial=False, indexed=96, **kw):
-    return dict({"words": list(words), "partial": partial, "indexed_at": at(indexed), "knowledge": group(list(knowledge)), "documents": group(list(documents)),
-                 "past": group(list(past)), "restricted": list(restricted)}, **kw)
 
 
 def matched(text, reader, **given):
@@ -209,6 +193,20 @@ def withdrawal(key, w):
     return w and {"decided_by": wmh(w[0]), "recorded_by": wmh(w[0]), "channel": "screen", "source": None, "at": at(w[1]), "op": event_op(pref(key), w[1]), "reason": w[2]}
 
 
+def value_of(ref):
+    """参照の本当の値。値は、版と箇所を除いたものごとに持つ。知識と資料と変更案は版ごとだが、この世界では、どの版も同じ。"""
+    whole = ref.split("#")[0]
+    for table, name in ((K, "knowledge"), (P, "proposal"), (E, "entry"), (S, "source")):
+        if whole.startswith("kbp:%s/" % name):
+            return next(x["ai"] for x in table.values() if x["id"] == whole.split("/")[1].split("@")[0])
+    git = re.match(r"git:([^@]+)@[^:]+(?::(.+))?$", whole)
+    if git and git[1] == REPO:               # パスがなければ、コミットの全体。取り込み元で最も厳しい値にする
+        return next(v for p, v in PATH_VALUES if fnmatchcase(git[2], p)) if git[2] else rules.combine([v for _, v in PATH_VALUES])
+    if whole.split("@")[0] in PEER_VALUES:
+        return PEER_VALUES[whole.split("@")[0]]
+    raise KeyError("値の分からない参照: " + ref)
+
+
 def proposal(key, similar=()):
     p = P[key]
     t = K.get(p["target"])
@@ -216,7 +214,7 @@ def proposal(key, similar=()):
             "needed": p["needed"], "why": p["why"], "target": {"ref": kref(p["target"], p["base"]), "base_version": p["base"], "current_version": t["version"],
                                                               "stale": p["base"] != t["version"]} if t else None,
             "replaces": [], "changes": [{"field": f, "before": b, "after": a} for f, b, a in p["changes"]], "reason": p["reason"], "authors": [wmh(p["author"])],
-            "evidence": [ev(r, None) for r in p["evidence"]], "basis": [{"ref": kref(b, p["base"]) if b in K else b, "ai": K[b]["ai"] if b in K else ALLOW} for b in p["basis"]],
+            "evidence": [ev(r, None) for r in p["evidence"]], "basis": [{"ref": r, "ai": value_of(r)} for r in (kref(b, p["base"]) if b in K else b for b in p["basis"])],
             "checks": [{"code": c, "ok": ok, "message": m} for c, ok, m in p["checks"]], "similar": [{"ref": kref(x), "title": K[x]["title"]} for x in similar],
             "decisions": [{"result": d["result"], "decided_by": wmh(d["by"]), "recorded_by": wmh(d["recorded"]), "channel": d["channel"], "source": d["source"],
                            "at": at(d["minute"]), "reason": d["reason"], "proxy": d["proxy"], "by_author": d["by_author"], "record": d["record"],
@@ -252,12 +250,13 @@ ex("resolve.commit-codex", "resolve", "取り込み元に codex に送れない�
    session=START, withheld=1)
 ex("resolve.old-refs", "resolve", "旧い参照と、裸のID。今の参照を replaced_by に返す。写しにない会話は、その理由を示す",
    [AD, X1, "ad:thread/ffff00001111#seq=3..3"],
-   {"items": [item(AD, S["S4"]["title"], S["S4"]["summary"], "archived", None, None, None, at(8), replaced_by=sref("S4", 1, "#line=41-47")),
+   {"items": [item(AD, S["S4"]["title"], S["S4"]["summary"], "archived", None, None, None, at(8), replaced_by=sref("S4", 1, "#" + S["S4"]["sections"][1][0])),
               item(X1, "日付の読み取りを試す", "写真20枚で、更新日から日付を決めた", "archived", None, None, None, at(1), replaced_by=OLD_IDS[X1]),
               {"ref": "ad:thread/ffff00001111#seq=3..3", "status": "not_found", "note": "この会話は、写しに入れていない"}]}, who="L", session=START)
 ex("resolve.unavailable", "resolve", "取り込み元のフォルダが読めない。索引にあるものとしては返さず、今は確かめられないと示す", [G1],
    {"items": [{"ref": G1, "status": "unavailable", "note": "写真整理アプリのフォルダを読めない。最後に読めたのは " + at(76)}]}, who="K", session=START)
 k1 = K["K1"]
+ex("resolve.internal", "resolve", "内部の異常", [kref("K1")], error=err("internal", "内部の異常。結果を作れなかった"), who="K", session=START)
 ex("resolve.lost-version", "resolve", "控えから戻して失われた版。中身と一緒に値も失われたので、題も値も返さない。使う側は、前に確かめた値を使う", [kref("K7", 4), kref("K7")], {"items": [
    {"ref": kref("K7", 4), "status": "lost", "note": "控えから戻したときに失われた。今の版は第3版"}, k_item("K7")]}, who="K", session=START)
 ex("show.knowledge", "show", "知識の全体", [kref("K1")], {"items": [k_item("K1", detail={
@@ -294,36 +293,84 @@ ex("show.tool", "show", "道具の台帳", [sref("S2")], {"items": [item(sref("S
    who="K", session=START)
 
 # ---- 読む：検索 ----
-hide = [{"ref": kref("K5"), "ai": NO_CODEX}, {"ref": DOCS["N3"]["ref"], "ai": NO_CODEX}]
-both = lambda: dict(knowledge=[found("K1", "撮影日"), found("K2", "撮影日")], documents=[found("N1", "撮影日"), found("G1", "撮影日")], past=[found("O1", "撮影日")])
-ex("search.ok", "search", "三つの欄に分けて返す。会話がより厳しく制限されるものは、題を出さずに restricted に並べる", ["撮影日"],
-   searched(["撮影日"], restricted=hide, **both()), who="K", session=START, withheld=None)
-ex("search.show-restricted", "search", "制限のあるものも題を出す。会話の値のファイルに書き足され、この会話は codex に送れなくなる", ["撮影日", "--show-restricted"],
-   searched(["撮影日"], knowledge=[found("K1", "撮影日"), found("K2", "撮影日"), found("K5", "写し")],
-            documents=[found("N1", "撮影日"), found("G1", "撮影日"), found("N3", "撮影日")], past=[found("O1", "撮影日")]), who="K", session=START, withheld=None)
-ex("search.already-limited", "search", "会話が既に codex に送れないときは、同じ制限のものを普通に返す", ["預かった写真"],
-   searched(["預かった写真"], knowledge=[found("K5", "写し")], documents=[found("N3", "撮影日")]), who="K", session=START + [{"ref": kref("K5"), "ai": NO_CODEX}], withheld=None)
-ex("search.codex", "search", "codex に送れないものは、あることも示さない", ["預かった写真"], searched(["預かった写真"]), who="L", reader="ai:codex", session=START, withheld=None)
-ex("search.no-value-file", "search", "ACZを使わないとき。制限のあるものは題を出し、元にして書くなら挙げるよう知らせる", ["預かった写真"],
-   searched(["預かった写真"], knowledge=[found("K5", "写し")], documents=[found("N3", "撮影日")]), who="K", withheld=None,
-   warnings=[("cite_source", "codex には送れない。この内容を元に書くときは、basis に挙げてください", kref("K5")),
-             ("cite_source", "codex には送れない。この内容を元に書くときは、basis に挙げてください", DOCS["N3"]["ref"])])
-ex("search.partial", "search", "すべての語を含むものがない。文を語に分け、多く含む順に返す", ["横向きの写真で撮影日がずれる原因"],
-   searched(["横向", "写真", "撮影日", "原因"], partial=True, **both()), who="K", session=START, withheld=None)
-ex("search.all", "search", "置き換え済みの知識も探す。state で、今のものではないと分かる", ["撮影日", "--in", "knowledge", "--all"], searched(["撮影日"], knowledge=[found("K1", "撮影日"), found("K2", "撮影日"),
-   found("K4", "更新日")], restricted=hide[:1]), who="K", session=START, withheld=None)
-ex("search.none", "search", "見つからない", ["地図"], searched(["地図"]), who="K", session=START, withheld=None)
-ex("search.tool", "search", "用途で道具を探す", ["日付", "--class", "tool"], searched(["日付"], documents=[dict(head_s("S2"), hit={
-    "ref": sref("S2"), "heading": None, "excerpt": s2["summary"], "bytes": size(s2["summary"])})]), who="K", session=START, withheld=None)
-ex("search.stale", "search", "読めない取り込み元がある。前の索引のまま答え、いつの時点かを示す", ["読み取り"],
-   searched(["読み取り"], documents=[found("G1", "読む")], indexed=76), who="K", session=START, withheld=None,
-   warnings=[("collection_unreadable", "写真整理アプリのフォルダを読めない。%s の索引で答えた" % at(76))])
-ex("search.value-file-unreadable", "search", "会話の値のファイルが読めない。制限のあるものは、すべて参照だけに分ける", ["撮影日"], searched(["撮影日"], restricted=hide, **both()), who="K", session=START,
-   withheld=None, failed=True, warnings=[("value_file_failed", "会話の値のファイルを読めない。制限のあるものは、参照だけを返した")])
-ex("search.resync", "search", "続きの位置が、索引の作り直しで使えなくなった", ["撮影日", "--in", "documents", "--after", "s1:10"], error=err("resync", "続きの位置は、索引を作り直す前のもの。初めから探してください",
+def thing(key):
+    """探すものの、題、見出し、ほかの文（7章「探す文」）。"""
+    if key in K:
+        k = K[key]
+        return dict(key=key, ref=kref(key), ai=k["ai"], updated=k["updated"], title=k["title"], heads=k["topics"],
+                    texts=[k["summary"], *k["cues"], k["applies_when"], *k["exceptions"], k["body"]])
+    if key in DOCS:
+        d = DOCS[key]
+        return dict(key=key, ref=d["ref"], ai=d["ai"], updated=d["updated"], title=d["title"], heads=[h for h, _ in d["sections"]], texts=[t for _, t in d["sections"]])
+    s = S[key]
+    if s["kind"] == "archive":
+        return dict(key=key, ref=sref(key), ai=s["ai"], updated=at(s["minute"]), title=s["title"], heads=[], texts=[t for _, t in s["sections"]])
+    toc = [h for h, _ in s["toc"]]
+    return dict(key=key, ref=sref(key), ai=s["ai"], updated=at(s["minute"]), title=s["title"], heads=toc, texts=[s["summary"], s["caution"] or ""])
+
+
+def found(key, query):
+    """当たったものの見出しと、当たった所。大きさは、その参照を段3で開いたときの文の大きさ。"""
+    if key in S and S[key]["kind"] != "archive":            # 節がないので、そのものを指す
+        s = S[key]
+        return dict(head_s(key), hit={"ref": sref(key), "heading": None, "excerpt": s["summary"], "bytes": size(s["summary"])})
+    if key in S:
+        spots = S[key]["sections"]
+        n, excerpt = rules.hit(query, [(None, text) for _, text in spots])
+        return dict(head_s(key), hit={"ref": sref(key, None, "#" + spots[n][0]), "heading": None, "excerpt": excerpt, "bytes": size(spots[n][1])})
+    head, base = (head_d(key), DOCS[key]["ref"]) if key in DOCS else (head_k(key), kref(key))
+    n, excerpt = rules.hit(query, sections(key))
+    heading, text = sections(key)[n]
+    return dict(head, hit={"ref": sec_ref(base, heading), "heading": heading, "excerpt": excerpt, "bytes": size(text)})
+
+
+def ex_search(name, about, words, *flags, who="K", reader="ai:claude", session=START, indexed=96, no_index=False, warnings=(), **more):
+    """例の世界を、設計の決まりのとおりに探す。no_index は、索引を読めない場面。"""
+    option = lambda flag: flags[flags.index(flag) + 1] if flag in flags else None
+    chosen, wanted = (option("--in") or "knowledge,documents,past").split(","), option("--class")
+    broken, whole = more.get("failed", False), "--show-restricted" in flags
+    harder = lambda v: v != ALLOW if broken else session is not None and stricter(session, v)
+    live = [k for k, x in K.items() if not wanted and (x["state"] == "current" or "--all" in flags)]
+    docs = [k for k, d in DOCS.items() if not no_index and (not wanted or d["cls"] == wanted)]
+    held = [k for k, s in S.items() if (not wanted or s["kind"] == wanted) and not (no_index and s["kind"] == "archive")]
+    columns = {"knowledge": live, "documents": [k for k in docs if not DOCS[k]["frozen"]] + [k for k in held if S[k]["kind"] != "archive"],
+               "past": [k for k in docs if DOCS[k]["frozen"]] + [k for k in held if S[k]["kind"] == "archive"]}
+    columns = {c: [x for x in map(thing, keys if c in chosen else []) if rules.readable(x["ai"], reader)] for c, keys in columns.items()}
+    # 辞書は、読む相手に見える知識が使う対象の語だけ。会話を厳しくするものは使わない
+    named = {t for k in K.values() if k["state"] == "current" and rules.readable(k["ai"], reader) and (whole or not harder(k["ai"])) for t in k["topics"]}
+    typed = words
+    words, partial, query, rows = rules.search(typed, {t: TOPICS[t] for t in named}, columns)
+    assert all(len(x) <= 10 for x in rows.values()), name
+    apart = lambda x: not whole and harder(x["ai"])
+    shown = {c: group([found(x["key"], query) for x in xs if not apart(x)]) for c, xs in rows.items()}
+    data = dict({"words": words, "partial": partial, "indexed_at": at(indexed)}, **shown, restricted=[{"ref": x["ref"], "ai": x["ai"]} for xs in rows.values() for x in xs if apart(x)])
+    if session is None:
+        warnings = [*warnings, *(("cite_source", "codex には送れない。この内容を元に書くときは、basis に挙げてください", x["ref"]) for xs in rows.values() for x in xs if x["ai"] != ALLOW)]
+    ex(name, "search", about, [*typed, *flags], data, who=who, reader=reader, session=session, withheld=None, warnings=warnings, **more)
+
+
+ex_search("search.ok", "三つの欄に分けて返す。会話がより厳しく制限されるものは、題を出さずに restricted に並べる", ["撮影日"])
+ex_search("search.show-restricted", "制限のあるものも題を出す。会話の値のファイルに書き足され、この会話は codex に送れなくなる", ["撮影日"], "--show-restricted")
+ex_search("search.already-limited", "会話が既に codex に送れないときは、同じ制限のものを普通に返す", ["預かった写真"], session=START + [{"ref": kref("K5"), "ai": NO_CODEX}])
+ex_search("search.codex", "codex に送れないものだけに当たる語で探す。当たったことも、件数も示さない", ["預かった"], who="L", reader="ai:codex")
+ex_search("search.no-value-file", "ACZを使わないとき。制限のあるものは題を出し、元にして書くなら挙げるよう知らせる", ["預かった写真"], session=None)
+ex_search("search.partial", "すべての語を含むものがない。文を語に分け、多く含む順に返す", ["横向きの写真で撮影日がずれる原因"])
+ex_search("search.all", "置き換え済みの知識も探す。state で、今のものではないと分かる", ["撮影日"], "--in", "knowledge", "--all")
+ex_search("search.none", "見つからない", ["地図"])
+ex_search("search.tool", "用途で道具を探す", ["日付"], "--class", "tool")
+ex_search("search.stale", "読めない取り込み元がある。前の索引のまま答え、いつの時点かを示す", ["読み取り"], indexed=76,
+          warnings=[("collection_unreadable", "写真整理アプリのフォルダを読めない。%s の索引で答えた" % at(76))])
+ex_search("search.index-unavailable", "索引を読めない。知識と台帳の資料だけで答え、取り込み元の文書と写しを探していないことを知らせる", ["写真の中"], indexed=NOW, no_index=True,
+          warnings=[{"code": "index_unavailable", "message": "索引を読めない。取り込み元の文書は探せていない", "next": ["sync"]}])
+ex_search("search.value-file-unreadable", "会話の値のファイルが読めない。制限のあるものは、すべて参照だけに分ける", ["撮影日"], failed=True,
+          warnings=[("value_file_failed", "会話の値のファイルを読めない。制限のあるものは、参照だけを返した")])
+after = "10:" + hashlib.sha256("前の並び".encode("utf-8")).hexdigest()[:20]       # 件数と、そこまでに返した参照の並びの照合値
+ex("search.resync", "search", "続きの位置が、並びが変わって使えなくなった", ["撮影日", "--in", "documents", "--after", after], error=err("resync", "続きの位置が、今の並びと合わない。初めから探してください",
    next=["search"]), who="K", session=START)
+# どのパスも送れない取り込み元は、世界の表には置かない。ないときの返事と、一字も違わないことが、この例の中身のため
+ex("search.collection-hidden", "search", "どのパスも codex に送れない取り込み元を、名指しして探す。あることを示さず、ないときと同じ文で断る", ["撮影日", "--collection", "預かりもの"],
+   error=err("not_found", "その名前の取り込み元はない"), who="L", reader="ai:codex", session=START)
 ex("search.unsupported", "search", "盲検の資料は、最小版では扱わない", ["撮影日", "--class", "dataset"], error=err("unsupported", "dataset は、この版では扱えない"), who="K", session=START)
-ex("search.internal", "search", "内部の異常", ["撮影日"], error=err("internal", "索引を読めなかった。同じ指定でやり直してください", next=["sync"]), who="K", session=START)
 
 # ---- 読む：照合 ----
 TASK = {"title": "撮った日の読み取りを直す", "purpose": "回転した写真でも、日付を読めるようにする", "scope": "写真ファイルの読み取り"}
@@ -366,7 +413,7 @@ for reader, who, name, about, more_args in (
 g_sec = sections("G1")
 ex("open.level5-git", "open", "Gitの文書の該当箇所と、その前後", [sec_ref(G1, "元の写真"), "--level", "5"], {"level": 5, "heading": head_d("G1"), "parts": [
     part("section", g_sec[2][1], ref=sec_ref(G1, "元の写真")), part("before", g_sec[1][1], ref=sec_ref(G1, "読み取りの順"))],
-   "next": [{"level": 5, "ref": G1, "label": "全体（--all）", "bytes": size("".join(t for _, t in g_sec))}]}, who="K", session=START)
+   "next": [{"level": 5, "ref": G1, "label": "全体（--all）", "bytes": size(written("G1"))}]}, who="K", session=START)
 r4 = DOCS["R4"]["ref"]
 ex("open.wmh-copy", "open", "WMHの文書の目次と本文は、索引の写しから返す", [DOCS["N1"]["ref"], "--level", "3"], {"level": 3, "heading": head_d("N1"), "parts": [
     part("section", sections("N1")[0][1], ref=sec_ref(DOCS["N1"]["ref"], sections("N1")[0][0]))], "next": [
@@ -377,8 +424,8 @@ o1 = DOCS["O1"]["ref"]
 ex("open.frozen", "open", "凍結したリポジトリの、本線にない文書。枝の名前と、ほかの版の数が分かる", [o1], {"level": 2, "heading": head_d("O1"), "parts": [
     part("toc", items=[{"heading": h, "ref": sec_ref(o1, h), "bytes": size(t)} for h, t in sections("O1")])], "next": [
     {"level": 3, "ref": sec_ref(o1, h), "label": h, "bytes": size(t)} for h, t in sections("O1")]}, who="K", session=START)
-line = sref("S4", 1, "#line=41-47")
-talk = "［利用者］日付は、ファイルの更新日でよいですか。\n［担当］写しを作ると変わるので、写真の中の記録を先に見ます。\n"
+spot, talk = S["S4"]["sections"][1]
+line = sref("S4", 1, "#" + spot)
 ex("open.old-ref", "open", "旧い会話の参照から、写しの該当箇所を開く", [AD, "--level", "3"], {"level": 3, "heading": head_s("S4"), "parts": [part("section", talk, ref=line)], "next": [
     {"level": 2, "ref": sref("S4"), "label": "会話の目次", "bytes": None}], "old_ref": AD}, who="K", session=START)
 AD2 = "ad:thread/0a1b2c3d4e5f#seq=11770..11770"
