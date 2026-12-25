@@ -1,5 +1,5 @@
 {
- "made_from": "5b987e9ace83133e1962203d930e4d391c8c7b4f15148435beb97a07e86919a8",
+ "made_from": "8e2bf9b18add454acce76115af90a8cc5337ee383fdb2c626254fa926926c15a",
  "objects": {
   "U": {
    "kind": "actor",
@@ -1191,6 +1191,7 @@
    "artifacts": [],
    "checked": null,
    "unchecked": "取り込みにかかる時間",
+   "checks": [],
    "returned": null,
    "by": "K",
    "owner": "U",
@@ -1251,6 +1252,7 @@
    ],
    "checked": "撮影日のある写真20枚",
    "unchecked": "撮影日のない写真",
+   "checks": [],
    "returned": {
     "by": "L",
     "at": 58,
@@ -1317,6 +1319,18 @@
    ],
    "checked": "撮影日のある写真20枚、ない写真5枚",
    "unchecked": "壊れた写真ファイル",
+   "checks": [
+    [
+     "k3",
+     "met",
+     "20枚の日付が、写真に記録されたものと同じだった"
+    ],
+    [
+     "k4",
+     "met",
+     null
+    ]
+   ],
    "returned": null,
    "by": "K",
    "owner": "L",
@@ -1403,6 +1417,7 @@
    ],
    "checked": "1000枚で3回",
    "unchecked": null,
+   "checks": [],
    "returned": null,
    "by": "K",
    "owner": "L",
@@ -1458,6 +1473,7 @@
    "artifacts": [],
    "checked": "手順どおりに操作できること",
    "unchecked": null,
+   "checks": [],
    "returned": null,
    "by": "L",
    "owner": "L",
@@ -1513,6 +1529,7 @@
    "artifacts": [],
    "checked": null,
    "unchecked": "画面の文言",
+   "checks": [],
    "returned": null,
    "by": "L",
    "owner": "U",
@@ -1568,6 +1585,7 @@
    "artifacts": [],
    "checked": "同じ写真10組",
    "unchecked": null,
+   "checks": [],
    "returned": null,
    "by": "K",
    "owner": "U",

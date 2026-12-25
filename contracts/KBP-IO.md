@@ -60,7 +60,7 @@
 | `result` | `match`（一致）、`check`（要確認） |
 | `reasons` | `axis` が `topic`（対象の語）、`cue`（場面の語）、`work`（作業の種類）。`word` は、文の中で当たった語 |
 | `unknown` | 要確認の訳。`topic`、`work`、`env`（環境の条件） |
-| `marks` | 見直しの印。`scope` `counter` `conflict` `source_changed` `source_lost` `example` `manual` |
+| `marks` | 見直しの印。`scope` `counter` `conflict` `source_changed` `source_lost` `example` `manual`。送れない知識か根拠から付いた印は、読む相手に見せない（約束の4章）。`has_conflict` も同じ |
 
 ### `open` の `parts`
 
@@ -163,6 +163,8 @@
 
 - 読む相手がAIのときだけ、返す前に、値の付いた項目を1件1行で書き足す。`index` と `human` では書かない。
 - **一覧（`search`、`links`、段4の根拠）では、会話の今の値より厳しくなるものを、参照と値だけの `restricted` に分け、ファイルには書かない。** 中身は、選んで `open` するか、`--show-restricted` で見る。会話が既に同じ制限なら、分けない。送れない相手には、あることも示さない。一覧の上限は、分けたものも合わせて、欄ごとに数える。
+- **取り込み元も、公開範囲の値を持つものとして扱う。** どのパスも送れない相手には、取り込み元があることを示さない。`collection list`、`sync`、検索の知らせ（`collection_unreadable` など）、`indexed_at` に出さず、`search --collection` で名指しされても、ないときと同じ `not_found` で断る。名前と状態だけでも、何を扱っているかが分かるため。一部のパスでも送れる相手には、名前を見せる。
+- `indexed_at` は、読む相手に送れる取り込み元を、最後に読んだ時刻。それより後の変更は、結果に入っていないことがある。
 - `match` は分けない。見落とさないように見出しを返し、`conversation_stricter` で知らせる。
 - ファイルの指定がないときは分けない。`cite_source` で知らせる。
 - 書き足せないとき、`resolve` と `show` は、制限のあるものだけを `unavailable` にする。`open` は全体を断る。一覧では、制限のあるものをすべて `restricted` に分ける。

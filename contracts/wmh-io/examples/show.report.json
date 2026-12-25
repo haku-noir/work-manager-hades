@@ -53,6 +53,20 @@
       "body": "撮影日のある写真20枚と、ない写真5枚で確かめた。",
       "checked": "撮影日のある写真20枚、ない写真5枚",
       "unchecked": "壊れた写真ファイル",
+      "checks": [
+       {
+        "condition": "01QAP32P705X855JFX2PRSM665",
+        "text": "撮影日のある写真は、その日付を読み取る",
+        "result": "met",
+        "how": "20枚の日付が、写真に記録されたものと同じだった"
+       },
+       {
+        "condition": "01QAP32P70JG4HVNJA47ZYJGGM",
+        "text": "撮影日のない写真は、日付なしとして残す",
+        "result": "met",
+        "how": null
+       }
+      ],
       "artifacts": [
        "wmh:artifact/01QAP65J902THPX1QPZVAX8SFZ@2"
       ],

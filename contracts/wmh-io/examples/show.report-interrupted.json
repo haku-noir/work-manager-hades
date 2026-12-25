@@ -53,6 +53,7 @@
       "body": "用意した写真は100枚で、条件の1000枚に足りない。測る前に中断した。",
       "checked": null,
       "unchecked": "取り込みにかかる時間",
+      "checks": [],
       "artifacts": [],
       "corrects": null,
       "corrected_by": null,

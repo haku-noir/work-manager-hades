@@ -1,0 +1,56 @@
+{
+ "name": "run-report.other-condition",
+ "op": "run report",
+ "about": "報告する版の作業にない条件を、checks に書いた",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "run",
+  "report",
+  "wmh:run/01QAP7KB4030T9KAQERAWWMDXX",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00VPQPKT53BDYHHTME",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "result": "succeeded",
+  "summary": "1000枚の取り込みに平均42秒かかった",
+  "body": "3回測った。",
+  "checks": [
+   {
+    "condition": "01QAP32P70DAWZ3TWFFMSRHX7S",
+    "result": "met"
+   }
+  ]
+ },
+ "exit": 2,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00VPQPKT53BDYHHTME",
+  "error": {
+   "code": "invalid_input",
+   "message": "条件ごとの確かめが、報告する版の受入条件に合わない",
+   "rule": null,
+   "missing": [
+    {
+     "field": "checks",
+     "message": "報告する版の受入条件を、1回ずつ挙げる"
+    }
+   ],
+   "next": [],
+   "refs": [
+    "wmh:run/01QAP7KB4030T9KAQERAWWMDXX"
+   ]
+  }
+ }
+}

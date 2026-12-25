@@ -53,6 +53,7 @@
       "body": "撮影日のある写真で、日付を読み取れることを確かめた。",
       "checked": "撮影日のある写真20枚",
       "unchecked": "撮影日のない写真",
+      "checks": [],
       "artifacts": [
        "wmh:artifact/01QAP65J902THPX1QPZVAX8SFZ@1"
       ],

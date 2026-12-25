@@ -130,11 +130,11 @@ def run(key, minute, tkey, tver, who, state, end, report):
         source=turn("K" if who == "K" else "L", minute // 5))
 
 
-def report(key, minute, rkey, state, summary, body, artifacts=(), checked=None, unchecked=None, returned=None, judged=None):
+def report(key, minute, rkey, state, summary, body, artifacts=(), checked=None, unchecked=None, returned=None, judged=None, checks=()):
     r = W[rkey]                              # judged は、差し戻しか受入の分。報告も変わる
     judged = returned["at"] if returned else judged
     add(key, "report", minute, W[rkey]["title"], state, None, 2 if judged else 1, judged or minute, summary, run=rkey, body=body,
-        artifacts=list(artifacts), checked=checked, unchecked=unchecked, returned=returned, by=r["executor"], owner=W[r["task"]]["owner"],
+        artifacts=list(artifacts), checked=checked, unchecked=unchecked, checks=list(checks), returned=returned, by=r["executor"], owner=W[r["task"]]["owner"],
         source=turn(r["executor"], minute // 5))
 
 
@@ -147,7 +147,8 @@ report("R1", 55, "E1", "returned", "撮影日のある写真の日付を読み�
        returned=dict(by="L", at=58, op="h3", source=turn("L", 11), reason="撮影日のない写真の扱いが確かめられていない"))
 run("E2", 65, "T2", 2, "K", "succeeded", 90, "R2")
 report("R2", 90, "E2", "pending", "撮影日のない写真も、日付なしとして残る", "撮影日のある写真20枚と、ない写真5枚で確かめた。",
-       [("A1", 2)], checked="撮影日のある写真20枚、ない写真5枚", unchecked="壊れた写真ファイル")
+       [("A1", 2)], checked="撮影日のある写真20枚、ない写真5枚", unchecked="壊れた写真ファイル",
+       checks=[("k3", "met", "20枚の日付が、写真に記録されたものと同じだった"), ("k4", "met", None)])
 run("E3", 80, "T5", 1, "K", "running", None, None)
 run("E4", 50, "T6", 1, "K", "succeeded", 70, "R4")
 report("R4", 70, "E4", "accepted", "取り込みの途中でも、一覧が2秒で開く", "1000枚の取り込み中に一覧を3回開き、どれも2秒以内だった。",

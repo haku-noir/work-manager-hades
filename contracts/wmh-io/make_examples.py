@@ -52,7 +52,7 @@ def judgment(decided, recorded, minute, source=None, channel="cli", op=None, **m
 
 def as_input(key, version):
     """Taskの資料。版が進まないまま置き換えられることがあるので、今の状態も示す。"""
-    return {"ref": r(key, version), "changed": W[key]["version"] != version, "state": W[key]["state"]}
+    return {"title": W[key]["title"], "ref": r(key, version), "changed": W[key]["version"] != version, "state": W[key]["state"]}
 
 
 def d_task(key, o):
@@ -131,8 +131,11 @@ def d_run(key, o):
 
 def d_report(key, o):
     x, b = W[o["run"]], o["returned"]
+    told = {c: (result, how) for c, result, how in o["checks"]}
+    checks = [{"condition": ulid(c, 1), "text": text, "result": told[c][0], "how": told[c][1]}
+              for c, text in W[x["task"]]["conditions"] if c in told]
     return dict(who(o), task=r(x["task"], x["tver"]), run=r(o["run"]), result=x["state"], executor=r(x["executor"]),
-                recorded_by=r(o["by"]), body=o["body"], checked=o["checked"], unchecked=o["unchecked"],
+                recorded_by=r(o["by"]), body=o["body"], checked=o["checked"], unchecked=o["unchecked"], checks=checks,
                 artifacts=[r(k, v) for k, v in o["artifacts"]], corrects=None, corrected_by=None,
                 returned=dict(judgment(b["by"], b["by"], b["at"], b["source"], op=b["op"]), kind="returned", reason=b["reason"]) if b else None)
 
@@ -315,16 +318,35 @@ def short(key):
     return {"ref": cur(key), "title": W[key]["title"], "state": W[key]["state"]}
 
 
+def settled(key, hidden=False):
+    """答えの確定した問い。答えの本文を送れない相手には、選んだ案と範囲も伏せる。"""
+    con, found = W[key]["conclusion"], dict(short(key), role="question")
+    if hidden:
+        return dict(found, choice=None, answer=None, scope=None, hidden=["choice", "answer", "scope"])
+    no = con["choice"]
+    return dict(found, choice={"no": no, "label": W[key]["options"][no - 1]} if no else None, answer=con["text"])
+
+
 t3 = W["T3"]
-example("brief.task", "担当に渡す「今の仕事」。項目ごとに大きさを付ける。WMHは削らない", [r("T3")], {
-    "ref": r("T3", 1), "state": t3["state"], "rev": t3["rev"], "changed": False, "ai": t3["ai"], "external": t3["external"], "sections": {
+
+
+def brief_t3(ai, question):
+    return {
+      "ref": r("T3", 1), "state": t3["state"], "rev": t3["rev"], "changed": False, "ai": ai, "external": t3["external"], "sections": {
         "title": sec(t3["title"]), "summary": sec(t3["summary"]), "purpose": sec(t3["purpose"]), "scope": sec(t3["scope"]), "out_of_scope": sec(None),
         "conditions": sec([{"id": ulid(k, 1), "text": x} for k, x in t3["conditions"]]), "inputs": sec([]),
         "assignee": sec([short("K")]), "acceptors": sec([short("L")]),
         "open_questions": sec([dict(short("Q1"), to=r("U"))]),
         "waits": sec([{"code": "dependency", "ref": r("T2"), "kind": "integrated", "message": "「撮影日を読み取る」が、写真整理アプリ main に入るのを待っている"},
                       {"code": "question", "ref": r("Q1"), "message": "「撮影日のない写真を、どこに並べるか」の答えを待っている"}]),
-        "my_rights": sec([]), "related": sec([dict(short("T1"), role="parent"), dict(short("T2"), role="depends_on"), dict(short("Q7"), role="question")])}}, actor="K", env=CLAUDE)
+        "my_rights": sec([]), "related": sec([dict(short("T1"), role="parent"), dict(short("T2"), role="depends_on"), question])}}
+
+
+example("brief.task", "担当に渡す「今の仕事」。項目ごとに大きさを付ける。WMHは削らない。確定した問いには、選んだ案と答えも付く", [r("T3")],
+        brief_t3(NO_CODEX, settled("Q7")), actor="K", env=CLAUDE,
+        warnings=[{"code": "cite_source", "message": "codex には送れない。この内容を元に書くときは、derived_from に挙げてください", "ref": r("T3", 1)}])
+example("brief.task-answer-hidden", "確定した答えの本文を送れない相手。選んだ案と範囲も null にし、伏せた項目を、その問いの hidden に示す", [r("T3")],
+        brief_t3(t3["ai"], settled("Q7", hidden=True)), actor="K", env=CODEX)
 g1 = W["G1"]
 example("brief.goal", "目標の今", [r("G1")], {
     "ref": r("G1", 1), "state": "active", "rev": g1["rev"], "changed": False, "ai": g1["ai"], "external": g1["external"], "sections": {
@@ -336,7 +358,7 @@ example("brief.goal", "目標の今", [r("G1")], {
 
 
 t2 = W["T2"]
-example("brief.task-inputs", "資料のある作業。資料の今の状態を state に示す。置き換えられた資料なら replaced になる", [r("T2")], {
+example("brief.task-inputs", "資料のある作業。資料の題を title に、今の状態を state に示す。置き換えられた資料なら replaced になる", [r("T2")], {
     "ref": r("T2", 2), "state": t2["state"], "rev": t2["rev"], "changed": False, "ai": t2["ai"], "external": t2["external"], "sections": {
         "title": sec(t2["title"]), "summary": sec(t2["summary"]), "purpose": sec(t2["purpose"]), "scope": sec(t2["scope"]), "out_of_scope": sec(t2["out"]),
         "conditions": sec([{"id": ulid(k, 1), "text": x} for k, x in t2["conditions"]]),
@@ -574,6 +596,10 @@ example("run-report.succeeded", "成功を報告する。実行、報告、成�
     "result": "succeeded", "summary": "1000枚の取り込みに平均42秒かかった", "body": "3回測り、41秒、42秒、43秒だった。", "checked": "1000枚で3回",
     "unchecked": "ほかのPCでの時間", "artifacts": [{"title": "測った結果の表", "kind": "data", "place": "git:%s@%s:data/import.csv" % (REPO, C2)}]}, actor="K",
         env=CLAUDE, change=[ch("E3", "succeeded"), new("report", "r30", "pending"), new("artifact", "a30", "available", 1), ch("T5", "in_review")])
+example("run-report.checks", "受入条件ごとに、どう確かめたかを付ける。書かない条件があってもよく、受入の決まりは変わらない", [r("E3")], given={
+    "result": "succeeded", "summary": "1000枚の取り込みに平均42秒かかった", "body": "3回測り、41秒、42秒、43秒だった。",
+    "checks": [{"condition": ulid("k6", 1), "result": "met", "how": "3回の時間と、測ったPCの条件を本文に書いた"}]}, actor="K",
+        env=CLAUDE, change=[ch("E3", "succeeded"), new("report", "r34", "pending"), ch("T5", "in_review")])
 example("run-report.conversation-value", "送れないものを読んだ会話での報告。報告の値が、会話の値に合わせて厳しくなる", [r("E3")], given={
     "result": "succeeded", "summary": "預かった写真でも、平均44秒で取り込めた", "body": "3回測り、43秒、44秒、45秒だった。", "checked": "預かった写真1000枚で3回"}, actor="K", env=WITH_FILE,
         change=[ch("E3", "succeeded"), new("report", "r32", "pending"), ch("T5", "in_review")],
@@ -750,6 +776,10 @@ example("run-report.version-changed", "引き受けた後にTaskの版が変わ�
     "result": "failed", "summary": "古い順で止まった", "body": "古い順を選ぶと、一覧が開かなかった。"}, actor="L", env=CLAUDE,
         error=err("conflict", "作業中になってから、Taskの版が変わった。読み直し、どの版の報告かを <作業>@<版> で示してください", rule="WMH-1",
                   nxt=["show", "run report"], refs=[r("T1", 2)]))
+example("run-report.other-condition", "報告する版の作業にない条件を、checks に書いた", [r("E3")], given={
+    "result": "succeeded", "summary": "1000枚の取り込みに平均42秒かかった", "body": "3回測った。",
+    "checks": [{"condition": ulid("k1", 1), "result": "met"}]}, actor="K", env=CLAUDE,
+        error=err("invalid_input", "条件ごとの確かめが、報告する版の受入条件に合わない", missing=[("checks", "報告する版の受入条件を、1回ずつ挙げる")], refs=[r("E3")]))
 example("question-conclude.target-changed", "尋ねた後に、対象の文書に新しい版が出た", [r("Q5"), "--expect", "1"], given={"choice": 1}, actor="U", env=H,
         error=err("conflict", "対象の文書は第2版になっている。問いは第1版について尋ねている", rule="WMH-1", nxt=["show", "question conclude --for-old-target"],
                   refs=[r("N1", 2)]))

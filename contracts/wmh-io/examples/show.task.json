@@ -60,6 +60,7 @@
       ],
       "inputs": [
        {
+        "title": "撮影日の読み取り方の検討",
         "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
         "changed": false,
         "state": "current"

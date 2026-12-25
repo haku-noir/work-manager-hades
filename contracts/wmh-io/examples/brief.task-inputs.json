@@ -1,7 +1,7 @@
 {
  "name": "brief.task-inputs",
  "op": "brief",
- "about": "資料のある作業。資料の今の状態を state に示す。置き換えられた資料なら replaced になる",
+ "about": "資料のある作業。資料の題を title に、今の状態を state に示す。置き換えられた資料なら replaced になる",
  "env": {
   "WMH_FOR": "ai:claude"
  },
@@ -67,9 +67,10 @@
      ]
     },
     "inputs": {
-     "bytes": 82,
+     "bytes": 129,
      "items": [
       {
+       "title": "撮影日の読み取り方の検討",
        "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
        "changed": false,
        "state": "current"

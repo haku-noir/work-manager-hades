@@ -1,7 +1,7 @@
 {
  "name": "brief.task",
  "op": "brief",
- "about": "担当に渡す「今の仕事」。項目ごとに大きさを付ける。WMHは削らない",
+ "about": "担当に渡す「今の仕事」。項目ごとに大きさを付ける。WMHは削らない。確定した問いには、選んだ案と答えも付く",
  "env": {
   "WMH_FOR": "ai:claude"
  },
@@ -29,7 +29,9 @@
    "changed": false,
    "ai": {
     "all": "allow",
-    "except": {}
+    "except": {
+     "codex": "deny"
+    }
    },
    "external": "none",
    "sections": {
@@ -118,7 +120,7 @@
      "items": []
     },
     "related": {
-     "bytes": 396,
+     "bytes": 500,
      "items": [
       {
        "ref": "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93@2",
@@ -136,13 +138,24 @@
        "ref": "wmh:question/01QAP6VHD01WKY3GZ3ZFR6MEJC@1",
        "title": "並べ替えの選択を、どこに置くか",
        "state": "resolved",
-       "role": "question"
+       "role": "question",
+       "choice": {
+        "no": 1,
+        "label": "右上"
+       },
+       "answer": "試した人の画面に合わせて、右上に置く。"
       }
      ]
     }
    }
   },
-  "warnings": [],
+  "warnings": [
+   {
+    "code": "cite_source",
+    "message": "codex には送れない。この内容を元に書くときは、derived_from に挙げてください",
+    "ref": "wmh:task/01QAP4GF20BQB7YZXSRMMWPA14@1"
+   }
+  ],
   "more": {
    "limited": 0,
    "withheld": 0,

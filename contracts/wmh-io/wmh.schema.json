@@ -454,6 +454,13 @@
     },
     "reason": {
      "type": "string"
+    },
+    "proxy": {
+     "enum": [
+      "unreviewed",
+      "confirmed",
+      "rejected"
+     ]
     }
    },
    "required": [
@@ -580,6 +587,25 @@
        "type": "null"
       }
      ]
+    },
+    "title": {
+     "anyOf": [
+      {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 120,
+       "pattern": "^[^\\n\\r]*$"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "hidden": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
     }
    },
    "required": [
@@ -588,7 +614,131 @@
     "state"
    ],
    "additionalProperties": true,
-   "description": "Taskの資料。state は今の状態。ほかの製品のものは分からないので、changed も state も null"
+   "description": "Taskの資料。title と state は今のもの。ほかの製品のものは分からないので、changed も title も state も null"
+  },
+  "related": {
+   "type": "object",
+   "properties": {
+    "ref": {
+     "$ref": "#/$defs/any_ref"
+    },
+    "role": {
+     "type": "string"
+    },
+    "title": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 120,
+     "pattern": "^[^\\n\\r]*$"
+    },
+    "state": {
+     "type": "string"
+    },
+    "choice": {
+     "anyOf": [
+      {
+       "type": "object",
+       "properties": {
+        "no": {
+         "type": "integer",
+         "minimum": 1
+        },
+        "label": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "label",
+        "no"
+       ],
+       "additionalProperties": true
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "answer": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "scope": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "hidden": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "required": [
+    "ref",
+    "role"
+   ],
+   "additionalProperties": true,
+   "description": "結んだもの。choice から後は、role が question の、答えの確定した問いだけに付く"
+  },
+  "check": {
+   "type": "object",
+   "properties": {
+    "condition": {
+     "$ref": "#/$defs/ulid"
+    },
+    "text": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "result": {
+     "enum": [
+      "met",
+      "unmet",
+      "unknown"
+     ]
+    },
+    "how": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "hidden": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "required": [
+    "condition",
+    "how",
+    "result",
+    "text"
+   ],
+   "additionalProperties": true
   },
   "acceptance": {
    "type": "object",
@@ -1768,6 +1918,12 @@
        "type": "null"
       }
      ]
+    },
+    "checks": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/check"
+     }
     }
    },
    "required": [
@@ -2077,6 +2233,12 @@
      "items": {
       "$ref": "#/$defs/item"
      }
+    },
+    "restricted": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/restricted"
+     }
     }
    },
    "required": [
@@ -2200,6 +2362,19 @@
        },
        "field": {
         "type": "string"
+       },
+       "proxy": {
+        "enum": [
+         "unreviewed",
+         "confirmed",
+         "rejected"
+        ]
+       },
+       "hidden": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
        }
       },
       "required": [
@@ -2250,6 +2425,12 @@
       ],
       "additionalProperties": true
      }
+    },
+    "hidden": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
     }
    },
    "required": [
@@ -2297,6 +2478,26 @@
          "type": "array",
          "items": {
           "$ref": "#/$defs/input"
+         }
+        }
+       },
+       "required": [
+        "bytes",
+        "items"
+       ],
+       "additionalProperties": true
+      },
+      "related": {
+       "type": "object",
+       "properties": {
+        "bytes": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "items": {
+         "type": "array",
+         "items": {
+          "$ref": "#/$defs/related"
          }
         }
        },
@@ -2354,6 +2555,12 @@
         "additionalProperties": true
        }
       ]
+     }
+    },
+    "hidden": {
+     "type": "array",
+     "items": {
+      "type": "string"
      }
     }
    },
@@ -2444,6 +2651,12 @@
        },
        "target_changed": {
         "type": "boolean"
+       },
+       "hidden": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
        }
       },
       "required": [
@@ -2531,6 +2744,12 @@
        "returned": {
         "type": "string",
         "pattern": "^wmh:(report)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+       },
+       "hidden": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
        }
       },
       "required": [
@@ -2821,6 +3040,12 @@
        },
        "at": {
         "$ref": "#/$defs/time"
+       },
+       "hidden": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
        }
       },
       "required": [
@@ -2892,7 +3117,74 @@
     "backups": {
      "type": "array",
      "items": {
-      "$ref": "#/$defs/backup"
+      "type": "object",
+      "properties": {
+       "id": {
+        "$ref": "#/$defs/ulid"
+       },
+       "at": {
+        "$ref": "#/$defs/time"
+       },
+       "by": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/actor_ref"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "place": {
+        "type": "string"
+       },
+       "schema": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "position": {
+        "type": "string"
+       },
+       "objects": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "reapplicable": {
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "at",
+       "by",
+       "id",
+       "objects",
+       "place",
+       "position",
+       "schema"
+      ],
+      "additionalProperties": true
+     }
+    },
+    "troubles": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "code": {
+        "enum": [
+         "backup_failed",
+         "backup_note_restarted"
+        ]
+       },
+       "at": {
+        "$ref": "#/$defs/time"
+       }
+      },
+      "required": [
+       "at",
+       "code"
+      ],
+      "additionalProperties": true
      }
     }
    },
@@ -4703,6 +4995,32 @@
     },
     "executor": {
      "$ref": "#/$defs/actor_ref"
+    },
+    "checks": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "condition": {
+        "$ref": "#/$defs/ulid"
+       },
+       "result": {
+        "enum": [
+         "met",
+         "unmet",
+         "unknown"
+        ]
+       },
+       "how": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "condition",
+       "result"
+      ],
+      "additionalProperties": false
+     }
     },
     "artifacts": {
      "type": "array",
