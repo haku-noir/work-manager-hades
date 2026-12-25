@@ -344,6 +344,19 @@ fn projects_keep_a_tree_and_their_numbers() {
         assert_eq!((reject.reason, reject.rule()), (Reason::Cycle, Some(5)));
         assert_eq!(reject.refs, [(parent.into(), None)]);
     }
+    // 途中のProjectを送れなければ、循環することも示さない（WMH-17）
+    let mut hidden = world.clone();
+    let own = hidden.objects.get_mut(&middle.into()).unwrap();
+    own.audience_mut().unwrap().ai = deny("codex");
+    let mut request = by(admin);
+    request.given.reader_arg = Some(Reader::Ai(provider("codex")));
+    for (parent, expected) in [(low, Reason::HiddenBlocks), (top, Reason::Cycle)] {
+        let reject = refused(hidden.decide(&request, &edit(top, None, Some(parent))));
+        assert_eq!(
+            (reject.reason, reject.refs),
+            (expected, vec![(top.into(), None)])
+        );
+    }
     let reject = refused(world.decide(&by(admin), &edit(top, Some(1), None)));
     assert_eq!(reject.reason, Reason::Changed { now: Rev(2) });
     assert_eq!((reject.code(), reject.rule()), (Code::Conflict, Some(11)));

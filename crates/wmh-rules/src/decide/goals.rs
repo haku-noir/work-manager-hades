@@ -2,7 +2,7 @@
 
 use alloc::collections::BTreeSet;
 
-use super::{links::leads, parts::*, visibility::Basis, *};
+use super::{parts::*, visibility::Basis, *};
 use crate::{
     reject::GoalLack,
     rights::{may, owners_below, placing},
@@ -558,12 +558,10 @@ impl<V: View> Desk<'_, V> {
                     Node::Goal(id) => Some(id),
                     _ => None,
                 });
-                Ok::<Vec<GoalId>, V::Error>(goals.collect())
+                Ok(goals.collect())
             };
-            if let Some(own) = own
-                && leads(child, own, below)?
-            {
-                return Err(Reason::Cycle.about(about()));
+            if let Some(own) = own {
+                self.no_circle(child, own, child, below)?;
             }
         }
         Ok(())

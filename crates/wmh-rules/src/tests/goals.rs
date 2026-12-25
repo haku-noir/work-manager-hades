@@ -1059,6 +1059,22 @@ fn wmh_5_children_never_circle() {
         let got = world.decide(&by(user), &with_criteria(goal, vec![own]));
         assert_eq!(why(got), circle);
     }
+    // 途中の目標を送れなければ、循環することも示さない（WMH-17）
+    let mut hidden = world.clone();
+    let own = hidden.objects.get_mut(&b.into()).unwrap();
+    own.audience_mut().unwrap().ai = deny("codex");
+    let mut request = by(user);
+    request.given.reader_arg = Some(Reader::Ai(provider("codex")));
+    let own = CriterionInput {
+        requires: Some(vec![a]),
+        ..criterion("新しい条件")
+    };
+    for op in [require(&hidden, c, a, false), with_criteria(c, vec![own])] {
+        let got = hidden.decide(&request, &op);
+        assert_eq!(why(got), (Reason::HiddenBlocks, vec![c.into()]));
+    }
+    let got = hidden.decide(&request, &require(&hidden, a, a, false));
+    assert_eq!(why(got), (Reason::Cycle, vec![a.into()]));
     let got = world.decide(&by(user), &require(&world, a, c, true));
     assert_eq!(why(got), (Reason::NotTied, vec![c.into()]));
     // 外せば、逆向きに結べる

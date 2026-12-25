@@ -1114,6 +1114,16 @@ fn wmh_5_a_replacement_never_comes_back() {
     }
     let op = by_next(&world, a, c);
     assert!(world.decide(&by(user), &op).is_ok());
+    // 途中の文書を送れなければ、循環することも示さない（WMH-17）
+    close(&mut world, b, "codex");
+    for (next, expected) in [(a, (Reason::HiddenBlocks, c)), (c, (Reason::Cycle, c))] {
+        let op = by_next(&world, c, next);
+        let got = refused(world.decide(&reads(user, "codex"), &op));
+        assert_eq!(
+            (got.reason, got.refs),
+            (expected.0, vec![(expected.1.into(), None)])
+        );
+    }
 }
 
 /// WMH-8、23：足すのは、判断できる人なら誰でも。直すのは、文書の `manage`。

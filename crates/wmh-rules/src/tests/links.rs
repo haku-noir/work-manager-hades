@@ -195,27 +195,42 @@ fn wmh_5_parents_and_dependencies_never_circle() {
     world.run(&by(user), &move_to(b, Some(a)));
     world.run(&by(user), &depend(b, c, DependKind::Done, false));
     world.run(&by(user), &move_to(d, Some(c)));
-    // 途中の記録を読めない相手には、途中を示さない
+    // 途中の記録を読めない相手には、循環することも示さず、状態が合わないときと同じに断る（WMH-17）
+    let open = world.clone();
     deny_ai(&mut world, c.into(), "codex");
     let mut request = by(user);
     request.given.reader_arg = Some(Reader::Ai(provider("codex")));
-    for (op, given) in [
-        (move_to(a, Some(d)), d),
-        (move_to(a, Some(b)), b),
-        (move_to(a, Some(a)), a),
-        (depend(d, a, DependKind::Done, false), a),
-        (depend(d, b, DependKind::Integrated, false), b),
-        (depend(b, a, DependKind::Done, false), a),
-        (depend(d, d, DependKind::Done, false), d),
+    for (op, target, given, through) in [
+        (move_to(a, Some(d)), a, d, true),
+        (move_to(a, Some(b)), a, b, false),
+        (move_to(a, Some(a)), a, a, false),
+        (depend(d, a, DependKind::Done, false), d, a, true),
+        (depend(d, b, DependKind::Integrated, false), d, b, true),
+        (depend(b, a, DependKind::Done, false), b, a, false),
+        (depend(d, d, DependKind::Done, false), d, d, false),
     ] {
-        let reject = refused(world.decide(&request, &op));
-        assert_eq!(
-            (reject.reason, reject.rule()),
-            (Reason::Cycle, Some(5)),
-            "{op:?}"
+        let circle = ((Reason::Cycle, Some(5)), vec![(given.into(), None)]);
+        let hidden = (
+            (Reason::HiddenBlocks, Some(18)),
+            vec![(target.into(), None)],
         );
-        assert_eq!(reject.refs, [(given.into(), None)]);
+        for (world, expected) in [
+            (&mut open.clone(), &circle),
+            (&mut world, if through { &hidden } else { &circle }),
+        ] {
+            let got = refused(world.decide(&request, &op));
+            let rule = got.rule();
+            assert_eq!(((got.reason, rule), got.refs), *expected, "{op:?}");
+        }
     }
+    // 読めるものだけでできた循環が、ほかに一つでもあれば、そう示す
+    let mut other = world.clone();
+    other.run(&by(user), &depend(b, d, DependKind::Done, false));
+    let got = refused(other.decide(&request, &move_to(a, Some(d))));
+    assert_eq!(
+        (got.reason, got.refs),
+        (Reason::Cycle, vec![(d.into(), None)])
+    );
     // 向きが同じなら、輪にならない
     assert!(
         world

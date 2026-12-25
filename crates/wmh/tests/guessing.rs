@@ -1787,6 +1787,94 @@ fn wmh_17_hidden_blockers_look_like_a_wrong_state() {
     let tp = own.text("Tp");
     let cancel = refused(&own, "task cancel", &[&tp, "--reason", "理由"]);
     assert_eq!(cancel, wrong(&tp));
+
+    // 送れないものを通ってだけ循環する。読めるものだけで循環すれば、そう示す
+    let on = own.task("T8");
+    let depend = Op::TaskDepend(TaskDepend {
+        task: own.task("Xc"),
+        expect: None,
+        on,
+        kind: DependKind::Done,
+        remove: false,
+        reason: None,
+    });
+    own.act(U, true, depend);
+    let criterion = |own: &Twin, name: &str| {
+        let goal = own.goal(name);
+        let read = |view: &DbView| view.goal_definition(goal, Ver::new(1));
+        own.world.store.read(read).unwrap().unwrap().criteria[0].0
+    };
+    let require = Op::GoalRequire(GoalRequire {
+        goal: own.goal("HG"),
+        expect: None,
+        criterion: criterion(&own, "HG"),
+        child: own.goal("G4"),
+        remove: false,
+    });
+    own.act(U, true, require);
+    for (name, parent) in [("Xp", "P"), ("P2", "Xp")] {
+        let op = Op::ProjectAdd(ProjectAdd {
+            title: format!("Project {name}"),
+            parent: Some(ProjectId(own.obj(parent).id)),
+            ai: Some(if name == "Xp" { codex_no() } else { everyone() }),
+            ..ProjectAdd::default()
+        });
+        own.make(name, U, true, op);
+    }
+    own.add_doc("Xd", "途中", true, vec![]);
+    for (from, to) in [("Xd", "N"), ("N3", "Xd")] {
+        let next = DocId(own.obj(to).id);
+        own.revise(from, None, Some(next), true);
+    }
+    let [t8, g, g4, p, p2, n, n3, t3, gs] =
+        ["T8", "G", "G4", "P", "P2", "N", "N3", "T3", "Gs"].map(|name| own.text(name));
+    let [low, sub] = ["G4", "Gs"].map(|name| criterion(&own, name).0.to_string());
+    let rev = own.rev("N").0.to_string();
+    let circle = |given: &str| {
+        json!({
+            "code": "blocked", "message": "親子か、依存か、文書の置き換えが循環する",
+            "refs": [given], "rule": "WMH-5",
+        })
+    };
+    let ways: [(&str, &[&str], Option<&str>); 9] = [
+        ("task depend", &[&t8, "--on", &tp, "--kind", "done"], None),
+        ("task edit", &[&tp, "--parent", &t8], None),
+        (
+            "goal require",
+            &[&g4, "--criterion", &low, "--child", &g],
+            None,
+        ),
+        ("project edit", &[&p, "--parent", &p2], None),
+        (
+            "doc revise",
+            &[&n, "--replaced-by", &n3, "--expect", &rev],
+            None,
+        ),
+        (
+            "task depend",
+            &[&t3, "--on", &tp, "--kind", "done"],
+            Some(&tp),
+        ),
+        (
+            "goal require",
+            &[&gs, "--criterion", &sub, "--child", &g],
+            Some(&g),
+        ),
+        ("project edit", &[&p, "--parent", &p], Some(&p)),
+        (
+            "doc revise",
+            &[&n, "--replaced-by", &n, "--expect", &rev],
+            Some(&n),
+        ),
+    ];
+    for (op, args, seen) in ways {
+        let expected = seen.map_or_else(|| wrong(args[0]), circle);
+        assert_eq!(refused(&own, op, args), expected, "{op} {args:?}");
+        // 人には、いつも循環すると示す
+        let all = [args, &["--as", &me, "--dry-run"]].concat();
+        let human = own.place.with(&[("WMH_FOR", "human")]).call(op, &all, None);
+        assert_eq!(human["error"]["rule"], "WMH-5", "{op} {args:?}");
+    }
 }
 
 /// 送れない根拠が崩れると、目標が番から消える。確定できる人には、`goal achieve` でも分かる

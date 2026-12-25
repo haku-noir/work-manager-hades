@@ -63,7 +63,11 @@ impl<V: View> Desk<'_, V> {
         if let Some(parent) = new.now.parent.filter(|_| new.now.parent != old.now.parent)
             && self.is_under(parent, id)?
         {
-            return Err(Reason::Cycle.about([(parent.into(), None)].into()));
+            let above = |id| {
+                let own = project(&self.now, id)?;
+                Ok(Vec::from_iter(own.and_then(|own| own.now.parent)))
+            };
+            self.no_circle(parent, id, parent, above)?;
         }
 
         let obj = Obj::from(id);

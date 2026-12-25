@@ -69,7 +69,7 @@ impl TaskWait {
 
 /// `from` から `next` を順にたどって、`to` に着くか。同じものも着くとする。着くなら、`to` が `from` を
 /// 待つ形に結ぶと循環する（WMH-5）。
-pub(super) fn leads<T: Copy + Ord, E>(
+fn leads<T: Copy + Ord, E>(
     from: T,
     to: T,
     next: impl FnMut(T) -> Result<Vec<T>, E>,
@@ -312,18 +312,42 @@ impl<V: View> Desk<'_, V> {
         Ok(into)
     }
 
-    /// `from` から待つ相手をたどって `to` に着くなら断る。示すのは、渡された `given` だけ。途中の
-    /// Taskは、読む相手に送れないことがある（WMH-17）。
+    /// `from` から待つ相手をたどって `to` に着くなら断る。
     pub(super) fn no_cycle(
         &self,
         from: TaskId,
         to: TaskId,
         given: TaskId,
     ) -> Result<(), Stop<V::Error>> {
-        match leads(from, to, |id| waits_for(&self.now, id))? {
-            true => Err(Reason::Cycle.about([(given.into(), None)].into())),
-            false => Ok(()),
+        self.no_circle(from, to, given, |id| Ok(waits_for(&self.now, id)?))
+    }
+
+    /// `from` から `next` を順にたどって `to` に着くなら断る（WMH-5）。`from` と `to` は、読む相手に送れることを
+    /// 確かめたもの。示すのは、渡された `given` だけ。
+    ///
+    /// 送れるものだけをたどって着くときのほかは、循環することも示さない。途中に送れないものがあると、分かるため
+    /// （WMH-17）。
+    pub(super) fn no_circle<T: Copy + Ord + Into<Obj>>(
+        &self,
+        from: T,
+        to: T,
+        given: T,
+        next: impl Fn(T) -> Result<Vec<T>, Stop<V::Error>>,
+    ) -> Result<(), Stop<V::Error>> {
+        if !leads(from, to, &next)? {
+            return Ok(());
         }
+        let seen = leads(from, to, |at| {
+            let mut shown = Vec::new();
+            for id in next(at)? {
+                shown.extend(self.shown(id.into())?.then_some(id));
+            }
+            Ok::<_, Stop<V::Error>>(shown)
+        })?;
+        Err(match seen {
+            true => Reason::Cycle.about([(given.into(), None)].into()),
+            false => Reason::HiddenBlocks.stop(),
+        })
     }
 
     /// 待つ理由は、担当か、`plan` を持つ人が足し、外す。

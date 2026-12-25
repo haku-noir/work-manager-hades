@@ -2,7 +2,7 @@
 
 use alloc::collections::BTreeSet;
 
-use super::{accept::expected, links::leads, parts::*, visibility::Basis, *};
+use super::{accept::expected, parts::*, visibility::Basis, *};
 use crate::{rights::may, view::doc};
 
 /// 文書を足す。
@@ -208,10 +208,8 @@ impl<V: View> Desk<'_, V> {
             Some(own) => Ok(Vec::from_iter(own.now.replaced_by)),
             None => Err(Stop::Broken("後の文書がない")),
         };
-        match leads(next, old.id, after)? {
-            true => Err(Reason::Cycle.about([(next.into(), None)].into())),
-            false => Ok((to, Some(next))),
-        }
+        self.no_circle(next, old.id, next, after)?;
+        Ok((to, Some(next)))
     }
 
     /// 前の版を挙げている、まだ生きている相手を知らせる。
