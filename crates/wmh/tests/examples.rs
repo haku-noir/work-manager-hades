@@ -75,8 +75,26 @@ fn even(mut reply: Value) -> Value {
     reply
 }
 
+/// 絞り込んだ一覧では、送れないものの件数を示さない。例にある件数は、比べない
+fn untold(example: &Value) -> bool {
+    let argv = example["argv"].as_array().unwrap();
+    let has = |name: &str| argv.iter().any(|own| own == name);
+    match example["op"].as_str().unwrap() {
+        "list" => ["--state", "--project", "--goal", "--assignee"]
+            .into_iter()
+            .any(has),
+        "grant list" => has("--to"),
+        _ => false,
+    }
+}
+
 fn same(place: &Place, example: &Value) {
     let mut got = play(place, example);
+    let mut example = example.clone();
+    if untold(&example) && got["ok"] == true {
+        assert_eq!(got["more"]["withheld"], Value::Null, "{}", example["name"]);
+        example["stdout"]["more"]["withheld"] = Value::Null;
+    }
     // 代わりに記録したことの知らせは、例にあるときだけ比べる。付く条件は usage.rs で確かめる
     let unreviewed = |own: &Value| own["code"] == "proxy_unreviewed";
     let warnings = example["stdout"]["warnings"].as_array();

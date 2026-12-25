@@ -130,6 +130,14 @@ impl Filter {
         }
     }
 
+    /// 絞り込みが一つでもあるか
+    fn narrows(&self) -> bool {
+        self.states.is_some()
+            || self.project.is_some()
+            || self.goal.is_some()
+            || self.assignee.is_some()
+    }
+
     /// 指定した相手があり、読めるか。担当の名前は返さないので、送れるかを確かめない
     fn check(&self, view: &DbView, reader: &Reader) -> Result<(), Refusal> {
         let project = self.project.map(Obj::from);
@@ -147,8 +155,9 @@ impl Filter {
     }
 }
 
-/// 送れないものは、絞り込みに合う総数だけを示す（WMH-17）。頁ごとに数えると、並びのどこにあるかが分かる
-/// ため、上限と続きの位置に依らない数にする
+/// 送れないものは、その種類の総数だけを示す（WMH-17）。頁ごとに数えると、並びのどこにあるかが分かるため、
+/// 上限と続きの位置に依らない数にする。絞り込みを変えて数えれば、送れないものの状態、担当、Project、目標が
+/// 分かるので、絞り込みがあれば、0件でも数を示さない
 fn listing(call: &Call, kind: Kind, filter: &Filter, order: Order) -> Result<Reply, Refusal> {
     let paging = Paging::read(call)?;
     let (given, file, store) = (call.given()?, ValueFile::read(), call.store()?);
@@ -156,6 +165,7 @@ fn listing(call: &Call, kind: Kind, filter: &Filter, order: Order) -> Result<Rep
     let (reader, items) = store.read(|view| {
         let reader = caller(view, &given)?.reader;
         filter.check(view, &reader)?;
+        reply.untold = filter.narrows();
         let mut all = view.overview(kind)?;
         let via = match filter.goal {
             Some((goal, depth)) => Some(related(view, &reader, goal, depth, &all)?),
@@ -176,7 +186,7 @@ fn listing(call: &Call, kind: Kind, filter: &Filter, order: Order) -> Result<Rep
         let (mut all, closed): (Vec<_>, Vec<_>) = all
             .into_iter()
             .partition(|own| own.audience.readable(&reader));
-        reply.withheld = closed.iter().filter(|own| fits(own)).count();
+        reply.withheld = closed.len();
         // 読み出しは、作った順
         match order {
             _ if filter.goal.is_some() => all.sort_by_key(|own| via(own)),

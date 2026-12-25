@@ -154,7 +154,9 @@ fn pages(place: &Place, reader: &str) -> usize {
                 assert_eq!(refs(&got["data"]["items"]), page, "{why}");
                 let more = &got["more"];
                 assert_eq!(more["limited"], rest.len(), "{why}");
-                assert_eq!(more["withheld"], closed.len(), "{why}");
+                // 絞り込んだときは、0件でも示さない
+                let told = filter.is_empty().then_some(closed.len());
+                assert_eq!(more["withheld"], json!(told), "{why}");
                 for own in &closed {
                     assert!(!got["data"].to_string().contains(&own.id), "{why}");
                 }
@@ -316,14 +318,14 @@ fn wmh_17_tasks_of_a_goal_are_found_only_through_what_can_be_read() {
     let all = [&direct[..], &under_all, &sub].concat();
     assert_eq!(list("human", "subgoals", &[]).0, all);
 
-    // `closed` は件数だけ。その先の `behind` と、`shut` の先の `of_far` は、件数にも出ない
+    // `closed` と、その先の `behind`、`shut` の先の `of_far` は出ず、件数も示さない
     let kept: Vec<_> = all
         .iter()
         .filter(|own| ![&closed, &behind, &of_far].contains(&&own.0))
         .cloned()
         .collect();
     let (found, more) = list("ai:codex", "subgoals", &[]);
-    assert_eq!((found, &more["withheld"]), (kept.clone(), &json!(1)));
+    assert_eq!((found, &more["withheld"]), (kept.clone(), &Value::Null));
     let mut paged = Vec::new();
     let mut after: Option<String> = None;
     loop {
@@ -332,7 +334,7 @@ fn wmh_17_tasks_of_a_goal_are_found_only_through_what_can_be_read() {
         let (found, more) = list("ai:codex", "subgoals", &args);
         paged.extend(found);
         assert_eq!(more["limited"], kept.len() - paged.len());
-        assert_eq!(more["withheld"], 1);
+        assert_eq!(more["withheld"], Value::Null);
         match more["next"].as_str() {
             Some(next) => after = Some(next.into()),
             None => break,

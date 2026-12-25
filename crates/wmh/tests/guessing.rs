@@ -1419,6 +1419,39 @@ fn wmh_17_counts_do_not_depend_on_pages_or_spots() {
     assert!(told.iter().all(|own| *own == told[0]));
 }
 
+/// WMH-17。絞り込みを一つでも付けたら、件数を示さない。0件でも同じなので、あるかも分からない
+#[test]
+fn wmh_17_narrowed_counts_are_not_told() {
+    let mut own = Twin::build(&["mid_run"]);
+    own.give("HT", D, true);
+    let [l, k] = [L, K].map(|at| own.who(at));
+    let [p, g] = ["P", "G"].map(|name| own.text(name));
+    let ways: [(&str, &[&str]); 9] = [
+        ("list", &["task", "--assignee", &k]),
+        ("list", &["task", "--assignee", &l]),
+        ("list", &["task", "--state", "in_progress"]),
+        ("list", &["task", "--state", "draft"]),
+        ("list", &["run", "--state", "running"]),
+        ("list", &["task", "--project", &p]),
+        ("list", &["task", "--goal", &g, "--depth", "children"]),
+        ("grant list", &["--to", &own.who(D)]),
+        ("grant list", &["--to", &k]),
+    ];
+    for (op, args) in ways {
+        assert_eq!(own.count(op, args), Value::Null, "{op} {args:?}");
+        let text = [&op.split(' ').collect::<Vec<_>>()[..], args].concat();
+        let text = own.place.with(&CODEX).run(&text, None).stdout;
+        assert!(!text.contains("送れずに省いた件数"), "{text}");
+    }
+    for (op, args) in [
+        ("list", &["task"][..]),
+        ("list", &["run"]),
+        ("grant list", &[]),
+    ] {
+        assert!(own.count(op, args).as_u64().unwrap() > 0, "{op} {args:?}");
+    }
+}
+
 /// WMH-17。送れないもの、ないもの、別の種類のものを続きの位置に渡しても、同じに断る
 #[test]
 fn wmh_17_places_that_cannot_be_shown_are_unknown() {

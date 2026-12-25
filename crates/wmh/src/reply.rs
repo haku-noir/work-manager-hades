@@ -20,7 +20,8 @@ pub struct Reply {
     pub limited: usize,
     /// AIに送れず省いた件数
     pub withheld: usize,
-    /// `withheld` を示さず、`null` にする。語で探すときは、件数から中身を探れるため（WMH-17）
+    /// `withheld` を示さず、`null` にする。語で探すときと、一覧を絞り込んだときは、件数から中身や担当を探れる
+    /// ため（WMH-17）
     pub untold: bool,
     pub next: Option<String>,
     /// 人向けの文を、`data` から作らずに決めるとき

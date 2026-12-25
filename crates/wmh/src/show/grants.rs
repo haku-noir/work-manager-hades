@@ -13,7 +13,8 @@ use crate::refusal::Refusal;
 use crate::reply::{Reply, reference};
 use crate::stamp::rfc3339;
 
-/// 取り消していないものを、IDの順に返す。題も理由も含まない。送れない対象の分は、総数だけを示す（WMH-17）
+/// 取り消していないものを、IDの順に返す。題も理由も含まない。送れない対象の分は、総数だけを
+/// 示す（WMH-17）。`--to` を付けたときは、だれに任せたかが分かるので、0件でも数を示さない
 pub fn grants(call: &Call) -> Result<Reply, Refusal> {
     let to = call.args.read("to", |own| match Ref::parse(own)? {
         Ref::Wmh(obj, None, None) if obj.kind == Kind::Actor => Some(ActorId(obj.id)),
@@ -22,6 +23,7 @@ pub fn grants(call: &Call) -> Result<Reply, Refusal> {
     let paging = Paging::read(call)?;
     let (given, store) = (call.given()?, call.store()?);
     let mut reply = Reply::new(json!(null));
+    reply.untold = to.is_some();
     store.read(|view| {
         let reader = caller(view, &given)?.reader;
         let page = Page::new(view, &reader);
