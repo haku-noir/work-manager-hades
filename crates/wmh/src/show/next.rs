@@ -8,7 +8,9 @@ use wmh_rules::ids::*;
 use wmh_rules::refs::Kind;
 use wmh_rules::reject::{Input, Reason};
 use wmh_rules::rows::*;
-use wmh_rules::{Reader, ShownStanding, View, Waiting, audience_of, caller, shown_standing};
+use wmh_rules::{
+    Reader, ShownStanding, Turn, View, Waiting, audience_of, caller, shown_standing, turn_of,
+};
 use wmh_store::DbView;
 
 use super::deliver;
@@ -25,10 +27,10 @@ pub fn next(call: &Call) -> Result<Reply, Refusal> {
     let mut reply = Reply::new(Value::Null);
     let (reader, tasks, goals) = store.read(|view| {
         let own = caller(view, &given)?;
-        let who = own.actor.ok_or(Reason::Missing(Input::As))?.id;
-        let (tasks, closed) = tasks(view, &own.reader, who)?;
+        let who = own.actor.ok_or(Reason::Missing(Input::As))?;
+        let (tasks, closed) = tasks(view, &own.reader, who.id)?;
         reply.withheld = closed;
-        let (goals, closed) = goals(view, &own.reader, who)?;
+        let (goals, closed) = goals(view, &own.reader, &who)?;
         reply.withheld += closed;
         Ok::<_, Refusal>((own.reader, tasks, goals))
     })?;
@@ -195,11 +197,11 @@ pub fn waiting(
 
 /// 推進する担当の、取り組み中のGoalで、結んだTaskがないか、すべて終わったもの。送れないTaskのことは、あっても
 /// なくても、同じに答える
-fn goals(view: &DbView, reader: &Reader, who: ActorId) -> Result<(Vec<Item>, usize), Refusal> {
+fn goals(view: &DbView, reader: &Reader, who: &Actor) -> Result<(Vec<Item>, usize), Refusal> {
     let mut all = Vec::new();
     let mut withheld = 0;
     for own in view.overview(Kind::Goal)? {
-        if own.state != State::Goal(GoalState::Active) || own.assignee != Some(who) {
+        if own.state != State::Goal(GoalState::Active) || own.assignee != Some(who.id) {
             continue;
         }
         let mut tasks: Vec<Ulid> = Vec::new();
@@ -228,12 +230,18 @@ fn goals(view: &DbView, reader: &Reader, who: ActorId) -> Result<(Vec<Item>, usi
             .ok_or_else(broken)?;
         page.add(&own.audience);
         let now = reference(own.obj, versions(&object).now);
+        let first = match tasks.is_empty() {
+            true => "まだTaskがない",
+            false => "結んだTaskは、すべて終わっている",
+        };
+        // 確定できる人にだけ示す。ほかの人には、送れない根拠が崩れたことが、文の変わり方から分かる（WMH-17）
+        let then = match turn_of(view, who, own.obj, false)? {
+            Some(Turn::Achieve) => "条件は、すべて満たした。達成を確定できる",
+            _ => "次の手を決める",
+        };
         let json = json!({
             "ref": now, "title": title, "rev": head(&object).rev.0,
-            "message": match tasks.is_empty() {
-                true => "まだTaskがない。次の手を決める",
-                false => "結んだTaskは、すべて終わっている。次の手を決める",
-            },
+            "message": format!("{first}。{then}"),
         });
         // 次の手を待ち始めた時
         let last = match tasks.iter().map(|own| own.updated).max() {

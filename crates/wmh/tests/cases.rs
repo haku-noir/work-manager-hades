@@ -381,6 +381,10 @@ fn people_make_a_film_from_init_to_achievement() {
         let own = boss.read("goal achieve", &[&on, "--expect", &field(&mine, "rev")]);
         assert_eq!(field(&own, "state"), "achieved");
     };
+    let told = boss.read("next", &[]);
+    let ready = "達成を確定できる";
+    assert!(part(&told, "試写の進め方をよくする").contains(ready));
+    assert!(!part(&told, "予告編を公開できる形にする").contains(ready));
     achieve("試写の進め方をよくする");
     assert!(boss.read("show", &[&film]).starts_with("active  "));
 
@@ -599,6 +603,9 @@ fn agents_make_a_tool_from_init_to_achievement() {
     director.ok("goal assess", &args, Some(input));
     let mine = person.ok("inbox", &[], None);
     turn(&mine, "goal_judge", "表を読む道具を使えるようにする");
+    // 確定できない人には、確定できるとは言わない
+    let own = director.ok("next", &[], None);
+    assert!(text(&own["goals"][0]["message"]).ends_with("次の手を決める"));
     let shown = director.ok("show", &[&goal], None);
     let shown = &shown["items"][0];
     let rev = shown["rev"].to_string();
