@@ -216,7 +216,7 @@ fn wmh_17_bad_options_are_told_by_name() {
         ),
         (
             &["task", "add", "--ready=ひみつの値"],
-            &["--ready", "yes か no"],
+            &["--ready yes か --ready no"],
         ),
         // 余分な語
         (&["task", "add", VALUE], &["引用符"]),

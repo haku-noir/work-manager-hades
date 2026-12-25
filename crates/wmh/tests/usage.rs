@@ -1196,6 +1196,31 @@ fn refusals_tell_only_what_can_be_done_next() {
     );
     check(own, json!([]), &["--expect <rev>", "show <対象>"]);
 
+    // 真偽の項目は、打つ形で示す
+    let mut own = ready_task(open());
+    own["assignee"] = person.as_str().into();
+    let task = human.make("task add", &me, own);
+    let args = [
+        &[&task[..], "--kind", "external", "--text", "都合"][..],
+        &me,
+    ]
+    .concat();
+    let own = human.refused("task wait", &args, None, "invalid_input");
+    check(own, json!([]), &["--blocks yes か --blocks no"]);
+    let own = json!({"kind": "external", "text": "都合", "blocks": "はい"});
+    let own = no(
+        &human,
+        "task wait",
+        &[&[&task[..]][..], &me].concat(),
+        own,
+        "invalid_input",
+    );
+    check(
+        own,
+        json!([]),
+        &["--blocks yes か --blocks no", "true か false"],
+    );
+
     // 尋ねる前の問いは、取り下げられない
     let ask = |more: Value| {
         let mut own = json!({"kind": "decide", "title": "問い", "text": "文", "to": person,
@@ -3574,6 +3599,11 @@ fn help_puts_what_is_common_in_one_place() {
         }
     }
     assert!(seen > 400, "{seen}");
+    // 問いと待つ理由の関係は、どちらの使い方にもある
+    for own in ["question ask", "task wait"] {
+        assert!(help(own).contains("自動で外れる"), "{own}");
+    }
+    assert!(help("task wait").contains("--blocks <yes|no>"));
     // 必ず要る共通の指定は、詳しい側に出す
     for (op, name) in [
         ("task take", "as"),

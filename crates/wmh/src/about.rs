@@ -88,7 +88,11 @@ const COMMON: &[(&str, &str)] = &[
     ("ready", "起票と一緒に、依頼できる状態にする"),
     ("start", "起票と一緒に、引き受けて実行を始める"),
     ("remove", "外す"),
-    ("blocks", "待つ間、実行を始めさせない"),
+    (
+        "blocks",
+        "yes なら、解けるまで run start を断る。no なら、待っていると示すだけ。もう動いている実行は、\
+         どちらでも止まらず、報告もできる",
+    ),
     ("linked", "結んだ記録にも当てはめる"),
     ("may_delegate", "さらに任せてよい"),
     ("person_only", "宛先の本人だけが答えられる"),
@@ -164,7 +168,11 @@ const EACH: &[(&str, &str, &str)] = &[
     ),
     ("task add", "parent", "親。wmh:task/<ID>"),
     ("task edit", "parent", "親。wmh:task/<ID>"),
-    ("task wait", "kind", "question、external（外部の都合）"),
+    (
+        "task wait",
+        "kind",
+        "question（問いの答え）、external（外部の都合）",
+    ),
     ("task wait", "on", "待つ問い。wmh:question/<ID>"),
     ("task wait", "text", "外部の都合の説明"),
     (

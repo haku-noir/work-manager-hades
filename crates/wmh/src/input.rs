@@ -246,7 +246,14 @@ impl Fields {
     }
 
     pub fn flag(&mut self, name: &'static str) -> Result<Option<bool>, Refusal> {
-        self.read(name, Value::as_bool)
+        let own = self.0.remove(name);
+        let bad = || {
+            let option = name.replace('_', "-");
+            Refusal::invalid(format!(
+                "項目の形が違う: {name}。引数なら --{option} yes か --{option} no、JSONなら true か false"
+            ))
+        };
+        own.map(|own| own.as_bool().ok_or_else(bad)).transpose()
     }
 
     /// 選択肢などの番号

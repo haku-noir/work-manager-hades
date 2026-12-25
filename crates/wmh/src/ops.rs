@@ -62,6 +62,8 @@ pub struct Operation {
     pub name: &'static str,
     /// 使い方に出す説明
     pub about: &'static str,
+    /// 使い方にだけ足す説明。いつ使うか、省くとどうなるか。改行で分ける
+    pub more: &'static str,
     pub run: Run,
     pub refs: Refs,
     /// `--input` でなく、引数でも渡せる項目。値は文字
@@ -89,6 +91,7 @@ const fn op(name: &'static str, about: &'static str, run: Run, refs: Refs) -> Op
     Operation {
         name,
         about,
+        more: "",
         run,
         refs,
         texts: &[],
@@ -104,6 +107,11 @@ const fn op(name: &'static str, about: &'static str, run: Run, refs: Refs) -> Op
 }
 
 impl Operation {
+    const fn more(mut self, text: &'static str) -> Self {
+        self.more = text;
+        self
+    }
+
     const fn texts(mut self, all: &'static [&'static str]) -> Self {
         self.texts = all;
         self
@@ -454,6 +462,11 @@ pub const OPERATIONS: &[Operation] = &[
     )
     .texts(&["kind", "on", "text", "clear"])
     .flags(&["blocks"])
+    .more(
+        "問いの links に作業を入れただけでは、作業の brief に出るだけで、実行は始められる。答えが出るまで\n\
+         始めさせないときと、待っていることを brief の waits に残したいときに使う。\n\
+         問いの答えが確定すると、待つ理由は自動で外れる。外部の都合は、済んだら --clear で外す。",
+    )
     .needs(&["kind", "blocks"])
     .unless("clear"),
     op(
@@ -516,6 +529,10 @@ pub const OPERATIONS: &[Operation] = &[
         "問いを尋ねる。questions に並べると、一つの組にする",
         Run::Change(make::question_ask),
         Refs::None,
+    )
+    .more(
+        "作業を links に入れると、その作業の brief に出る。答えが出るまで作業を始めさせないなら、task wait も\n\
+         使う（--kind question --on <問い> --blocks yes）。答えが確定すると、待つ理由は自動で外れる。",
     )
     .texts(&[
         "kind",

@@ -275,7 +275,7 @@ pub fn task_wait(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
     } else {
         let kind = fields.named("kind", WaitKind::from_name)?;
         let blocks = fields.flag("blocks")?;
-        let hint = "実行の開始を止めるか（真か偽）は必ず要る";
+        let hint = "解けるまで、実行を始めさせないか";
         WaitStep::Add {
             kind: needed(
                 kind,

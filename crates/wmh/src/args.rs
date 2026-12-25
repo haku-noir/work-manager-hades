@@ -255,9 +255,13 @@ fn told(operation: &Operation, name: &str, json: bool) -> String {
 /// 項目 `item` を、操作 `op` に渡す書き方
 pub fn way(op: &str, item: &str) -> String {
     let own = OPERATIONS.iter().find(|own| own.name == op);
-    match own.is_some_and(|own| own.only_json.contains(&item)) {
-        true => format!("--input のJSONの {item} に書く。形は {}", about(op, item)),
-        false => format!("--{} で渡す", long(item)),
+    let option = long(item);
+    if own.is_some_and(|own| own.only_json.contains(&item)) {
+        format!("--input のJSONの {item} に書く。形は {}", about(op, item))
+    } else if own.is_some_and(|own| own.flags.contains(&item)) {
+        format!("--{option} yes か --{option} no で渡す")
+    } else {
+        format!("--{option} で渡す")
     }
 }
 
@@ -289,7 +293,7 @@ fn bad_usage(error: &clap::Error, args: &[OsString]) -> Refusal {
     Refusal::invalid(match error.kind() {
         ErrorKind::ArgumentConflict => twice(name),
         ErrorKind::TooManyValues => format!("{name} は、値を取らない"),
-        ErrorKind::InvalidValue if is_flag => format!("{name} の値は、yes か no"),
+        ErrorKind::InvalidValue if is_flag => format!("{name} yes か {name} no で渡す"),
         ErrorKind::InvalidValue => format!("{name} に、値がない"),
         _ => format!("指定の書き方が合わない: {name}"),
     })
@@ -464,6 +468,9 @@ fn usage(operation: &Operation) -> String {
     };
     let (name, about_it) = (operation.name, operation.about);
     let mut out = format!("{about_it}\n\n使い方: wmh {name}{target} [指定]\n");
+    if !operation.more.is_empty() {
+        out += &format!("\n{}\n", operation.more);
+    }
     let reads = matches!(operation.run, Run::Read(_) | Run::Version);
     let value = |own: &&str| {
         let told = told(operation, own, false);
@@ -472,7 +479,12 @@ fn usage(operation: &Operation) -> String {
     let valued = operation.texts.iter().chain(operation.numbers);
     let mut items: Vec<_> = valued.map(value).collect();
     items.extend(operation.flags.iter().map(|own| {
-        let values = if reads { "" } else { " [yes|no]" };
+        // 必ず要るものは、省ける書き方に見せない
+        let values = match demand(operation, own, false) {
+            _ if reads => "",
+            Some(_) => " <yes|no>",
+            None => " [yes|no]",
+        };
         (
             format!("--{}{values}", long(own)),
             told(operation, own, false),
@@ -480,6 +492,13 @@ fn usage(operation: &Operation) -> String {
     }));
     if !reads && !items.is_empty() {
         out += "\n項目（--input のJSONでも渡せる。名前の - は _ にする）:\n";
+        if operation
+            .flags
+            .iter()
+            .any(|own| demand(operation, own, false).is_none())
+        {
+            out += "（[yes|no] の項目は、名前だけ書くと yes。JSONでは true か false）\n";
+        }
         table(&mut out, std::mem::take(&mut items));
     }
     if !operation.only_json.is_empty() {
