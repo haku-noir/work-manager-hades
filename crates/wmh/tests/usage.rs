@@ -934,7 +934,7 @@ fn wmh_17_nothing_of_a_withheld_object_is_shown() {
     assert_eq!(detail["parent"], Value::Null);
     assert_eq!(
         detail["inputs"],
-        json!([{"ref": "git:abcdef0@abcdef0:docs/a.md", "changed": null}])
+        json!([{"ref": "git:abcdef0@abcdef0:docs/a.md", "changed": null, "state": null}])
     );
     assert_eq!(items[2]["hidden"], json!(["inputs", "parent"]));
     assert!(!own.to_string().contains("預かった題"));
@@ -944,7 +944,7 @@ fn wmh_17_nothing_of_a_withheld_object_is_shown() {
     assert_eq!(all[1]["detail"]["parent"], hidden);
     assert_eq!(
         all[1]["detail"]["inputs"][0],
-        json!({"ref": format!("{hidden}@1"), "changed": false})
+        json!({"ref": format!("{hidden}@1"), "changed": false, "state": "ready"})
     );
     assert_eq!(all[1]["detail"]["scope"], "目的のとおり");
     assert_eq!(all[1].get("hidden"), None);
