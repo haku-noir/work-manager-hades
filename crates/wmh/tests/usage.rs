@@ -3583,6 +3583,25 @@ fn help_puts_what_is_common_in_one_place() {
         assert!(explained(&help(op), name), "{op} --{name}");
     }
     assert!(!explained(&help("task take"), "expect"));
+    // 進め方が、順に並ぶ
+    let flow = all.split_once("作業の流れ:").unwrap().1;
+    let steps = [
+        "task add",
+        "task ready",
+        "task take",
+        "run start",
+        "run report",
+        "task accept",
+    ];
+    let goals = ["goal add", "goal start", "goal assess", "goal achieve"];
+    let mut at = 0;
+    for own in steps.iter().chain(&goals) {
+        let next = flow[at..].find(&format!("\n  {own} "));
+        at += next.unwrap_or_else(|| panic!("{own}: {flow}")) + 1;
+    }
+    for own in ["\n  rev ", "\n  @1 "] {
+        assert!(all.contains(own), "{own}");
+    }
 }
 
 /// 選べる値は、約束にあるものがすべて載り、JSONの形は、そのまま約束に合う

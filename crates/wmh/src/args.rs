@@ -411,6 +411,7 @@ fn overview(group: &str) -> String {
     if all.len() < OPERATIONS.len() {
         return out + "進め方と、共通の指定: wmh --help";
     }
+    out += FLOWS;
     out += "\n共通の指定（操作の名前の後に書く）:\n";
     let row = |name: &&str| (option(name), about_option(name).into());
     let anywhere = ["as", "for", "data", "space", "json", "help"];
@@ -421,6 +422,29 @@ fn overview(group: &str) -> String {
     table(&mut out, changes.map(row).collect());
     out.trim_end().into()
 }
+
+/// 操作の一覧の後に書く、進め方と、番号の違い
+const FLOWS: &str = "
+作業の流れ:
+  task add      起票する。下書きになる
+  task ready    依頼する。task add --ready なら、起票と一緒にできる
+  task take     担当が引き受ける
+  run start     担当が始める
+  run report    担当が結果を報告する。受入待ちになる
+  task accept   依頼した側が受け入れる。直してもらうなら task return
+
+目標の流れ:
+  goal add      目標と達成条件を書く。候補になる
+  goal start    取り組む。task add の goals で、作業を結ぶ
+  goal assess   条件ごとに、満たしたかを根拠と一緒に評価する
+  goal achieve  すべて満たしたら、達成を確定する
+
+自分の番は、next（担当の作業）と inbox（答えるもの、決めるもの）で分かる。
+
+番号:
+  rev   更新番号。対象が変わるたびに増える。--expect に渡すと、読んだ後に変わっていれば断る
+  @1    内容の版。依頼した後に中身を直すと増える。参照に付けると、その版を指す
+";
 
 /// 共通の指定の書き方
 fn option(name: &str) -> String {
