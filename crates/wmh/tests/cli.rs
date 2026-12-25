@@ -1,16 +1,19 @@
 //! コマンドの返事が、約束の形に合うことを確かめる（docs/io.md、contracts/wmh-io/examples/）。
 
-use std::process::{Command, Output};
+mod common;
 
+use std::process::Command;
+
+use common::{Out, Place};
 use serde_json::{Value, json};
 
-fn wmh(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_wmh"))
+fn wmh(args: &[&str]) -> Out {
+    let out = Command::new(env!("CARGO_BIN_EXE_wmh"))
         .args(args)
         .env_remove("WMH_ACTOR")
         .env_remove("WMH_FOR")
-        .output()
-        .unwrap()
+        .output();
+    Out::new(format!("{args:?}"), out.unwrap())
 }
 
 fn example(name: &str) -> Value {
@@ -27,17 +30,13 @@ fn argv(example: &Value) -> Vec<&str> {
     argv[1..].iter().map(|a| a.as_str().unwrap()).collect()
 }
 
-fn reply(out: &Output) -> Value {
-    serde_json::from_slice(&out.stdout).unwrap()
-}
-
 /// 断りの返事の全体を確かめる。理由の文は、空でないことだけを見る
 fn assert_refused(args: &[&str], code: &str, space: Value) {
     let out = wmh(args);
-    let mut got = reply(&out);
+    let mut got = out.json();
     let message = got["error"]["message"].take();
-    assert!(!message.as_str().unwrap().is_empty(), "{args:?}");
-    assert_eq!(out.status.code(), Some(2), "{args:?}");
+    assert!(!message.as_str().unwrap().is_empty(), "{out}");
+    assert_eq!(out.code, 2, "{out}");
     assert_eq!(
         got,
         json!({
@@ -47,7 +46,7 @@ fn assert_refused(args: &[&str], code: &str, space: Value) {
                 "missing": [], "next": [], "refs": []
             }
         }),
-        "{args:?}"
+        "{out}"
     );
 }
 
@@ -58,17 +57,17 @@ fn version_json_matches_the_example() {
     expected["data"]["product"] = json!(env!("CARGO_PKG_VERSION"));
     for args in [argv(&example), vec!["version", "--json"]] {
         let out = wmh(&args);
-        assert_eq!(out.status.code(), Some(0), "{args:?}");
-        assert_eq!(reply(&out), expected, "{args:?}");
+        assert_eq!(out.code, 0, "{out}");
+        assert_eq!(out.json(), expected, "{out}");
     }
 }
 
 #[test]
 fn version_is_shown_to_people_without_json() {
     let out = wmh(&["version"]);
-    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.code, 0, "{out}");
     assert_eq!(
-        String::from_utf8(out.stdout).unwrap(),
+        out.stdout,
         format!("wmh {}（約束 0.9、DBの形 1）\n", env!("CARGO_PKG_VERSION"))
     );
 }
@@ -103,12 +102,26 @@ fn bad_arguments_are_invalid_input() {
     }
 }
 
+/// 返事を受け取る側が閉じていて書き出せなければ、黙って終わらずに、標準エラーで知らせる
+#[test]
+fn an_unwritten_reply_is_told_on_stderr() {
+    let place = Place::new();
+    let mut child = place
+        .with(&[])
+        .spawn(&["task", "add", "--input", "-", "--json"]);
+    // 入力を待っている間に、返事の行き先を閉じる
+    drop(child.stdout.take());
+    drop(child.stdin.take());
+    let out = Out::new("task add".into(), child.wait_with_output().unwrap());
+    assert_eq!(out.code, 4, "{out}");
+    assert!(out.stderr.contains("返事を書き出せなかった"), "{out}");
+}
+
 #[test]
 fn refusal_for_people_goes_to_stderr() {
     let out = wmh(&["frobnicate"]);
-    assert_eq!(out.status.code(), Some(2));
-    assert!(out.stdout.is_empty());
-    assert!(!out.stderr.is_empty());
+    assert_eq!(out.code, 2, "{out}");
+    assert!(out.stdout.is_empty() && !out.stderr.is_empty(), "{out}");
 }
 
 /// `contracts/world.py` にある、codex に送れない対象の題（架空）
@@ -139,13 +152,11 @@ fn wmh_17_refusals_never_echo_the_input() {
                 .args(json)
                 .args(args)
                 .env("WMH_FOR", "ai:codex")
-                .output()
-                .unwrap();
-            assert_eq!(out.status.code(), Some(2), "{args:?}");
-            for stream in [&out.stdout, &out.stderr] {
-                let text = String::from_utf8_lossy(stream);
-                assert!(!text.contains(title), "{args:?}: {text}");
-            }
+                .output();
+            let out = Out::new(format!("{json:?} {args:?}"), out.unwrap());
+            assert_eq!(out.code, 2, "{out}");
+            let shown = [&out.stdout, &out.stderr].map(|own| own.contains(title));
+            assert_eq!(shown, [false; 2], "{out}");
         }
     }
 }
@@ -156,10 +167,9 @@ fn wmh_17_bad_options_are_told_by_name() {
     const VALUE: &str = "ひみつの値";
     let told = |args: &[&str]| {
         let own = wmh(args);
-        assert_eq!(own.status.code(), Some(2), "{args:?}");
-        let own = String::from_utf8(own.stderr).unwrap();
-        assert!(!own.contains(VALUE), "{args:?}: {own}");
-        own
+        assert_eq!(own.code, 2, "{own}");
+        assert!(!own.stderr.contains(VALUE), "{own}");
+        own.stderr
     };
     for (args, wanted) in [
         // JSONでだけ渡せるものは、形まで示す
