@@ -625,6 +625,10 @@ pub const OPERATIONS: &[Operation] = &[
         Run::Change(make::run_report),
         Refs::One,
     )
+    .more(
+        "run start を打たずに作業を渡すと、報告と同時に始めて終えた実行として残る。始めた時刻は残らず、それまで\n\
+         作業中とも見えないので、先に run start を打つ。",
+    )
     .texts(&[
         "result",
         "summary",

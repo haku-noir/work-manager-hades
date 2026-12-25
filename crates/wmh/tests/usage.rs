@@ -3604,6 +3604,16 @@ fn help_puts_what_is_common_in_one_place() {
         assert!(help(own).contains("自動で外れる"), "{own}");
     }
     assert!(help("task wait").contains("--blocks <yes|no>"));
+    // 何を書けばよいかの例
+    for (own, word) in [
+        ("task add", "自分が依頼するなら、自分のID"),
+        ("run report", "変えたこと、決めたこと、そのわけ"),
+        ("run report", "先に run start を打つ"),
+        ("run report", "git:<リポジトリID>@<コミット>"),
+        ("artifact add", "file:<相対パス>"),
+    ] {
+        assert!(help(own).contains(word), "{own}: {word}");
+    }
     // 必ず要る共通の指定は、詳しい側に出す
     for (op, name) in [
         ("task take", "as"),

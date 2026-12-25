@@ -122,15 +122,36 @@ const COMMON: &[(&str, &str)] = &[
         r#"[{"kind": "decide", "to": "wmh:actor/<ID>", "title": "<題>", "text": "<問い>"}]"#,
     ),
     ("keep", r#"["wmh:task/<ID>"]"#),
-    (
-        "artifacts",
-        r#"[{"title": "<題>", "kind": "<種類>", "place": "<場所>"}]"#,
-    ),
     ("made_from", r#"["wmh:artifact/<ID>@<版>"]"#),
 ];
 
+/// 成果物の場所の書き方。絶対パスは、ほかのPCで開けず、人の名前が入ることもあるので、勧めない
+const PLACE: &str = "場所。コミットなら git:<リポジトリID>@<コミット>、その中のファイルなら \
+                     git:<リポジトリID>@<コミット>:<パス>、ほかのファイルなら file:<相対パス>。\
+                     リポジトリIDは、最初のコミットの番号。枝は動くので、その先頭のコミットを書く";
+const ARTIFACTS: &str = r#"[{"title": "<題>", "kind": "code", "place": "git:<リポジトリID>@<コミット>"}]。kind は自由に書く（code、document、data など）。place は、ファイルなら git:<リポジトリID>@<コミット>:<パス> か file:<相対パス>。リポジトリIDは最初のコミットの番号。枝は動くので、その先頭のコミットを書く"#;
+
 /// 操作ごとに違う説明。[`COMMON`] より先に見る
 const EACH: &[(&str, &str, &str)] = &[
+    (
+        "task add",
+        "requester",
+        "依頼者。wmh:actor/<ID>。依頼するとき（--ready、--start）に要る。人が省くと、自分になる。エージェントは\
+         推し量らないので、必ず渡す。自分が依頼するなら、自分のID",
+    ),
+    (
+        "task add",
+        "conditions",
+        r#"["<受入条件>"]。依頼するときに要る"#,
+    ),
+    (
+        "run report",
+        "body",
+        "本文。変えたこと、決めたこと、そのわけ",
+    ),
+    ("run report", "artifacts", ARTIFACTS),
+    ("artifact add", "place", PLACE),
+    ("artifact version", "place", PLACE),
     ("actor add", "kind", "person、agent、automation"),
     ("actor edit", "state", "active、retired"),
     ("project add", "parent", "親。wmh:project/<ID>"),
@@ -183,7 +204,11 @@ const EACH: &[(&str, &str, &str)] = &[
     ("task depend", "on", "先のTask。wmh:task/<ID>"),
     ("run report", "result", "succeeded、failed、interrupted"),
     ("run settle", "to", "unknown、failed、interrupted"),
-    ("artifact add", "kind", "種類。自由に書く"),
+    (
+        "artifact add",
+        "kind",
+        "種類。自由に書く。例：code、document、data、video",
+    ),
     (
         "artifact integrated",
         "as",
