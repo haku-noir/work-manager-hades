@@ -80,7 +80,7 @@ impl<'a> Desk<'a> {
         }
         let out = self.caller.run(&all, input.as_deref().map(str::as_bytes));
         if json {
-            shape::check(op, &out.json(), out.code);
+            shape::check(op, &out.json(), out.code, &out);
         }
         let told = match json || out.code == 0 {
             true => out.stdout,
@@ -180,7 +180,7 @@ const LEAK: &str = "倉庫の暗証は桜の木の下";
 fn people_make_a_film_from_init_to_achievement() {
     let place = Place::new();
     let out = place.run(&["init", "--admin-name", "監督"]);
-    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(out.code, 0, "{out}");
     let boss = Desk::new(&place, &field(&out.stdout, "admin"), true);
     let join = |name: &str| {
         let own = boss.read("actor add", &["--name", name, "--kind", "person"]);

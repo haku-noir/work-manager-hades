@@ -6,10 +6,11 @@ pub mod always;
 pub mod shape;
 pub mod world;
 
+use std::fmt::{self, Display, Formatter};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::{Value, json};
@@ -38,16 +39,76 @@ pub struct Place {
     env: Vec<(String, String)>,
 }
 
+/// 終わったコマンドの結果。試験が落ちたときは、これをそのまま出す
 pub struct Out {
     pub code: i32,
     pub stdout: String,
     pub stderr: String,
+    /// 呼んだ引数と、足した環境変数
+    asked: String,
 }
 
 impl Out {
-    pub fn json(&self) -> Value {
-        serde_json::from_str(&self.stdout).unwrap_or_else(|_| panic!("{}", self.stdout))
+    pub fn new(asked: String, out: Output) -> Self {
+        let text = |own: Vec<u8>| match String::from_utf8(own) {
+            Ok(own) => own,
+            Err(own) => {
+                let own = String::from_utf8_lossy(own.as_bytes()).into_owned();
+                panic!("UTF-8でない出力 {}", masked(&format!("{asked} {own}")))
+            }
+        };
+        Self {
+            // 外から止められると、番号がない
+            code: out.status.code().unwrap_or(-1),
+            stdout: text(out.stdout),
+            stderr: text(out.stderr),
+            asked,
+        }
     }
+
+    pub fn json(&self) -> Value {
+        serde_json::from_str(&self.stdout)
+            .unwrap_or_else(|error| panic!("標準出力がJSONでない（{error}）\n{self}"))
+    }
+}
+
+impl Display for Out {
+    fn fmt(&self, to: &mut Formatter) -> fmt::Result {
+        let Self {
+            code,
+            stdout,
+            stderr,
+            asked,
+        } = self;
+        let text =
+            format!("引数: {asked}\n終了コード: {code}\n標準出力: {stdout}\n標準エラー: {stderr}");
+        to.write_str(&masked(&text))
+    }
+}
+
+/// 鍵のような文字の並びを伏せる。試験の記録に、秘密らしい文字列を残さないため。IDとコミットの番号は、大文字と小文字が
+/// 混ざらないので、残る
+pub fn masked(text: &str) -> String {
+    let plain = |own: char| own.is_ascii_alphanumeric() || "-_".contains(own);
+    let mut out = String::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let word = &rest[..rest.find(|own| !plain(own)).unwrap_or(rest.len())];
+        let has = |fits: fn(&char) -> bool| word.chars().any(|own| fits(&own));
+        let mixed = has(char::is_ascii_lowercase)
+            && has(char::is_ascii_uppercase)
+            && has(char::is_ascii_digit);
+        match word.len() >= 12 && (mixed || word.starts_with("sk-")) {
+            true => out += "＊＊＊",
+            false => out += word,
+        }
+        rest = &rest[word.len()..];
+        if let Some(next) = rest.chars().next() {
+            out.push(next);
+            rest = &rest[next.len_utf8()..];
+        }
+    }
+    out
 }
 
 impl Place {
@@ -150,20 +211,7 @@ impl Caller<'_> {
 
     /// 起動だけをする。標準入力は、書き終えて閉じる
     pub fn start(&self, args: &[&str], input: Option<&[u8]>) -> Child {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_wmh"));
-        PLACES
-            .iter()
-            .chain(&OURS)
-            .for_each(|name| _ = command.env_remove(name));
-        let mut child = command
-            .args(args)
-            .envs(self.env.iter().map(|(name, value)| (name, value)))
-            .current_dir(&self.place.dir)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
+        let mut child = self.spawn(args);
         // 読まずに断る操作では、書けないことがある
         let _ = child
             .stdin
@@ -173,56 +221,81 @@ impl Caller<'_> {
         child
     }
 
+    /// 起動だけをする。標準入力は、開いたまま
+    pub fn spawn(&self, args: &[&str]) -> Child {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_wmh"));
+        PLACES
+            .iter()
+            .chain(&OURS)
+            .for_each(|name| _ = command.env_remove(name));
+        command
+            .args(args)
+            .envs(self.env.iter().map(|(name, value)| (name, value)))
+            .current_dir(&self.place.dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    }
+
     pub fn run(&self, args: &[&str], input: Option<&[u8]>) -> Out {
         let out = self.start(args, input).wait_with_output().unwrap();
-        let text = |own| String::from_utf8(own).unwrap();
-        Out {
-            code: out.status.code().unwrap(),
-            stdout: text(out.stdout),
-            stderr: text(out.stderr),
-        }
+        let env = self.env.iter();
+        let env: Vec<_> = env
+            .filter(|(name, _)| !PLACES.contains(&name.as_str()))
+            .collect();
+        Out::new(format!("{args:?} {env:?}"), out)
     }
 
     /// `--json` で呼び、返事の全体を、約束の形、終了コード、標準エラーの操作IDと照らして返す
     pub fn call(&self, op: &str, args: &[&str], input: Option<&str>) -> Value {
+        self.called(op, args, input).0
+    }
+
+    fn called(&self, op: &str, args: &[&str], input: Option<&str>) -> (Value, Out) {
         let mut all: Vec<&str> = op.split(' ').chain(args.iter().copied()).collect();
         if input.is_some() {
             all.extend(["--input", "-"]);
         }
         all.push("--json");
-        self.reply(op, &all, input)
+        self.replied(op, &all, input)
     }
 
     pub fn reply(&self, op: &str, args: &[&str], input: Option<&str>) -> Value {
+        self.replied(op, args, input).0
+    }
+
+    fn replied(&self, op: &str, args: &[&str], input: Option<&str>) -> (Value, Out) {
         let out = self.run(args, input.map(str::as_bytes));
         let own = out.json();
-        shape::check(op, &own, out.code);
+        shape::check(op, &own, out.code, &out);
         let told = match own["op"].as_str() {
             Some(op) => format!("op: {op}\n"),
             None => String::new(),
         };
-        assert_eq!(out.stderr, told, "{args:?}");
-        own
+        assert!(out.stderr == told, "標準エラーが {told:?} でない\n{out}");
+        (own, out)
     }
 
     pub fn ok(&self, op: &str, args: &[&str], input: Option<&str>) -> Value {
-        let own = self.call(op, args, input);
-        assert_eq!(own["ok"], true, "{op} {args:?}: {own}");
+        let (own, out) = self.called(op, args, input);
+        assert!(own["ok"] == true, "断られた\n{out}");
         own
     }
 
     /// 断られることを確かめ、`error` を返す
     pub fn refused(&self, op: &str, args: &[&str], input: Option<&str>, code: &str) -> Value {
-        let own = self.call(op, args, input);
-        assert_eq!(own["error"]["code"], code, "{op} {args:?}: {own}");
+        let (own, out) = self.called(op, args, input);
+        assert!(own["error"]["code"] == code, "{code} で断られない\n{out}");
         own["error"].clone()
     }
 
     /// 一つを作り、その参照を返す
     pub fn make(&self, op: &str, args: &[&str], input: Value) -> String {
-        let own = self.ok(op, args, Some(&input.to_string()));
+        let (own, out) = self.called(op, args, Some(&input.to_string()));
         let item = &own["data"]["items"][0];
-        assert_eq!(item["made"], true);
+        assert!(item["made"] == true, "作られない\n{out}");
         let made = item["ref"].as_str().unwrap();
         made.split('@').next().unwrap().into()
     }

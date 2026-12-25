@@ -376,17 +376,13 @@ fn init_tells_of_the_settings_even_when_refused() {
     fs::remove_file(place.config().join("cosmos.toml")).unwrap();
     let args = ["init", "--admin-name", "名前"];
     let first = place.run(&args);
-    assert_eq!(first.code, 1);
+    assert_eq!(first.code, 1, "{first}");
     let file = place.config().join("cosmos.toml");
     assert!(file.exists());
-    assert!(
-        first.stderr.contains(file.to_str().unwrap()),
-        "{}",
-        first.stderr
-    );
+    assert!(first.stderr.contains(file.to_str().unwrap()), "{first}");
     // 二度目は、もう作ってある
     let second = place.run(&args);
-    assert!(!second.stderr.contains("cosmos.toml"), "{}", second.stderr);
+    assert!(!second.stderr.contains("cosmos.toml"), "{second}");
 }
 
 #[test]
@@ -1050,10 +1046,10 @@ fn people_see_what_they_need_and_where_the_rest_is() {
     let own = place.with(&CLAUDE);
     let read = |args: &[&str]| {
         let own = own.run(args, None);
-        assert_eq!(own.code, 0, "{}", own.stderr);
+        assert_eq!(own.code, 0, "{own}");
         // 端末を操作する文字は、そのまま出さない
         assert!(!own.stdout.contains('\u{1b}'));
-        assert!(!own.stdout.contains("なし"), "{}", own.stdout);
+        assert!(!own.stdout.contains("なし"), "{own}");
         own.stdout
     };
     let has = |text: &str, words: &[&str]| {
@@ -1135,14 +1131,18 @@ fn people_see_what_they_need_and_where_the_rest_is() {
     let refused = place
         .with(&CLAUDE)
         .run(&["task", "add", "--title", "題", "--op", other], None);
-    assert_eq!((refused.code, refused.stdout.as_str()), (2, ""));
+    assert_eq!(
+        (refused.code, refused.stdout.as_str()),
+        (2, ""),
+        "{refused}"
+    );
     for own in [
         other,
         "操作する人の指定がない",
         "invalid_input",
         "WMH_ACTOR",
     ] {
-        assert!(refused.stderr.contains(own), "{}", refused.stderr);
+        assert!(refused.stderr.contains(own), "{own} がない\n{refused}");
     }
 }
 
@@ -1155,7 +1155,7 @@ fn people_are_told_what_to_do_next() {
     let claude = place.with(&CLAUDE);
     let read = |own: &Caller, args: &[&str], me: &[&str]| {
         let own = own.run(&[args, me].concat(), None);
-        assert_eq!(own.code, 0, "{args:?}: {}", own.stderr);
+        assert_eq!(own.code, 0, "{own}");
         own.stdout
     };
     // 示したもののうち、埋める所のないものを試す。操作の名前を返す
@@ -1526,7 +1526,7 @@ fn wmh_12_refused_changes_say_that_nothing_is_saved() {
     let own = place.with(&[("WMH_FOR", "ai:claude"), ("WMH_ACTOR", &agent)]);
     let told = |args: &[&str]| {
         let own = own.run(args, None);
-        assert_ne!(own.code, 0);
+        assert_ne!(own.code, 0, "{own}");
         own.stderr
     };
     let kept = "何も保存していない";
@@ -3807,7 +3807,7 @@ fn wmh_37_41_a_restore_is_tried_without_changing_anything() {
     // 人向けの文
     let words = ["backup", "restore"].into_iter().chain(dry.iter().copied());
     let out = human.run(&words.collect::<Vec<_>>(), None);
-    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(out.code, 0, "{out}");
     for word in [
         "まだ戻していない",
         "対象は3件",
@@ -3817,7 +3817,7 @@ fn wmh_37_41_a_restore_is_tried_without_changing_anything() {
         "読める",
         "世代が替わる",
     ] {
-        assert!(out.stdout.contains(word), "{word}: {}", out.stdout);
+        assert!(out.stdout.contains(word), "{word} がない\n{out}");
     }
     // 権利の確かめは、戻すときと同じ
     let claude = place.with(&[("WMH_FOR", "ai:claude")]);
@@ -3958,7 +3958,7 @@ fn help_is_shown_for_every_operation() {
     let help = |words: &str, more: &[&str]| {
         let words = words.split(' ').filter(|own| !own.is_empty());
         let out = place.run(&words.chain(more.iter().copied()).collect::<Vec<_>>());
-        assert_eq!((out.code, out.stderr.as_str()), (0, ""), "{more:?}");
+        assert_eq!((out.code, out.stderr.as_str()), (0, ""), "{out}");
         out.stdout
     };
     let help_for = |words: &str| help(words, &["--help"]);

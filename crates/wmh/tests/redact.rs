@@ -537,8 +537,9 @@ fn wmh_27_words_come_only_from_stdin() {
     let refused = |args: &[&str], input: &str| {
         let args = [&["redact", "--json"], &me[..], args].concat();
         let out = own.run(&args, Some(input.as_bytes()));
-        assert_eq!(out.code, 2, "{args:?} {}", out.stdout);
-        assert!(!(out.stdout + &out.stderr).contains(SECRET));
+        assert_eq!(out.code, 2, "{out}");
+        let shown = [&out.stdout, &out.stderr].map(|own| own.contains(SECRET));
+        assert_eq!(shown, [false; 2], "{out}");
     };
     let reason = ["--reason", "誤って書いた"];
     refused(&[&["--match", SECRET][..], &reason].concat(), "");
@@ -560,7 +561,7 @@ fn wmh_27_words_come_only_from_stdin() {
         &[&["redact", "--json", "--match", "-"], &me[..], &reason].concat(),
         Some(&[0xff, 0xfe]),
     );
-    assert_eq!(out.code, 2);
+    assert_eq!(out.code, 2, "{out}");
 
     // Windowsの道具が付ける改行と、改行の書き方の違いを問わない
     let args = [&me[..], &reason].concat();

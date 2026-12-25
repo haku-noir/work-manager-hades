@@ -229,7 +229,7 @@ fn every_operation_works() {
             let before = saved(&place);
             let json = |args: &[String]| {
                 let out = call(&place, example, &[args, &["--json".into()]].concat());
-                common::shape::check(op, &out.json(), out.code);
+                common::shape::check(op, &out.json(), out.code, &out);
                 out
             };
             let first = json(&args);
@@ -237,16 +237,20 @@ fn every_operation_works() {
                 unsupported.push(format!("{op} --dry-run"));
                 continue;
             }
-            assert_eq!(first.code, 0, "{op}: {}", first.stdout);
+            assert_eq!(first.code, 0, "{first}");
             let other = json(&turned(op, &args));
             assert_eq!(even(&other), even(&first), "{op}");
             // 人向け。標準エラーには、変更の操作の、操作IDの行だけが出る
             let human = call(&place, example, &args);
-            assert_eq!((human.code, &human.stderr), (0, &first.stderr), "{op}");
-            assert!(!human.stdout.trim().is_empty(), "{op}");
-            assert!(!human.stdout.starts_with('{'), "{op}");
-            assert_eq!(human.stderr.starts_with("op: "), changes, "{op}");
-            assert_eq!(human.stderr.lines().count(), usize::from(changes), "{op}");
+            assert_eq!((human.code, &human.stderr), (0, &first.stderr), "{human}");
+            assert!(!human.stdout.trim().is_empty(), "{human}");
+            assert!(!human.stdout.starts_with('{'), "{human}");
+            assert_eq!(human.stderr.starts_with("op: "), changes, "{human}");
+            assert_eq!(
+                human.stderr.lines().count(),
+                usize::from(changes),
+                "{human}"
+            );
             assert!(before == saved(&place), "{op}: ファイルが変わった");
         }
         unsupported
@@ -407,8 +411,8 @@ fn required_items_are_marked_in_the_help() {
                 example["env"].as_object_mut().unwrap().remove("WMH_ACTOR");
                 example["env"]["WMH_FOR"] = "ai:claude".into();
                 let args = without(&json!({}), args, "as").map_or(args.clone(), |own| own.1);
-                let own = call(place, &example, &args).stdout;
-                let told = own.contains("\"field\":\"as\"");
+                let own = call(place, &example, &args);
+                let told = own.stdout.contains("\"field\":\"as\"");
                 assert_eq!(told, needs, "{op} --as: {own}");
             }
         }
@@ -449,10 +453,11 @@ fn refusals_are_told_to_people_with_the_same_exit_code() {
             continue;
         }
         let without = call(&place, &example, &args);
-        assert_eq!(without.code, with.code, "{name}");
-        assert_eq!(json!(without.code), example["exit"], "{name}");
-        assert_eq!(without.stdout, "", "{name}");
-        let told = without.stderr.strip_prefix(&with.stderr).unwrap();
+        assert_eq!(without.code, with.code, "{name}\n{without}\n{with}");
+        assert_eq!(json!(without.code), example["exit"], "{name}\n{without}");
+        assert_eq!(without.stdout, "", "{name}\n{without}");
+        let told = without.stderr.strip_prefix(&with.stderr);
+        let told = told.unwrap_or_else(|| panic!("{name}\n{without}\n{with}"));
         assert!(told.starts_with("wmh: "), "{name}: {told}");
         let code = error["code"].as_str().unwrap();
         assert!(told.contains(&format!("（{code}")), "{name}: {told}");
@@ -472,13 +477,8 @@ fn refusals_are_told_to_people_with_the_same_exit_code() {
             conn.execute_batch(sql).unwrap();
         }
         let out = call(&place, &example, &argv(&place, &example));
-        assert_eq!(
-            (out.code, out.stdout.as_str()),
-            (code, ""),
-            "{}",
-            out.stderr
-        );
-        assert!(out.stderr.starts_with("wmh: "), "{}", out.stderr);
+        assert_eq!((out.code, out.stdout.as_str()), (code, ""), "{out}");
+        assert!(out.stderr.starts_with("wmh: "), "{out}");
         codes.insert(out.code);
     }
     let all: BTreeSet<i32> = listed

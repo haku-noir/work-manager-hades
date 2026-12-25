@@ -292,7 +292,13 @@ impl Field {
         BufReader::with_capacity(1, child.stderr.as_mut().unwrap())
             .read_line(&mut line)
             .unwrap();
-        assert_eq!(line.trim_end(), format!("op: {}", act.id));
+        if line.trim_end() != format!("op: {}", act.id) {
+            // 残りを読むと、終わるまで待つことになるので、先に止める
+            let _ = child.kill();
+            let (status, mut rest) = (child.wait(), String::new());
+            let _ = child.stderr.as_mut().unwrap().read_to_string(&mut rest);
+            panic!("操作IDが出ない {act:?}\n終了: {status:?}\n標準エラー: {line}{rest}");
+        }
     }
 
     /// 終わった操作の返事。強制終了されて、返事を書き終えていなければ `None`
@@ -305,14 +311,22 @@ impl Field {
             .unwrap()
             .read_to_string(&mut told)
             .unwrap();
+        let mut rest = String::new();
+        let errors = child
+            .stderr
+            .take()
+            .map(|mut own| own.read_to_string(&mut rest));
+        let whole = format!(
+            "{act:?}\n終了: {status}\n標準出力: {told}\n標準エラーの残り: {rest} {errors:?}"
+        );
         let own: Option<Value> = serde_json::from_str(&told).ok();
         if let (Some(own), Some(code)) = (&own, status.code())
             && (code != 1 || own["ok"] == false)
         {
-            shape::check(act.op, own, code);
-            assert_eq!(own["op"], act.id);
+            shape::check(act.op, own, code, &whole);
+            assert_eq!(own["op"], act.id, "{whole}");
         }
-        assert!(own.is_some() || act.fate != Fate::Whole, "{act:?}: {told}");
+        assert!(own.is_some() || act.fate != Fate::Whole, "{whole}");
         own
     }
 

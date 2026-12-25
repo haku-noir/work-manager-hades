@@ -7,7 +7,7 @@ use std::fs;
 use std::path::Path;
 
 use common::world::World;
-use common::{Place, contract, no_codex};
+use common::{Place, contract, masked, no_codex};
 use serde_json::{Value, json};
 
 const OP: &str = "01QAP8QZ00YYPN7BZNJT28ZW04";
@@ -33,6 +33,34 @@ fn assert_absent(dir: &Path, words: &str) {
         let mut all = bytes.windows(words.len());
         assert!(!all.any(|own| own == words.as_bytes()), "{path:?}");
     }
+}
+
+/// 試験が落ちたときは、引数、終了コード、両方の出力が分かり、鍵は伏せる。標準出力が空でも、JSONでなくても同じ
+#[test]
+fn a_failed_call_tells_everything_but_the_key() {
+    let place = Place::new();
+    let task = "wmh:task/01QAP8QZ00KXPWZNCZD2D0RY74";
+    let out = place.run(&["show", task, "--bogus", &key(), &short()]);
+    assert_eq!((out.code, out.stdout.as_str()), (2, ""), "{out}");
+    let told = std::panic::catch_unwind(|| out.json()).unwrap_err();
+    let told = told.downcast_ref::<String>().unwrap();
+    for word in [
+        task,
+        "--bogus",
+        "終了コード: 2",
+        "標準出力: \n",
+        "標準エラー: wmh: ",
+    ] {
+        assert!(told.contains(word), "{word} がない: {told}");
+    }
+    assert!(!told.contains("sk-") && !told.contains("a1"), "{told}");
+    // 本文を消す試験で使う形も伏せ、日時、ID、コミットの番号は残す
+    let left = "2030-04-01T10:15:00.000Z git:abcdef0@abcdef1234567 01QAP8QZ00KXPWZNCZD2D0RY74";
+    let hidden = ["Zq7-hX2k", "Pv9_Lm4RtW8s"].concat();
+    assert_eq!(
+        masked(&format!("{left} {hidden}。")),
+        format!("{left} ＊＊＊。")
+    );
 }
 
 /// 見つけたら、場所と種類だけを知らせて、何も保存しない。直すか、確かめた印を付ければ、同じ操作IDで通る
@@ -65,7 +93,8 @@ fn wmh_28_a_secret_is_stopped_before_it_is_saved() {
     assert_absent(&place.dir, &key);
     // 人向けの返事にも出さない
     let out = own.run(&["task", "add", "--as", &person, "--title", &key], None);
-    assert!(out.code == 1 && !(out.stdout + &out.stderr).contains(&key));
+    let shown = [&out.stdout, &out.stderr].map(|own| own.contains(&key));
+    assert_eq!((out.code, shown), (1, [false; 2]), "{out}");
 
     let checked = [&args[..], &["--secret-checked"]].concat();
     let first = own.ok("task add", &checked, Some(&secret));
@@ -331,7 +360,8 @@ fn wmh_28_every_operation_checks_its_words() {
                     own => own.to_string(),
                 };
                 let own = place.with(&env).reply(op, argv, Some(&input));
-                assert!(!own.to_string().contains(&key), "{own}");
+                let shown = own.to_string().contains(&key);
+                assert!(!shown, "{op} {}", masked(&format!("{argv:?} {own}")));
                 let error = &own["error"];
                 // 操作の一部だけが、まだ扱えないこともある
                 error["code"] == "unsupported"
@@ -347,7 +377,7 @@ fn wmh_28_every_operation_checks_its_words() {
             let mut inputs = Vec::new();
             with_key(&example["input"], &key, &mut inputs);
             for input in &inputs {
-                assert!(call(&argv, input), "{name} {input}");
+                assert!(call(&argv, input), "{name} {}", masked(&input.to_string()));
             }
             // 例にない項目も、一つずつ足してみる。例によっては、ほかの理由で断られる
             left.retain(|field| {

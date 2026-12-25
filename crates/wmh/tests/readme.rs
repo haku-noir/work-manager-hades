@@ -52,7 +52,7 @@ fn the_first_steps_work_as_written() {
             fs::write(place.dir.join("task.json"), fill(input, &known)).unwrap();
         }
         let out = human.run(&args, None);
-        assert_eq!(out.code, 0, "{line}: {}", out.stderr);
+        assert_eq!(out.code, 0, "{line}\n{out}");
         let find = |name: &str| told(&out.stdout, name);
         let op = args[..2].join(" ");
         let learned: &[(&str, &str)] = match op.as_str() {

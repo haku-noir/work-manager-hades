@@ -1,6 +1,8 @@
 //! `contracts/wmh-io/wmh.schema.json` との照らし合わせ。そこで使っている書き方だけに対応し、
 //! 知らない書き方があれば止まる。
 
+use std::fmt::Display;
+
 use regex::Regex;
 use serde_json::Value;
 
@@ -13,7 +15,9 @@ const NOTES: [&str; 1] = ["description"];
 const ADDED: [&str; 0] = [];
 
 /// 返事の全体が、`op` の形と、終了コードの表に合うか
-pub fn check(op: &str, reply: &Value, exit: i32) {
+///
+/// `out` は、合わないときに出す、呼び出しの全体
+pub fn check(op: &str, reply: &Value, exit: i32, out: &dyn Display) {
     let (schema, ops) = (
         contract("wmh-io/wmh.schema.json"),
         contract("wmh-io/ops.json"),
@@ -62,7 +66,7 @@ pub fn check(op: &str, reply: &Value, exit: i32) {
             }
         }
     }
-    assert!(found.is_empty(), "{op}: {found:#?}\n{reply}");
+    assert!(found.is_empty(), "{op}: {found:#?}\n{out}");
 }
 
 /// `shape` に合わない所
