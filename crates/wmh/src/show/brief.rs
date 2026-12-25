@@ -351,10 +351,48 @@ fn questions(page: &mut Page, on: Obj) -> Result<Vec<Value>, Refusal> {
     Ok(open)
 }
 
-/// 直接結んだ、確定した問い。引き継いだ担当が、何が決まったかをたどれるようにする。答えは、開いて読む
+/// 直接結んだ、確定した問いと、その答え。引き継いだ担当が、何が決まったかをたどれるようにする
 fn settled(page: &mut Page, on: Obj) -> Result<Vec<Value>, Refusal> {
-    let all = asked(page, on, &[QuestionState::Resolved])?;
-    beside(page, "question", all.into_iter().map(|own| own.id))
+    let mut all = Vec::new();
+    for own in asked(page, on, &[QuestionState::Resolved])? {
+        let mut item = short(page, "related", own.id.into())?.ok_or_else(broken)?;
+        merge(&mut item, json!({"role": "question"}));
+        concluded(page, &own, &mut item)?;
+        all.push(item);
+    }
+    Ok(all)
+}
+
+/// 選んだ案と、答えの文と、あれば適用範囲を足す。文のどれかを送れなければ、どれも伏せる。選んだ案だけでも決めた
+/// ことが分かり、範囲だけを伏せると、答えを取り違えるため（WMH-17）
+fn concluded(page: &mut Page, own: &Question, item: &mut Value) -> Result<(), Refusal> {
+    let at = own.now.version.now.ok_or_else(broken)?;
+    let answer = page.view.conclusion(own.id, at)?.ok_or_else(broken)?;
+    let mut apart = page.apart();
+    let text = apart.text("answer", answer.text)?;
+    let scope = apart.text("scope", answer.scope)?;
+    let choice = match answer.choice {
+        Some(no) => {
+            let def = page.view.question_definition(own.id, at)?;
+            let options = def.ok_or_else(broken)?.options;
+            let own = options.get(no as usize - 1).ok_or_else(broken)?;
+            let label = apart.text("choice", Some(own.label))?;
+            label.map(|label| json!({"no": no, "label": label}))
+        }
+        None => None,
+    };
+    if !apart.hidden.is_empty() {
+        const ALL: [&str; 3] = ["choice", "answer", "scope"];
+        ALL.iter().for_each(|name| item[*name] = Value::Null);
+        item["hidden"] = json!(ALL);
+        return Ok(());
+    }
+    merge(item, json!({"choice": choice, "answer": text}));
+    if let Some(scope) = scope {
+        item["scope"] = scope.into();
+    }
+    page.absorb(apart, item);
+    Ok(())
 }
 
 /// 直接結んだ、状態が `states` のどれかの問い。IDの順に並べる。送れない問いは、あることも示さない。問いの側の

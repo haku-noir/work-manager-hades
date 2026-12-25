@@ -19,6 +19,7 @@ const ORDER: &[&str] = &[
     "id",
     "code",
     "choice",
+    "answer",
     "text",
     "reason",
     "at",
@@ -485,6 +486,13 @@ impl Page {
             return self.line(depth, &format!("{name}: {word}"));
         }
         match own {
+            // 選んだ案は、番号と名前を1行にする
+            Value::Object(all) if name == "choice" => {
+                let part = |name: &str| all.get(name).map(Value::to_string).unwrap_or_default();
+                let label = all.get("label").and_then(Value::as_str);
+                let label = label.map(one_line).unwrap_or_default();
+                self.line(depth, &format!("{name}: {}  {label}", part("no")));
+            }
             Value::String(text) => self.text(depth, name, text),
             Value::Array(all) => {
                 self.line(depth, &format!("{name}:"));

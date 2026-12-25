@@ -1362,6 +1362,53 @@ fn wmh_17_inputs_have_their_titles() {
     assert!(told.contains("title: 今の題"), "{told}");
 }
 
+/// 確定した問いの答えを、`brief` で読める。範囲は、あるときだけ付く。未解決に戻せば、付かない
+#[test]
+fn briefs_tell_what_was_concluded() {
+    let (place, person, agent) = team();
+    let human = place.with(&HUMAN);
+    let claude = place.with(&[("WMH_FOR", "ai:claude"), ("WMH_ACTOR", &agent)]);
+    let me = ["--as", person.as_str()];
+    let task = human.make("task add", &me, ready_task(json!({"all": "allow"})));
+    let ask = |title: &str| {
+        let own = json!({"kind": "decide", "to": person, "title": title, "text": "文", "links": [task],
+            "options": [{"label": "上"}, {"label": "下"}]});
+        claude.make("question ask", &[], own)
+    };
+    let end = |on: &str, answer: Value| {
+        let args = [&[on, "--expect", "1"][..], &me].concat();
+        human.ok("question conclude", &args, Some(&answer.to_string()));
+    };
+    let [one, two, three] = ["一", "二", "三"].map(ask);
+    end(&one, json!({"choice": 2}));
+    end(&two, json!({"text": "そのつど決める", "scope": "一覧だけ"}));
+    end(&three, json!({"choice": 1, "text": "上"}));
+    let args = [&[&three[..], "--reason", "決め直す"][..], &me].concat();
+    human.ok("question reopen", &args, None);
+    let brief = claude.ok("brief", &[&task], None)["data"]["sections"].take();
+    let related = &brief["related"];
+    let part = |name: &str| {
+        let own = related["items"].as_array().unwrap().iter();
+        let mut own = own.filter(|own| own["title"] == name);
+        own.next().cloned().unwrap_or_default()
+    };
+    let own = part("一");
+    let choice = json!({"no": 2, "label": "下"});
+    assert_eq!((&own["choice"], &own["answer"]), (&choice, &Value::Null));
+    assert!(own.get("scope").is_none() && own.get("hidden").is_none());
+    let own = part("二");
+    assert_eq!(
+        (&own["choice"], &own["answer"], &own["scope"]),
+        (&Value::Null, &json!("そのつど決める"), &json!("一覧だけ"))
+    );
+    assert_eq!(part("三"), Value::Null);
+    assert_eq!(related["bytes"], related["items"].to_string().len());
+    let told = claude.run(&["brief", &task], None).stdout;
+    for own in ["choice: 2  下", "answer: そのつど決める", "scope: 一覧だけ"] {
+        assert!(told.contains(own), "{own}: {told}");
+    }
+}
+
 /// 二つを一度にする操作を断ったら、どちらも残らず、そのことを示す（WMH-12）
 #[test]
 fn wmh_12_refused_changes_say_that_nothing_is_saved() {

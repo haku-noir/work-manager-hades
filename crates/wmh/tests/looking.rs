@@ -1161,7 +1161,10 @@ fn wmh_17_settled_questions_are_reached_from_a_brief() {
                 got["data"]["hidden"].clone(),
             )
         };
-        let row = |own: &str, title: &str| json!({"ref": format!("{own}@1"), "title": title, "state": "resolved", "role": "question"});
+        let row = |own: &str, title: &str| {
+            json!({"ref": format!("{own}@1"), "title": title, "state": "resolved", "role": "question",
+            "choice": null, "answer": "答え"})
+        };
         let first = row(&settled, "決まった");
         let (related, open, _) = see(&CLAUDE);
         assert_eq!(related, [first.clone(), row(&secret, "秘密の決定")]);

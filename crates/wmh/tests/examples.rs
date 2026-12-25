@@ -524,6 +524,7 @@ fn work_at_hand_matches_the_examples() {
         "next.worker",
         "next.lead",
         "brief.task",
+        "brief.task-answer-hidden",
         "brief.goal",
         "brief.task-inputs",
     ] {
