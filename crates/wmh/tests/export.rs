@@ -264,7 +264,20 @@ fn wmh_41_exports_match_the_examples() {
     refuse(&[], "invalid_input");
     refuse(&["--to", " "], "invalid_input");
     refuse(&["--to", "new.jsonl", "--dry-run"], "unsupported");
-    refuse(&["--to", "work"], "blocked");
+    // 別の名前を渡せば通るので、入力の誤りとして断る。どの項目を直すかも示す
+    for to in ["work", "work/all.jsonl"] {
+        fs::write(place.dir.join("work/all.jsonl"), "人のファイル").unwrap();
+        let person = reference("U");
+        let args = ["--as", &person, "--to", to];
+        let human = place.with(&HUMAN);
+        let error = human.refused("export", &args, None, "invalid_input");
+        assert_eq!(
+            (&error["rule"], &error["missing"][0]["field"]),
+            (&Value::Null, &json!("to"))
+        );
+        let left = fs::read_to_string(place.dir.join("work/all.jsonl")).unwrap();
+        assert_eq!(left, "人のファイル");
+    }
     refuse(&["--to", "none/all.jsonl"], "unavailable");
     let key = ["sk-", "proj-", &"Ab3dE6gH9k".repeat(5)].concat();
     refuse(&["--to", &format!("{key}.jsonl")], "blocked");

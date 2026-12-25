@@ -194,9 +194,10 @@ impl From<ChangeError> for Refusal {
                     "控え {place} を、ほかの道具が使っている。閉じてから、同じ操作IDで送り直してください"
                 ),
             ),
-            ChangeError::FileExists => Self::new(
-                "blocked",
-                "書き出す先に、もうファイルかフォルダがある。まだない名前にしてください",
+            ChangeError::FileExists => Self::lacking(
+                "to",
+                "書き出す先に、もうファイルかフォルダがある",
+                "まだない名前にする",
             ),
             ChangeError::ReasonHoldsIt => Self::invalid("理由に、消す本文が入っている"),
             ChangeError::OpMismatch => Self {
