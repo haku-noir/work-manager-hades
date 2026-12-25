@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value as Json, json};
 use wmh_rules::change::{EventKind, Field, Value};
 use wmh_rules::ids::RefId;
-use wmh_rules::refs::{Kind, Ref};
+use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::reject::Reason;
 use wmh_rules::{Given, Reader, View, audience_of, caller};
 use wmh_store::{DbView, Position, Recorded};
@@ -113,9 +113,15 @@ fn watch(
     }
 }
 
+/// 種類で絞ったときは、送れるものだけで、上限と残りを数える。送れない変化があったことを、残りと位置から
+/// 分からなくするため（WMH-17）。絞らなければ、送れないものの件数を示し、上限にも数える
 fn read(view: &DbView, after: Position, asked: &Asked) -> Result<Found, Refusal> {
     let reader = caller(view, &asked.given)?.reader;
-    let own = view.changes(after, asked.kinds.as_deref(), asked.limit)?;
+    let shows = |kind, obj| shows(view, &reader, kind, obj);
+    let own = match &asked.kinds {
+        Some(kinds) => view.changes_shown(after, kinds, asked.limit, shows)?,
+        None => view.changes(after, None, asked.limit)?,
+    };
     let mut found = Found {
         items: Vec::new(),
         withheld: 0,
@@ -123,20 +129,24 @@ fn read(view: &DbView, after: Position, asked: &Asked) -> Result<Found, Refusal>
         position: own.position,
     };
     for own in own.items {
-        let object = view.object(own.event.obj)?;
-        // 公開範囲と消去の変化は、受けた側が写しを片付ける合図なので、送れない相手にも、参照だけを示す
-        let shows = match (own.event.kind, object) {
-            // 控えから戻して、対象が失われていることもある
-            (EventKind::Redacted, _) | (EventKind::Visibility, Some(_)) => true,
-            (_, object) => audience_of(view, &object.ok_or_else(broken)?)?.readable(&reader),
-        };
-        if shows {
+        if shows(own.event.kind, own.event.obj)? {
             found.items.push(change(view, &reader, own)?);
         } else {
             found.withheld += 1;
         }
     }
     Ok(found)
+}
+
+/// 変化を示してよいか。今の公開範囲で決める。
+///
+/// 公開範囲と消去の変化は、受けた側が写しを片付ける合図なので、送れない相手にも、参照だけを示す
+fn shows(view: &DbView, reader: &Reader, kind: EventKind, obj: Obj) -> Result<bool, Refusal> {
+    Ok(match (kind, view.object(obj)?) {
+        // 控えから戻して、対象が失われていることもある
+        (EventKind::Redacted, _) | (EventKind::Visibility, Some(_)) => true,
+        (_, object) => audience_of(view, &object.ok_or_else(broken)?)?.readable(reader),
+    })
 }
 
 /// 1件の変化。題も要点も含まない。

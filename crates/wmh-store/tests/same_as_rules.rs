@@ -2772,3 +2772,162 @@ fn wmh_17_every_text_column_is_listed() {
 fn wmh_17_remedies_tell_nothing_unseen_in_the_database() {
     play("remedies-unseen", scenes::remedies_tell_nothing_unseen);
 }
+
+/// 変化を種類で絞って、少しずつ読む相手
+struct Follower {
+    reader: Reader,
+    kinds: &'static [EventKind],
+    limit: u32,
+    position: Position,
+    /// 返されたものと、その時に送れずに飛ばされたものの、通し番号
+    returned: Vec<u64>,
+    passed: BTreeSet<u64>,
+}
+
+impl Follower {
+    /// 1回だけ読み、前の位置と、その時の公開範囲から求めたものと比べる。残りの件数を返す
+    fn read(&mut self, both: &Both) -> u64 {
+        let world = &both.world;
+        // 公開範囲と消去の変化は、送れない相手にも示す
+        let shows = |kind, obj: Obj| {
+            let always = [EventKind::Visibility, EventKind::Redacted].contains(&kind);
+            always
+                || audience_of(world, &world.objects[&obj])
+                    .unwrap()
+                    .readable(&self.reader)
+        };
+        let after = self.position.seq;
+        let typed = both
+            .events()
+            .zip(1..)
+            .filter(|(own, seq)| *seq > after && self.kinds.contains(&own.kind));
+        let (open, shut): (Vec<_>, Vec<_>) = typed.partition(|(own, _)| shows(own.kind, own.obj));
+        let open: Vec<u64> = open.into_iter().map(|own| own.1).collect();
+        let (own, now) = both
+            .store
+            .read(|view| {
+                let shows = |kind, obj| {
+                    let always = [EventKind::Visibility, EventKind::Redacted].contains(&kind);
+                    let object = View::object(view, obj)?.unwrap();
+                    Ok::<_, StoreError>(
+                        always || audience_of(view, &object).unwrap().readable(&self.reader),
+                    )
+                };
+                let own = view.changes_shown(self.position, self.kinds, self.limit, shows)?;
+                Ok::<_, StoreError>((own, view.position()?))
+            })
+            .unwrap();
+        let (page, rest) = open.split_at(open.len().min(self.limit as usize));
+        let seqs: Vec<u64> = own.items.iter().map(|own| own.seq).collect();
+        assert_eq!((&seqs[..], own.remaining), (page, rest.len() as u64));
+        // 位置は、最後に返したものか、今の位置のどちらか。飛ばしたものの番号にはならない
+        let expected = match rest {
+            [] => now.seq,
+            _ => *page.last().unwrap(),
+        };
+        assert_eq!(
+            own.position,
+            Position {
+                seq: expected,
+                ..now
+            }
+        );
+        let events: Vec<&Event> = both.events().collect();
+        for own in &own.items {
+            assert_eq!(&own.event, events[own.seq as usize - 1]);
+        }
+        self.returned.extend(&seqs);
+        let passed = shut
+            .into_iter()
+            .map(|own| own.1)
+            .filter(|seq| *seq <= expected);
+        self.passed.extend(passed);
+        self.position = own.position;
+        own.remaining
+    }
+}
+
+/// WMH-17。種類で絞った変化は、送れるものだけで上限と残りを数えても、読み漏れない。読む間に公開範囲が変わって
+/// も、どの変化も、一度だけ返るか、読んだ時に送れなかったかのどちらかになる
+#[test]
+fn wmh_17_typed_changes_are_read_without_gaps() {
+    use EventKind::*;
+    const KINDS: [&[EventKind]; 4] = [
+        &[Created, State],
+        &[Edited, Link, Version],
+        &[Visibility, Created],
+        &[Assignment, Rights, Run, Acceptance, Answer, Assessment],
+    ];
+    let all = fixed(many(dice(), 36), 16);
+    let seen: Vec<[usize; 4]> = std::thread::scope(|scope| {
+        let parts = all.chunks(2).enumerate().map(|(part, sequences)| {
+            scope.spawn(move || {
+                let mut seen = [0; 4];
+                for (at, steps) in sequences.iter().enumerate() {
+                    let mut both = Both::with_nodes(&format!("typed-changes-{part}-{at}"));
+                    let start = both.store.read(|view| view.position()).unwrap();
+                    let start = Position { seq: 0, ..start };
+                    let mut followers = Vec::new();
+                    for reader in ["claude", "codex"] {
+                        for (kinds, limit) in KINDS.into_iter().zip([1, 2, 3, 200]) {
+                            followers.push(Follower {
+                                reader: Reader::Ai(provider(reader)),
+                                kinds,
+                                limit,
+                                position: start,
+                                returned: Vec::new(),
+                                passed: BTreeSet::new(),
+                            });
+                        }
+                    }
+                    for (no, dice) in steps.iter().enumerate() {
+                        // 2回に1回は、公開範囲を変える
+                        let (request, op) = match no % 2 {
+                            0 => read_only_visibility(dice, &both.world),
+                            _ => read_all(dice, &both.world),
+                        };
+                        let _ = both.step(&request, &op);
+                        // 毎回は読まず、溜まってから読むこともある
+                        for (own, follower) in followers.iter_mut().enumerate() {
+                            if (no + own) % 3 > 0 {
+                                seen[0] += usize::from(follower.read(&both) > 0);
+                            }
+                        }
+                    }
+                    for follower in &mut followers {
+                        while follower.read(&both) > 0 {}
+                        let typed = both.events().zip(1_u64..);
+                        let typed: BTreeSet<u64> = typed
+                            .filter(|(own, _)| follower.kinds.contains(&own.kind))
+                            .map(|own| own.1)
+                            .collect();
+                        let returned: BTreeSet<u64> = follower.returned.iter().copied().collect();
+                        assert_eq!(returned.len(), follower.returned.len(), "二度返った");
+                        assert!(returned.is_disjoint(&follower.passed));
+                        assert_eq!(&returned | &follower.passed, typed);
+                        seen[1] += returned.len();
+                        seen[2] += follower.passed.len();
+                        // 飛ばした後に緩められたもの。絞らないときと同じに、後から返さない
+                        let events: Vec<&Event> = both.events().collect();
+                        let opened = follower.passed.iter().filter(|seq| {
+                            let obj = events[**seq as usize - 1].obj;
+                            let own = audience_of(&both.world, &both.world.objects[&obj]);
+                            own.unwrap().readable(&follower.reader)
+                        });
+                        seen[3] += opened.count();
+                    }
+                }
+                seen
+            })
+        });
+        let parts: Vec<_> = parts.collect();
+        parts.into_iter().map(|own| own.join().unwrap()).collect()
+    });
+    // 空振りでないこと：残りのある頁、返ったもの、飛ばしたもの、飛ばした後に緩められたもの
+    for at in 0..4 {
+        assert!(
+            seen.iter().map(|own| own[at]).sum::<usize>() > 0,
+            "{at} {seen:?}"
+        );
+    }
+}

@@ -531,6 +531,11 @@ impl Both {
         }
     }
 
+    /// 当てた履歴。並びの順が、通し番号になる
+    pub fn events(&self) -> impl Iterator<Item = &Event> {
+        self.events.iter().map(|own| &own.0)
+    }
+
     /// 両方に流して比べる。断られたら、その理由を返す
     pub fn step(&mut self, request: &Request, op: &Op) -> Result<(), String> {
         // 時刻と経路も、操作ごとに変える

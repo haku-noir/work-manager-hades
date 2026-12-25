@@ -1613,18 +1613,46 @@ fn a_fallen_hidden_ground_ends_the_turn() {
     }
 }
 
-/// 変化を種類で絞ると、件数は示さないが、`limited` に送れないものの分も入るので、読めるものとの差から分かる
-#[test]
-fn typed_changes_can_still_be_counted() {
-    let own = Twin::build(&[]);
+/// 種類で絞って1件ずつ読んだ、変化の並びと残り。位置は、番号の飛びを見るために、別に返す
+fn typed_changes(own: &Twin, kind: &str) -> (Vec<Value>, Vec<u64>) {
     let now = own.see("changes", &[])["data"]["position"].clone();
-    let start = format!("{}:0", now.as_str().unwrap().split_once(':').unwrap().0);
-    let read = |limit: &str| {
-        let args = ["--after", &start, "--type", "run", "--limit", limit];
-        let got = own.see("changes", &args);
+    let now = now.as_str().unwrap();
+    let mut after = format!("{}:0", now.split_once(':').unwrap().0);
+    let (mut pages, mut places) = (Vec::new(), Vec::new());
+    loop {
+        let got = own.see(
+            "changes",
+            &["--after", &after, "--type", kind, "--limit", "1"],
+        );
         assert_eq!(got["more"]["withheld"], Value::Null);
-        let items = got["data"]["items"].as_array().unwrap().len() as u64;
-        (items, got["more"]["limited"].as_u64().unwrap())
-    };
-    assert_eq!((read("1"), read("200")), ((1, 2), (2, 0)));
+        let limited = &got["more"]["limited"];
+        pages.push(json!([got["data"]["items"], limited]));
+        after = got["data"]["position"].as_str().unwrap().into();
+        places.push(after.split_once(':').unwrap().1.parse().unwrap());
+        if *limited == json!(0) {
+            // 残りがなくなれば、今の位置まで進む
+            assert_eq!(after, now);
+            return (pages, places);
+        }
+        // 途中の位置は、どれも、返したもののある所。飛ばしたものの所では止まらない
+        assert_eq!(got["data"]["items"].as_array().unwrap().len(), 1);
+    }
+}
+
+/// WMH-17。種類で絞った変化は、送れないものがいくつ変わっていても、返すものも残りも同じ。位置の番号だけが、
+/// ほかの変化の分だけ飛ぶ。飛びは、種類の合わない変化でもできるので、送れないものがあったかは分からない
+#[test]
+fn wmh_17_typed_changes_tell_only_what_can_be_sent() {
+    const KINDS: [&str; 2] = ["run", "acceptance,assignment"];
+    let worlds: [&[&str]; 4] = [&[], &["mid_done"], &["mid_docs"], &["ht_done"]];
+    let all = many(&worlds, |flags| {
+        let own = Twin::build(flags);
+        KINDS.map(|kind| typed_changes(&own, kind))
+    });
+    for (flags, own) in worlds.iter().zip(&all).skip(1) {
+        for (at, kind) in KINDS.iter().enumerate() {
+            assert_eq!(own[at].0, all[0][at].0, "{flags:?} {kind}");
+            assert_ne!(own[at].1, all[0][at].1, "{flags:?} {kind}");
+        }
+    }
 }

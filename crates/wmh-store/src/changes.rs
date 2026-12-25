@@ -1,8 +1,10 @@
 //! 履歴を、位置の後から順に読む。
 
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::fmt;
 
-use rusqlite::Row;
+use rusqlite::{Params, Row};
 use wmh_rules::View;
 use wmh_rules::change::{Event, EventKind, Field};
 use wmh_rules::ids::{RefId, TextId, Ulid, Ver};
@@ -84,6 +86,78 @@ impl DbView<'_> {
         self.events(after, None, kinds, limit)
     }
 
+    /// `after` の後の、`kinds` の履歴のうち、`shows` が真のものだけを、古い順に `limit` 件まで返す。
+    ///
+    /// 残りも、`shows` が真のものだけを数える。残りがあれば、位置は最後に返したものまで、なければ、調べ終えた所
+    /// まで進む。偽だったものがあったことは、返すもの、残り、位置のどれにも表れない。位置は、返したものの番号か、
+    /// 今の位置だけになる
+    pub fn changes_shown<E: From<StoreError>>(
+        &self,
+        after: Position,
+        kinds: &[EventKind],
+        limit: u32,
+        mut shows: impl FnMut(EventKind, Obj) -> Result<bool, E>,
+    ) -> Result<Changes, E> {
+        let now = self.reached(after)?;
+        let sql = "SELECT seq, kind, obj_kind, obj_id FROM events
+                   WHERE seq > ?1 AND kind IN (SELECT value FROM json_each(?2)) ORDER BY seq";
+        let found = self.all(sql, (number(after.seq)?, names(kinds)), |row| {
+            let obj = Obj {
+                kind: named(row, "obj_kind", Kind::from_name)?,
+                id: ulid(row, "obj_id")?,
+            };
+            Ok((
+                unsigned(row, "seq")?,
+                named(row, "kind", EventKind::from_name)?,
+                obj,
+            ))
+        })?;
+        // 同じ対象の変化が続くことが多いので、一度確かめたものは覚えておく
+        let mut known = BTreeMap::new();
+        let mut shown = Vec::new();
+        for (seq, kind, obj) in found {
+            let own = match known.entry((kind.name(), obj)) {
+                Entry::Occupied(own) => *own.get(),
+                Entry::Vacant(own) => *own.insert(shows(kind, obj)?),
+            };
+            shown.extend(own.then_some(seq));
+        }
+        let remaining = shown.len().saturating_sub(limit as usize);
+        shown.truncate(limit as usize);
+        let sql = "SELECT events.seq AS place, * FROM events LEFT JOIN acts USING (op_id)
+                   WHERE events.seq IN (SELECT value FROM json_each(?1)) ORDER BY place";
+        let items = self.recorded(sql, [serde_json::json!(shown).to_string()])?;
+        let last = items.last().filter(|_| remaining > 0);
+        let seq = last.map_or(now.seq, |own| own.seq);
+        Ok(Changes {
+            items,
+            position: Position { seq, ..now },
+            remaining: remaining as u64,
+        })
+    }
+
+    /// 今の位置。世代が違うか、今より先の位置を渡されたら断る
+    fn reached(&self, after: Position) -> Result<Position, StoreError> {
+        let now = self.position()?;
+        match after.generation != now.generation || after.seq > now.seq {
+            true => Err(StoreError::Resync),
+            false => Ok(now),
+        }
+    }
+
+    /// 履歴の行に、対象の発端を付けて読む
+    fn recorded(&self, sql: &str, given: impl Params) -> Result<Vec<Recorded>, StoreError> {
+        let mut items = self.all(sql, given, recorded)?;
+        for item in &mut items {
+            // 消したという変化は、戻した内容にない対象のものもある。発端は分からない
+            let erased = item.event.kind == EventKind::Redacted;
+            if !erased || self.object(item.event.obj)?.is_some() {
+                item.origin = self.origin(item.event.obj)?;
+            }
+        }
+        Ok(items)
+    }
+
     /// 一つの対象の履歴。位置と残りの扱いは、[`DbView::changes`] と同じ
     pub fn history(
         &self,
@@ -105,32 +179,18 @@ impl DbView<'_> {
         kinds: Option<&[EventKind]>,
         limit: u32,
     ) -> Result<Changes, StoreError> {
-        let now = self.position()?;
-        if after.generation != now.generation || after.seq > now.seq {
-            return Err(StoreError::Resync);
-        }
+        let now = self.reached(after)?;
         let from = number(after.seq)?;
-        let kinds = kinds.map(|kinds| {
-            let names = kinds.iter().map(|kind| kind.name());
-            serde_json::Value::from_iter(names).to_string()
-        });
+        let kinds = kinds.map(names);
         // 対応する `acts` がない履歴も選び、読むときに壊れているものとして止める
         let chosen = "FROM events LEFT JOIN acts USING (op_id)
              WHERE events.seq > ?1 AND (?2 IS NULL OR kind IN (SELECT value FROM json_each(?2)))
              AND (?3 IS NULL OR (obj_kind = ?3 AND obj_id = ?4))";
         let (kind, id) = (of.map(|of| of.kind.name()), of.map(|of| of.id.to_string()));
-        let mut items = self.all(
+        let items = self.recorded(
             &format!("SELECT events.seq AS place, * {chosen} ORDER BY place LIMIT ?5"),
             (from, &kinds, kind, &id, limit),
-            recorded,
         )?;
-        for item in &mut items {
-            // 消したという変化は、戻した内容にない対象のものもある。発端は分からない
-            let erased = item.event.kind == EventKind::Redacted;
-            if !erased || self.object(item.event.obj)?.is_some() {
-                item.origin = self.origin(item.event.obj)?;
-            }
-        }
         let sql = format!("SELECT count(*) AS count {chosen}");
         let total = self.all(&sql, (from, &kinds, kind, &id), |row| {
             unsigned(row, "count")
@@ -154,6 +214,12 @@ impl DbView<'_> {
         let read = |id: RefId| self.reference(id)?.ok_or_else(broken);
         Ok(made.source.map(read).transpose()?.map(|(.., to)| to))
     }
+}
+
+/// 種類の名前の並び
+fn names(kinds: &[EventKind]) -> String {
+    let names = kinds.iter().map(|kind| kind.name());
+    serde_json::Value::from_iter(names).to_string()
 }
 
 fn unsigned(row: &Row, column: &str) -> Result<u64, StoreError> {
