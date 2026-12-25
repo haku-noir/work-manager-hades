@@ -41,7 +41,9 @@ pub fn caller<V: View>(view: &V, given: &Given) -> Result<Caller, Stop<V::Error>
         (env, own) => own.as_ref().or(env.as_ref()).unwrap_or(&Reader::AnyAi),
     };
     let who = match given.actor_env.or(given.actor_arg) {
-        Some(id) => Some(actor(view, id)?.ok_or_else(|| Reason::NotFound.stop())?),
+        Some(id) => Some(
+            actor(view, id)?.ok_or_else(|| Reason::NotFound.about([(id.into(), None)].into()))?,
+        ),
         None => None,
     };
     let kind = who.as_ref().map(|who| who.kind);

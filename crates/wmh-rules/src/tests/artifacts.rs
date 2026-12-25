@@ -1014,9 +1014,18 @@ fn wmh_17_content_is_compared_only_when_readable() {
                 .take()
                 .filter(|_| text.field != Field::Reference);
         });
-        for op in [version(id, own.clone()), Op::ArtifactAdd(add(own.clone()))] {
-            assert_eq!(why(world.decide(&reader, &op)), (reason, about.clone()));
-        }
+        let got = world.decide(&reader, &Op::ArtifactAdd(add(own.clone())));
+        assert_eq!(why(got), (reason, about.clone()));
+        // どれか分からなければ、渡された対象を示す
+        let about = if about.is_empty() {
+            vec![id.into()]
+        } else {
+            about
+        };
+        assert_eq!(
+            why(world.decide(&reader, &version(id, own))),
+            (reason, about)
+        );
     }
 }
 

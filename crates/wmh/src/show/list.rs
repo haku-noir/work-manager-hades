@@ -12,7 +12,7 @@ use wmh_rules::rows::Node;
 use wmh_rules::{Audience, Conversation, External, Reader, View, caller, readable};
 use wmh_store::{DbView, Listed};
 
-use super::page::{Item, broken, merge, open};
+use super::page::{Item, broken, given, merge, open};
 use super::{MOST_PAGE, PAGE, deliver};
 use crate::call::Call;
 use crate::refusal::Refusal;
@@ -135,13 +135,12 @@ impl Filter {
         let project = self.project.map(Obj::from);
         let goal = self.goal.map(|own| own.0.into());
         for obj in [project, goal].into_iter().flatten() {
-            let object = view.object(obj)?.ok_or(Reason::NotFound)?;
-            if !readable(view, &object, reader)? {
-                return Err(Reason::Withheld.into());
-            }
+            given(view, reader, obj)?;
         }
         if let Some(own) = self.assignee {
-            view.object(own.into())?.ok_or(Reason::NotFound)?;
+            let own = own.into();
+            let found = view.object(own)?;
+            found.ok_or_else(|| Refusal::on(Reason::NotFound, own, None))?;
         }
         Ok(())
     }

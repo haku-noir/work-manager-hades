@@ -119,7 +119,7 @@ fn answers_look_like_the_examples() {
     );
     assert_eq!(
         (reject.next(), reject.refs),
-        (&[Next::QuestionWithdraw][..], vec![])
+        (&[Next::QuestionWithdraw][..], vec![(one.into(), None)])
     );
 }
 
@@ -346,13 +346,8 @@ fn wmh_21_who_concludes() {
         let refused: Vec<ActorId> = refusals.iter().map(|own| own.0).collect();
         for (who, reason) in refusals {
             for op in [conclude(&world, id), defer(id)] {
-                // 質問した側には、取り下げを案内する
-                let refs = match reason {
-                    Reason::AskerCannotConclude => vec![],
-                    _ => vec![id.into()],
-                };
                 let got = why(world.decide(&by(who), &op));
-                assert_eq!(got, (reason, refs), "{who:?}");
+                assert_eq!(got, (reason, vec![id.into()]), "{who:?}");
             }
         }
         for who in [user, lead, sub] {
@@ -467,7 +462,10 @@ fn wmh_25_a_marked_question_is_concluded_in_person() {
         (reject.code(), reject.rule()),
         (Code::NeedsPerson, Some(25))
     );
-    assert_eq!((reject.next(), reject.refs), (&[][..], vec![]));
+    assert_eq!(
+        (reject.next(), reject.refs),
+        (&[][..], vec![(id.into(), None)])
+    );
     for op in [op.clone(), defer(id)] {
         assert_eq!(why(world.decide(&by(lead), &op)).0, Reason::NotAsked);
         assert!(world.decide(&by(user), &op).is_ok());
@@ -615,7 +613,7 @@ fn wmh_1_17_a_withheld_report_stops_the_conclusion() {
     }
 }
 
-/// まとめての確定では、入力の不足で断るときも、どの問いかを示す。一つだけなら、示さない。
+/// まとめての確定では、入力の不足で断るときも、どの問いかを示す。
 #[test]
 fn wmh_11_a_batch_names_the_question_that_lacks_something() {
     let (mut world, [user, _, _, worker, _]) = team_of_five();
@@ -651,7 +649,7 @@ fn wmh_11_a_batch_names_the_question_that_lacks_something() {
         let got = world.decide(&by(user), &conclude_all(vec![good, wrong.clone()]));
         assert_eq!(why(got), (reason, vec![two.into()]));
         let got = world.decide(&by(user), &conclude_all(vec![wrong]));
-        assert_eq!(why(got), (reason, vec![]));
+        assert_eq!(why(got), (reason, vec![two.into()]));
     }
     // 一つに決められない誤りでは、示さない
     for items in [vec![], vec![base.clone(), base.clone()]] {

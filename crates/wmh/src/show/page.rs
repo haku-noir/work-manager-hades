@@ -3,6 +3,7 @@
 use serde_json::{Value, json};
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Obj, Ref};
+use wmh_rules::reject::Reason;
 use wmh_rules::rows::*;
 use wmh_rules::{
     Ai, Audience, CriterionStanding, DependKind, Permission, Reader, Recheck, Review, Standing,
@@ -58,6 +59,16 @@ pub fn versions(object: &Object) -> Version {
         Object::Actor(_) | Object::Project(_) | Object::Run(_) | Object::Report(_) => {
             Version::default()
         }
+    }
+}
+
+/// 渡された対象。ないか、読む相手に送れなければ、断る
+pub fn given(view: &DbView, reader: &Reader, obj: Obj) -> Result<Object, Refusal> {
+    let object = view.object(obj)?;
+    let object = object.ok_or_else(|| Refusal::on(Reason::NotFound, obj, None))?;
+    match readable(view, &object, reader)? {
+        true => Ok(object),
+        false => Err(Refusal::on(Reason::Withheld, obj, None)),
     }
 }
 

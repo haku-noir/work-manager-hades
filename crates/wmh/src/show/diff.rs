@@ -5,10 +5,10 @@ use wmh_rules::ids::*;
 use wmh_rules::refs::Ref;
 use wmh_rules::reject::Reason;
 use wmh_rules::rows::*;
-use wmh_rules::{View, audience_of, caller, readable};
+use wmh_rules::{View, audience_of, caller};
 use wmh_store::DbView;
 
-use super::page::{Item, Page, broken};
+use super::page::{self, Item, Page, broken};
 use super::unified::unified;
 use super::{deliver, parse};
 use crate::call::Call;
@@ -34,13 +34,10 @@ pub fn diff(call: &Call) -> Result<Reply, Refusal> {
     let (given, file, store) = (call.given()?, ValueFile::read(), call.store()?);
     let (reader, items) = store.read(|view| {
         let reader = caller(view, &given)?.reader;
-        let object = view.object(on)?.ok_or(Reason::NotFound)?;
-        if !readable(view, &object, &reader)? {
-            return Err(Reason::Withheld.into());
-        }
+        let object = page::given(view, &reader, on)?;
         for version in [from, to] {
             if !view.has_version(on, version)? {
-                return Err(Reason::NotFound.into());
+                return Err(Refusal::on(Reason::NotFound, on, Some(version)));
             }
         }
         let mut page = Page::new(view, &reader);

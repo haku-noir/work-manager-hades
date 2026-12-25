@@ -962,7 +962,7 @@ fn wmh_13_a_criterion_keeps_its_id() {
     };
     for wrong in [vec![gone], vec![named("一"), named("二")]] {
         let got = world.decide(&by(user), &with_criteria(id, wrong));
-        assert_eq!(why(got), (Reason::Unfit(Input::Criteria), vec![]));
+        assert_eq!(why(got), (Reason::Unfit(Input::Criteria), vec![id.into()]));
     }
     let foreign = GoalAdd {
         fields: GoalFields {
@@ -1085,7 +1085,7 @@ fn wmh_5_children_never_circle() {
         remove: false,
     };
     let got = world.decide(&by(user), &Op::GoalRequire(unknown));
-    assert_eq!(why(got), (Reason::Unfit(Input::Criterion), vec![]));
+    assert_eq!(why(got), (Reason::Unfit(Input::Criterion), vec![a.into()]));
 }
 
 /// 5章、WMH-8：定義と子は `manage`、担当は `plan`。候補の間は、起票者も直せる。子の側の権利は要らない。

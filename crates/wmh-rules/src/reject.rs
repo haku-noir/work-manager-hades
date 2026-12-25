@@ -295,27 +295,18 @@ pub enum Reason {
 }
 
 impl Reason {
-    /// 渡された対象の状態か、その対象との関わりについての理由か。
-    ///
-    /// 妨げになるほかの対象を示す理由は、含まない。空なら、送れないものが妨げている（WMH-17）。
-    fn is_about_target(self) -> bool {
+    /// ほかの対象が妨げになる理由か。どれも示していなければ、すべて送れない（WMH-17）。
+    fn names_blockers(self) -> bool {
         matches!(
             self,
-            Self::NotAdmin
-                | Self::NotOwner
-                | Self::NotAssignee
-                | Self::NotExecutor
-                | Self::NotRegistrant
-                | Self::NotAsker
-                | Self::NotAsked
-                | Self::NotConcluder
-                | Self::ConcludedByAsked
-                | Self::AdminNotPerson
-                | Self::WrongState
-                | Self::GoalNotReady(_)
-                | Self::RequesterFixed
-                | Self::AlreadyTied
-                | Self::NotTied
+            Self::StillWaiting
+                | Self::ChildrenOpen
+                | Self::RunsLeft
+                | Self::AlreadyCorrected
+                | Self::OwnResult
+                | Self::ChildNotAchieved
+                | Self::EvidenceNotAccepted
+                | Self::EvidenceLost
         )
     }
 
@@ -409,10 +400,10 @@ pub struct Reject {
 }
 
 impl Reject {
-    /// 渡された対象について断ったのに、どれかを示していなければ、`on` を示す。渡されたものを返すだけ
-    /// なので、あるかどうかも、送れるかどうかも、表れない（WMH-17）。
+    /// どれも示していなければ、渡された対象 `on` を示す。渡されたものを返すだけなので、送れないものでも
+    /// よい（WMH-17）。ほかの対象が妨げなら、渡された対象が妨げに見えるので、示さない。
     pub(crate) fn on(mut self, on: Obj) -> Self {
-        if self.refs.is_empty() && self.reason.is_about_target() {
+        if self.refs.is_empty() && !self.reason.names_blockers() {
             self.refs.push((on, None));
         }
         self

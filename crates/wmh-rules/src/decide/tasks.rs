@@ -139,10 +139,11 @@ pub fn check_task<V: View>(
     reader: &Reader,
     id: TaskId,
 ) -> Result<TaskCheck, Stop<V::Error>> {
-    let own = task(view, id)?.ok_or_else(|| Reason::NotFound.stop())?;
+    let on = || [(id.into(), None)].into();
+    let own = task(view, id)?.ok_or_else(|| Reason::NotFound.about(on()))?;
     let audience = &own.now.held.audience;
     if !audience.readable(reader) {
-        return Err(Reason::Withheld.stop());
+        return Err(Reason::Withheld.about(on()));
     }
     let def = definition(view, &own)?;
     let mut notes = Vec::new();

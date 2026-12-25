@@ -4,7 +4,8 @@ use std::borrow::Cow;
 
 use wmh_rules::Op;
 use wmh_rules::change::WarningCode;
-use wmh_rules::refs::Kind;
+use wmh_rules::ids::Ver;
+use wmh_rules::refs::{Kind, Obj};
 use wmh_rules::reject::{Input, Needed, Reason, Reject, Stop};
 use wmh_rules::rows::Right;
 use wmh_store::{ChangeError, ConfigError, StoreError, Trouble};
@@ -36,6 +37,17 @@ impl Refusal {
             refs: Vec::new(),
             before_space: false,
         }
+    }
+
+    /// 渡された対象のために断る。送れない対象の版は、合うかどうかが分からないように、付けずに渡す（WMH-17）
+    pub fn on(reason: Reason, on: Obj, version: Option<Ver>) -> Self {
+        let refs = vec![(on, version)];
+        Reject {
+            reason,
+            refs,
+            criteria: Vec::new(),
+        }
+        .into()
     }
 
     pub fn invalid(message: impl Into<String>) -> Self {

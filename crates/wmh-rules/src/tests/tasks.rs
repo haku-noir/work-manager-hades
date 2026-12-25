@@ -1286,7 +1286,7 @@ fn answers_look_like_the_examples() {
         (reject.missing(), reject.next()),
         (vec![Input::Conditions], &[Next::TaskEdit][..])
     );
-    assert_eq!(reject.refs, []);
+    assert_eq!(reject.refs, [(own.into(), None)]);
 
     // task-add.child：すぐ依頼できる状態にし、親の更新番号も増える
     let parent = added(&mut world, &by(lead), whole(lead));
@@ -1846,7 +1846,8 @@ fn wmh_17_check_hides_what_is_withheld() {
     let Err(Stop::Reject(reject)) = check_task(&world, &claude, task) else {
         panic!()
     };
-    assert_eq!((reject.reason, reject.refs), (Reason::Withheld, vec![]));
+    let refs = vec![(task.into(), None)];
+    assert_eq!((reject.reason, reject.refs), (Reason::Withheld, refs));
 }
 
 fn format_ref(obj: Obj) -> Ref {
@@ -2131,7 +2132,11 @@ fn only_existing_versions_are_cited() {
         format!("acz:other/{ID}@1"),
     ] {
         let got = world.decide(&by(user), &with_inputs(task, &[&text]));
-        assert_eq!(why(got), (Reason::Unfit(Input::Inputs), vec![]), "{text}");
+        assert_eq!(
+            why(got),
+            (Reason::Unfit(Input::Inputs), vec![task.into()]),
+            "{text}"
+        );
     }
 }
 

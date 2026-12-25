@@ -7,11 +7,10 @@ use serde_json::{Value as Json, json};
 use wmh_rules::change::{EventKind, Field, Value};
 use wmh_rules::ids::RefId;
 use wmh_rules::refs::{Kind, Ref};
-use wmh_rules::reject::Reason;
 use wmh_rules::{Given, Reader, View, audience_of, caller};
 use wmh_store::{DbView, Position, Recorded};
 
-use super::page::{Item, Page, actor_ref, broken, is_limited, versions};
+use super::page::{self, Item, Page, actor_ref, broken, is_limited, versions};
 use super::{deliver, is_ai, limit, parse};
 use crate::call::Call;
 use crate::refusal::Refusal;
@@ -174,11 +173,8 @@ pub fn history(call: &Call) -> Result<Reply, Refusal> {
     let mut reply = Reply::new(Json::Null);
     let (reader, item) = store.read(|view| {
         let reader = caller(view, &given)?.reader;
-        let object = view.object(obj)?.ok_or(Reason::NotFound)?;
+        let object = page::given(view, &reader, obj)?;
         let audience = audience_of(view, &object)?;
-        if !audience.readable(&reader) {
-            return Err(Reason::Withheld.into());
-        }
         let now = versions(&object).now;
         if version.is_some() && version != now {
             return Err(Refusal::invalid("履歴は、版ごとには分けられない"));

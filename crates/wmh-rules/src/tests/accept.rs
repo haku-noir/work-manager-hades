@@ -827,7 +827,10 @@ fn wmh_23_automation_does_not_judge() {
         };
         for op in ops {
             let got = world.decide(&by(automation), &op);
-            assert_eq!(why(got), (Reason::AutomationCannotDecide, vec![]));
+            assert_eq!(
+                why(got),
+                (Reason::AutomationCannotDecide, vec![task.into()])
+            );
         }
     }
 }

@@ -6,12 +6,12 @@ use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::reject::Reason;
 use wmh_rules::rows::*;
 use wmh_rules::{
-    Reader, View, audience_of, caller, criteria_standing, holders, in_force, readable, standing,
+    Reader, View, audience_of, caller, criteria_standing, holders, in_force, standing,
 };
 use wmh_store::DbView;
 
 use super::next::waiting;
-use super::page::{Item, Page, actor_ref, broken, head, merge, versions};
+use super::page::{Item, Page, actor_ref, broken, given, head, merge, versions};
 use super::{one, parse};
 use crate::call::Call;
 use crate::refusal::Refusal;
@@ -69,14 +69,11 @@ fn open(
     version: Option<Ver>,
 ) -> Result<Item, Refusal> {
     let obj = Obj::from(on);
-    let object = view.object(obj)?.ok_or(Reason::NotFound)?;
-    if !readable(view, &object, reader)? {
-        return Err(Reason::Withheld.into());
-    }
+    let object = given(view, reader, obj)?;
     if let Some(version) = version
         && !view.has_version(obj, version)?
     {
-        return Err(Reason::NotFound.into());
+        return Err(Refusal::on(Reason::NotFound, obj, Some(version)));
     }
     let mut page = Page::new(view, reader);
     page.add(&audience_of(view, &object)?);

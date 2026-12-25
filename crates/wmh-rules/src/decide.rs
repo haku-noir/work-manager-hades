@@ -190,115 +190,76 @@ pub fn decide<V: View>(
     request: &Request,
     op: &Op,
 ) -> Result<Outcome, Stop<V::Error>> {
-    match op {
-        Op::ActorAdd(add) => filled(Some(&add.name), Input::Name)?,
-        Op::ActorEdit(edit) => filled(edit.name.as_ref(), Input::Name)?,
-        Op::ProjectAdd(add) => filled(Some(&add.title), Input::Title)?,
-        Op::ProjectEdit(edit) => filled(edit.title.as_ref(), Input::Title)?,
-        Op::GrantGive(give) => give.check()?,
-        Op::GrantRevoke(_) | Op::GrantTakeOver(_) => {}
-        Op::Visibility(change) => change.check()?,
-        Op::TaskAdd(add) => {
-            filled(Some(&add.title), Input::Title)?;
-            add.fields.check()?;
-        }
-        Op::TaskEdit(edit) => {
-            filled(edit.title.as_ref(), Input::Title)?;
-            edit.check()?;
-        }
-        Op::TaskReady(_) | Op::TaskTake(_) | Op::TaskDepend(_) | Op::RunStart(_) => {}
-        Op::TaskWait(wait) => wait.check()?,
-        Op::TaskCancel(cancel) => filled(Some(&cancel.reason), Input::Reason)?,
-        Op::TaskReopen(reopen) => filled(Some(&reopen.reason), Input::Reason)?,
-        Op::RunReport(report) => report.check()?,
-        Op::RunSettle(settle) => filled(Some(&settle.reason), Input::Reason)?,
-        Op::TaskAccept(accept) => accept.check()?,
-        Op::TaskReturn(back) => back.check()?,
-        Op::TaskCorrect(correct) => filled(Some(&correct.reason), Input::Reason)?,
-        Op::GoalAdd(add) => {
-            filled(Some(&add.title), Input::Title)?;
-            add.fields.check()?;
-        }
-        Op::GoalEdit(edit) => {
-            filled(edit.title.as_ref(), Input::Title)?;
-            edit.fields.check()?;
-        }
-        Op::GoalStart(_) | Op::GoalRequire(_) => {}
-        Op::GoalAssess(assess) => citable(&assess.evidence, Input::Evidence)?,
-        Op::GoalAchieve(achieve) => achieve.check()?,
-        Op::QuestionAsk(ask) => ask.check()?,
-        Op::QuestionEdit(edit) => edit.check()?,
-        Op::QuestionAnswer(answer) => answer.check()?,
-        Op::QuestionConclude(conclude) => conclude.check()?,
-        Op::ArtifactAdd(add) => add.check()?,
-        Op::ArtifactVersion(add) => add.check()?,
-        Op::ArtifactIntegrated(step) => step.check()?,
-        Op::DocAdd(add) => add.check()?,
-        Op::DocRevise(revise) => revise.check()?,
-        Op::LinkAdd(step) | Op::LinkRemove(step) => step.check()?,
-        Op::Review(review) => review.check()?,
-        Op::QuestionDefer(defer) => filled(Some(&defer.condition), Input::Condition)?,
-        Op::QuestionWithdraw(turn) | Op::QuestionReopen(turn) => {
-            filled(Some(&turn.reason), Input::Reason)?;
-        }
-        Op::GoalAbandon(turn) | Op::GoalReopen(turn) => {
-            filled(Some(&turn.reason), Input::Reason)?;
-        }
-    }
-    let done = at_desk(view, ids, request, |desk| match op {
-        Op::ActorAdd(add) => desk.add_actor(add),
-        Op::ActorEdit(edit) => desk.edit_actor(edit),
-        Op::ProjectAdd(add) => desk.add_project(add),
-        Op::ProjectEdit(edit) => desk.edit_project(edit),
-        Op::GrantGive(give) => desk.give(give),
-        Op::GrantRevoke(revoke) => desk.revoke(revoke),
-        Op::GrantTakeOver(take) => desk.take_over(take),
-        Op::Visibility(change) => desk.change_visibility(change),
-        Op::TaskAdd(add) => desk.add_task(add),
-        Op::TaskEdit(edit) => desk.edit_task(edit),
-        Op::TaskReady(step) => desk.ready_task(step),
-        Op::TaskTake(step) => desk.take_task(step),
-        Op::TaskDepend(depend) => desk.depend_task(depend),
-        Op::TaskWait(wait) => desk.wait_task(wait),
-        Op::TaskCancel(cancel) => desk.cancel_task(cancel),
-        Op::TaskReopen(reopen) => desk.reopen_task(reopen),
-        Op::RunStart(step) => desk.start_run(step),
-        Op::RunReport(report) => desk.report_run(report),
-        Op::RunSettle(settle) => desk.settle_run(settle),
-        Op::TaskAccept(accept) => desk.accept_task(accept),
-        Op::TaskReturn(back) => desk.return_task(back),
-        Op::TaskCorrect(correct) => desk.correct_task(correct),
-        Op::GoalAdd(add) => desk.add_goal(add),
-        Op::GoalEdit(edit) => desk.edit_goal(edit),
-        Op::GoalStart(step) => desk.start_goal(step),
-        Op::GoalRequire(require) => desk.require_goal(require),
-        Op::GoalAssess(assess) => desk.assess_goal(assess),
-        Op::GoalAchieve(achieve) => desk.achieve_goal(achieve),
-        Op::GoalAbandon(turn) => desk.abandon_goal(turn),
-        Op::GoalReopen(turn) => desk.reopen_goal(turn),
-        Op::QuestionAsk(ask) => desk.ask(ask),
-        Op::QuestionEdit(edit) => desk.edit_question(edit),
-        Op::QuestionAnswer(answer) => desk.answer_question(answer),
-        Op::QuestionConclude(conclude) => desk.conclude(conclude),
-        Op::QuestionDefer(defer) => desk.defer_question(defer),
-        Op::QuestionWithdraw(turn) => desk.withdraw_question(turn),
-        Op::QuestionReopen(turn) => desk.reopen_question(turn),
-        Op::ArtifactAdd(add) => desk.add_artifact(add),
-        Op::ArtifactVersion(add) => desk.add_version(add),
-        Op::ArtifactIntegrated(step) => desk.integrate(step),
-        Op::DocAdd(add) => desk.add_doc(add),
-        Op::DocRevise(revise) => desk.revise_doc(revise),
-        Op::LinkAdd(step) => desk.relate(step, true),
-        Op::LinkRemove(step) => desk.relate(step, false),
-        Op::Review(review) => desk.review(review),
-    });
-    done.map_err(|stop| match (stop, op.target()) {
+    // 操作する人の渡し方で断るときは、対象のせいではないので、示さない
+    let on = |stop| match (stop, op.target()) {
         (Stop::Reject(own), Some(on)) => Stop::Reject(own.on(on)),
         (stop, _) => stop,
-    })
+    };
+    op.check().map_err(on)?;
+    at_desk(view, ids, request, |desk| desk.work(op).map_err(on))
 }
 
 impl Op {
+    /// 対象を見る前に分かる、項目の誤りを断る。
+    fn check<E>(&self) -> Result<(), Stop<E>> {
+        match self {
+            Self::ActorAdd(add) => filled(Some(&add.name), Input::Name)?,
+            Self::ActorEdit(edit) => filled(edit.name.as_ref(), Input::Name)?,
+            Self::ProjectAdd(add) => filled(Some(&add.title), Input::Title)?,
+            Self::ProjectEdit(edit) => filled(edit.title.as_ref(), Input::Title)?,
+            Self::GrantGive(give) => give.check()?,
+            Self::GrantRevoke(_) | Self::GrantTakeOver(_) => {}
+            Self::Visibility(change) => change.check()?,
+            Self::TaskAdd(add) => {
+                filled(Some(&add.title), Input::Title)?;
+                add.fields.check()?;
+            }
+            Self::TaskEdit(edit) => {
+                filled(edit.title.as_ref(), Input::Title)?;
+                edit.check()?;
+            }
+            Self::TaskReady(_) | Self::TaskTake(_) | Self::TaskDepend(_) | Self::RunStart(_) => {}
+            Self::TaskWait(wait) => wait.check()?,
+            Self::TaskCancel(cancel) => filled(Some(&cancel.reason), Input::Reason)?,
+            Self::TaskReopen(reopen) => filled(Some(&reopen.reason), Input::Reason)?,
+            Self::RunReport(report) => report.check()?,
+            Self::RunSettle(settle) => filled(Some(&settle.reason), Input::Reason)?,
+            Self::TaskAccept(accept) => accept.check()?,
+            Self::TaskReturn(back) => back.check()?,
+            Self::TaskCorrect(correct) => filled(Some(&correct.reason), Input::Reason)?,
+            Self::GoalAdd(add) => {
+                filled(Some(&add.title), Input::Title)?;
+                add.fields.check()?;
+            }
+            Self::GoalEdit(edit) => {
+                filled(edit.title.as_ref(), Input::Title)?;
+                edit.fields.check()?;
+            }
+            Self::GoalStart(_) | Self::GoalRequire(_) => {}
+            Self::GoalAssess(assess) => citable(&assess.evidence, Input::Evidence)?,
+            Self::GoalAchieve(achieve) => achieve.check()?,
+            Self::QuestionAsk(ask) => ask.check()?,
+            Self::QuestionEdit(edit) => edit.check()?,
+            Self::QuestionAnswer(answer) => answer.check()?,
+            Self::QuestionConclude(conclude) => conclude.check()?,
+            Self::ArtifactAdd(add) => add.check()?,
+            Self::ArtifactVersion(add) => add.check()?,
+            Self::ArtifactIntegrated(step) => step.check()?,
+            Self::DocAdd(add) => add.check()?,
+            Self::DocRevise(revise) => revise.check()?,
+            Self::LinkAdd(step) | Self::LinkRemove(step) => step.check()?,
+            Self::Review(review) => review.check()?,
+            Self::QuestionDefer(defer) => filled(Some(&defer.condition), Input::Condition)?,
+            Self::QuestionWithdraw(turn) | Self::QuestionReopen(turn) => {
+                filled(Some(&turn.reason), Input::Reason)?;
+            }
+            Self::GoalAbandon(turn) | Self::GoalReopen(turn) => {
+                filled(Some(&turn.reason), Input::Reason)?;
+            }
+        }
+        Ok(())
+    }
+
     /// 渡された対象が一つに決まる操作の、その対象。
     fn target(&self) -> Option<Obj> {
         Some(match self {
@@ -353,6 +314,58 @@ impl Op {
             | Self::DocAdd(_)
             | Self::Review(_) => return None,
         })
+    }
+}
+
+impl<V: View> Desk<'_, V> {
+    fn work(&mut self, op: &Op) -> Done<V> {
+        match op {
+            Op::ActorAdd(add) => self.add_actor(add),
+            Op::ActorEdit(edit) => self.edit_actor(edit),
+            Op::ProjectAdd(add) => self.add_project(add),
+            Op::ProjectEdit(edit) => self.edit_project(edit),
+            Op::GrantGive(give) => self.give(give),
+            Op::GrantRevoke(revoke) => self.revoke(revoke),
+            Op::GrantTakeOver(take) => self.take_over(take),
+            Op::Visibility(change) => self.change_visibility(change),
+            Op::TaskAdd(add) => self.add_task(add),
+            Op::TaskEdit(edit) => self.edit_task(edit),
+            Op::TaskReady(step) => self.ready_task(step),
+            Op::TaskTake(step) => self.take_task(step),
+            Op::TaskDepend(depend) => self.depend_task(depend),
+            Op::TaskWait(wait) => self.wait_task(wait),
+            Op::TaskCancel(cancel) => self.cancel_task(cancel),
+            Op::TaskReopen(reopen) => self.reopen_task(reopen),
+            Op::RunStart(step) => self.start_run(step),
+            Op::RunReport(report) => self.report_run(report),
+            Op::RunSettle(settle) => self.settle_run(settle),
+            Op::TaskAccept(accept) => self.accept_task(accept),
+            Op::TaskReturn(back) => self.return_task(back),
+            Op::TaskCorrect(correct) => self.correct_task(correct),
+            Op::GoalAdd(add) => self.add_goal(add),
+            Op::GoalEdit(edit) => self.edit_goal(edit),
+            Op::GoalStart(step) => self.start_goal(step),
+            Op::GoalRequire(require) => self.require_goal(require),
+            Op::GoalAssess(assess) => self.assess_goal(assess),
+            Op::GoalAchieve(achieve) => self.achieve_goal(achieve),
+            Op::GoalAbandon(turn) => self.abandon_goal(turn),
+            Op::GoalReopen(turn) => self.reopen_goal(turn),
+            Op::QuestionAsk(ask) => self.ask(ask),
+            Op::QuestionEdit(edit) => self.edit_question(edit),
+            Op::QuestionAnswer(answer) => self.answer_question(answer),
+            Op::QuestionConclude(conclude) => self.conclude(conclude),
+            Op::QuestionDefer(defer) => self.defer_question(defer),
+            Op::QuestionWithdraw(turn) => self.withdraw_question(turn),
+            Op::QuestionReopen(turn) => self.reopen_question(turn),
+            Op::ArtifactAdd(add) => self.add_artifact(add),
+            Op::ArtifactVersion(add) => self.add_version(add),
+            Op::ArtifactIntegrated(step) => self.integrate(step),
+            Op::DocAdd(add) => self.add_doc(add),
+            Op::DocRevise(revise) => self.revise_doc(revise),
+            Op::LinkAdd(step) => self.relate(step, true),
+            Op::LinkRemove(step) => self.relate(step, false),
+            Op::Review(review) => self.review(review),
+        }
     }
 }
 
