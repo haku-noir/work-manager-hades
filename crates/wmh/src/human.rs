@@ -200,10 +200,14 @@ impl Page {
 
     /// 送れずに伏せた項目の名前
     fn hidden(&mut self, own: &Value) {
-        let names = own["hidden"].as_array().into_iter().flatten();
+        self.hidden_at(1, &own["hidden"]);
+    }
+
+    fn hidden_at(&mut self, depth: usize, names: &Value) {
+        let names = names.as_array().into_iter().flatten();
         let names: Vec<&str> = names.filter_map(Value::as_str).collect();
         if !names.is_empty() {
-            self.line(1, &format!("送れずに伏せた項目: {}", names.join("、")));
+            self.line(depth, &format!("送れずに伏せた項目: {}", names.join("、")));
         }
     }
 
@@ -519,6 +523,7 @@ impl Page {
         let (mut short, mut long) = (Vec::new(), Vec::new());
         for (name, value) in ordered(own) {
             match word(name, value) {
+                _ if name == "hidden" => {}
                 _ if lead.is_some_and(|own| own.0 == name) => {}
                 Some(word) => short.push(format!("{name}: {word}")),
                 None => long.push((name, value)),
@@ -538,6 +543,7 @@ impl Page {
         for (name, own) in long {
             self.field(depth + 1, name, own);
         }
+        self.hidden_at(depth + 1, own.get("hidden").unwrap_or(&Value::Null));
     }
 }
 

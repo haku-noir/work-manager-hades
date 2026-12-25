@@ -934,7 +934,7 @@ fn wmh_17_nothing_of_a_withheld_object_is_shown() {
     assert_eq!(detail["parent"], Value::Null);
     assert_eq!(
         detail["inputs"],
-        json!([{"ref": "git:abcdef0@abcdef0:docs/a.md", "changed": null, "state": null}])
+        json!([{"ref": "git:abcdef0@abcdef0:docs/a.md", "title": null, "changed": null, "state": null}])
     );
     assert_eq!(items[2]["hidden"], json!(["inputs", "parent"]));
     assert!(!own.to_string().contains("預かった題"));
@@ -944,7 +944,7 @@ fn wmh_17_nothing_of_a_withheld_object_is_shown() {
     assert_eq!(all[1]["detail"]["parent"], hidden);
     assert_eq!(
         all[1]["detail"]["inputs"][0],
-        json!({"ref": format!("{hidden}@1"), "changed": false, "state": "ready"})
+        json!({"ref": format!("{hidden}@1"), "title": "預かった題", "changed": false, "state": "ready"})
     );
     assert_eq!(all[1]["detail"]["scope"], "目的のとおり");
     assert_eq!(all[1].get("hidden"), None);
@@ -1295,6 +1295,71 @@ fn people_are_told_what_to_do_next() {
 
 fn text_of(own: &Value) -> String {
     own.as_str().unwrap().to_owned()
+}
+
+/// 資料には、今の題を付ける。ほかの製品のものは `null`。作業を送れない報告は、`show` と同じに種類の名前にし、伏せた
+/// ことを、その1件に示す（WMH-17）
+#[test]
+fn wmh_17_inputs_have_their_titles() {
+    let (place, person, agent) = team();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let doc = json!({"title": "前の題", "body": "文", "state": "current"});
+    let doc = human.make("doc add", &me, doc);
+    // 送れない作業の、送れる報告
+    let mut own = ready_task(no_codex());
+    own["assignee"] = person.as_str().into();
+    let secret = human.make("task add", &me, own);
+    human.ok("task take", &[&[&secret[..]][..], &me].concat(), None);
+    let report = ["--result", "failed", "--summary", "要点", "--body", "本文"];
+    let made = human.ok(
+        "run report",
+        &[&[&secret[..]][..], &report, &me].concat(),
+        None,
+    );
+    let made = made["data"]["items"].as_array().unwrap().iter();
+    let mut made = made.filter_map(|own| own["ref"].as_str());
+    let report = made.find(|own| own.starts_with("wmh:report")).unwrap();
+    let args = [
+        &[report][..],
+        &["--reason", "公開した", "--linked", "no"],
+        &me,
+    ]
+    .concat();
+    human.ok("visibility", &args, Some(r#"{"ai": {"all": "allow"}}"#));
+    let mut own = ready_task(json!({"all": "allow"}));
+    let git = "git:abcdef0@abcdef1:docs/a.md";
+    own["inputs"] = json!([format!("{doc}@1"), report, git]);
+    let task = human.make("task add", &me, own);
+    human.ok(
+        "doc revise",
+        &[&[&doc[..], "--title", "今の題", "--expect", "1"][..], &me].concat(),
+        None,
+    );
+
+    let codex = place.with(&[("WMH_FOR", "ai:codex")]);
+    let args = [&task[..], "--as", &agent];
+    let brief = codex.ok("brief", &args, None)["data"].take();
+    let shown = codex.ok("show", &args, None)["data"]["items"][0].take();
+    let inputs = &brief["sections"]["inputs"]["items"];
+    assert_eq!(inputs, &shown["detail"]["inputs"]);
+    assert_eq!(inputs[0]["title"], "今の題");
+    assert_eq!(
+        (&inputs[1]["title"], &inputs[1]["hidden"]),
+        (&json!("報告"), &json!(["title"]))
+    );
+    assert_eq!(
+        (&inputs[2]["title"], &inputs[2]["state"]),
+        (&Value::Null, &Value::Null)
+    );
+    assert!(inputs[2].get("hidden").is_none());
+    // 全体の `hidden` には、混ぜない
+    assert!(
+        brief.get("hidden").is_none() && shown.get("hidden").is_none(),
+        "{brief}"
+    );
+    let told = human.run(&["brief", &task, "--as", &person], None).stdout;
+    assert!(told.contains("title: 今の題"), "{told}");
 }
 
 /// 二つを一度にする操作を断ったら、どちらも残らず、そのことを示す（WMH-12）

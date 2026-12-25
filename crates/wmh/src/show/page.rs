@@ -896,19 +896,39 @@ impl<'a, 'b> Page<'a, 'b> {
         }))
     }
 
-    /// Taskの資料。[`Page::compared`] に、今の状態を足す。適用中の指示か、もう使わないものかを、見分けられるように
-    /// する。ほかの製品のものは、分からないので `null`
+    /// 1件だけを書き出す頁。伏せた項目を、全体でなく、その1件に示すときに使う。終わったら [`Page::absorb`] に渡す
+    pub fn apart(&self) -> Self {
+        Self::new(self.view, self.reader)
+    }
+
+    /// 1件だけの頁に出したものの値を合わせ、伏せた項目があれば、その1件の直下に示す
+    pub fn absorb(&mut self, apart: Self, item: &mut Value) {
+        self.whole = self.whole.strictest(&apart.whole);
+        for ai in apart.values {
+            if !self.values.contains(&ai) {
+                self.values.push(ai);
+            }
+        }
+        if !apart.hidden.is_empty() {
+            item["hidden"] = apart.hidden.into();
+        }
+    }
+
+    /// Taskの資料。[`Page::compared`] に、今の題と状態を足す。何の資料かと、適用中の指示か、もう使わないものかを、
+    /// 見分けられるようにする。ほかの製品のものは、分からないので `null`
     pub fn input(&mut self, id: RefId) -> Result<Option<Value>, Refusal> {
         let Some(mut own) = self.compared("inputs", id)? else {
             return Ok(None);
         };
-        own["state"] = match self.view.reference(id)? {
+        let mut apart = self.apart();
+        (own["title"], own["state"]) = match self.view.reference(id)? {
             Some((.., Ref::Wmh(obj, ..))) => {
                 let now = self.view.object(obj)?.ok_or_else(broken)?;
-                head(&now).state.into()
+                (apart.title(&now)?.into(), head(&now).state.into())
             }
-            _ => Value::Null,
+            _ => (Value::Null, Value::Null),
         };
+        self.absorb(apart, &mut own);
         Ok(Some(own))
     }
 
