@@ -485,7 +485,7 @@ fn answers_look_like_the_examples() {
     assert_eq!((reject.code(), reject.rule()), (Code::Blocked, Some(6)));
     assert_eq!(
         (reject.next(), reject.refs),
-        (&[Next::GoalAssess][..], vec![])
+        (&[Next::GoalAssess][..], vec![(id.into(), None)])
     );
     assert_eq!(reject.criteria, [rows(&world, id)[0].0]);
 

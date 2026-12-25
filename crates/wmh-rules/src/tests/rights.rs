@@ -779,14 +779,14 @@ fn wmh_17_withheld_targets_and_people_come_first() {
         expect: Some(Rev(9)),
     };
     for (op, about) in [
-        (pass(secret, Right::Plan, a), None),
-        (pass(on, Right::Plan, hidden), Some(hidden)),
-        (Op::GrantGive(behalf), Some(hidden)),
-        (Op::GrantTakeOver(take), None),
+        (pass(secret, Right::Plan, a), Some(secret.into())),
+        (pass(on, Right::Plan, hidden), Some(hidden.into())),
+        (Op::GrantGive(behalf), Some(hidden.into())),
+        (Op::GrantTakeOver(take), Some(secret.into())),
         (revoke(grant), None),
     ] {
         let reject = refused(world.decide(&request, &op));
-        let refs: Vec<_> = about.map(|id| (id.into(), None)).into_iter().collect();
+        let refs: Vec<_> = about.map(|on: Obj| (on, None)).into_iter().collect();
         assert_eq!(
             (reject.reason, reject.refs),
             (Reason::Withheld, refs),

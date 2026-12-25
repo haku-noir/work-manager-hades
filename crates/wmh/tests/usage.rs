@@ -1406,7 +1406,7 @@ fn a_target_may_name_the_current_version() {
     let error = place
         .with(&[("WMH_FOR", "ai:codex")])
         .refused("task edit", &own, None, "withheld");
-    assert_eq!(error["refs"], json!([]));
+    assert_eq!(error["refs"], json!([shut]));
     human.refused(
         "actor edit",
         &[&format!("{agent}@1"), "--as", &person],
@@ -2440,7 +2440,7 @@ fn always_withheld(place: &Place, agent: &str, on: &str, all: &[(&str, &[&str])]
             answers.iter().all(|own| *own == answers[0]),
             "{op}: {answers:#?}"
         );
-        assert_eq!(answers[0]["refs"], json!([]), "{op}");
+        assert_eq!(answers[0]["refs"], json!([on]), "{op}");
     }
 }
 
@@ -2506,10 +2506,10 @@ fn wmh_17_refusals_on_withheld_work_are_all_alike() {
         ("task correct", vec!["--reason", "理由"]),
     ] {
         for (version, expect) in [("", "1"), ("", "99"), ("@1", "1"), ("@9", "99")] {
-            let on = format!("{}{version}", on(0));
-            let base = [on.as_str(), "--as", &agent, "--expect", expect];
+            let (on, given) = (on(0), format!("{}{version}", on(0)));
+            let base = [given.as_str(), "--as", &agent, "--expect", expect];
             let error = codex.refused(op, &[&base[..], &args].concat(), None, "withheld");
-            assert_eq!(error["refs"], json!([]), "{op}");
+            assert_eq!(error["refs"], json!([on]), "{op}");
         }
     }
 }
@@ -3842,7 +3842,7 @@ fn wmh_17_a_goal_shows_only_what_the_reader_may_know() {
     );
     assert_eq!(
         (error["missing"].as_array().unwrap().len(), &error["refs"]),
-        (2, &json!([]))
+        (2, &json!([goal]))
     );
 
     // エージェントの注記は、会話の値を持つ。目標は送れても、注記だけを伏せる（WMH-33）
@@ -4030,7 +4030,7 @@ fn wmh_17_refusals_on_a_withheld_goal_are_all_alike() {
             let on = format!("{goal}{version}");
             let args = [on.as_str(), "--as", &agent, "--expect", expect];
             let error = codex.refused("goal achieve", &args, None, "withheld");
-            assert_eq!(error["refs"], json!([]));
+            assert_eq!(error["refs"], json!([goal]));
         }
     };
     check();
@@ -5723,11 +5723,14 @@ fn wmh_17_refusals_on_withheld_documents_are_all_alike() {
         answers.push(codex.refused("doc revise", &args, None, "withheld"));
     }
     let input = json!({"into": "本体", "as": "git:abcdef0@abcdef0:a.md"}).to_string();
-    for version in ["@1", "@9"] {
+    let integrated = ["@1", "@9"].map(|version| {
         let args = [&format!("{artifact}{version}"), "--as", &agent];
-        answers.push(codex.refused("artifact integrated", &args, Some(&input), "withheld"));
+        codex.refused("artifact integrated", &args, Some(&input), "withheld")
+    });
+    for (on, answers) in [(doc, answers), (artifact, integrated.into())] {
+        assert!(answers.iter().all(|own| *own == answers[0]), "{answers:#?}");
+        assert_eq!(answers[0]["refs"], json!([on]));
     }
-    assert!(answers.iter().all(|own| *own == answers[0]), "{answers:#?}");
 }
 
 // ---- 代理の記録の確認 ----

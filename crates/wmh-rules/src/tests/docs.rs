@@ -1180,13 +1180,13 @@ fn wmh_17_what_a_document_names_is_read_first() {
     for (op, about) in [
         (
             revise(&world, hidden, |own| own.expect = Some(Rev(9))),
-            vec![],
+            refs(hidden),
         ),
         (
             revise(&world, id, |own| own.replaced_by = Some(hidden)),
             refs(hidden),
         ),
-        (link(hidden, PLACE), vec![]),
+        (link(hidden, PLACE), refs(hidden)),
         (link(id, &to), refs(hidden)),
         (unlink(id, &to), refs(hidden)),
     ] {

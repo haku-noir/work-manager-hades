@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 const NOT_CALLED: [(&str, &str); 0] = [];
 
 /// 呼ぶが、返事の全体は比べられない例と、比べていない所
-const PARTLY: [(&str, &str); 22] = [
+const PARTLY: [(&str, &str); 19] = [
     ("backup-create.ok", "控えの番号、日時、位置、件数、名前"),
     (
         "backup-create.to-by-person",
@@ -31,42 +31,27 @@ const PARTLY: [(&str, &str); 22] = [
         "返す値。項目の名前と、番号の引き継ぎ方は比べる",
     ),
     ("backup-restore.ok", "控えの番号、位置、当て直した数、名前"),
+    ("backup-restore.tried", "控えと、当て直した数"),
+    ("backup-restore.tried-broken", "控えと、当て直した数"),
     ("backup-verify.ok", "控えの番号、日時、位置、件数、名前"),
     (
         "changes.acceptance",
         "操作IDと時刻。取り消しは、試験の中で行う",
     ),
-    (
-        "brief.task",
-        "確定した問い。例に載っていなければ、試験の中で足す",
-    ),
     ("changes.more", "残りの件数"),
     ("changes.ok", "位置"),
-    (
-        "changes.visibility",
-        "位置と時刻、例に載っていない成果物の変化。変更は、試験の中で行う",
-    ),
-    ("diff.task", "参照する資料の違い。例の世界の作り方による"),
+    ("changes.visibility", "位置と時刻。変更は、試験の中で行う"),
     ("doc-add.secret", "渡す本文。例の文は、鍵の代わりの文"),
     ("history.ok", "題と権利の直し。例に載っていない"),
     (
         "history.report-returned",
         "題と権利の直し。例に載っていない",
     ),
-    ("links.thread", "件数と頁の切れ目"),
-    (
-        "next.lead",
-        "まだTaskのない目標。例に載っていなければ、試験の中で足す",
-    ),
     ("redact.count-given", "控えの数と、秘密を無効にする知らせ"),
     ("redact.ok", "控えの数、場所、時刻"),
     (
         "resolve.lost-version",
         "版と更新番号、時刻。控えから戻すのは、試験の中で行う",
-    ),
-    (
-        "show.task",
-        "資料の状態。例に載っていなければ、試験の中で足す",
     ),
 ];
 
@@ -216,7 +201,11 @@ fn every_operation_works() {
                 let plain = own["env"]["WMH_AI"].is_null() && !own.to_string().contains("--after");
                 own["op"] == op
                     // 今のDBが読めない場面は、`usage.rs` で作る
-                    && *name != "backup-restore.database-broken"
+                    && ![
+                        "backup-restore.database-broken",
+                        "backup-restore.tried-broken",
+                    ]
+                    .contains(&name.as_str())
                     && own["stdout"]["ok"] == true
                     && (plain || *name == "changes.start")
             });

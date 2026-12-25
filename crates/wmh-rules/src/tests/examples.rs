@@ -388,11 +388,11 @@ fn wmh_17_a_withheld_project_is_refused_first() {
         ..add_project()
     });
     let cited = [(project.into(), None)];
-    for (op, refs) in [(edit, &[][..]), (child, &cited), (derived, &cited)] {
+    for op in [edit, child, derived] {
         let reject = refused(world.decide(&request, &op));
         assert_eq!(
             (reject.reason, reject.refs.as_slice()),
-            (Reason::Withheld, refs)
+            (Reason::Withheld, &cited[..])
         );
         assert!(!format!("{reject:?}").contains("秘密"));
     }

@@ -308,7 +308,7 @@ fn reasons_to_wait_come_and_go() {
         (WaitKind::External, Some(question), Reason::Unfit(Input::On)),
     ] {
         let got = world.decide(&by(worker), &wait_for(task, kind, on));
-        assert_eq!(why(got), (reason, vec![]));
+        assert_eq!(why(got), (reason, vec![task.into()]));
     }
     let outside = wait_for(task, WaitKind::External, None);
     let got = world.decide(&by(other), &outside);

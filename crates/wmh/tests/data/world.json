@@ -1,5 +1,5 @@
 {
- "made_from": "a93995a98d192f99a754eb4e91cd1234489fd5a882d2f1da7a6b7dda4d4b7aa5",
+ "made_from": "5b987e9ace83133e1962203d930e4d391c8c7b4f15148435beb97a07e86919a8",
  "objects": {
   "U": {
    "kind": "actor",
@@ -2204,7 +2204,7 @@
    "title": "1回目の試写で気付いた点",
    "state": "current",
    "version": 1,
-   "rev": 1,
+   "rev": 2,
    "updated": 22,
    "created": 22,
    "summary": "第1版の映像について",
@@ -2232,7 +2232,7 @@
    "title": "2回目の試写で気付いた点",
    "state": "current",
    "version": 1,
-   "rev": 1,
+   "rev": 2,
    "updated": 24,
    "created": 24,
    "summary": "第2版の映像について",

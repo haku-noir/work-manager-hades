@@ -215,7 +215,8 @@ fn wmh_17_a_withheld_name_cannot_be_guessed() {
             ..edit_actor(named)
         });
         let reject = refused(world.decide(&reads(proxy(agent, admin), "codex"), &op));
-        assert_eq!((reject.reason, reject.refs), (Reason::Withheld, vec![]));
+        let refs = vec![(named.into(), None)];
+        assert_eq!((reject.reason, reject.refs), (Reason::Withheld, refs));
         assert!(
             world
                 .decide(&reads(proxy(agent, admin), "claude"), &op)

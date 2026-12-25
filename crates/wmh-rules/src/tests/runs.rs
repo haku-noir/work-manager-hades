@@ -1258,14 +1258,14 @@ fn wmh_23_25_runs_are_facts_not_judgements() {
     settled.run(&by(automation), &settle(run, Settled::Failed));
     let theirs = world.put_fixed_task(user, Some(user), TaskState::InProgress);
     let mine = world.put_running(theirs, user);
-    for op in [
-        start(theirs),
-        report(mine, Ending::Failed),
-        report_task(theirs, Ending::Failed),
-        settle(mine, Settled::Unknown),
+    for (op, on) in [
+        (start(theirs), theirs.into()),
+        (report(mine, Ending::Failed), mine.into()),
+        (report_task(theirs, Ending::Failed), theirs.into()),
+        (settle(mine, Settled::Unknown), mine.into()),
     ] {
         let got = world.decide(&proxy(worker, user), &op);
-        assert_eq!(why(got), (Reason::ProxyNotAllowed, vec![]), "{op:?}");
+        assert_eq!(why(got), (Reason::ProxyNotAllowed, vec![on]), "{op:?}");
     }
     world.run(&by(automation), &report(run, Ending::Succeeded));
     assert_eq!(state(&world, task), TaskState::InReview);

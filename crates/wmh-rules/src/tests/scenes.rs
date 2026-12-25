@@ -1234,8 +1234,24 @@ pub fn refusals_name_the_target(stage: &mut dyn Stage) {
         admin: Some(true),
         state: None,
     });
+    let misplaced = Op::GrantGive(GrantGive {
+        on: Node::Task(draft),
+        expect: None,
+        power: Power::Right(Right::Plan),
+        to: agent,
+        may_delegate: false,
+        on_behalf_of: Some(other),
+    });
+    let take_over = Op::GrantTakeOver(GrantTakeOver {
+        on: Node::Task(draft),
+        expect: None,
+    });
+    let unknown = TaskId(goal.id);
     use Reason::*;
     for (who, op, reason, on) in [
+        (user, misplaced, Unfit(Input::OnBehalfOf), draft.into()),
+        (agent, take_over, NeedsPerson, draft.into()),
+        (agent, Op::TaskTake(step(unknown)), NotFound, unknown.into()),
         (agent, Op::TaskTake(step(draft)), WrongState, draft.into()),
         (user, Op::TaskReady(step(task)), WrongState, task.into()),
         (other, Op::TaskTake(step(task)), NotAssignee, task.into()),

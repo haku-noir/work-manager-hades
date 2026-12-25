@@ -257,15 +257,9 @@ fn may_be_silent(reason: Reason) -> bool {
     use Reason::*;
     matches!(
         reason,
-        // 渡された項目の誤り。項目の名前で示す
-        Missing(_) | Unfit(_) | MalformedOrigin | OriginNotAllowed | NotReady(_) | CriteriaUnmet
-            // 操作する人と読む相手の誤り
-            | PersonByEnvironment | OtherActor | OtherReader | ReaderNotAllowed | Retired
-            | ProxyNotAllowed | ConversationUnreadable | NeedsPerson | NeedsPersonToLoosen
-            | NeedsPersonToLink | AutomationCannotDecide | AskedOnly | AskerCannotConclude
-            | PermitNotAllowed | PermitRecorder
-            // 渡された対象がないか、送れない
-            | NotFound | Withheld
+        // 操作する人、読む相手、発端の渡し方の誤り。対象を見る前に断る
+        Missing(Input::As | Input::Source) | PersonByEnvironment | OtherActor | OtherReader
+            | ReaderNotAllowed | Retired | ProxyNotAllowed | ConversationUnreadable
             // 妨げになる相手が送れなければ、あることを示さない
             | StillWaiting | ChildrenOpen | RunsLeft | AlreadyCorrected | OwnResult
             | ChildNotAchieved | EvidenceNotAccepted | EvidenceLost

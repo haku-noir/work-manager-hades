@@ -6,7 +6,7 @@ mod common;
 
 use std::fs::{self, File};
 
-use common::world::{self, World};
+use common::world::World;
 use common::{Place, contract};
 use serde_json::{Value, json};
 
@@ -415,6 +415,15 @@ fn a_report_with_a_new_artifact_matches_the_example() {
     same(&place, &example("run-report.succeeded"));
 }
 
+/// 引き受けた後に版が変わったTaskへの、直接の報告（WMH-1）
+#[test]
+fn direct_reports_match_the_examples() {
+    let place = Place::new();
+    World::full(&place);
+    same(&place, &example("run-report.version-changed"));
+    same(&place, &example("run-report.old-version"));
+}
+
 #[test]
 fn artifacts_match_the_examples() {
     let place = Place::new();
@@ -496,80 +505,30 @@ fn searches_match_the_examples() {
     ] {
         same(&place, &example(name));
     }
-    // 例の誤り1。結んだ分の更新番号が、世界に入っていない。直った束では、世界を作るときに結ぶ
-    if !world::links_film() {
-        let lead = world::reference("L");
-        for (from, to) in world::FILM_LINKS {
-            let [from, film] = [from, "A3"].map(world::reference);
-            let to = format!("{film}@{to}");
-            let args = [&from, "--as", &lead, "--to", &to, "--role", "related"];
-            let own = place.with(&[("WMH_FOR", "ai:claude")]);
-            own.ok("link add", &args, None);
-        }
-    }
     same(&place, &example("links.range"));
-    // 例の誤り2。第2版で足した資料の違いが、例にない
-    let mut example = example("diff.task");
-    let changes = example["stdout"]["data"]["changes"].as_array_mut().unwrap();
-    if changes.len() == 1 {
-        let to = format!("{}@2", world::reference("N1"));
-        changes.push(json!({"field": "inputs", "before": [], "after": [to]}));
-    }
-    same(&place, &example);
+    same(&place, &example("diff.task"));
 }
 
-/// 例の誤り3。残りの件数と頁の切れ目が、例の世界の中身と合わない。直った束では、そのまま比べる
 #[test]
 fn a_thread_is_looked_up_like_the_example() {
     let place = Place::new();
     World::full(&place);
-    let example = example("links.thread");
-    if example["stdout"]["more"]["limited"] != 9 {
-        return same(&place, &example);
-    }
-    let got = play(&place, &example);
-    assert_eq!(got["data"]["ref"], example["stdout"]["data"]["ref"]);
-    let items = got["data"]["items"].as_array().unwrap();
-    let last = items[1]["ref"].as_str().unwrap();
-    let next = got["more"]["next"].as_str().unwrap();
-    assert!(last.contains(next), "{last} {next}");
-    assert_eq!(
-        items.len() + got["more"]["limited"].as_u64().unwrap() as usize,
-        27
-    );
+    same(&place, &example("links.thread"));
 }
 
 #[test]
 fn work_at_hand_matches_the_examples() {
     let place = Place::new();
     World::full(&place);
-    for name in ["next.worker", "brief.goal"] {
+    for name in [
+        "next.worker",
+        "next.lead",
+        "brief.task",
+        "brief.goal",
+        "brief.task-inputs",
+    ] {
         same(&place, &example(name));
     }
-    // 確定した問いも、`related` に入る。例に載っていなければ、足して比べる
-    let mut task = example("brief.task");
-    let related = &mut task["stdout"]["data"]["sections"]["related"];
-    let items = related["items"].as_array_mut().unwrap();
-    if !items.iter().any(|own| own["role"] == "question") {
-        let own = common::world::own("Q7");
-        let on = format!("{}@1", common::world::reference("Q7"));
-        items.push(
-            json!({"ref": on, "title": own["title"], "state": "resolved", "role": "question"}),
-        );
-        related["bytes"] = related["items"].to_string().len().into();
-    }
-    same(&place, &task);
-    // まだTaskのない目標も返す。例に載っていなければ、ここで確かめ、ほかを例と比べる
-    let mut lead = example("next.lead");
-    if lead["stdout"]["data"]["goals"] == json!([]) {
-        let goal = |key: &str| {
-            let own = common::world::own(key);
-            json!({"ref": format!("{}@1", common::world::reference(key)), "title": own["title"],
-                   "rev": own["rev"], "message": "まだTaskがない。次の手を決める"})
-        };
-        lead["stdout"]["data"]["goals"] = json!(["G7", "G6"].map(goal));
-    }
-    same(&place, &lead);
 }
 
 /// 番の並びは、約束では決まっていない。種類と参照の順に並べ直して比べる
@@ -607,15 +566,7 @@ fn reports_are_shown_as_in_the_examples() {
 fn tasks_are_shown_as_in_the_examples() {
     let place = Place::new();
     World::full(&place);
-    // 資料の状態は、例に載っていなければ、足して比べる
-    let mut task = example("show.task");
-    let inputs = &mut task["stdout"]["data"]["items"][0]["detail"]["inputs"];
-    for own in inputs.as_array_mut().unwrap() {
-        if own.get("state").is_none() {
-            own["state"] = "current".into();
-        }
-    }
-    same(&place, &task);
+    same(&place, &example("show.task"));
     same(&place, &example("show.task-accepted"));
 }
 
@@ -749,14 +700,6 @@ fn a_closed_object_is_told_like_the_example() {
     let from = format!(":{start}");
     let mut got = play(&place, &replaced(&wanted, &[(":412", &from)]));
     let mut wanted = wanted["stdout"].clone();
-    // 例の誤り4。報告を閉じると、報告に挙げた成果物にも伝わる。例の位置は4件分進むが、この1件が載って
-    // いない。直った束では、そのまま比べる
-    if items.len() == 3 {
-        let made = got["data"]["items"].as_array_mut().unwrap().remove(2);
-        let artifact = common::world::reference("A1");
-        assert_eq!(made["type"], "visibility");
-        assert_eq!(made["ref"], format!("{artifact}@2"));
-    }
     for own in [&mut got, &mut wanted] {
         own["data"]["position"] = Value::Null;
         let items = own["data"]["items"].as_array_mut().unwrap();
@@ -883,6 +826,8 @@ fn acceptance_matches_the_examples() {
     let place = Place::new();
     World::full(&place);
     same(&place, &example("task-return.ok"));
+    // 差し戻された後の、担当の番
+    same(&place, &example("next.returned"));
 }
 
 /// 例の履歴には、題と権利の直しが載っていないので、ほかの種類だけを比べる
@@ -1055,6 +1000,7 @@ fn goals_are_shown_as_in_the_examples() {
     let place = Place::new();
     World::full(&place);
     same(&place, &example("show.goal"));
+    same(&place, &example("show.goal-achieved"));
     // WMH-25
     same(&place, &example("show.goal-assessed-by-proxy"));
     let example = example("goal-achieve.unmet");
@@ -1191,6 +1137,19 @@ fn restores_match_the_examples() {
     let (got, expected) = play_restore("backup-restore.by-agent");
     assert_eq!(got, expected);
 
+    let tried = |name: &str, answer: (Value, Value)| {
+        let (mut got, mut expected) = answer;
+        for own in [&mut got, &mut expected] {
+            own["op"] = Value::Null;
+            for part in ["backup", "reapplied"] {
+                assert!(own["data"][part].take().is_object(), "{name}");
+            }
+        }
+        assert_eq!(got, expected, "{name}");
+    };
+    let name = "backup-restore.tried";
+    tried(name, play_restore(name));
+
     let (got, expected) = play_restore("backup-restore.ok");
     assert_eq!(got["ok"], true, "{got}");
     let (own, wanted) = (&got["data"], &expected["data"]);
@@ -1199,15 +1158,7 @@ fn restores_match_the_examples() {
         (&wanted["numbers"], &json!(id))
     );
     assert_eq!(own["reapplied"], json!({"visibility": 0, "redacted": 0}));
-    // `complete` は、WMHが足した項目
-    let keys = |own: &Value| {
-        let all = own
-            .as_object()
-            .unwrap()
-            .keys()
-            .filter(|own| *own != "complete");
-        all.cloned().collect::<Vec<_>>()
-    };
+    let keys = |own: &Value| own.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
     assert_eq!((keys(own), &own["complete"]), (keys(wanted), &json!(true)));
     let previous = own["previous_place"].as_str().unwrap();
     assert!(previous.starts_with("backups/wmh-") && previous.ends_with(".sqlite3"));
@@ -1248,6 +1199,10 @@ fn restores_match_the_examples() {
         .as_str()
         .unwrap();
     let args = ["--as", person.as_str(), "--backup", latest];
+    let dry = [&args[..], &["--dry-run"]].concat();
+    let name = "backup-restore.tried-broken";
+    let wanted = even(example(name)["stdout"].clone());
+    tried(name, (even(human.ok("backup restore", &dry, None)), wanted));
     let got = even(human.ok("backup restore", &args, None));
     let (own, wanted) = (&got["data"], &expected["data"]);
     assert_eq!(

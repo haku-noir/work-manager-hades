@@ -7,11 +7,11 @@ use serde_json::{Value, json};
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj, Ref, Spot};
 use wmh_rules::reject::Reason;
-use wmh_rules::{Audience, Reader, View, audience_of, caller, readable};
+use wmh_rules::{Audience, Reader, audience_of, caller};
 use wmh_store::{DbView, Used};
 
 use super::list::Paging;
-use super::page::{Item, Page, broken, head, versions};
+use super::page::{Item, Page, broken, given, head, versions};
 use super::parse;
 use crate::call::Call;
 use crate::refusal::Refusal;
@@ -145,13 +145,10 @@ fn search(view: &DbView, reader: &Reader, asked: &Ref) -> Result<(Vec<Found>, us
     let mut now = None;
     let mut uses = Vec::new();
     if let Ref::Wmh(obj, version, _) = asked {
-        let object = view.object(*obj)?.ok_or(Reason::NotFound)?;
-        if !readable(view, &object, reader)? {
-            return Err(Reason::Withheld.into());
-        }
+        let object = given(view, reader, *obj)?;
         let own = versions(&object);
         if version.is_some_and(|version| version.number() > own.used) {
-            return Err(Reason::NotFound.into());
+            return Err(Refusal::on(Reason::NotFound, *obj, *version));
         }
         now = own.now;
         if obj.kind == Kind::Doc {

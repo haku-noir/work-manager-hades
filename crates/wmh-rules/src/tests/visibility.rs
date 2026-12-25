@@ -935,9 +935,10 @@ fn wmh_17_withheld_targets_come_first() {
         targets: vec![(seen.into(), None), (secret.into(), None)],
         ..one.clone()
     };
-    for (op, refs) in [(one, vec![]), (two, vec![(secret.into(), None)])] {
+    let refs = vec![(secret.into(), None)];
+    for op in [one, two] {
         let reject = refused(world.decide(&request, &Op::Visibility(op)));
-        assert_eq!((reject.reason, reject.refs), (Reason::Withheld, refs));
+        assert_eq!((reject.reason, &reject.refs), (Reason::Withheld, &refs));
     }
 }
 
