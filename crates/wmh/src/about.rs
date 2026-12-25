@@ -235,6 +235,12 @@ const EACH: &[(&str, &str, &str)] = &[
     ("changes", "after", "位置。前の返事の position"),
 ];
 
+/// 共通の指定 `name` の説明。同じ名前の項目がある操作でも、指定の方を示す
+pub fn about_option(name: &str) -> &'static str {
+    let own = COMMON.iter().find(|own| own.0 == name);
+    own.map(|own| own.1).unwrap_or_default()
+}
+
 /// `op` の項目か指定 `name` の説明。なければ空
 pub fn about(op: &str, name: &str) -> &'static str {
     let each = EACH.iter().find(|own| (own.0, own.1) == (op, name));

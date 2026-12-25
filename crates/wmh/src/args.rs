@@ -5,7 +5,7 @@ use std::ffi::{OsStr, OsString};
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 
-use crate::about::about;
+use crate::about::{about, about_option};
 use crate::ops::{OPERATIONS, Operation, Refs, Run, no_target};
 use crate::refusal::Refusal;
 use crate::reply::SPACE;
@@ -144,6 +144,13 @@ fn command() -> Command {
     root
 }
 
+/// その操作で使える、共通の指定か
+fn is_common(operation: &Operation, name: &str) -> bool {
+    let (options, switches) = common(operation);
+    let mut all = options.iter().chain(switches).chain(&GLOBAL);
+    all.any(|own| *own == name)
+}
+
 fn switch(name: &'static str) -> Arg {
     Arg::new(name).long(name).action(ArgAction::SetTrue)
 }
@@ -232,9 +239,13 @@ fn demand(operation: &Operation, name: &str, json: bool) -> Option<String> {
     })
 }
 
-/// 使い方に出す説明。必ず要るものには、その印を付ける
+/// 使い方に出す説明。必ず要るものには、その印を付ける。項目と同じ名前の共通の指定があれば、JSONでだけ渡せる
+/// 項目だけを、項目の方とみなす
 fn told(operation: &Operation, name: &str, json: bool) -> String {
-    let own = about(operation.name, name);
+    let own = match !json && is_common(operation, name) {
+        true => about_option(name),
+        false => about(operation.name, name),
+    };
     match demand(operation, name, json) {
         Some(demand) => format!("{own}。{demand}"),
         None => own.into(),
@@ -472,6 +483,38 @@ mod tests {
         for flag in OPERATIONS.iter().flat_map(|own| own.flags) {
             assert!(!others.contains(flag), "{flag}");
         }
+    }
+
+    /// 使い方の `--名前` の行は、同じ名前の項目がある操作でも、共通の指定の説明になる
+    #[test]
+    fn a_common_option_is_never_explained_as_an_item() {
+        let mut same = Vec::new();
+        for operation in OPERATIONS {
+            let (options, switches) = common(operation);
+            for name in options.iter().chain(switches).chain(&GLOBAL) {
+                let told = told(operation, name, false);
+                assert!(
+                    told.starts_with(about_option(name)),
+                    "{} --{name}: {told}",
+                    operation.name
+                );
+                let items = [
+                    operation.texts,
+                    operation.numbers,
+                    operation.flags,
+                    operation.only_json,
+                    operation.options,
+                ];
+                if items.concat().contains(name) {
+                    same.push((operation.name, *name));
+                }
+            }
+        }
+        // 名前の重なりは、引数では渡せない項目にだけある
+        assert_eq!(same, [("artifact integrated", "as")]);
+        let own = OPERATIONS.iter().find(|own| own.name == same[0].0).unwrap();
+        assert!(own.only_json.contains(&"as"));
+        assert!(usage(own).contains("--as <値>") && usage(own).contains("操作する人"));
     }
 
     #[test]
