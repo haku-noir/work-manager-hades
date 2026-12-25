@@ -9,18 +9,25 @@ use super::contract;
 /// 注記だけの書き方
 const NOTES: [&str; 1] = ["description"];
 
-/// 約束の形にないが、足している、`detail` の項目
-const ADDED: [&str; 1] = ["group_title"];
+/// 約束の形にないが、足している項目。並びの番号は除いて書く
+const ADDED: [&str; 9] = [
+    // 今のDBが読めなくても、この控えの後のことを当て直せるかと、控えの場所で起きたこと
+    "$.data.backups.reapplicable",
+    "$.data.troubles",
+    // 読む相手に送れずに伏せた項目の名前。`brief`、`diff`、`next`、`inbox`、`changes`、`history`
+    "$.data.hidden",
+    "$.data.tasks.hidden",
+    "$.data.items.hidden",
+    "$.data.events.hidden",
+    // 代理の記録を、本人が確かめたか（WMH-25）
+    "$.data.events.proxy",
+    "$report.returned.proxy",
+    // `actor list` で分けたもの。約束の文にはある
+    "$.data.restricted",
+];
 
 /// 返事の全体が、`op` の形と、終了コードの表に合うか
 pub fn check(op: &str, reply: &Value, exit: i32) {
-    // 戻す操作を試したときの位置は、まだ決まらないので `null`。約束の形は、文字だけを認める
-    let mut tried = reply.clone();
-    if op == "backup restore" && tried["data"]["resync"] == true {
-        assert_eq!(tried["data"]["position"].take(), Value::Null);
-        tried["data"]["position"] = "まだ決まらない".into();
-    }
-    let reply = &tried;
     let (schema, ops) = (
         contract("wmh-io/wmh.schema.json"),
         contract("wmh-io/ops.json"),
@@ -59,13 +66,13 @@ pub fn check(op: &str, reply: &Value, exit: i32) {
                     .next()
                     .unwrap();
                 let shape = &defs[format!("detail_{kind}")];
-                compare(&item["detail"], shape, defs, "$.detail", &mut found);
-                // 書き漏れと、約束にない項目を見つける
-                let known = shape["properties"].as_object().unwrap();
-                let extra = item["detail"].as_object().unwrap().keys();
-                let extra =
-                    extra.filter(|key| !known.contains_key(*key) && !ADDED.contains(&key.as_str()));
-                found.extend(extra.map(|key| format!("約束にない項目: {key}")));
+                compare(
+                    &item["detail"],
+                    shape,
+                    defs,
+                    &format!("${kind}"),
+                    &mut found,
+                );
             }
         }
     }
@@ -88,14 +95,13 @@ fn compare(value: &Value, shape: &Value, defs: &Value, at: &str, found: &mut Vec
                 return compare(value, &defs[name], defs, at, found);
             }
             "anyOf" => {
-                let fits = own.as_array().unwrap().iter().any(|shape| {
+                let all = own.as_array().unwrap().iter().map(|shape| {
                     let mut inner = Vec::new();
                     compare(value, shape, defs, at, &mut inner);
-                    inner.is_empty()
+                    inner
                 });
-                if !fits {
-                    wrong(found, at, &format!("どの形にも合わない: {value}"));
-                }
+                // 最も近い形との違いを示す
+                found.extend(all.min_by_key(Vec::len).unwrap());
             }
             "const" if value != own => wrong(found, at, "決まった値ではない"),
             "enum" if !own.as_array().unwrap().contains(value) => wrong(found, at, "選べない値"),
@@ -160,7 +166,13 @@ fn compare(value: &Value, shape: &Value, defs: &Value, at: &str, found: &mut Vec
                         continue;
                     }
                     match own {
-                        Value::Bool(true) => {}
+                        // 書き漏れと、約束にない項目を見つける
+                        Value::Bool(true) => {
+                            let place = plain(&format!("{at}.{name}"));
+                            if !ADDED.contains(&place.as_str()) {
+                                found.push(format!("約束にない項目: {place}"));
+                            }
+                        }
                         Value::Bool(false) => found.push(format!("{at}: 知らない項目 {name}")),
                         shape => compare(value, shape, defs, &format!("{at}.{name}"), found),
                     }
@@ -178,6 +190,13 @@ fn compare(value: &Value, shape: &Value, defs: &Value, at: &str, found: &mut Vec
             other => panic!("知らない書き方: {other}"),
         }
     }
+}
+
+/// 並びの番号を除いた所
+fn plain(at: &str) -> String {
+    at.split('[')
+        .map(|own| own.split_once(']').map_or(own, |own| own.1))
+        .collect()
 }
 
 fn wrong(found: &mut Vec<String>, at: &str, why: &str) {

@@ -701,7 +701,7 @@ impl<'a, 'b> Page<'a, 'b> {
         let more = json!({
             "task_version": own.task_version.number(), "report": report,
             "artifacts": self.artifacts(&own.artifacts)?, "meets_current": own.meets_current,
-            "own_result": own.own_result, "by_entrusted": own.by_entrusted, "withdrawn": null,
+            "own_result": own.own_result, "by_entrusted": own.by_entrusted,
             "note": self.text("acceptance", own.note)?,
         });
         merge(&mut value, more);

@@ -50,14 +50,6 @@ pub fn own(key: &str) -> &'static Value {
     own
 }
 
-/// 映像に結ぶ文書と、結ぶ版と箇所
-pub const FILM_LINKS: [(&str, &str); 2] = [("N5", "2#t=500-520"), ("N4", "1#t=505-515")];
-
-/// 例の世界の文書の更新番号に、映像へ結んだ分が入っているか
-pub fn links_film() -> bool {
-    own("N5")["rev"] == 2
-}
-
 /// 例の対象の参照。版は付けない
 pub fn reference(key: &str) -> String {
     obj(key).to_string()
@@ -382,17 +374,16 @@ impl World {
             self.doc(key);
         }
         self.film();
-        for (from, place) in FILM_LINKS {
-            if links_film() {
-                let link = LinkStep {
-                    from: obj(from),
-                    expect: None,
-                    to: Ref::parse(&format!("{}@{place}", obj("A3"))).unwrap(),
-                    role: LinkRole::Related,
-                };
-                let minute = own(from)["updated"].as_u64().unwrap();
-                self.plain("L", minute, Op::LinkAdd(link));
-            }
+        // 映像に結ぶ文書と、結ぶ版と箇所
+        for (from, place) in [("N5", "2#t=500-520"), ("N4", "1#t=505-515")] {
+            let link = LinkStep {
+                from: obj(from),
+                expect: None,
+                to: Ref::parse(&format!("{}@{place}", obj("A3"))).unwrap(),
+                role: LinkRole::Related,
+            };
+            let minute = own(from)["updated"].as_u64().unwrap();
+            self.plain("L", minute, Op::LinkAdd(link));
         }
         for key in ["G1", "G2", "G3", "G4", "G5", "G6", "G7"] {
             self.goal(key);

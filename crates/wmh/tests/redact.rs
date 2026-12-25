@@ -107,6 +107,27 @@ fn redacting_matches_the_examples() {
     assert_eq!(holding(&place), 0);
 }
 
+/// 消した後に、同じ文字列がまた書かれたら、同じ操作IDで送り直しても消さない（WMH-10）
+#[test]
+fn a_resend_after_new_writing_matches_the_example() {
+    let place = Place::new();
+    World::full(&place);
+    let name = "redact.op-mismatch";
+    let example = contract(&format!("wmh-io/examples/{name}.json"));
+    let argv = example["argv"].as_array().unwrap()[1..].iter();
+    let argv: Vec<&str> = argv.map(|own| own.as_str().unwrap()).collect();
+    let play = || {
+        hide(&place, SECRET);
+        place.with(&HUMAN).reply("redact", &argv, Some(SECRET))
+    };
+    assert_eq!(play()["ok"], true);
+    let (mut got, mut wanted) = (play(), example["stdout"].clone());
+    for own in [&mut got, &mut wanted] {
+        assert!(own["error"]["message"].take().is_string());
+    }
+    assert_eq!(got, wanted);
+}
+
 /// 短い文字列は、件数を渡したときだけ消す
 #[test]
 fn a_short_string_matches_the_examples() {
