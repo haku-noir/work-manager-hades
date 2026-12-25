@@ -54,9 +54,17 @@ impl Call {
     }
 
     pub fn run(&self) -> Result<Reply, Refusal> {
+        let changes = matches!(self.args.operation.run, Run::Change(_) | Run::ChangeEach(_));
+        // 起票と依頼のように、二つを一度にする操作でも、片方だけが残ることはない（WMH-12）。混んでいたときや
+        // 失敗したときは、保存したかを言い切れないので示さない
+        let refused = |own: &Refusal| own.code != "op_mismatch" && own.exit_code() <= 2;
         self.work()
             .map(|own| Reply {
                 tried: self.args.has("dry-run"),
+                ..own
+            })
+            .map_err(|own| Refusal {
+                kept: changes && refused(&own),
                 ..own
             })
     }

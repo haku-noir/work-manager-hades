@@ -137,6 +137,9 @@ impl Refusal {
                 let _ = write!(out, "\n  {label}: {all}");
             }
         }
+        if self.kept {
+            out += "\n  何も保存していない";
+        }
         plain(&out)
     }
 }

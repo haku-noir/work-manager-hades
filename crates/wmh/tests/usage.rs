@@ -1146,6 +1146,42 @@ fn people_see_what_they_need_and_where_the_rest_is() {
     }
 }
 
+/// 二つを一度にする操作を断ったら、どちらも残らず、そのことを示す（WMH-12）
+#[test]
+fn wmh_12_refused_changes_say_that_nothing_is_saved() {
+    let (place, person, agent) = team();
+    let own = place.with(&[("WMH_FOR", "ai:claude"), ("WMH_ACTOR", &agent)]);
+    let told = |args: &[&str]| {
+        let own = own.run(args, None);
+        assert_ne!(own.code, 0);
+        own.stderr
+    };
+    let kept = "何も保存していない";
+    let add = [
+        "task",
+        "add",
+        "--title",
+        "題",
+        "--purpose",
+        "目的",
+        "--ready",
+    ];
+    assert!(told(&add).contains(kept));
+    let ask = json!({"questions": [
+        {"kind": "decide", "to": person, "title": "一", "text": "一"},
+        {"kind": "decide", "title": "二", "text": "二"},
+    ], "group_title": "組"});
+    fs::write(place.dir.join("ask.json"), ask.to_string()).unwrap();
+    assert!(told(&["question", "ask", "--input", "ask.json"]).contains(kept));
+    for kind in ["task", "question"] {
+        let all = own.ok("list", &[kind], None);
+        assert_eq!(all["data"]["items"], json!([]), "{kind}");
+    }
+    // 読む操作では、言うまでもない
+    let missing = "wmh:task/01QAP8QZ00YYPN7BZNJT28ZW04";
+    assert!(!told(&["brief", missing]).contains(kept));
+}
+
 /// 断った後にできない操作は、次にできることに挙げない。足りないものは、渡し方まで示す
 #[test]
 fn refusals_tell_only_what_can_be_done_next() {

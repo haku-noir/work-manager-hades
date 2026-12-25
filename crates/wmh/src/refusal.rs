@@ -27,6 +27,8 @@ pub struct Refusal {
     pub refs: Vec<String>,
     /// 領域が決まる前に断ったか。返事の `space` を `null` にする
     pub before_space: bool,
+    /// 変更を断り、何も保存していないと、人向けの文で示すか
+    pub kept: bool,
 }
 
 impl Refusal {
@@ -39,6 +41,7 @@ impl Refusal {
             next: Vec::new(),
             refs: Vec::new(),
             before_space: false,
+            kept: false,
         }
     }
 
