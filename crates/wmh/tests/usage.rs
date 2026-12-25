@@ -2152,6 +2152,27 @@ fn reading_and_waiting_do_not_take_the_lock() {
     );
 }
 
+/// 読むだけの操作を並べても、待つ上限が0でも、`busy` にならない。SQLiteは、開いた後の最初の読み込みと、最後の
+/// 接続を閉じるときに、短く鍵を取る
+#[test]
+fn reading_side_by_side_is_never_busy() {
+    let (place, person, _) = team();
+    let conf = place.dir.join("conf");
+    fs::create_dir_all(&conf).unwrap();
+    fs::copy(place.config().join("cosmos.toml"), conf.join("cosmos.toml")).unwrap();
+    fs::write(conf.join("wmh.toml"), "lock_wait_seconds = 0\n").unwrap();
+    let quick = place.with(&HUMAN).set("WMH_CONFIG", conf.to_str().unwrap());
+    std::thread::scope(|scope| {
+        for _ in 0..6 {
+            scope.spawn(|| {
+                for _ in 0..15 {
+                    quick.ok("resolve", &[&person, "--as", &person], None);
+                }
+            });
+        }
+    });
+}
+
 /// WMH-17、39。送れない対象の変化は件数だけを示す。公開範囲の変化は、送れなくなったものも参照を示す。
 /// 発端のパスは、それを書いた対象を送れるときだけ出し、AIには、制限のあるものも出さない
 #[test]

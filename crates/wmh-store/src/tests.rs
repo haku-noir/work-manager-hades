@@ -12,7 +12,7 @@ use rusqlite::{Connection, OpenFlags};
 use crate::common::TempDir;
 use crate::lock::wait_until;
 use crate::stop::{self, REACHED, STOP_AT, interrupt};
-use crate::store::{APPLICATION_ID, configure, connect};
+use crate::store::{APPLICATION_ID, READ_WAIT, configure, connect};
 use crate::{
     ChangeError, CosmosFile, DataRoot, Places, SCHEMA_VERSION, Settings, Store, StoreError,
 };
@@ -47,6 +47,37 @@ fn store(root: &Path, lock_wait: Duration) -> Store {
 /// 待たされるはずのない所で使う。上限が長いので、待てば時間で分かる
 fn patient(root: &Path) -> Store {
     store(root, Duration::from_secs(60))
+}
+
+/// 読むだけの接続は、待つ上限が0でも、SQLiteが短く取る鍵が空くのを、少し待つ。書く接続は待たない
+#[test]
+fn reading_waits_a_little_whatever_the_setting() {
+    let dir = TempDir::new("read-wait");
+    let root = dir.join("root");
+    init(&patient(&root), GENERATION).unwrap();
+    let store = store(&root, Duration::ZERO);
+    let held = || {
+        let conn = Connection::open(&store.db).unwrap();
+        let sql = "PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT";
+        conn.execute_batch(sql).unwrap();
+        conn
+    };
+    let read = || store.read(|_| Ok::<_, StoreError>(()));
+    let (conn, begun) = (held(), Instant::now());
+    let own = store.open_to_write(Instant::now()).map(drop);
+    assert_eq!(own, Err(StoreError::Busy));
+    assert!(begun.elapsed() < READ_WAIT / 2, "{:?}", begun.elapsed());
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            std::thread::sleep(READ_WAIT / 4);
+            drop(conn);
+        });
+        assert_eq!(read(), Ok(()));
+    });
+    // 空かなければ、いつまでも待たずに断る
+    let (_conn, begun) = (held(), Instant::now());
+    assert_eq!(read(), Err(StoreError::Busy));
+    assert!(begun.elapsed() >= READ_WAIT / 2, "{:?}", begun.elapsed());
 }
 
 /// 最初の管理者だけがいるDBを作る。呼ぶたびに、違う操作になる

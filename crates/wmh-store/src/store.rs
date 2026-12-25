@@ -33,6 +33,9 @@ pub(crate) const DB: &str = "wmh.sqlite3";
 const REPLACING: &str = "replacing.json";
 /// DBの本体と、SQLiteが隣に作るファイルの、名前の終わり
 pub(crate) const ENDS: [&str; 4] = ["", "-journal", "-wal", "-shm"];
+/// 読むだけの接続が待つ上限の、下限。SQLiteは、接続を開いた後の最初の読み込みと、最後の接続を閉じるときに、
+/// 短く鍵を取る。読む操作を並べるだけでも当たるので、設定が0でも、ここまでは待つ
+pub(crate) const READ_WAIT: Duration = Duration::from_secs(1);
 /// 作っている途中のDBの名前の、世代の前の部分
 const UNFINISHED: &str = "wmh.sqlite3.init-";
 
@@ -190,7 +193,7 @@ impl Store {
         Instant::now() + self.wait
     }
 
-    /// 一つの時点の内容を読む。鍵は取らない。
+    /// 一つの時点の内容を読む。鍵は取らない。`deadline` が早くても、[`READ_WAIT`] までは待つ。
     ///
     /// DBの本体、WAL、ジャーナルは、どんな形のDBでも変えない（WMH-38）。先頭を見て、
     /// 知らない形なら開かない。開くときも読むだけの接続にし、閉じるときにWALを反映しない
@@ -200,6 +203,7 @@ impl Store {
         read: impl FnOnce(&Transaction) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
         self.check_files()?;
+        let deadline = deadline.max(Instant::now() + READ_WAIT);
         let mut conn = connect(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY, deadline)?;
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
         let tx = conn.transaction()?;
