@@ -83,7 +83,10 @@ impl<V: View> Desk<'_, V> {
             for run in runs {
                 refs.extend(self.shown(run.into())?.then(|| (run.into(), None)));
             }
-            return Err(Reason::RunsLeft.about(refs));
+            return Err(match refs.is_empty() {
+                true => Reason::HiddenBlocks.stop(),
+                false => Reason::RunsLeft.about(refs),
+            });
         }
 
         // 理由は、指定したTaskにだけ残す。下のTaskは公開範囲が違うことがあるので、写さない

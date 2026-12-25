@@ -727,7 +727,7 @@ fn wmh_4_17_children_come_first() {
     let op = accepting(&world, top);
     assert_eq!(
         why(world.decide(&by(user), &op)),
-        (Reason::ChildrenOpen, vec![])
+        (Reason::HiddenBlocks, vec![top.into()])
     );
     let mut human = by(user);
     human.given.reader_arg = Some(Reader::Human);

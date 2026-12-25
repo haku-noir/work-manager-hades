@@ -449,7 +449,7 @@ fn wmh_17_a_withheld_child_is_cancelled_quietly() {
     deny_ai(&mut world, hidden.into(), "codex");
     let request = for_codex(user);
     let got = world.decide(&request, &cancel(top, &[], false));
-    assert_eq!(why(got), (Reason::RunsLeft, vec![]));
+    assert_eq!(why(got), (Reason::HiddenBlocks, vec![top.into()]));
     let got = world.decide(&request, &cancel(top, &[hidden], true));
     assert_eq!(why(got), (Reason::Withheld, vec![hidden.into()]));
     let outcome = world.run(&request, &cancel(top, &[], true));

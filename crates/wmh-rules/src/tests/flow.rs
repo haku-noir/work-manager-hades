@@ -1229,6 +1229,7 @@ fn every_outcome_happens() {
         "OtherReport",
         "OldVersion",
         "ChildrenOpen",
+        "HiddenBlocks",
         "OwnResult",
         "Missing(Expect)",
         "訂正で置き換える",

@@ -216,6 +216,9 @@ pub enum Reason {
     GoalNotReady(GoalLack),
     /// 今の状態では、その操作ができない。結ぶ相手が、もう終わっているときも同じ。
     WrongState,
+    /// 相手の側から結ばれたものだけが妨げで、どれも、読む相手に送れない。あることを示さないように、答えは
+    /// [`Reason::WrongState`] と少しも変えない（WMH-17）。
+    HiddenBlocks,
     /// 依頼者は、一度決めたら変えられない。
     RequesterFixed,
     /// 動いている実行がある。
@@ -350,7 +353,7 @@ impl Reason {
             Self::Cycle => (Blocked, Some(5), &[]),
             Self::NotReady(_) => (Blocked, Some(18), &[Next::TaskEdit]),
             Self::GoalNotReady(_) => (Blocked, Some(18), &[Next::GoalEdit]),
-            Self::WrongState => (Blocked, Some(18), &[]),
+            Self::WrongState | Self::HiddenBlocks => (Blocked, Some(18), &[]),
             Self::RunActive => (Blocked, Some(2), &[Next::RunSettle]),
             Self::AlreadyRunning => (Blocked, Some(19), &[Next::RunReport, Next::RunSettle]),
             Self::StillWaiting | Self::NothingToIntegrate => (Blocked, Some(15), &[]),

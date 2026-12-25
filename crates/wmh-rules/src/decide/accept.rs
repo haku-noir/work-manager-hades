@@ -241,6 +241,7 @@ impl<V: View> Desk<'_, V> {
             }
         }
         match open {
+            true if refs.is_empty() => Err(Reason::HiddenBlocks.stop()),
             true => Err(Reason::ChildrenOpen.about(refs)),
             false => Ok(()),
         }

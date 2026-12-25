@@ -5,7 +5,7 @@
 
 use wmh_rules::ids::*;
 use wmh_rules::refs::{Kind, Obj};
-use wmh_rules::reject::Stop;
+use wmh_rules::reject::{Reason, Stop};
 use wmh_rules::rows::*;
 use wmh_rules::{
     Conversation, Ending, Given, GoalAchieve, GoalAssess, GoalStep, Ids, Op, QuestionAsk, Reported,
@@ -43,7 +43,8 @@ impl Trial {
     fn can(&mut self, view: &DbView, op: &Op) -> Result<bool, Refusal> {
         match decide(view, &mut self.ids, &self.request, op) {
             Ok(_) => Ok(true),
-            Err(Stop::Reject(_)) => Ok(false),
+            // 送れないものだけが妨げなら、読む相手に見えるもので決める。案内が消えて分かるのを防ぐ（WMH-17）
+            Err(Stop::Reject(own)) => Ok(own.reason == Reason::HiddenBlocks),
             Err(stop) => Err(Stop::<StoreError>::into(stop)),
         }
     }
