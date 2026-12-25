@@ -1752,6 +1752,10 @@ fn wmh_17_no_reply_depends_on_what_is_tied_from_the_other_side() {
     compare(&["fix"], &[&["fixed"]], calls);
 }
 
+/// 状態が合わないときの文。わけを示さずに、次にすることを示す
+const WRONG_STATE: &str = "今の状態では、その操作ができない。\
+    show で今の状態を確かめ、読んだ時から変わっていなければ、人に確かめてください";
+
 /// WMH-17。送れない子だけが妨げなら、断り方は、状態が合わないときと少しも違わない。試すだけでも、同じ
 #[test]
 fn wmh_17_hidden_blockers_look_like_a_wrong_state() {
@@ -1759,7 +1763,7 @@ fn wmh_17_hidden_blockers_look_like_a_wrong_state() {
     let me = own.who(U);
     let wrong = |on: &str| {
         json!({
-            "code": "blocked", "message": "今の状態では、その操作ができない", "refs": [on],
+            "code": "blocked", "message": WRONG_STATE, "refs": [on],
             "rule": "WMH-18",
         })
     };

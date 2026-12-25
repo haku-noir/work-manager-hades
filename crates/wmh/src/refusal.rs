@@ -538,7 +538,12 @@ fn sentence(reason: Reason) -> String {
         Reason::AdminNotPerson => "管理者は人に限る",
         Reason::LastAdmin => "管理者がいなくなる。先に、ほかの人を管理者にしてください",
         Reason::Cycle => "親子か、依存か、文書の置き換えが循環する",
-        Reason::WrongState | Reason::HiddenBlocks => "今の状態では、その操作ができない",
+        // 二つの答えは、少しも変えない。読み直しても変わらないのは、送れないものが妨げのことがあるので、同じ操作を
+        // 繰り返さずに、人に確かめるよう勧める
+        Reason::WrongState | Reason::HiddenBlocks => {
+            "今の状態では、その操作ができない。show で今の状態を確かめ、読んだ時から変わって\
+             いなければ、人に確かめてください"
+        }
         Reason::RequesterFixed => "依頼者は、一度決めたら変えられない",
         Reason::RunActive => "動いている実行がある",
         Reason::AlreadyRunning => "動いている実行があるので、次の実行を始められない",
