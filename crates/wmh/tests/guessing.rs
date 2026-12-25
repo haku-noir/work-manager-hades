@@ -1426,7 +1426,13 @@ fn wmh_17_narrowed_counts_are_not_told() {
     own.give("HT", D, true);
     let [l, k] = [L, K].map(|at| own.who(at));
     let [p, g] = ["P", "G"].map(|name| own.text(name));
-    let ways: [(&str, &[&str]); 9] = [
+    let now = own.see("changes", &[])["data"]["position"].clone();
+    let now = now.as_str().unwrap();
+    let start = format!("{}:0", now.split_once(':').unwrap().0);
+    let ways: [(&str, &[&str]); 12] = [
+        ("changes", &["--type", "created"]),
+        ("changes", &["--after", &start, "--type", "assignment"]),
+        ("changes", &["--after", now, "--type", "answer"]),
         ("list", &["task", "--assignee", &k]),
         ("list", &["task", "--assignee", &l]),
         ("list", &["task", "--state", "in_progress"]),
@@ -1443,12 +1449,45 @@ fn wmh_17_narrowed_counts_are_not_told() {
         let text = own.place.with(&CODEX).run(&text, None).stdout;
         assert!(!text.contains("送れずに省いた件数"), "{text}");
     }
-    for (op, args) in [
-        ("list", &["task"][..]),
+    // 上限、続きの位置、分けずに返す指定は、絞り込みではない
+    let id = own.obj("T3").id.to_string();
+    let ways: [(&str, &[&str]); 6] = [
+        ("list", &["task"]),
+        ("list", &["task", "--limit", "1", "--after", &id]),
+        ("list", &["task", "--show-restricted"]),
         ("list", &["run"]),
-        ("grant list", &[]),
-    ] {
+        ("grant list", &["--limit", "1"]),
+        ("changes", &["--after", &start, "--limit", "200"]),
+    ];
+    for (op, args) in ways {
         assert!(own.count(op, args).as_u64().unwrap() > 0, "{op} {args:?}");
+    }
+}
+
+/// WMH-17。読める文書を置き換えた文書を送れなければ、参照を伏せ、項目の名前を示す
+#[test]
+fn wmh_17_a_hidden_successor_is_not_named() {
+    let mut own = Twin::build(&[]);
+    own.add_doc("Xn", "次の本文", true, vec![]);
+    let next = DocId(own.obj("Xn").id);
+    own.revise("N3", None, Some(next), false);
+    let on = own.text("N3");
+    for (op, args) in [
+        ("show", [on.as_str(), "--as"]),
+        ("resolve", [&on, "--as"]),
+        ("list", ["doc", "--as"]),
+    ] {
+        let got = own.see(op, &[&args[..], &[&own.who(K)]].concat());
+        let mut items = got["data"]["items"].as_array().unwrap().iter();
+        let item = items
+            .find(|own| own["ref"].as_str().unwrap().starts_with(&on))
+            .unwrap();
+        assert_eq!(item["state"], "replaced");
+        assert_eq!(
+            (&item["replaced_by"], &item["hidden"]),
+            (&Value::Null, &json!(["replaced_by"]))
+        );
+        assert!(!got.to_string().contains(&next.0.to_string()), "{op}");
     }
 }
 
@@ -1572,4 +1611,20 @@ fn a_fallen_hidden_ground_ends_the_turn() {
         ];
         assert_eq!(own.see("goal achieve", &args)["error"]["code"], code);
     }
+}
+
+/// 変化を種類で絞ると、件数は示さないが、`limited` に送れないものの分も入るので、読めるものとの差から分かる
+#[test]
+fn typed_changes_can_still_be_counted() {
+    let own = Twin::build(&[]);
+    let now = own.see("changes", &[])["data"]["position"].clone();
+    let start = format!("{}:0", now.as_str().unwrap().split_once(':').unwrap().0);
+    let read = |limit: &str| {
+        let args = ["--after", &start, "--type", "run", "--limit", limit];
+        let got = own.see("changes", &args);
+        assert_eq!(got["more"]["withheld"], Value::Null);
+        let items = got["data"]["items"].as_array().unwrap().len() as u64;
+        (items, got["more"]["limited"].as_u64().unwrap())
+    };
+    assert_eq!((read("1"), read("200")), ((1, 2), (2, 0)));
 }

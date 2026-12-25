@@ -37,7 +37,8 @@ struct Found {
     position: Position,
 }
 
-/// 位置の後の変化。`--after` がなければ、今の位置だけを返す
+/// 位置の後の変化。`--after` がなければ、今の位置だけを返す。種類で絞ったときは、送れないものの件数を示さない
+/// （WMH-17）
 pub fn changes(call: &Call) -> Result<Reply, Refusal> {
     let after = call.args.read("after", Position::parse)?;
     let kinds = call.args.read("type", |own| {
@@ -60,9 +61,10 @@ pub fn changes(call: &Call) -> Result<Reply, Refusal> {
             caller(view, &asked.given)?;
             Ok::<_, Refusal>(view.position()?)
         })?;
-        return Ok(Reply::new(
-            json!({"position": now.to_string(), "items": []}),
-        ));
+        return Ok(Reply {
+            untold: asked.kinds.is_some(),
+            ..Reply::new(json!({"position": now.to_string(), "items": []}))
+        });
     };
     let wait = Duration::from_secs(wait.unwrap_or(0));
     let interval = settings.changes_interval;
@@ -72,6 +74,7 @@ pub fn changes(call: &Call) -> Result<Reply, Refusal> {
     Ok(Reply {
         limited: found.limited,
         withheld: found.withheld,
+        untold: asked.kinds.is_some(),
         next: (found.limited > 0).then(|| position.clone()),
         ..Reply::new(json!({"position": position, "items": found.items}))
     })

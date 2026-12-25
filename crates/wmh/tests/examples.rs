@@ -75,26 +75,70 @@ fn even(mut reply: Value) -> Value {
     reply
 }
 
-/// 絞り込んだ一覧では、送れないものの件数を示さない。例にある件数は、比べない
-fn untold(example: &Value) -> bool {
-    let argv = example["argv"].as_array().unwrap();
-    let has = |name: &str| argv.iter().any(|own| own == name);
-    match example["op"].as_str().unwrap() {
-        "list" => ["--state", "--project", "--goal", "--assignee"]
-            .into_iter()
-            .any(has),
-        "grant list" => has("--to"),
-        _ => false,
+/// 絞り込んで読むので、`withheld` を `null` にする例（WMH-17）。例では、まだ0になっているものがある。ここに挙げた
+/// 例は、0でも `null` でも、返事が `null` であることを確かめる
+const NARROWED: [&str; 9] = [
+    // --state
+    "list.already-limited",
+    "list.paged",
+    "list.reports-for-index",
+    "list.restricted",
+    "list.show-restricted",
+    // --goal と --depth
+    "list.goal-tasks",
+    // --to
+    "grant-list.ok",
+    // --type
+    "changes.acceptance",
+    "changes.visibility",
+];
+
+/// 絞り込んだ例なら、あるはずの `withheld` を `null` にする
+fn narrowed(mut example: Value) -> Value {
+    if NARROWED.contains(&example["name"].as_str().unwrap()) {
+        let withheld = &mut example["stdout"]["more"]["withheld"];
+        assert!([json!(0), Value::Null].contains(withheld));
+        *withheld = Value::Null;
     }
+    example
+}
+
+/// 対象の属性で絞り込んだ例は、すべて一覧にあり、ほかの例は、件数を示す
+#[test]
+fn wmh_17_narrowed_examples_are_listed() {
+    let filters = [
+        (
+            "list",
+            &["--state", "--project", "--goal", "--assignee", "--depth"][..],
+        ),
+        ("grant list", &["--to"]),
+        ("changes", &["--type"]),
+    ];
+    let folder = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../contracts/wmh-io/examples"
+    );
+    let mut found = Vec::new();
+    for file in std::fs::read_dir(folder).unwrap() {
+        let name = file.unwrap().file_name().into_string().unwrap();
+        let own = example(name.strip_suffix(".json").unwrap());
+        let argv = own["argv"].as_array().unwrap();
+        let names = filters.iter().find(|filter| own["op"] == filter.0);
+        let has =
+            names.is_some_and(|own| argv.iter().any(|arg| own.1.iter().any(|name| arg == name)));
+        if has && own["stdout"]["ok"] == true {
+            found.push(own["name"].as_str().unwrap().to_owned());
+        }
+    }
+    found.sort();
+    let mut listed = NARROWED.map(String::from);
+    listed.sort();
+    assert_eq!(found, listed);
 }
 
 fn same(place: &Place, example: &Value) {
     let mut got = play(place, example);
-    let mut example = example.clone();
-    if untold(&example) && got["ok"] == true {
-        assert_eq!(got["more"]["withheld"], Value::Null, "{}", example["name"]);
-        example["stdout"]["more"]["withheld"] = Value::Null;
-    }
+    let example = narrowed(example.clone());
     // 代わりに記録したことの知らせは、例にあるときだけ比べる。付く条件は usage.rs で確かめる
     let unreviewed = |own: &Value| own["code"] == "proxy_unreviewed";
     let warnings = example["stdout"]["warnings"].as_array();
@@ -657,7 +701,7 @@ fn plain_ref(own: &str) -> String {
 fn a_closed_object_is_told_like_the_example() {
     let place = Place::new();
     World::full(&place);
-    let wanted = example("changes.visibility");
+    let wanted = narrowed(example("changes.visibility"));
     let items = wanted["stdout"]["data"]["items"].as_array().unwrap();
     let text = |at: usize, key: &str| items[at][key].as_str().unwrap();
     let human = place.with(&[("WMH_FOR", "human")]);
@@ -780,7 +824,7 @@ fn a_withdrawn_acceptance_matches_the_examples() {
     World::full(&place);
     let from = format!("{}:{}", common::world::GENERATION, position(&place));
     same(&place, &example("task-correct.ok"));
-    let read = example("changes.acceptance");
+    let read = narrowed(example("changes.acceptance"));
     let read = replaced(&read, &[("01QAP30VM0WSGZ9J9NX2JTGCT9:412", &from)]);
     let part = |reply: &Value| {
         let items = reply["data"]["items"].as_array().unwrap().iter();
@@ -790,6 +834,7 @@ fn a_withdrawn_acceptance_matches_the_examples() {
     };
     let got = play(&place, &read);
     assert_eq!(part(&got), part(&read["stdout"]));
+    assert_eq!(got["more"], read["stdout"]["more"]);
     let shown = play(&place, &example("show.task-accepted"));
     assert_eq!(
         shown["data"]["items"][0]["detail"]["acceptance"],
