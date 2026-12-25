@@ -23,6 +23,13 @@ fn refs(own: &Value) -> Vec<String> {
     all.map(|own| own["ref"].as_str().unwrap().into()).collect()
 }
 
+/// 知らせの記号
+fn codes(own: &Value) -> Vec<String> {
+    let all = own.as_array().unwrap().iter();
+    all.map(|own| own["code"].as_str().unwrap().into())
+        .collect()
+}
+
 fn id(own: &str) -> &str {
     own.split_once('/').unwrap().1
 }
@@ -1004,6 +1011,170 @@ fn next_names_the_report_that_was_returned() {
 }
 
 // ---- 渡す仕事 ----
+
+/// `brief` と `show` の資料には、今の状態を付け、適用中でないものを見分けられるようにする。`task check` も
+/// 知らせる。ほかの製品の資料の状態は、分からない（WMH-17）
+#[test]
+fn wmh_17_inputs_come_with_their_state() {
+    let (place, person, agent) = team();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let doc = |state: &str, ai: Value| {
+        let input =
+            json!({"title": format!("文書 {state}"), "body": "本文", "state": state, "ai": ai});
+        human.make("doc add", &me, input)
+    };
+    let (now, old, draft) = (
+        doc("current", open()),
+        doc("current", open()),
+        doc("draft", open()),
+    );
+    let secret = doc("draft", no_codex());
+    let outside = "git:abcdef0@abcdef0:spec.md";
+    let task = |inputs: Value| {
+        let input = json!({"title": "作業", "purpose": "目的", "conditions": ["条件"], "ready": true,
+                           "assignee": agent, "inputs": inputs, "ai": open()});
+        human.make("task add", &me, input)
+    };
+    let at = |own: &str| format!("{own}@1");
+    let all = task(json!([
+        at(&now),
+        at(&old),
+        at(&draft),
+        at(&secret),
+        outside
+    ]));
+    let rows = |env: &[(&str, &str)], op: &str| {
+        let got = place.with(env).ok(op, &[&all, "--as", &agent], None);
+        let own = match op {
+            "brief" => got["data"]["sections"]["inputs"]["items"].clone(),
+            _ => got["data"]["items"][0]["detail"]["inputs"].clone(),
+        };
+        let own = own.as_array().unwrap().iter();
+        let part = |own: &Value| {
+            (
+                own["ref"].as_str().unwrap().to_owned(),
+                own["changed"].clone(),
+                own["state"].clone(),
+            )
+        };
+        own.map(part).collect::<Vec<_>>()
+    };
+    let row = |own: String, changed: Value, state: Value| (own, changed, state);
+    let notes = |env: &[(&str, &str)], on: &str| {
+        let got = place
+            .with(env)
+            .ok("task check", &[on, "--as", &agent], None);
+        codes(&got["data"]["notes"])
+    };
+    let expected = |state: &str| {
+        vec![
+            row(at(&now), json!(false), json!("current")),
+            row(at(&old), json!(false), json!(state)),
+            row(at(&draft), json!(false), json!("draft")),
+            row(at(&secret), json!(false), json!("draft")),
+            row(outside.into(), Value::Null, Value::Null),
+        ]
+    };
+    for op in ["brief", "show"] {
+        assert_eq!(rows(&CLAUDE, op), expected("current"), "{op}");
+    }
+    let only = task(json!([at(&old)]));
+    assert_eq!(notes(&CLAUDE, &only), [""; 0]);
+    // 版を進めずに、別の文書で置き換える
+    let args = [
+        &old,
+        "--as",
+        &person,
+        "--expect",
+        "1",
+        "--replaced-by",
+        &now,
+    ];
+    human.ok("doc revise", &args, None);
+    for op in ["brief", "show"] {
+        assert_eq!(rows(&CLAUDE, op), expected("replaced"), "{op}");
+        // 送れない資料は、状態も示さない
+        let mut seen = expected("replaced");
+        seen.remove(3);
+        assert_eq!(rows(&CODEX, op), seen, "{op}");
+    }
+    assert_eq!(notes(&CLAUDE, &only), ["input_not_current"]);
+    let hidden = task(json!([at(&secret)]));
+    assert_eq!(notes(&CLAUDE, &hidden), ["input_not_current"]);
+    assert_eq!(notes(&CODEX, &hidden), [""; 0]);
+}
+
+/// 確定した問いは、作業からも目標からも、`related` でたどれる。未解決のものは `open_questions` にあり、
+/// 取り下げたものはどちらにもない。送れない問いは、あることも示さない（WMH-17）
+#[test]
+fn wmh_17_settled_questions_are_reached_from_a_brief() {
+    let (place, person, agent) = team();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let goal =
+        json!({"title": "目標", "criteria": [{"text": "条件"}], "assignee": agent, "ai": open()});
+    let goal = human.make("goal add", &me, goal);
+    let task = json!({"title": "作業", "purpose": "目的", "conditions": ["条件"], "assignee": agent, "ai": open()});
+    let task = human.make("task add", &me, task);
+    let ask = |title: &str, ai: Value| {
+        let input = json!({"kind": "decide", "to": person, "title": title, "text": "問い",
+                           "links": [goal, task], "ai": ai});
+        human.make("question ask", &me, input)
+    };
+    let act = |op: &str, on: &str, args: &[&str]| {
+        human.ok(op, &[&[on, "--as", &person], args].concat(), None);
+    };
+    let settle = |on: &str| {
+        act(
+            "question conclude",
+            on,
+            &["--expect", "1", "--text", "答え"],
+        )
+    };
+    let [settled, secret, _, late, gone] = [
+        ("決まった", open()),
+        ("秘密の決定", no_codex()),
+        ("未解決", open()),
+        ("保留", open()),
+        ("取り下げた", open()),
+    ]
+    .map(|(title, ai)| ask(title, ai));
+    settle(&settled);
+    settle(&secret);
+    act("question defer", &late, &["--condition", "後で"]);
+    act("question withdraw", &gone, &["--reason", "不要"]);
+
+    for on in [&task, &goal] {
+        let see = |env: &[(&str, &str)]| {
+            let got = place.with(env).ok("brief", &[on, "--as", &agent], None);
+            let own = got["data"]["sections"]["related"]["items"]
+                .as_array()
+                .unwrap();
+            let own = own.iter().filter(|own| own["role"] == "question").cloned();
+            let titles = got["data"]["sections"]["open_questions"]["items"].clone();
+            let titles = titles.as_array().unwrap().iter();
+            let titles = titles.map(|own| own["title"].as_str().unwrap().to_owned());
+            (
+                own.collect::<Vec<_>>(),
+                titles.collect::<Vec<_>>(),
+                got["data"]["hidden"].clone(),
+            )
+        };
+        let row = |own: &str, title: &str| json!({"ref": format!("{own}@1"), "title": title, "state": "resolved", "role": "question"});
+        let first = row(&settled, "決まった");
+        let (related, open, _) = see(&CLAUDE);
+        assert_eq!(related, [first.clone(), row(&secret, "秘密の決定")]);
+        assert_eq!(open, ["未解決", "保留"]);
+        assert_eq!(see(&CODEX), (vec![first], open, Value::Null));
+    }
+    // 決め直すと、未解決に戻る
+    act("question reopen", &settled, &["--reason", "決め直す"]);
+    let got = place
+        .with(&CODEX)
+        .ok("brief", &[&task, "--as", &agent], None);
+    assert_eq!(got["data"]["sections"]["related"]["items"], json!([]));
+}
 
 /// 値は、入れたもののすべてを合わせたもの。大きさは、約束の数え方で付ける
 #[test]

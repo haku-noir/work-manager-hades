@@ -109,6 +109,21 @@ pub enum State {
 }
 
 impl State {
+    /// 資料として、今も使えるか。採用する前のもの、やめたか置き換えたもの、失われたものは使えない。失敗の記録の
+    /// ように、受入の対象にならない報告（`recorded`）は、事実の資料として使える。
+    pub(crate) fn is_in_use(self) -> bool {
+        match self {
+            Self::Life(own) => own == Life::Active,
+            Self::Goal(own) => matches!(own, GoalState::Active | GoalState::Achieved),
+            Self::Question(own) => own == QuestionState::Resolved,
+            Self::Task(own) => !matches!(own, TaskState::Draft | TaskState::Cancelled),
+            Self::Run(_) => true,
+            Self::Report(own) => matches!(own, ReportState::Accepted | ReportState::Recorded),
+            Self::Artifact(own) => own != Availability::Lost,
+            Self::Doc(own) => own == DocState::Current,
+        }
+    }
+
     /// 種類ごとの、状態の名前から作る。
     pub fn from_name(kind: Kind, name: &str) -> Option<Self> {
         Some(match kind {

@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 const NOT_CALLED: [(&str, &str); 0] = [];
 
 /// 呼ぶが、返事の全体は比べられない例と、比べていない所
-const PARTLY: [(&str, &str); 20] = [
+const PARTLY: [(&str, &str); 22] = [
     ("backup-create.ok", "控えの番号、日時、位置、件数、名前"),
     (
         "backup-create.to-by-person",
@@ -35,6 +35,10 @@ const PARTLY: [(&str, &str); 20] = [
     (
         "changes.acceptance",
         "操作IDと時刻。取り消しは、試験の中で行う",
+    ),
+    (
+        "brief.task",
+        "確定した問い。例に載っていなければ、試験の中で足す",
     ),
     ("changes.more", "残りの件数"),
     ("changes.ok", "位置"),
@@ -59,6 +63,10 @@ const PARTLY: [(&str, &str); 20] = [
     (
         "resolve.lost-version",
         "版と更新番号、時刻。控えから戻すのは、試験の中で行う",
+    ),
+    (
+        "show.task",
+        "資料の状態。例に載っていなければ、試験の中で足す",
     ),
 ];
 

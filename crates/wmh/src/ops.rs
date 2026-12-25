@@ -203,7 +203,7 @@ pub const OPERATIONS: &[Operation] = &[
     ),
     op(
         "brief",
-        "GoalかTaskの、今の仕事。項目ごとに大きさを付ける",
+        "GoalかTaskの、今の仕事。資料の今の状態と、確定した問いも示す。項目ごとに大きさを付ける",
         Run::Read(show::brief),
         Refs::One,
     ),
@@ -412,7 +412,7 @@ pub const OPERATIONS: &[Operation] = &[
     ),
     op(
         "task check",
-        "依頼に足りないものと、気を付けることを示す",
+        "依頼に足りないものと、気を付けること（適用中でない資料など）を示す",
         Run::Read(show::check),
         Refs::One,
     ),

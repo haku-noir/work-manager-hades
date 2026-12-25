@@ -543,9 +543,22 @@ fn a_thread_is_looked_up_like_the_example() {
 fn work_at_hand_matches_the_examples() {
     let place = Place::new();
     World::full(&place);
-    for name in ["next.worker", "brief.task", "brief.goal"] {
+    for name in ["next.worker", "brief.goal"] {
         same(&place, &example(name));
     }
+    // 確定した問いも、`related` に入る。例に載っていなければ、足して比べる
+    let mut task = example("brief.task");
+    let related = &mut task["stdout"]["data"]["sections"]["related"];
+    let items = related["items"].as_array_mut().unwrap();
+    if !items.iter().any(|own| own["role"] == "question") {
+        let own = common::world::own("Q7");
+        let on = format!("{}@1", common::world::reference("Q7"));
+        items.push(
+            json!({"ref": on, "title": own["title"], "state": "resolved", "role": "question"}),
+        );
+        related["bytes"] = related["items"].to_string().len().into();
+    }
+    same(&place, &task);
     // まだTaskのない目標も返す。例に載っていなければ、ここで確かめ、ほかを例と比べる
     let mut lead = example("next.lead");
     if lead["stdout"]["data"]["goals"] == json!([]) {
@@ -594,7 +607,15 @@ fn reports_are_shown_as_in_the_examples() {
 fn tasks_are_shown_as_in_the_examples() {
     let place = Place::new();
     World::full(&place);
-    same(&place, &example("show.task"));
+    // 資料の状態は、例に載っていなければ、足して比べる
+    let mut task = example("show.task");
+    let inputs = &mut task["stdout"]["data"]["items"][0]["detail"]["inputs"];
+    for own in inputs.as_array_mut().unwrap() {
+        if own.get("state").is_none() {
+            own["state"] = "current".into();
+        }
+    }
+    same(&place, &task);
     same(&place, &example("show.task-accepted"));
 }
 

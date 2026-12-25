@@ -130,7 +130,7 @@ fn task(
     all.items("conditions", page.conditions(&def)?);
     let mut inputs = Vec::new();
     for id in &def.inputs {
-        inputs.extend(page.compared("inputs", *id)?);
+        inputs.extend(page.input(*id)?);
     }
     all.items("inputs", inputs);
     let into = page.text("integrate_into", def.integrate_into)?;
@@ -165,6 +165,7 @@ fn task(
     related.extend(from_others(page, "child", view.below(node)?)?);
     let on = view.dependencies(own.id)?.into_iter().map(|own| own.0);
     related.extend(beside(page, "depends_on", on)?);
+    related.extend(settled(page, own.id.into())?);
     related.extend(linked(page, own.id.into())?);
     all.items("related", related);
     Ok(())
@@ -224,6 +225,7 @@ fn goal(
         .partition::<Vec<_>, _>(|on| matches!(on, Node::Goal(_)));
     related.extend(beside(page, "child", goals)?);
     related.extend(from_others(page, "task", tasks)?);
+    related.extend(settled(page, own.id.into())?);
     related.extend(linked(page, own.id.into())?);
     all.items("related", related);
     Ok(())
@@ -306,26 +308,39 @@ fn linked(page: &mut Page, of: Obj) -> Result<Vec<Value>, Refusal> {
     Ok(all)
 }
 
-/// 直接結んだ、まだ決まっていない問い。送れない問いは、あることも示さない。問いの側の結び付きで、
-/// この対象を見ても分からないため（WMH-17）
+/// 直接結んだ、まだ決まっていない問い
 fn questions(page: &mut Page, on: Obj) -> Result<Vec<Value>, Refusal> {
-    let mut all = page.view.linked(on)?;
-    all.retain(|own| own.kind == Kind::Question);
-    all.sort();
     let mut open = Vec::new();
-    for id in all {
-        let Some(Object::Question(own)) = page.view.object(id)? else {
-            return Err(broken());
-        };
-        let unsettled = [QuestionState::Open, QuestionState::Deferred];
-        if !unsettled.contains(&own.now.state) || !page.can_read(id)? {
-            continue;
-        }
-        let mut value = short(page, "open_questions", id)?.ok_or_else(broken)?;
+    for own in asked(page, on, &[QuestionState::Open, QuestionState::Deferred])? {
+        let mut value = short(page, "open_questions", own.id.into())?.ok_or_else(broken)?;
         merge(&mut value, json!({"to": own.to.map(actor_ref)}));
         open.push(value);
     }
     Ok(open)
+}
+
+/// 直接結んだ、確定した問い。引き継いだ担当が、何が決まったかをたどれるようにする。答えは、開いて読む
+fn settled(page: &mut Page, on: Obj) -> Result<Vec<Value>, Refusal> {
+    let all = asked(page, on, &[QuestionState::Resolved])?;
+    beside(page, "question", all.into_iter().map(|own| own.id))
+}
+
+/// 直接結んだ、状態が `states` のどれかの問い。IDの順に並べる。送れない問いは、あることも示さない。問いの側の
+/// 結び付きで、この対象を見ても分からないため（WMH-17）
+fn asked(page: &Page, on: Obj, states: &[QuestionState]) -> Result<Vec<Question>, Refusal> {
+    let mut all = page.view.linked(on)?;
+    all.retain(|own| own.kind == Kind::Question);
+    all.sort();
+    let mut found = Vec::new();
+    for id in all {
+        let Some(Object::Question(own)) = page.view.object(id)? else {
+            return Err(broken());
+        };
+        if states.contains(&own.now.state) && page.can_read(id)? {
+            found.push(own);
+        }
+    }
+    Ok(found)
 }
 
 /// この対象について、`who` が持つ権利。上の対象で任された `answer` は含まない

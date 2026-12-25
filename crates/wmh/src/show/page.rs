@@ -598,7 +598,7 @@ impl<'a, 'b> Page<'a, 'b> {
         let conditions = self.conditions(&def)?;
         let mut inputs = Vec::new();
         for id in &def.inputs {
-            inputs.extend(self.compared("inputs", *id)?);
+            inputs.extend(self.input(*id)?);
         }
         let scope = self.task_scope(own, version, &def)?;
         let goals = view.above(Node::Task(own.id))?.into_iter();
@@ -883,6 +883,22 @@ impl<'a, 'b> Page<'a, 'b> {
             }
             false => title + &end,
         }))
+    }
+
+    /// Taskの資料。[`Page::compared`] に、今の状態を足す。適用中の指示か、もう使わないものかを、見分けられるように
+    /// する。ほかの製品のものは、分からないので `null`
+    pub fn input(&mut self, id: RefId) -> Result<Option<Value>, Refusal> {
+        let Some(mut own) = self.compared("inputs", id)? else {
+            return Ok(None);
+        };
+        own["state"] = match self.view.reference(id)? {
+            Some((.., Ref::Wmh(obj, ..))) => {
+                let now = self.view.object(obj)?.ok_or_else(broken)?;
+                head(&now).state.into()
+            }
+            _ => Value::Null,
+        };
+        Ok(Some(own))
     }
 
     /// 参照と、挙げた後に新しい版ができたか。ほかの製品のものは、分からないので `null`

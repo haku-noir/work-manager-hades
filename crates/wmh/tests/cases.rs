@@ -514,6 +514,23 @@ fn agents_make_a_tool_from_init_to_achievement() {
     ];
     lead.ok("question conclude", &args, None);
 
+    // 担当を替える。引き継いだ担当は、何が決まったかを、`brief` からたどれる
+    let later = join("引き継いだ担当");
+    let to_later = who(&lead, "引き継いだ担当");
+    let args = [&row, "--assignee", &to_later, "--reason", "引き継ぐ"];
+    lead.ok("task edit", &args, None);
+    let worker = later;
+    let own = worker.ok("next", &[], None);
+    let row = plain(own["tasks"][0]["ref"].as_str().unwrap());
+    let brief = worker.ok("brief", &[&row], None);
+    assert_eq!(brief["sections"]["open_questions"]["items"], json!([]));
+    let related = brief["sections"]["related"]["items"].as_array().unwrap();
+    let settled = related
+        .iter()
+        .find(|own| own["role"] == "question")
+        .unwrap();
+    let on = text(&settled["ref"]);
+
     // 答えを読み、作って、報告する
     let shown = worker.ok("show", &[&on], None);
     assert_eq!(shown["items"][0]["state"], "resolved");

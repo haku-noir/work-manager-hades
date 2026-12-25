@@ -76,6 +76,7 @@ names! {
         NotForAllProviders = "not_for_all_providers",
         NoAssignee = "no_assignee",
         InputChanged = "input_changed",
+        InputNotCurrent = "input_not_current",
         DependencyOpen = "dependency_open",
         QuestionOpen = "question_open",
     }
@@ -152,20 +153,28 @@ pub fn check_task<V: View>(
     if own.now.assignee.is_none() {
         notes.push(TaskNote::NoAssignee);
     }
+    let mut inputs = BTreeSet::new();
     for input in &def.inputs {
         let to = view.reference(*input)?.ok_or(Stop::Broken("参照がない"))?;
-        let Ref::Wmh(obj, Some(used), _) = to else {
+        let Ref::Wmh(obj, used, _) = to else {
             continue;
         };
-        // 送れない資料に新しい版があることは、示さない（WMH-17）
-        if let Some(object) = find(view, obj)?
-            && object.item(false).version > Some(used)
-            && readable(view, &object, reader)?
-        {
-            notes.push(TaskNote::InputChanged);
-            break;
+        let Some(object) = find(view, obj)? else {
+            continue;
+        };
+        // 送れない資料のことは、示さない（WMH-17）
+        if !readable(view, &object, reader)? {
+            continue;
+        }
+        let now = object.item(false);
+        if used.is_some() && now.version > used {
+            inputs.insert(TaskNote::InputChanged);
+        }
+        if !now.state.is_in_use() {
+            inputs.insert(TaskNote::InputNotCurrent);
         }
     }
+    notes.extend(inputs);
     // 送れない相手が終わったかどうかは、示さない
     let mut waits = BTreeSet::new();
     for (own, _) in shown_standing(view, reader, id)?.waiting {

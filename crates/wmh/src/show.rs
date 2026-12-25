@@ -122,6 +122,10 @@ pub fn check(call: &Call) -> Result<Reply, Refusal> {
                 TaskNote::NotForAllProviders => limits(&task.now.held.audience.ai),
                 TaskNote::NoAssignee => "担当が決まっていない".into(),
                 TaskNote::InputChanged => "参照する資料に、新しい版がある".into(),
+                TaskNote::InputNotCurrent => {
+                    "参照する資料に、適用中でないもの（採用前、置き換え済み、却下、失われたものなど）がある"
+                        .into()
+                }
                 TaskNote::DependencyOpen => "先のTaskを待っている".into(),
                 TaskNote::QuestionOpen => "問いの答えを待っている".into(),
             };

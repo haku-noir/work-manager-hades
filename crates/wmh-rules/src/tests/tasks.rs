@@ -1815,6 +1815,10 @@ fn check_and_ready_agree() {
 fn wmh_17_check_hides_what_is_withheld() {
     let (mut world, [user, ..]) = team_of_five();
     let doc = world.put_doc(user);
+    set_state(
+        world.objects.get_mut(&doc.into()).unwrap(),
+        State::Doc(DocState::Current),
+    );
     let to = format_ref(doc.into());
     let fields = TaskFields {
         inputs: Some(vec![to]),
@@ -1847,6 +1851,135 @@ fn wmh_17_check_hides_what_is_withheld() {
         panic!()
     };
     assert_eq!((reject.reason, reject.refs), (Reason::Withheld, vec![]));
+}
+
+/// 参照する資料が適用中でなければ、知らせる。新しい版があることとは別に示す。送れない資料のことは、示さない
+/// （WMH-17）
+#[test]
+fn wmh_17_check_tells_which_inputs_are_not_in_use() {
+    let (mut world, [user, ..]) = team_of_five();
+    let doc = world.put_doc(user);
+    let add = TaskAdd {
+        fields: TaskFields {
+            inputs: Some(vec![format_ref(doc.into())]),
+            ..TaskFields::default()
+        },
+        assignee: Some(user),
+        ..draft()
+    };
+    let task = added(&mut world, &by(user), add);
+    let input = world.refs.iter().find(|own| own.1.1 == Role::Input);
+    let input = *input.unwrap().0;
+    let goal = world.put_goal(user, &[]);
+    let other = world.put_fixed_task(user, None, TaskState::Ready);
+    let question = world.put_question(user, user, &[]);
+    let (_, report, artifact) = world.put_report(other, user, &[]);
+
+    use {DocState as D, GoalState as G, QuestionState as Q, ReportState as R, TaskState as T};
+    let cases: [(Obj, Vec<(State, bool)>); 6] = [
+        (
+            doc.into(),
+            D::ALL
+                .iter()
+                .map(|own| (State::Doc(*own), *own == D::Current))
+                .collect(),
+        ),
+        (
+            artifact.into(),
+            Availability::ALL
+                .iter()
+                .map(|own| (State::Artifact(*own), *own != Availability::Lost))
+                .collect(),
+        ),
+        (
+            question.into(),
+            Q::ALL
+                .iter()
+                .map(|own| (State::Question(*own), *own == Q::Resolved))
+                .collect(),
+        ),
+        (
+            report.into(),
+            R::ALL
+                .iter()
+                .map(|own| {
+                    (
+                        State::Report(*own),
+                        [R::Accepted, R::Recorded].contains(own),
+                    )
+                })
+                .collect(),
+        ),
+        (
+            goal.into(),
+            G::ALL
+                .iter()
+                .map(|own| (State::Goal(*own), [G::Active, G::Achieved].contains(own)))
+                .collect(),
+        ),
+        (
+            other.into(),
+            T::ALL
+                .iter()
+                .map(|own| (State::Task(*own), ![T::Draft, T::Cancelled].contains(own)))
+                .collect(),
+        ),
+    ];
+    let claude = Reader::Ai(provider("claude"));
+    let mut count = 0;
+    for (obj, states) in cases {
+        let used = (obj.kind != Kind::Report).then(|| Ver::new(1).unwrap());
+        world.refs.get_mut(&input).unwrap().2 = Ref::Wmh(obj, used, None);
+        for (state, current) in states {
+            count += 1;
+            let mut world = world.clone();
+            let own = world.objects.get_mut(&obj).unwrap();
+            set_state(own, state);
+            if let Some(version) = version_mut(own) {
+                version.now = Ver::new(1);
+            }
+            let notes = |world: &World| check_task(world, &claude, task).unwrap().notes;
+            let mut expected = Vec::new();
+            if !current {
+                expected.push(TaskNote::InputNotCurrent);
+            }
+            assert_eq!(notes(&world), expected, "{state:?}");
+            // 新しい版があることは、別に知らせる
+            if let Some(version) = version_mut(world.objects.get_mut(&obj).unwrap()) {
+                version.now = Ver::new(2);
+                expected.insert(0, TaskNote::InputChanged);
+                assert_eq!(notes(&world), expected, "{state:?}");
+            }
+            // 報告の値も、対象の値で決まる
+            let own = world.objects.get_mut(&obj).unwrap();
+            own.audience_mut().unwrap().ai = deny("claude");
+            assert_eq!(notes(&world), [], "{state:?}");
+        }
+    }
+    assert_eq!(count, 26);
+}
+
+fn set_state(own: &mut Object, state: State) {
+    match (own, state) {
+        (Object::Doc(own), State::Doc(state)) => own.now.state = state,
+        (Object::Artifact(own), State::Artifact(state)) => own.now.availability = state,
+        (Object::Question(own), State::Question(state)) => own.now.state = state,
+        (Object::Report(own), State::Report(state)) => own.now.state = state,
+        (Object::Goal(own), State::Goal(state)) => own.now.state = state,
+        (Object::Task(own), State::Task(state)) => own.now.state = state,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn version_mut(own: &mut Object) -> Option<&mut Version> {
+    match own {
+        Object::Doc(own) => Some(&mut own.now.version),
+        Object::Artifact(own) => Some(&mut own.now.version),
+        Object::Question(own) => Some(&mut own.now.version),
+        Object::Goal(own) => Some(&mut own.now.version),
+        Object::Task(own) => Some(&mut own.now.version),
+        _ => None,
+    }
 }
 
 fn format_ref(obj: Obj) -> Ref {
