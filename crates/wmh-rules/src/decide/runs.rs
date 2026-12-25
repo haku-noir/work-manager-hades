@@ -1,5 +1,7 @@
 //! 実行の開始、報告、確定（WMH-2、13、15、18、19、33）。
 
+use alloc::collections::BTreeSet;
+
 use super::{
     artifacts::{Maker, Prepared, check_reported},
     links::{Waiting, standing},
@@ -70,6 +72,8 @@ pub struct RunReport {
     pub body: String,
     pub checked: Option<String>,
     pub unchecked: Option<String>,
+    /// 受入条件ごとの確かめ。報告する版の条件だけを、1回ずつ書ける。書かない条件があってもよい。
+    pub checks: Vec<CheckInput>,
     /// 挙げる成果物。実行が作ったものは、一緒に登録する。
     pub artifacts: Vec<ReportedArtifact>,
     /// 訂正する、前の報告。`on` は、その報告の実行かTask。
@@ -80,6 +84,15 @@ pub struct RunReport {
     pub ai: Option<Ai>,
     pub external: Option<External>,
     pub derived_from: Vec<Origin>,
+}
+
+/// 受入条件の一つを、確かめた結果。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckInput {
+    pub condition: ConditionId,
+    pub result: Assessed,
+    /// どう確かめたか。
+    pub how: Option<String>,
 }
 
 /// 報告の届かない実行を `unknown` にするか、`unknown` の結果を決める。
@@ -95,6 +108,10 @@ impl RunReport {
     pub(super) fn check<E>(&self) -> Result<(), Stop<E>> {
         filled(Some(&self.summary), Input::Summary)?;
         filled(Some(&self.body), Input::Body)?;
+        let conditions: BTreeSet<_> = self.checks.iter().map(|own| own.condition).collect();
+        if conditions.len() != self.checks.len() {
+            return Err(Reason::Unfit(Input::Checks).stop());
+        }
         check_reported(&self.artifacts)
     }
 }
@@ -177,6 +194,7 @@ impl<V: View> Desk<'_, V> {
             }
             None => self.version_read(named, &own)?,
         };
+        let checks = self.read_checks(report, own.id, version)?;
 
         let id = ReportId(self.ids.next());
         self.open(id.into())?;
@@ -192,7 +210,7 @@ impl<V: View> Desk<'_, V> {
         let others = self.now.running(own.id)?.is_some_and(|on| on != run.id);
         let reviewed =
             report.result == Ending::Succeeded && own.now.state == TaskState::InProgress && !others;
-        let artifacts = self.file_report(id, report, content, (&run, &own), reviewed)?;
+        let artifacts = self.file_report(id, report, (content, checks), (&run, &own), reviewed)?;
         own = self.reread(own.id)?;
         let event = reviewed.then(|| turn(&mut own, TaskState::InReview));
         if reviewed {
@@ -250,12 +268,13 @@ impl<V: View> Desk<'_, V> {
             let shown = self.shown(by.into())?.then_some((by.into(), None));
             return Err(Reason::AlreadyCorrected.about(Vec::from_iter(shown)));
         }
+        let checks = self.read_checks(report, own.id, Some(old.task_version))?;
 
         let id = ReportId(self.ids.next());
         self.open(id.into())?;
         let (run, _) = self.run_and_task(old.run)?;
         let pending = old.now.state == ReportState::Pending;
-        let artifacts = self.file_report(id, report, content, (&run, &own), pending)?;
+        let artifacts = self.file_report(id, report, (content, checks), (&run, &own), pending)?;
         own = self.reread(own.id)?;
         let again = crate::view::report(&self.now, old.id)?;
         old = again.ok_or(Stop::Broken("訂正する報告がない"))?;
@@ -400,12 +419,37 @@ impl<V: View> Desk<'_, V> {
         }
     }
 
+    /// 条件ごとの確かめを、報告する版の条件の並びの順にする。その版にない条件があれば断る。
+    fn read_checks<'i>(
+        &self,
+        report: &'i RunReport,
+        task: TaskId,
+        version: Option<Ver>,
+    ) -> Result<Vec<&'i CheckInput>, Stop<V::Error>> {
+        if report.checks.is_empty() {
+            return Ok(Vec::new());
+        }
+        let version = version.ok_or(Stop::Broken("報告する版がない"))?;
+        let def = self.now.task_def(task, version)?;
+        let def = def.ok_or(Stop::Broken("Taskの定義がない"))?;
+        let find = |id| report.checks.iter().find(|own| own.condition == id);
+        let all: Vec<_> = def
+            .conditions
+            .iter()
+            .filter_map(|own| find(own.0))
+            .collect();
+        match all.len() == report.checks.len() {
+            true => Ok(all),
+            false => Err(Reason::Unfit(Input::Checks).stop()),
+        }
+    }
+
     /// 報告を足す。実行、版、実行した人、結果は、実行のものになる。一緒に登録した成果物を返す。
     fn file_report(
         &mut self,
         id: ReportId,
         report: &RunReport,
-        content: Content,
+        (content, checks): (Content, Vec<&CheckInput>),
         (run, own): (&Run, &Task),
         reviewed: bool,
     ) -> Result<Vec<Obj>, Stop<V::Error>> {
@@ -424,6 +468,16 @@ impl<V: View> Desk<'_, V> {
             text.map(|text| self.write(obj, field, text, None))
                 .transpose()
         });
+        let mut listed = Vec::new();
+        for own in checks {
+            let how = own.how.as_ref().filter(|text| !text.trim().is_empty());
+            let how = how.map(|text| self.write(obj, Field::How, text, None));
+            listed.push(ReportCheck {
+                condition: own.condition,
+                result: own.result,
+                how: how.transpose()?,
+            });
+        }
         if own.now.version.now != Some(run.task_version) {
             self.warn(WarningCode::OlderVersion, obj);
         }
@@ -444,6 +498,7 @@ impl<V: View> Desk<'_, V> {
             body,
             checked: checked?,
             unchecked: unchecked?,
+            checks: listed,
             artifacts: filed.listed,
             corrects: report.corrects,
             made: self.act,

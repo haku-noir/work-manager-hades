@@ -168,7 +168,33 @@ pub fn allowed(world: &World, request: &Request, op: &Op, by: ActorId) -> bool {
                             })
                     }),
                 };
-                on && filled(&own.summary).is_some()
+                // 報告する版。どの条件を挙げてよいかを決める
+                let reported = || {
+                    let run = match (own.corrects, own.on) {
+                        (Some(id), _) => {
+                            let old = report_of(world, id.into());
+                            return (old.task, Some(old.task_version));
+                        }
+                        (None, Reported::Run(id)) => Some(id),
+                        (None, Reported::Task(id, _)) => running(world, id).first().copied(),
+                    };
+                    match (run.map(|id| run_of(world, id)), own.on) {
+                        (Some(run), _) => (run.task, Some(run.task_version)),
+                        (None, Reported::Task(id, version)) => {
+                            (id, version.or(task(world, id).now.version.now))
+                        }
+                        (None, Reported::Run(_)) => unreachable!(),
+                    }
+                };
+                let fits = || {
+                    let (id, version) = reported();
+                    let def = &world.task_versions[&(id, version.unwrap())];
+                    let listed: BTreeSet<_> = def.conditions.iter().map(|own| own.0).collect();
+                    let mut left = listed;
+                    own.checks.iter().all(|own| left.remove(&own.condition))
+                };
+                on && (own.checks.is_empty() || fits())
+                    && filled(&own.summary).is_some()
                     && filled(&own.body).is_some()
                     && artifacts::reported_well(world, reader, &own.artifacts)
                     && own.derived_from.iter().all(|own| match own.to {
@@ -487,6 +513,22 @@ pub fn check(
             assert_eq!(id.map(|id| body(world, id)), text);
             texts.extend(text.map(|text| (obj, field, text)));
         }
+        // 条件ごとの確かめは、報告する版の条件の並びの順に、書いたものだけが残る
+        let def = world.task_versions.get(&(on, run.task_version));
+        let conditions = def.iter().flat_map(|own| &own.conditions);
+        let told_of = |id| told.checks.iter().find(|own| own.condition == id);
+        let listed: Vec<_> = conditions.filter_map(|own| told_of(own.0)).collect();
+        assert_eq!(
+            (listed.len(), new.checks.len()),
+            (told.checks.len(), listed.len())
+        );
+        for (told, kept) in listed.into_iter().zip(&new.checks) {
+            assert_eq!((told.condition, told.result), (kept.condition, kept.result));
+            let text = told.how.as_deref().and_then(filled);
+            assert_eq!(kept.how.map(|id| body(world, id)), text);
+            texts.extend(text.map(|text| (obj, Field::How, text)));
+            seen.insert("条件ごとに確かめる".into());
+        }
         if let Some(mut old) = replaced.clone() {
             // WMH-13：前の報告は、印と、受入待ちだったときの状態だけが変わる
             let states = [ReportState::Pending, ReportState::Corrected];
@@ -736,6 +778,7 @@ pub fn told(on: Reported, result: Ending) -> RunReport {
         body: "本文".into(),
         checked: None,
         unchecked: None,
+        checks: Vec::new(),
         artifacts: vec![],
         corrects: None,
         executor: None,
@@ -1644,6 +1687,65 @@ fn wmh_13_a_correction_keeps_the_result() {
     };
     world.run(&by(worker), &Op::RunReport(on_task));
     assert_eq!(run_of(&world, next).now.state, RunState::Running);
+}
+
+/// WMH-1、13：条件ごとの確かめは、報告する版の条件だけに書ける。訂正には引き継がない。結果が何でも、受入の決まり
+/// は変わらない。
+#[test]
+fn wmh_1_13_checks_name_the_conditions_of_the_reported_version() {
+    let (mut world, [user, _, _, worker, _]) = team_of_five();
+    let task = world.put_fixed_task(user, Some(worker), TaskState::InProgress);
+    let elsewhere = world.put_fixed_task(user, Some(worker), TaskState::InProgress);
+    let run = world.put_running(task, worker);
+    let condition = |world: &World, task, at| {
+        world.task_versions[&(task, Ver::new(at).unwrap())].conditions[0].0
+    };
+    let first = condition(&world, task, 1);
+    // 条件を差し替えた、次の版
+    let fields = TaskFields {
+        conditions: Some(vec!["替えた条件".into()]),
+        ..TaskFields::default()
+    };
+    world.run(&by(user), &crate::tests::tasks::redefine(task, fields));
+    let second = condition(&world, task, 2);
+    assert_ne!(first, second);
+    let one = |condition| CheckInput {
+        condition,
+        result: Assessed::Unmet,
+        how: Some("手で確かめた".into()),
+    };
+    let with = |checks| {
+        Op::RunReport(RunReport {
+            checks,
+            ..told(Reported::Run(run), Ending::Succeeded)
+        })
+    };
+    let bad = (Reason::Unfit(Input::Checks), vec![run.into()]);
+    for checks in [
+        vec![one(second)],
+        vec![one(condition(&world, elsewhere, 1))],
+        vec![one(first), one(first)],
+    ] {
+        assert_eq!(why(world.decide(&by(worker), &with(checks))), bad);
+    }
+    // 「満たしていない」と書いても報告でき、受け入れられる
+    let outcome = world.run(&by(worker), &with(vec![one(first)]));
+    let old = ReportId(outcome.items[1].obj.id);
+    let kept = &report_of(&world, old.into()).checks;
+    assert_eq!((kept.len(), kept[0].condition), (1, first));
+    assert_eq!(state(&world, task), TaskState::InReview);
+    let outcome = world.run(&by(worker), &Op::RunReport(correct(&world, old)));
+    let new = ReportId(outcome.items[0].obj.id);
+    assert_eq!(report_of(&world, new.into()).checks, []);
+    let accept = TaskAccept {
+        task,
+        expect: Some(self::task(&world, task).now.held.rev),
+        report: new,
+        meets_current: true,
+        note: None,
+    };
+    world.run(&by(user), &Op::TaskAccept(accept));
+    assert_eq!(state(&world, task), TaskState::Done);
 }
 
 /// WMH-26、32：訂正は、元の報告より緩くならない。元を後から厳しくしたときも伝わる。

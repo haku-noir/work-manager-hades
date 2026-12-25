@@ -374,6 +374,8 @@ fn runs_match_the_examples() {
     same(&place, &example("run-start.ok"));
     for name in [
         "run-report.failed",
+        "run-report.checks",
+        "run-report.other-condition",
         "run-settle.unknown",
         "run-report.conversation-value",
     ] {

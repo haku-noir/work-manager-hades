@@ -149,6 +149,11 @@ const EACH: &[(&str, &str, &str)] = &[
         "body",
         "本文。変えたこと、決めたこと、そのわけ",
     ),
+    (
+        "run report",
+        "checks",
+        r#"[{"condition": "<ID>", "result": "met", "how": "<どう確かめたか>"}]。受入条件ごとの確かめ。condition は、作業の brief か show の conditions にある id。result は met、unmet、unknown。how は省ける。書かない条件があってもよい"#,
+    ),
     ("run report", "artifacts", ARTIFACTS),
     ("artifact add", "place", PLACE),
     ("artifact version", "place", PLACE),

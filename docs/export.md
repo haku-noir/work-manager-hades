@@ -105,6 +105,7 @@
 | `task_wait` | 待つ理由。問いか、文章 | `id` `task` `question` `text`\* `blocks` `op` `ended_op` |
 | `run` | 実行 | `ref` `task` `task_version` `executor` `state` `ended_at` `rev` `made_op` `updated_op` |
 | `report` | 報告 | `ref` `task` `task_version` `run` `executor` `result` `summary`\* `body`\* `checked`\* `unchecked`\* `corrects` `state` `corrected_by` `rev` `ai` `external` `returned_op` `return_kind` `return_reason`\* `made_op` `updated_op` |
+| `report_check` | 報告の、受入条件ごとの確かめ | `report` `task` `task_version` `condition` `result` `how`\* |
 | `report_artifact` | 報告に挙げた、成果物の版 | `report` `no` `artifact` `version` |
 | `acceptance` | 受入 | `id` `task` `task_version` `report` `report_version` `meets_current` `own_result` `by_entrusted` `note`\* `op` `ended_op` `end_reason`\* |
 

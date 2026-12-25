@@ -406,6 +406,20 @@ fn listed(mut own: Fields) -> Result<ReportedArtifact, Refusal> {
     Ok(listed)
 }
 
+/// 受入条件の一つを、確かめた結果
+fn checked(mut own: Fields) -> Result<CheckInput, Refusal> {
+    let bad = || Refusal::invalid("項目の形が違う: checks。書き方は --help で分かる");
+    let condition = own.named("condition", Ulid::parse)?;
+    let result = own.named("result", Assessed::from_name)?;
+    let how = own.text("how")?;
+    own.finish()?;
+    Ok(CheckInput {
+        condition: ConditionId(condition.ok_or_else(bad)?),
+        result: result.ok_or_else(bad)?,
+        how,
+    })
+}
+
 /// 実行か、Taskへの報告。Taskに付けた版は、どの版の報告かを示す。今の版でなくてよい
 pub fn run_report(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
     let on = match (on(own, Kind::Run), Ref::parse(own)) {
@@ -423,6 +437,8 @@ pub fn run_report(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
     let hint = "succeeded、failed、interrupted のどれかが要る";
     let artifacts = fields.inners("artifacts")?.unwrap_or_default();
     let artifacts = artifacts.into_iter().map(listed);
+    let checks = fields.inners("checks")?.unwrap_or_default();
+    let checks = checks.into_iter().map(checked);
     let corrects = fields.object("corrects", Kind::Report)?;
     let executor = fields.object("executor", Kind::Actor)?;
     Ok(Op::RunReport(RunReport {
@@ -433,6 +449,7 @@ pub fn run_report(fields: &mut Fields, own: &str, expect: Option<Rev>) -> Made {
         body: fields.text("body")?.unwrap_or_default(),
         checked: fields.text("checked")?,
         unchecked: fields.text("unchecked")?,
+        checks: checks.collect::<Result<_, _>>()?,
         artifacts: artifacts.collect::<Result<_, _>>()?,
         corrects: corrects.map(|own| ReportId(own.id)),
         executor: executor.map(|own| ActorId(own.id)),

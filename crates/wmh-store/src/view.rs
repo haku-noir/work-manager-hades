@@ -324,6 +324,24 @@ impl DbView<'_> {
         )
     }
 
+    /// 報告の、受入条件ごとの確かめ。作業の条件の並びの順にする
+    fn checks(&self, report: ReportId) -> Result<Vec<ReportCheck>, StoreError> {
+        self.all(
+            "SELECT condition, result, how FROM report_checks own
+             JOIN acceptance_conditions listed ON listed.task = own.task
+               AND listed.version = own.version AND listed.id = own.condition
+             WHERE report = ?1 ORDER BY no",
+            [report.0.to_string()],
+            |row| {
+                Ok(ReportCheck {
+                    condition: ConditionId(ulid(row, "condition")?),
+                    result: named(row, "result", Assessed::from_name)?,
+                    how: text_id(row, "how")?,
+                })
+            },
+        )
+    }
+
     fn artifact(&self, id: ArtifactId) -> Result<Option<Object>, StoreError> {
         let sql = "SELECT * FROM artifacts LEFT JOIN acts ON op_id = made_op WHERE id = ?1";
         self.one(sql, id.0.to_string(), |row| {
@@ -405,6 +423,7 @@ impl DbView<'_> {
                 body: TextId(ulid(row, "body")?),
                 checked: text_id(row, "checked")?,
                 unchecked: text_id(row, "unchecked")?,
+                checks: self.checks(id)?,
                 artifacts: self.listed(id)?,
                 corrects: optional_ulid(row, "corrects")?.map(ReportId),
                 made: act(row)?,

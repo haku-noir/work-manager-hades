@@ -1243,6 +1243,8 @@ fn every_outcome_happens() {
         "ResultFixed(Recorded)",
         "AlreadyCorrected",
         "Unfit(Corrects)",
+        "Unfit(Checks)",
+        "条件ごとに確かめる",
         "Unfit(Executor)",
         "AlreadyRunning",
         "StillWaiting",

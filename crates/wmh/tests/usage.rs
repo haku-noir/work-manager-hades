@@ -1297,6 +1297,116 @@ fn text_of(own: &Value) -> String {
     own.as_str().unwrap().to_owned()
 }
 
+/// 報告に、受入条件ごとの確かめを付ける。`show` では条件の並びの順になり、訂正には引き継がない（WMH-13）。書き方の
+/// 誤りは、`--dry-run` でも同じに断り、中身の違う送り直しも断る（WMH-10）
+#[test]
+fn wmh_10_13_reports_tell_how_each_condition_was_checked() {
+    let (place, person, agent) = team();
+    let human = place.with(&HUMAN);
+    let claude = place.with(&[("WMH_FOR", "ai:claude"), ("WMH_ACTOR", &agent)]);
+    let me = ["--as", person.as_str()];
+    let mut task = ready_task(json!({"all": "allow"}));
+    task["assignee"] = agent.as_str().into();
+    task["conditions"] = json!(["一つめ", "二つめ", "三つめ"]);
+    let task = human.make("task add", &me, task);
+    claude.ok("task take", &[&task], None);
+    claude.ok("run start", &[&task], None);
+    let shown = show(&place, &CLAUDE, &[&task])[0]["detail"]["conditions"].take();
+    let ids: Vec<&str> = shown
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|own| own["id"].as_str().unwrap())
+        .collect();
+    let report = |checks: Value| {
+        json!({"result": "succeeded", "summary": "要点", "body": "本文", "checks": checks})
+            .to_string()
+    };
+    let one = |id: &str, result: &str| json!({"condition": id, "result": result});
+    for (checks, field) in [
+        (json!([one(OP, "met")]), true),
+        (json!([one(ids[0], "met"), one(ids[0], "unmet")]), true),
+        (json!([one(ids[0], "よい")]), false),
+        (json!([{"condition": ids[0]}]), false),
+        (
+            json!([{"condition": ids[0], "result": "met", "ほか": 1}]),
+            false,
+        ),
+        (json!("met"), false),
+    ] {
+        for dry in [&[][..], &["--dry-run"]] {
+            let args = [&[&task[..]][..], dry].concat();
+            let error = claude.refused(
+                "run report",
+                &args,
+                Some(&report(checks.clone())),
+                "invalid_input",
+            );
+            assert_eq!(error["missing"][0]["field"] == "checks", field, "{error}");
+        }
+    }
+    // 書いた順によらず、条件の並びの順になる。「満たしていない」があっても報告できる
+    let mut last = one(ids[2], "unmet");
+    last["how"] = "手で試した\n動かなかった".into();
+    let checks = json!([last, one(ids[0], "met")]);
+    let args = [&task[..], "--op", OP];
+    claude.ok("run report", &args, Some(&report(checks.clone())));
+    let mut other = checks.clone();
+    other[0]["how"] = "別の文".into();
+    claude.refused("run report", &args, Some(&report(other)), "op_mismatch");
+    claude.ok("run report", &args, Some(&report(checks)));
+    let of = |on: &str| show(&place, &CLAUDE, &[on])[0].take();
+    let first = text_of(&of(&task)["detail"]["report_in_review"]);
+    let kept = json!([
+        {"condition": ids[0], "text": "一つめ", "result": "met", "how": null},
+        {"condition": ids[2], "text": "三つめ", "result": "unmet", "how": last["how"]},
+    ]);
+    assert_eq!(of(&first)["detail"]["checks"], kept);
+    let told = claude.run(&["show", &first], None).stdout;
+    for own in ["text: 一つめ", "text: 三つめ", "手で試した\n"] {
+        assert!(told.contains(own), "{own}: {told}");
+    }
+    // 訂正は、自分の分だけを持つ
+    let fix = [
+        "--result",
+        "succeeded",
+        "--summary",
+        "直した",
+        "--body",
+        "本文",
+        "--corrects",
+        &first,
+    ];
+    claude.ok("run report", &[&[&task[..]][..], &fix].concat(), None);
+    let next = text_of(&of(&task)["detail"]["report_in_review"]);
+    assert_eq!(of(&next)["detail"]["checks"], json!([]));
+    assert_eq!(of(&first)["detail"]["checks"], kept);
+
+    // 作業を送れない相手には、条件の文だけを伏せ、その1件に示す（WMH-17）
+    let shut = ["--reason", "預かったもの", "--linked", "no"];
+    let ai = json!({"ai": no_codex()}).to_string();
+    human.ok(
+        "visibility",
+        &[&[&task[..]][..], &shut, &me].concat(),
+        Some(&ai),
+    );
+    let loosen = json!({"ai": {"all": "allow"}}).to_string();
+    let args = [
+        &[&first[..]][..],
+        &["--reason", "公開した", "--linked", "no"],
+        &me,
+    ]
+    .concat();
+    human.ok("visibility", &args, Some(&loosen));
+    let codex = show(&place, &[("WMH_FOR", "ai:codex")], &[&first])[0].take();
+    let mut wanted = kept;
+    for own in wanted.as_array_mut().unwrap() {
+        own["text"] = Value::Null;
+        own["hidden"] = json!(["text"]);
+    }
+    assert_eq!(codex["detail"]["checks"], wanted, "{codex}");
+}
+
 /// 資料には、今の題を付ける。ほかの製品のものは `null`。作業を送れない報告は、`show` と同じに種類の名前にし、伏せた
 /// ことを、その1件に示す（WMH-17）
 #[test]

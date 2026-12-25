@@ -332,12 +332,22 @@ pub struct Report {
     pub body: TextId,
     pub checked: Option<TextId>,
     pub unchecked: Option<TextId>,
+    /// 受入条件ごとの確かめ。`report_checks` の行を、作業の条件の並びの順に並べる。受入の判断には使わない。
+    pub checks: Vec<ReportCheck>,
     /// `run_artifacts`
     pub artifacts: Vec<(ArtifactId, Ver)>,
     pub corrects: Option<ReportId>,
     /// 記録した人は `by`。
     pub made: Act,
     pub now: ReportNow,
+}
+
+/// 報告した版の受入条件の一つを、実行した側が確かめた結果。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReportCheck {
+    pub condition: ConditionId,
+    pub result: Assessed,
+    pub how: Option<TextId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

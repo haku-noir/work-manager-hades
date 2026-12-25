@@ -311,6 +311,71 @@ const MOVING_ARTIFACT: [&str; 11] = [
     "owner",
 ];
 
+/// 条件ごとの確かめは、報告した版の条件だけに、1回ずつ付く。足した後は、変えることも足すこともできない（WMH-1、13）
+#[test]
+fn wmh_1_13_checks_are_kept_with_the_reported_version() {
+    let mut desk = Desk::new("checks");
+    begin(&mut desk);
+    let (task, version) = (desk.task.id, desk.task.now.version.now);
+    let def = desk
+        .read(|view| view.task_definition(task, version))
+        .unwrap();
+    let (own, _, mut changes) = hand_in_with(&mut desk, &[]);
+    let (how, text) = desk.text(own.id, Field::How);
+    changes.insert(0, text);
+    let checks = |own: &mut Vec<Change>, edit: &dyn Fn(&mut Vec<ReportCheck>)| {
+        for change in own {
+            if let Change::Make(Object::Report(own)) = change {
+                edit(&mut own.checks);
+            }
+        }
+    };
+    let one = ReportCheck {
+        condition: def.conditions[0].0,
+        result: Assessed::Unmet,
+        how: Some(how),
+    };
+    checks(&mut changes, &|own| own.push(one));
+    let nobody = ConditionId(desk.both.id());
+    let swaps: Vec<Swap> = vec![
+        (
+            "報告した版にない条件",
+            Box::new(|own| checks(own, &|own| own[0].condition = nobody)),
+        ),
+        (
+            "二度書いた条件",
+            Box::new(|own| checks(own, &|own| own.push(ReportCheck { how: None, ..one }))),
+        ),
+        (
+            "ほかの項目の文章",
+            Box::new(|own| {
+                let id = summary_of(own);
+                checks(own, &|own| own[0].how = Some(id));
+            }),
+        ),
+    ];
+    refuse_each(&mut desk, &changes, swaps);
+    desk.hand_every_part("確かめを付けて報告する", &changes);
+    match object(&desk, own.id) {
+        Some(Object::Report(own)) => assert_eq!(own.checks, [one]),
+        other => panic!("{other:?}"),
+    }
+    desk.assert_kept(&["report_checks"], &[]);
+    let sql = "INSERT INTO report_checks(report, task, version, condition, result)
+               VALUES (?1, ?2, 1, ?3, 'met')";
+    let own = [own.id.0, task.0, def.conditions[1].0.0].map(|own| own.to_string());
+    let refused = desk.both.raw().execute(sql, own).unwrap_err();
+    assert!(refused.to_string().contains("残した行"), "{refused}");
+}
+
+fn summary_of(changes: &[Change]) -> TextId {
+    let mut all = changes.iter().filter_map(|own| match own {
+        Change::Make(Object::Report(own)) => Some(own.summary),
+        _ => None,
+    });
+    all.next().unwrap()
+}
+
 /// 実行が作った版は、その実行の結果を決めた報告と一緒に登録する。報告には、前からある版も挙げられる
 #[test]
 fn a_result_is_registered_with_its_report() {

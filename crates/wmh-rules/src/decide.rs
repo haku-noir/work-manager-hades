@@ -62,7 +62,7 @@ pub use questions::{
 };
 pub use relate::{LinkRole, LinkStep};
 pub use review::{ProxyReview, ReviewAction, ReviewItem, Unreviewed, remedy, unreviewed};
-pub use runs::{Ending, Reported, RunReport, RunSettle, Settled};
+pub use runs::{CheckInput, Ending, Reported, RunReport, RunSettle, Settled};
 pub use special::{Special, authorize};
 pub use tasks::{TaskAdd, TaskCheck, TaskEdit, TaskFields, TaskNote, TaskStep, check_task};
 pub use turns::{Turn, turn_of};

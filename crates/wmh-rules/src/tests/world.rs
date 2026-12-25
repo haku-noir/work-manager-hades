@@ -1250,6 +1250,7 @@ impl World {
             body: self.put_text(id.into(), Field::Body),
             checked: None,
             unchecked: None,
+            checks: Vec::new(),
             artifacts,
             corrects: None,
             made,
@@ -1774,6 +1775,7 @@ impl World {
                 body: "本文".into(),
                 checked: None,
                 unchecked: None,
+                checks: Vec::new(),
                 artifacts: Vec::new(),
                 corrects,
                 executor: None,
@@ -2011,6 +2013,7 @@ impl World {
                     body: "本文".into(),
                     checked: None,
                     unchecked: None,
+                    checks: Vec::new(),
                     artifacts: [ReportedArtifact::New {
                         title: "題".into(),
                         kind: "code".into(),
@@ -2095,6 +2098,7 @@ impl World {
                     body: "本文".into(),
                     checked: None,
                     unchecked: None,
+                    checks: Vec::new(),
                     artifacts: Vec::new(),
                     corrects: None,
                     executor: None,
@@ -3489,6 +3493,11 @@ fn read_run(
         (Some(own), 4..6) => own.now.version.now,
         (Some(own), _) => Ver::new(1 + roll(own.now.version.used as usize + 2) as u64),
     };
+    let of = match (run, task) {
+        (Some(run), _) => Some((run.task, run.task_version)),
+        (None, Some(own)) => version.or(own.now.version.now).map(|at| (own.id, at)),
+        _ => None,
+    };
     let run = run.map(|own| own.id);
     let mut text = |sides: usize| if roll(sides) == 0 { " " } else { "a" }.into();
     let (summary, body, reason) = (text(16), text(16), text(16));
@@ -3498,6 +3507,7 @@ fn read_run(
         0 => Op::RunStart(TaskStep { task: id, expect }),
         1..4 => {
             let artifacts = listed_artifacts(roll, world);
+            let checks = listed_checks(roll, world, of);
             Op::RunReport(RunReport {
                 corrects: None,
                 executor: executor.flatten(),
@@ -3514,6 +3524,7 @@ fn read_run(
                 body,
                 checked,
                 unchecked,
+                checks,
                 ai: (roll(4) == 0).then(|| deny(["codex", "claude"][roll(2)])),
                 external: (roll(4) == 0).then_some(External::Public),
                 derived_from,
@@ -3612,6 +3623,31 @@ fn read_judgement(roll: Roll, world: &World, request: &mut Request, expect: Opti
         meets_current: roll(2) == 0,
         note: [None, Some("注記".into()), Some(" ".into())][roll(3)].clone(),
     })
+}
+
+/// 条件ごとの確かめ。多くは、報告する版の条件を挙げる。たまに、ない条件や、同じものを挙げる。
+fn listed_checks(roll: Roll, world: &World, of: Option<(TaskId, Ver)>) -> Vec<CheckInput> {
+    let Some(def) = of.and_then(|of| world.task_versions.get(&of)) else {
+        return Vec::new();
+    };
+    let mut all: Vec<_> = def.conditions.iter().map(|own| own.0).collect();
+    if roll(3) == 0 {
+        return Vec::new();
+    }
+    match roll(16) {
+        0 => all.push(ConditionId(Ulid::from_bits(5))),
+        1 => all.extend(all.first().copied()),
+        // 並びの順は、書いた順によらない
+        2..6 => all.reverse(),
+        6..8 => all.truncate(1),
+        _ => {}
+    }
+    let one = |condition| CheckInput {
+        condition,
+        result: Assessed::ALL[roll(3)],
+        how: [None, Some(" "), Some("a")][roll(3)].map(Into::into),
+    };
+    all.into_iter().map(one).collect()
 }
 
 /// 報告に挙げる成果物の版。たまに、ない版や、同じものを挙げる。
@@ -4183,6 +4219,7 @@ fn read_correction(
         body: "a".into(),
         checked: None,
         unchecked: (roll(2) == 0).then(|| "a".into()),
+        checks: listed_checks(roll, world, old.map(|own| (own.task, own.task_version))),
         artifacts: listed_artifacts(roll, world),
         corrects: Some(old.map_or(ReportId(nobody), |own| own.id)),
         executor,

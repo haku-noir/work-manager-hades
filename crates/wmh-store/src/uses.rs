@@ -166,6 +166,8 @@ impl DbView<'_> {
                     "SELECT id, 'body', body FROM own",
                     "SELECT id, 'checked', checked FROM own",
                     "SELECT id, 'unchecked', unchecked FROM own",
+                    "SELECT own.id, 'checks', how FROM own JOIN report_checks now
+                       ON now.report = own.id",
                 ],
             ),
             Kind::Doc => (

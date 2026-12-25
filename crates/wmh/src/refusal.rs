@@ -155,6 +155,10 @@ impl From<Reject> for Refusal {
         if let Reason::Unfit(input) = reject.reason {
             let hint = match input {
                 Input::OnBehalfOf => "answer のときだけ".into(),
+                Input::Checks => {
+                    "報告する版の受入条件を、1回ずつ挙げる。IDは、作業の show の conditions にある"
+                        .into()
+                }
                 _ => format!("{}を直す", label(input)),
             };
             missing.push((input.name().into(), hint));
@@ -443,6 +447,7 @@ pub fn label(input: Input) -> &'static str {
         Input::Kind => "種類",
         Input::Place => "場所",
         Input::Into => "取り込み先",
+        Input::Checks => "条件ごとの確かめ",
         Input::Artifacts => "成果物",
         Input::MadeFrom => "作った元の版",
         Input::State => "状態",
@@ -484,6 +489,7 @@ fn sentence(reason: Reason) -> String {
     let text = match reason {
         Reason::Missing(input) => return format!("{}がない", label(input)),
         Reason::Unfit(Input::OnBehalfOf) => "on_behalf_of は、answer を任せるときだけ使える",
+        Reason::Unfit(Input::Checks) => "条件ごとの確かめが、報告する版の受入条件に合わない",
         Reason::Unfit(input) => return format!("{}が、対象かほかの項目に合わない", label(input)),
         Reason::NotReady(lack) => {
             let lacking: Vec<_> = lack.inputs().into_iter().map(label).collect();

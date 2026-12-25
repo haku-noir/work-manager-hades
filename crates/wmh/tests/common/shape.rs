@@ -10,21 +10,7 @@ use super::contract;
 const NOTES: [&str; 1] = ["description"];
 
 /// 約束の形にないが、足している項目。並びの番号は除いて書く
-const ADDED: [&str; 9] = [
-    // 今のDBが読めなくても、この控えの後のことを当て直せるかと、控えの場所で起きたこと
-    "$.data.backups.reapplicable",
-    "$.data.troubles",
-    // 読む相手に送れずに伏せた項目の名前。`brief`、`diff`、`next`、`inbox`、`changes`、`history`
-    "$.data.hidden",
-    "$.data.tasks.hidden",
-    "$.data.items.hidden",
-    "$.data.events.hidden",
-    // 代理の記録を、本人が確かめたか（WMH-25）
-    "$.data.events.proxy",
-    "$report.returned.proxy",
-    // `actor list` で分けたもの。約束の文にはある
-    "$.data.restricted",
-];
+const ADDED: [&str; 0] = [];
 
 /// 返事の全体が、`op` の形と、終了コードの表に合うか
 pub fn check(op: &str, reply: &Value, exit: i32) {

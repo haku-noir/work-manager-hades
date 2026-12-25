@@ -296,6 +296,92 @@ fn wmh_27_an_erased_reference_can_still_be_read() {
     assert_eq!(inputs[1]["ref"], "git:example@abcdef0:［消去］");
 }
 
+/// 条件をどう確かめたかの文も、文字列で消せ、報告を対象にしても消える。控えにもWALにも残らず、控えから戻しても
+/// 戻らない
+#[test]
+fn wmh_27_37_how_a_condition_was_checked_is_erased_too() {
+    let place = Place::new();
+    let person = place.init();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let report = |how: &str| {
+        let task =
+            json!({"title": "架空の題", "purpose": "目的", "conditions": ["条件"], "start": true});
+        let task = human.make("task add", &me, task);
+        let args = [&[&task[..]][..], &me].concat();
+        let shown = human.ok("show", &args, None);
+        let id = &shown["data"]["items"][0]["detail"]["conditions"][0]["id"];
+        let input = json!({"result": "succeeded", "summary": "要点", "body": "本文",
+            "checks": [{"condition": id, "result": "met", "how": how}]});
+        let own = human.ok("run report", &args, Some(&input.to_string()));
+        let all = own["data"]["items"].as_array().unwrap();
+        let mut all = all.iter().filter_map(|own| own["ref"].as_str());
+        all.find(|own| own.starts_with("wmh:report"))
+            .unwrap()
+            .to_owned()
+    };
+    let how = |on: &str| {
+        let own = human.ok("show", &[on, "--as", &person], None);
+        own["data"]["items"][0]["detail"]["checks"][0]["how"].clone()
+    };
+    let (one, two) = (
+        report(&format!("鍵 {SECRET} で開いた")),
+        report("別の文 Zq7-other-9"),
+    );
+    let backup = human.ok("backup create", &me, None)["data"]["backup"]["id"].take();
+    assert!(holding(&place) > 0);
+    let reason = ["--as", person.as_str(), "--reason", "誤って書いた"];
+    let start = human.ok("changes", &me, None)["data"]["position"].take();
+    let own = done(&place, SECRET, &reason);
+    assert_eq!(
+        own["found"],
+        json!([{"ref": one, "field": "how", "count": 1}])
+    );
+    assert_eq!(
+        (how(&one), holding(&place)),
+        (json!("鍵 ［消去］ で開いた"), 0)
+    );
+    let past = human.ok(
+        "changes",
+        &[&["--after", start.as_str().unwrap()][..], &me].concat(),
+        None,
+    );
+    assert_eq!(past["data"]["items"][0]["ref"], one);
+    // もうないものを消しても、同じ操作として覚えている（WMH-10）
+    let op = "01QAP8QZ00YYPN7BZNJT28ZW04";
+    let again = [&reason[..], &["--op", op]].concat();
+    let none = done(&place, SECRET, &again);
+    assert_eq!(
+        (&none["found"], &none["erased"]),
+        (&json!([]), &json!(false))
+    );
+    assert_eq!(done(&place, SECRET, &again), none);
+
+    // 報告を対象にすると、ほかの本文と一緒に消える
+    let args = [&reason[..], &["--target", &two]].concat();
+    let own = human.ok("redact", &args, None)["data"].take();
+    let fields = own["found"].as_array().unwrap().iter();
+    let fields: Vec<&str> = fields.map(|own| own["field"].as_str().unwrap()).collect();
+    assert!(fields.contains(&"how") && fields.contains(&"body"), "{own}");
+
+    let args = [&me[..], &["--backup", backup.as_str().unwrap()]].concat();
+    human.ok("backup restore", &args, None);
+    assert_eq!(
+        (how(&one), holding(&place)),
+        (json!("鍵 ［消去］ で開いた"), 0)
+    );
+    let shown = human.ok("resolve", &[&two, "--as", &person], None);
+    assert_eq!(shown["data"]["items"][0]["status"], "lost");
+    for file in files(&place.root()) {
+        let bytes = fs::read(&file).unwrap();
+        let word = b"Zq7-other-9";
+        assert!(
+            !bytes.windows(word.len()).any(|own| own == word),
+            "{file:?}"
+        );
+    }
+}
+
 /// 直した版が前の版と同じ文章を使っていれば、どちらの版も一覧と変化に出す。写しは版ごとにあるため
 #[test]
 fn wmh_27_every_version_with_the_words_is_told() {

@@ -1346,6 +1346,21 @@ impl Writer<'_> {
                 ],
             )?;
         }
+        for one in &own.checks {
+            self.uses(one.how, obj, Field::How);
+            self.write(
+                "INSERT INTO report_checks(report, task, version, condition, result, how)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    own.id.0.to_string(),
+                    own.task.0.to_string(),
+                    own.task_version.number(),
+                    one.condition.0.to_string(),
+                    one.result.name(),
+                    text_id(one.how)
+                ],
+            )?;
+        }
         self.uses(Some(own.summary), obj, Field::Summary);
         self.uses(Some(own.body), obj, Field::Body);
         self.uses(own.checked, obj, Field::Checked);

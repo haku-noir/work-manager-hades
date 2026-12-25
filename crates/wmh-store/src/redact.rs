@@ -1139,7 +1139,8 @@ fn texts_of(
     let sql = match (obj.kind, version) {
         (Kind::Report, None) => {
             "SELECT summary AS a, body AS b, checked AS c, unchecked AS d FROM reports
-             WHERE id = ?1 AND ?2 IS NULL"
+             WHERE id = ?1 AND ?2 IS NULL
+             UNION ALL SELECT how, NULL, NULL, NULL FROM report_checks WHERE report = ?1"
         }
         (Kind::Doc, Some(_)) => {
             "SELECT body AS a, note AS b, NULL AS c, NULL AS d FROM document_versions
@@ -1156,9 +1157,9 @@ fn texts_of(
         let read = |name| row.get::<_, Option<String>>(name);
         Ok([read("a")?, read("b")?, read("c")?, read("d")?])
     })?;
-    match found.into_iter().next() {
-        Some(own) => Ok(own.into_iter().flatten().collect()),
-        None => Err(refused(Reason::NotFound)),
+    match found.is_empty() {
+        true => Err(refused(Reason::NotFound)),
+        false => Ok(found.into_iter().flatten().flatten().collect()),
     }
 }
 

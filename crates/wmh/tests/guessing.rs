@@ -215,6 +215,7 @@ impl Twin {
             },
             checked: None,
             unchecked: None,
+            checks: Vec::new(),
             artifacts: vec![],
             corrects: None,
             executor: None,

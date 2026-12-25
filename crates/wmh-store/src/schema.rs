@@ -5,7 +5,7 @@
 
 /// 足すだけの表。行を消すのも、書き換えるのも断る。`texts` と `requests` は、消去のときだけ、
 /// 決まった列を書き換えられる
-const APPENDED: [&str; 23] = [
+const APPENDED: [&str; 24] = [
     "acts",
     "events",
     "entrustments",
@@ -15,6 +15,7 @@ const APPENDED: [&str; 23] = [
     "assignments",
     "conditions",
     "run_artifacts",
+    "report_checks",
     "artifact_versions",
     "artifact_made_from",
     "integrations",
@@ -69,7 +70,7 @@ const DEFINITIONS: [&str; 5] = [
 ];
 /// 並びの表と、その持ち主の行の条件。並びを先に書き、持ち主を最後に書く。持ち主ができた後は、
 /// 並びに足せない（WMH-13）
-const LISTS: [(&str, &str); 12] = [
+const LISTS: [(&str, &str); 13] = [
     (
         "goal_version_criteria",
         "goal_versions WHERE goal = NEW.goal AND version = NEW.version AND version > 0",
@@ -87,6 +88,7 @@ const LISTS: [(&str, &str); 12] = [
         "criteria WHERE id = NEW.criterion AND revision = NEW.revision",
     ),
     ("run_artifacts", "reports WHERE id = NEW.report"),
+    ("report_checks", "reports WHERE id = NEW.report"),
     (
         "assessment_evidence",
         "assessments WHERE id = NEW.assessment",
@@ -618,6 +620,24 @@ CREATE TABLE run_artifacts(
   UNIQUE (report, artifact, version),
   FOREIGN KEY (artifact, version) REFERENCES artifact_versions DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
+CREATE TABLE report_checks(
+  report    TEXT NOT NULL,
+  task      TEXT NOT NULL,
+  version   INTEGER NOT NULL,
+  condition TEXT NOT NULL,
+  result    TEXT NOT NULL CHECK (result IN ('met', 'unmet', 'unknown')),
+  how       TEXT,
+  of_kind   TEXT NOT NULL DEFAULT 'report' CHECK (of_kind = 'report'),
+  field     TEXT NOT NULL DEFAULT 'how' CHECK (field = 'how'),
+  PRIMARY KEY (report, condition),
+  FOREIGN KEY (report, task, version) REFERENCES reports(id, task, task_version)
+    DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (task, version, condition) REFERENCES acceptance_conditions(task, version, id)
+    DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (how, of_kind, report, field) REFERENCES texts(id, of_kind, of_id, field)
+    DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
 CREATE INDEX run_artifacts_by_artifact ON run_artifacts(artifact, version);
 
 CREATE TABLE acceptances(

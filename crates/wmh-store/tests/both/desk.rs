@@ -421,6 +421,7 @@ pub fn report(desk: &mut Desk, run: &Run, result: RunState) -> (Report, Vec<Chan
         body: body.0,
         checked: Some(checked.0),
         unchecked: None,
+        checks: Vec::new(),
         artifacts: Vec::new(),
         corrects: None,
         made: run.made,

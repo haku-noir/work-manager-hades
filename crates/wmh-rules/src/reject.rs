@@ -65,6 +65,7 @@ names! {
         Kind = "kind",
         Place = "place",
         Into = "into",
+        Checks = "checks",
         Artifacts = "artifacts",
         MadeFrom = "made_from",
         State = "state",

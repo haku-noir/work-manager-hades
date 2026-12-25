@@ -173,6 +173,7 @@ pub const TEXT_COLUMNS: &[TextColumn] = &[
     own("reports.body", &[Kind::Report], &[Field::Body]),
     own("reports.checked", &[Kind::Report], &[Field::Checked]),
     own("reports.unchecked", &[Kind::Report], &[Field::Unchecked]),
+    own("report_checks.how", &[Kind::Report], &[Field::How]),
     own("reports.return_reason", &[Kind::Report], &[Field::Reason]),
     own("acceptances.note", &[Kind::Report], &[Field::Note]),
     own("acceptances.end_reason", &[Kind::Report], &[Field::Reason]),

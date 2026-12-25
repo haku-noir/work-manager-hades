@@ -1085,12 +1085,24 @@ impl World {
                 },
             }
         });
+        let checks = own["checks"].as_array().unwrap().iter().map(|row| {
+            let name = row[0].as_str().unwrap();
+            let on = self::own(&on);
+            let mut listed = on["conditions"].as_array().unwrap().iter();
+            let listed = listed.find(|own| own["key"] == name).unwrap();
+            CheckInput {
+                condition: ConditionId(Ulid::parse(listed["id"].as_str().unwrap()).unwrap()),
+                result: Assessed::from_name(row[1].as_str().unwrap()).unwrap(),
+                how: row[2].as_str().map(Into::into),
+            }
+        });
         let op = Op::RunReport(RunReport {
             on: Reported::Run(RunId(obj(key).id)),
             expect: None,
             result: Ending::from_name(run["state"].as_str().unwrap()).unwrap(),
             summary: words(&report, "summary").unwrap(),
             body: words(&report, "body").unwrap(),
+            checks: checks.collect(),
             checked: words(&report, "checked"),
             unchecked: words(&report, "unchecked"),
             artifacts: listed.collect(),

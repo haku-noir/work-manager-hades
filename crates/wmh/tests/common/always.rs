@@ -10,7 +10,7 @@ use rusqlite::types::Value as Cell;
 use serde_json::Value;
 
 /// 足すだけの表。書き換わるのは、消去のときの `texts` だけ（WMH-13）
-const FIXED: [&str; 21] = [
+const FIXED: [&str; 22] = [
     "acts",
     "events",
     "entrustments",
@@ -20,6 +20,7 @@ const FIXED: [&str; 21] = [
     "assignments",
     "conditions",
     "run_artifacts",
+    "report_checks",
     "artifact_versions",
     "artifact_made_from",
     "integrations",

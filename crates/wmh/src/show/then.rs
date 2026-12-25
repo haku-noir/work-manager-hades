@@ -70,6 +70,7 @@ impl Trial {
             body: "-".into(),
             checked: None,
             unchecked: None,
+            checks: Vec::new(),
             artifacts: Vec::new(),
             corrects: None,
             executor: None,
@@ -81,7 +82,7 @@ impl Trial {
         if view.running(task)?.is_some() && self.can(view, &report)? {
             all.push((
                 format!("run report {on}"),
-                "終わったら、結果を報告する".into(),
+                "終わったら、結果を報告する。checks に、受入条件ごとの確かめも書ける".into(),
             ));
         }
         if !all.is_empty() {

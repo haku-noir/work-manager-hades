@@ -134,6 +134,17 @@ fn wmh_28_every_way_in_is_watched() {
     ] {
         blocked("task add", &[], title(more), &at);
     }
+    let none = "01QAP30VM0NM418HTA2QJPQM4A";
+    let check = |how: &str| json!({"condition": none, "result": "met", "how": how});
+    blocked(
+        "run report",
+        &[&task],
+        json!({
+            "result": "succeeded", "summary": "要点", "body": "本文",
+            "checks": [check("手で試した"), check(&key)],
+        }),
+        "checks の2件目の1行目に",
+    );
     blocked(
         "task cancel",
         &[&task],

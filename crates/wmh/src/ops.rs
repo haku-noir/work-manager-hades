@@ -639,7 +639,7 @@ pub const OPERATIONS: &[Operation] = &[
         "executor",
         "external",
     ])
-    .only_json(&["artifacts", "ai", "derived_from"])
+    .only_json(&["checks", "artifacts", "ai", "derived_from"])
     .names_version()
     .needs(&["result", "summary", "body"]),
     op(

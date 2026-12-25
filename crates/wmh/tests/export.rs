@@ -169,6 +169,21 @@ impl Book {
                 for name in ["run", "result", "executor", "corrects", "corrected_by"] {
                     detail[name] = own[name].clone();
                 }
+                // 条件の並びの順は、作業の側にある
+                let (task, at) = (&own["task"], &own["task_version"]);
+                let of = [("task", task), ("version", at)];
+                let listed = self.find("task_version_condition", &of);
+                let checks = self.find("report_check", &[("report", id)]);
+                let checks = listed.iter().filter_map(|own| {
+                    let mut all = checks.iter();
+                    let one = all.find(|one| one["condition"] == own["condition"])?;
+                    assert_eq!((&one["task"], &one["task_version"]), (task, at));
+                    Some(json!({
+                        "condition": one["condition"], "text": self.text(&own["text"]),
+                        "result": one["result"], "how": self.text(&one["how"]),
+                    }))
+                });
+                detail["checks"] = json!(checks.collect::<Vec<_>>());
                 let all = self.find("report_artifact", &[("report", id)]);
                 let all = all
                     .iter()

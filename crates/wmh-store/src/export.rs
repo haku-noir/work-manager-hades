@@ -204,6 +204,11 @@ pub(crate) const KINDS: &[(&str, &str, &str)] = &[
         "report:report no artifact:artifact version",
     ),
     (
+        "report_check",
+        "report_checks",
+        "report:report task:task version>task_version condition result how -of_kind -field",
+    ),
+    (
         "acceptance",
         "acceptances",
         "id task:task task_version report:report report_version meets_current:flag own_result:flag

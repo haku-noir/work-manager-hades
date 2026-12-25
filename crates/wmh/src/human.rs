@@ -45,6 +45,7 @@ const ORDER: &[&str] = &[
     "conclusion",
     "checked",
     "unchecked",
+    "checks",
     "artifacts",
     "place",
     "digest",

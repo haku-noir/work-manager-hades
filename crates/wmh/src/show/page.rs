@@ -772,11 +772,32 @@ impl<'a, 'b> Page<'a, 'b> {
             "body": self.text("body", Some(own.body))?,
             "checked": self.text("checked", own.checked)?,
             "unchecked": self.text("unchecked", own.unchecked)?,
+            "checks": self.checks(own)?,
             "artifacts": self.artifacts(&own.artifacts)?,
             "corrects": self.link("corrects", own.corrects)?,
             "corrected_by": self.link("corrected_by", own.now.corrected_by)?,
             "returned": self.returned(own.id)?,
         }))
+    }
+
+    /// 受入条件ごとの確かめ。条件の文は、Taskの側のもの
+    fn checks(&mut self, own: &Report) -> Result<Vec<Value>, Refusal> {
+        let (task, version) = (own.task, Some(own.task_version));
+        let def = self.view.task_definition(task, version)?;
+        let conditions = def.ok_or_else(broken)?.conditions;
+        let mut all = Vec::new();
+        for one in &own.checks {
+            let mut listed = conditions.iter().filter(|own| own.0 == one.condition);
+            let text = listed.next().ok_or_else(broken)?.1;
+            let mut apart = self.apart();
+            let mut item = json!({
+                "condition": one.condition.0.to_string(), "text": apart.text("text", Some(text))?,
+                "result": one.result.name(), "how": apart.text("how", one.how)?,
+            });
+            self.absorb(apart, &mut item);
+            all.push(item);
+        }
+        Ok(all)
     }
 
     /// 差し戻しか、受入の取り消し。理由は約束で省けないので、送れなければ全体を伏せる

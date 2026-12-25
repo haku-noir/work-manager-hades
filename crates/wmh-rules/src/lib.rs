@@ -32,8 +32,8 @@ pub use audience::{Ai, Audience, Conversation, External, Permission, Provider, R
 pub use caller::{Caller, Given, caller};
 pub use decide::{
     ActorAdd, ActorEdit, ArtifactAdd, ArtifactContent, ArtifactIntegrated, ArtifactVersionAdd,
-    ConcludeItem, ConclusionInput, CriterionInput, CriterionStanding, DependKind, DocAdd,
-    DocRevise, Ending, GoalAchieve, GoalAdd, GoalAssess, GoalEdit, GoalFields, GoalRequire,
+    CheckInput, ConcludeItem, ConclusionInput, CriterionInput, CriterionStanding, DependKind,
+    DocAdd, DocRevise, Ending, GoalAchieve, GoalAdd, GoalAssess, GoalEdit, GoalFields, GoalRequire,
     GoalStep, GoalTurn, GrantGive, GrantRevoke, GrantTakeOver, Ids, Init, LinkRole, LinkStep, Op,
     OptionInput, Origin, Power, ProjectAdd, ProjectEdit, ProxyReview, QuestionAnswer, QuestionAsk,
     QuestionConclude, QuestionDefer, QuestionDraft, QuestionEdit, QuestionTurn, Recheck, Reported,

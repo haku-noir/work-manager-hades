@@ -147,6 +147,7 @@ fn report(task: TaskId, artifacts: Vec<ReportedArtifact>) -> Op {
         body: "架空の本文".into(),
         checked: None,
         unchecked: None,
+        checks: Vec::new(),
         artifacts,
         corrects: None,
         executor: None,

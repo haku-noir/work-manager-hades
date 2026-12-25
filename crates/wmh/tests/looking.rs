@@ -193,6 +193,7 @@ fn haystack(own: &Value) -> Vec<(usize, &'static str, String)> {
         ("options", &["label", "text"][..]),
         ("answers", &["text"]),
         ("conditions", &["text"]),
+        ("checks", &["how"]),
         ("criteria", &["text"]),
     ] {
         for own in detail[name].as_array().into_iter().flatten() {

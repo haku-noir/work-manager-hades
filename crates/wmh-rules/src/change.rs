@@ -36,6 +36,8 @@ names! {
         Body = "body",
         Checked = "checked",
         Unchecked = "unchecked",
+        /// 受入条件を、どう確かめたか。
+        How = "how",
         ArtifactKind = "artifact_kind",
         Place = "place",
         Digest = "digest",
