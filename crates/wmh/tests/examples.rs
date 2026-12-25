@@ -560,6 +560,7 @@ fn reports_are_shown_as_in_the_examples() {
         "show.report-interrupted",
         "show.report-returned",
         "show.report-for-index",
+        "show.report-title-for-index",
     ] {
         same(&place, &example(name));
     }

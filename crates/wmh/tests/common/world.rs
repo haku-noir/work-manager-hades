@@ -391,7 +391,7 @@ impl World {
         for key in ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9"] {
             self.task(key);
         }
-        for key in ["T10", "T11", "T12", "T13"] {
+        for key in ["T10", "T11", "T12", "T13", "T14"] {
             self.task(key);
         }
         for key in ["Q2", "Q3", "Q4", "Q5", "Q6", "Q8"] {
@@ -750,7 +750,7 @@ impl World {
             &own["inputs"]
         };
         // 題を直して番号を合わせるものは、初めの題を変えておく
-        let fixed = ["T5", "T11", "T12"].contains(&key);
+        let fixed = ["T5", "T11", "T12", "T14"].contains(&key);
         let title = if fixed {
             words(key, "title")
         } else {
@@ -894,6 +894,25 @@ impl World {
                 };
                 self.act("L", 75, with, &Wanted::default(), Op::TaskAccept(accept));
                 self.integrated();
+            }
+            "T14" => {
+                let accept = TaskAccept {
+                    task: task(key),
+                    expect: Some(Rev(self.rev(key))),
+                    report: ReportId(obj("R8").id),
+                    meets_current: false,
+                    note: None,
+                };
+                self.plain("U", 57, Op::TaskAccept(accept));
+                // 作業は codex に送れないまま、報告だけを緩める
+                let loosen = Visibility {
+                    targets: vec![(obj("R8"), None)],
+                    ai: Some(Ai::new(Permission::Allow, BTreeMap::new())),
+                    external: None,
+                    linked: None,
+                    reason: None,
+                };
+                self.plain("U", 60, Op::Visibility(loosen));
             }
             // 下のT9を作った後で、実行する。番号は、題を直さなくても合う
             "T9" => self.run("E6"),

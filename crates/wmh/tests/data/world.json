@@ -1,5 +1,5 @@
 {
- "made_from": "8e2bf9b18add454acce76115af90a8cc5337ee383fdb2c626254fa926926c15a",
+ "made_from": "e2a0d4f2771910b40f6a13b3910aae023c29c50704bb9ce68578aa0b25fdae1f",
  "objects": {
   "U": {
    "kind": "actor",
@@ -1145,6 +1145,56 @@
    "criteria": [],
    "answers": []
   },
+  "T14": {
+   "kind": "task",
+   "id": "01QAP588S0FZJHM9VAMH7KK0Y1",
+   "title": "預かった写真の枚数を数える",
+   "state": "done",
+   "version": 1,
+   "rev": 6,
+   "updated": 57,
+   "created": 39,
+   "summary": "預かった写真の枚数を、月ごとに数える",
+   "ai": {
+    "all": "allow",
+    "except": {
+     "codex": "deny"
+    }
+   },
+   "external": "none",
+   "goals": [],
+   "projects": [
+    "P"
+   ],
+   "parent": null,
+   "children": [],
+   "depends": [],
+   "waits": [],
+   "runs": [
+    "E8"
+   ],
+   "review": null,
+   "accept": "R8",
+   "inputs": [],
+   "into": null,
+   "scope": null,
+   "out": null,
+   "source": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=12",
+   "purpose": "試す量を決める",
+   "conditions": [
+    {
+     "id": "01QAP32P70HNMCCNB7FHE75P0H",
+     "text": "月ごとの枚数がある",
+     "key": "k16",
+     "rest": []
+    }
+   ],
+   "owner": "U",
+   "by": "D",
+   "assignee": "L",
+   "criteria": [],
+   "answers": []
+  },
   "E0": {
    "kind": "run",
    "id": "01QAP5A3C009G6YFPF584F895T",
@@ -1590,6 +1640,62 @@
    "by": "K",
    "owner": "U",
    "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17",
+   "conditions": [],
+   "criteria": [],
+   "waits": [],
+   "answers": []
+  },
+  "E8": {
+   "kind": "run",
+   "id": "01QAP5N2Y0N38A24BY53QYKPDW",
+   "title": "預かった写真の枚数を数える（1回目）",
+   "state": "succeeded",
+   "version": null,
+   "rev": 2,
+   "updated": 52,
+   "created": 46,
+   "summary": null,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "task": "T14",
+   "tver": 1,
+   "executor": "L",
+   "end": 52,
+   "report": "R8",
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=9",
+   "conditions": [],
+   "criteria": [],
+   "waits": [],
+   "answers": []
+  },
+  "R8": {
+   "kind": "report",
+   "id": "01QAP602G0XGC5F5EQ279WTTTP",
+   "title": "預かった写真の枚数を数える（1回目）",
+   "state": "accepted",
+   "version": null,
+   "rev": 3,
+   "updated": 60,
+   "created": 52,
+   "summary": "どの月も、試すのに足りる枚数がある",
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "run": "E8",
+   "body": "12か月分を数え、いちばん少ない月でも40枚あった。",
+   "artifacts": [],
+   "checked": null,
+   "unchecked": null,
+   "checks": [],
+   "returned": null,
+   "by": "L",
+   "owner": "U",
+   "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=10",
    "conditions": [],
    "criteria": [],
    "waits": [],
