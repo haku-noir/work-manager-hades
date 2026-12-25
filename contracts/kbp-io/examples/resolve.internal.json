@@ -1,0 +1,52 @@
+{
+ "name": "resolve.internal",
+ "op": "resolve",
+ "about": "内部の異常",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "resolve",
+  "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@2",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 4,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": null,
+  "error": {
+   "rule": null,
+   "refs": [],
+   "missing": [],
+   "next": [],
+   "code": "internal",
+   "message": "内部の異常。結果を作れなかった"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

@@ -25,6 +25,9 @@ CASES = [
     ("伏せた一覧に題が付いた", "search.ok", lambda e: data(e)["restricted"][0].update(title="題")),
     ("送れない対象に題が付いた", "resolve.ok", lambda e: data(e)["items"][5].update(title="題")),
     ("断る文に題が入った", "open.withheld", lambda e: e["stdout"]["error"].update(message="「預かった写真は、別の場所で試す」は送れない")),
+    ("変更案の元の値が、根拠の値と違う", "proposal-show.commit-evidence", lambda e: data(e)["basis"][0].update(ai={"all": "allow", "except": {}})),
+    ("箇所だけが違う参照の値が、違う", "search.ok", lambda e: data(e)["restricted"].append(
+        {"ref": data(e)["documents"]["items"][0]["hit"]["ref"], "ai": NO_CODEX})),
     ("断る返事に、送れない対象の参照が出た", "proposal-accept.withheld", lambda e: e["stdout"]["error"]["refs"].append(kref("K6"))),
     ("読める投入の中に、送れない知識の参照が出た", "show.hidden-refs", lambda e: data(e)["items"][0]["detail"]["refs"].append(kref("K5"))),
     ("伏せた項目の名前を、detail の中に置いた", "show.hidden-refs", lambda e: data(e)["items"][0]["detail"].update(hidden=data(e)["items"][0].pop("hidden"))),

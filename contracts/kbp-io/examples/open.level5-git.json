@@ -30,7 +30,7 @@
     "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa:docs/design/DATES.md",
     "class": "design",
     "title": "撮影日の扱い",
-    "summary": "撮影日を読む順と、日付のない写真の出し方",
+    "summary": "撮影日を読む順と、日付のない写真の出し方を決める。",
     "state": "available",
     "collection": "写真整理アプリ",
     "updated_at": "2030-04-01T10:16:00.000Z",
@@ -46,14 +46,14 @@
    "parts": [
     {
      "name": "section",
-     "bytes": 85,
-     "text": "元の写真ファイルには書き込まない。直した結果は別に持つ。\n",
+     "bytes": 84,
+     "text": "元の写真ファイルには書き込まない。直した結果は別に持つ。",
      "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa:docs/design/DATES.md#sec=%E5%85%83%E3%81%AE%E5%86%99%E7%9C%9F"
     },
     {
      "name": "before",
-     "bytes": 70,
-     "text": "写真の中の記録を読む。なければ日付なしとする。\n",
+     "bytes": 69,
+     "text": "写真の中の記録を読む。なければ日付なしとする。",
      "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa:docs/design/DATES.md#sec=%E8%AA%AD%E3%81%BF%E5%8F%96%E3%82%8A%E3%81%AE%E9%A0%86"
     }
    ],
@@ -62,7 +62,7 @@
      "level": 5,
      "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa:docs/design/DATES.md",
      "label": "全体（--all）",
-     "bytes": 231
+     "bytes": 293
     }
    ]
   },

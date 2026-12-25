@@ -107,7 +107,7 @@
      "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@1111aaaa2222bbbb3333cccc4444dddd5555eeee:docs/design/DATES.md",
      "status": "ok",
      "title": "撮影日の扱い",
-     "summary": "撮影日を読む順と、日付のない写真の出し方",
+     "summary": "撮影日を読む順と、日付のない写真の出し方を決める。",
      "state": "available",
      "version": null,
      "current_version": null,

@@ -102,6 +102,29 @@
    "documents": {
     "items": [
      {
+      "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa:docs/design/DATES.md",
+      "class": "design",
+      "title": "撮影日の扱い",
+      "summary": "撮影日を読む順と、日付のない写真の出し方を決める。",
+      "state": "available",
+      "collection": "写真整理アプリ",
+      "updated_at": "2030-04-01T10:16:00.000Z",
+      "frozen": false,
+      "branch": null,
+      "other_versions": 0,
+      "ai": {
+       "all": "allow",
+       "except": {}
+      },
+      "external": "none",
+      "hit": {
+       "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa:docs/design/DATES.md#sec=%E6%92%AE%E5%BD%B1%E6%97%A5%E3%81%AE%E6%89%B1%E3%81%84",
+       "heading": "撮影日の扱い",
+       "excerpt": "撮影日を読む順と、日付のない写真の出し方を決める。",
+       "bytes": 75
+      }
+     },
+     {
       "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
       "class": "document",
       "title": "撮影日の読み取り方の検討",
@@ -121,30 +144,7 @@
        "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2#sec=%E6%92%AE%E5%BD%B1%E6%97%A5%E3%81%AE%E8%AA%AD%E3%81%BF%E5%8F%96%E3%82%8A%E6%96%B9%E3%81%AE%E6%A4%9C%E8%A8%8E",
        "heading": "撮影日の読み取り方の検討",
        "excerpt": "写真の中の記録を先に見る。なければ、日付なしとする。ファイルの更新日は使わない。",
-       "bytes": 121
-      }
-     },
-     {
-      "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa:docs/design/DATES.md",
-      "class": "design",
-      "title": "撮影日の扱い",
-      "summary": "撮影日を読む順と、日付のない写真の出し方",
-      "state": "available",
-      "collection": "写真整理アプリ",
-      "updated_at": "2030-04-01T10:16:00.000Z",
-      "frozen": false,
-      "branch": null,
-      "other_versions": 0,
-      "ai": {
-       "all": "allow",
-       "except": {}
-      },
-      "external": "none",
-      "hit": {
-       "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa:docs/design/DATES.md#sec=%E6%92%AE%E5%BD%B1%E6%97%A5%E3%81%AE%E6%89%B1%E3%81%84",
-       "heading": "撮影日の扱い",
-       "excerpt": "撮影日を読む順と、日付のない写真の出し方を決める。",
-       "bytes": 76
+       "bytes": 120
       }
      }
     ],
@@ -157,7 +157,7 @@
       "ref": "git:7c6b5a49382716055f4e3d2c1b0a99887766554a@8888aaaa9999bbbb0000cccc1111dddd2222eeee:docs/design/OLD_DATES.md",
       "class": "design",
       "title": "日付の決め方",
-      "summary": "撮影日を、更新日から決める前の案",
+      "summary": "撮影日の記録がなければ、更新日を使う。",
       "state": "available",
       "collection": "前のアプリ",
       "updated_at": "2030-04-01T09:01:00.000Z",
@@ -173,7 +173,7 @@
        "ref": "git:7c6b5a49382716055f4e3d2c1b0a99887766554a@8888aaaa9999bbbb0000cccc1111dddd2222eeee:docs/design/OLD_DATES.md#sec=%E6%97%A5%E4%BB%98%E3%81%AE%E6%B1%BA%E3%82%81%E6%96%B9",
        "heading": "日付の決め方",
        "excerpt": "撮影日の記録がなければ、更新日を使う。",
-       "bytes": 58
+       "bytes": 57
       }
      }
     ],

@@ -29,6 +29,10 @@ WMH = {"U": ("actor", 0), "D": ("actor", 1), "L": ("actor", 2), "K": ("actor", 3
        "N1": ("doc", 42), "N3": ("doc", 37), "Q2": ("question", 62), "T2": ("task", 25)}
 
 
+# WMHとACZの記録の値。WMHの world.py と同じ。会話Lは、ACZの例ではTurnごとに値が違うので、ここに置かず、使えば止まるようにする
+PEER_ALLOW, PEER_NO_CODEX = ("R0", "R1", "R2", "R4", "N1", "Q2", "T2"), ("N3",)
+
+
 def wmh(key, version=None, place=""):
     kind, minute = WMH[key]
     return "wmh:%s/%s%s%s" % (kind, ulid(key, minute), "@%d" % version if version else "", place)
@@ -38,11 +42,12 @@ def thread(name, turns=None):
     return "acz:thread/%s%s" % (ulid("thread-" + name), "#turn=%s" % turns if turns else "")
 
 
+PEER_VALUES = dict({wmh(k): ALLOW for k in PEER_ALLOW}, **{wmh(k): NO_CODEX for k in PEER_NO_CODEX}, **{thread("K"): ALLOW})
 REPO = "9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c"          # 写真整理アプリ
 OLD = "7c6b5a49382716055f4e3d2c1b0a99887766554a"           # 凍結した、前のアプリ
 # 取り込み元「写真整理アプリ」で、パスの型ごとに人が決めた公開範囲の初期値。試し用の文書だけ、codex に送れない
 PATH_VALUES = [("docs/design/**", ALLOW), ("docs/trial/**", NO_CODEX), ("README.md", ALLOW)]
-COMMIT_MINUTE = 76                      # C3 のコミットの日時
+COMMIT_MINUTE = 76                      # C3 のコミットの日時。取り込み元の文書の日時になる
 C1, C3 = "1111aaaa2222bbbb3333cccc4444dddd5555eeee", "3333cccc4444dddd5555eeee6666ffff7777aaaa"
 C8, C9 = "8888aaaa9999bbbb0000cccc1111dddd2222eeee", "9999bbbb0000cccc1111dddd2222eeee3333ffff"
 
@@ -220,6 +225,9 @@ S = {"S1": dict(id=ulid("kbp-S1", 5), minute=5, kind="paper", title="写真に�
      "S4": dict(id=ulid("kbp-S4", 8), minute=8, kind="archive", title="日付の読み取りの相談", summary="前のアプリで、日付の読み方を相談した会話", version=1,
                 state="available", ai=ALLOW, place="archive/ad-thread/0a1b2c.md", terms=None, caution=None, own=True, toc=[], digest="b" * 64,
                 old="ad:thread/0a1b2c3d4e5f")}
+# 写しの節：（行の範囲, 発言）。一つの節は、一つの入力とそれへの応答
+S["S4"]["sections"] = [("line=6-11", "［利用者］前のアプリで、古い順に並びません。\n［担当］並べる元を調べます。\n"),
+                       ("line=41-47", "［利用者］日付は、ファイルの更新日でよいですか。\n［担当］写しを作ると変わるので、写真の中の記録を先に見ます。\n")]
 OLD_LINES = {(11762, 11765): (41, 47), (11770, 11770): None}     # 写しにある発言と、ツールの結果だけの番号
 OLD_IDS = {"x-0123456789abcdef": "git:%s@%s:docs/ai-context/x-0123456789abcdef/RESULT.md" % (OLD, C9)}
 
@@ -229,23 +237,33 @@ def sref(key, version=None, place=""):
 
 
 def doc(ref, cls, title, summary, minute, collection, ai=ALLOW, frozen=False, branch=None, others=0, sections=()):
+    """sections は（見出し, 見出しの行と前後の空行を除いた文）。summary が None なら、Gitの文書の決まりで、題の見出しの後の初めの段落にする。"""
+    sections = list(sections)
+    if summary is None:
+        summary = sections[0][1].split("\n\n")[0].replace("\n", "")
     return dict(ref=ref, cls=cls, title=title, summary=summary, updated=at(minute), collection=collection, ai=ai, frozen=frozen,
                 branch=branch, others=others, sections=list(sections))
 
 
 DOCS = {
-    "G1": doc("git:%s@%s:docs/design/DATES.md" % (REPO, C3), "design", "撮影日の扱い", "撮影日を読む順と、日付のない写真の出し方", 76, "写真整理アプリ",
-              sections=[("撮影日の扱い", "撮影日を読む順と、日付のない写真の出し方を決める。\n"),
-                        ("読み取りの順", "写真の中の記録を読む。なければ日付なしとする。\n"), ("元の写真", "元の写真ファイルには書き込まない。直した結果は別に持つ。\n")]),
+    "G1": doc("git:%s@%s:docs/design/DATES.md" % (REPO, C3), "design", "撮影日の扱い", None, COMMIT_MINUTE, "写真整理アプリ",
+              sections=[("撮影日の扱い", "撮影日を読む順と、日付のない写真の出し方を決める。"),
+                        ("読み取りの順", "写真の中の記録を読む。なければ日付なしとする。"), ("元の写真", "元の写真ファイルには書き込まない。直した結果は別に持つ。")]),
     "R4": doc(wmh("R4"), "report", "取り込み中の表示を付ける（1回目）", "取り込みの途中でも、一覧が2秒で開く", 70, "WMH",
-              sections=[("本文", "1000枚の取り込み中に一覧を3回開き、どれも2秒以内だった。\n")]),
+              sections=[("本文", "1000枚の取り込み中に一覧を3回開き、どれも2秒以内だった。")]),
     "N1": doc(wmh("N1", 2), "document", "撮影日の読み取り方の検討", "写真の中の記録を先に見て、なければ日付なしとする", 61, "WMH",
-              sections=[("撮影日の読み取り方の検討", "写真の中の記録を先に見る。なければ、日付なしとする。ファイルの更新日は使わない。\n")]),
+              sections=[("撮影日の読み取り方の検討", "写真の中の記録を先に見る。なければ、日付なしとする。ファイルの更新日は使わない。")]),
     "N3": doc(wmh("N3", 1), "document", "預かった写真の一覧", "試すために預かった写真の一覧", 37, "WMH", ai=NO_CODEX,
-              sections=[("預かった写真", "撮影日の分かる写真だけを預かった。架空の一覧。\n")]),
-    "O1": doc("git:%s@%s:docs/design/OLD_DATES.md" % (OLD, C8), "design", "日付の決め方", "撮影日を、更新日から決める前の案", 1, "前のアプリ", frozen=True,
-              branch="try/date", others=2, sections=[("日付の決め方", "撮影日の記録がなければ、更新日を使う。\n")]),
+              sections=[("預かった写真", "撮影日の分かる写真だけを預かった。架空の一覧。")]),
+    "O1": doc("git:%s@%s:docs/design/OLD_DATES.md" % (OLD, C8), "design", "日付の決め方", None, 1, "前のアプリ", frozen=True,
+              branch="try/date", others=2, sections=[("日付の決め方", "撮影日の記録がなければ、更新日を使う。")]),
 }
+
+
+def written(key):
+    """文書に書かれている全部。"""
+    return "\n".join("# %s\n\n%s\n" % s for s in DOCS[key]["sections"])
+
 
 # ---- 変化（通し番号の順）。対象、種類、発端、操作した人、分 ----
 EVENTS = [(106, pref("P10"), "state", P["P10"]["source"], "K", 80), (107, pref("P10"), "state", P["P10"]["source"], "U", 86), (108, pref("P8"), "state", P["P8"]["source"], "L", 84), (109, pref("P3"), "state", P["P3"]["source"], "L", 90), (110, pref("P7"), "state", P["P7"]["source"], "K", 92),

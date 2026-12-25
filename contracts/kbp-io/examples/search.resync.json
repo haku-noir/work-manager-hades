@@ -1,7 +1,7 @@
 {
  "name": "search.resync",
  "op": "search",
- "about": "続きの位置が、索引の作り直しで使えなくなった",
+ "about": "続きの位置が、並びが変わって使えなくなった",
  "env": {
   "KBP_FOR": "ai:claude",
   "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
@@ -14,7 +14,7 @@
   "--in",
   "documents",
   "--after",
-  "s1:10",
+  "10:57e106cbd469ec6d79e2",
   "--space",
   "main",
   "--json"
@@ -34,7 +34,7 @@
     "search"
    ],
    "code": "resync",
-   "message": "続きの位置は、索引を作り直す前のもの。初めから探してください"
+   "message": "続きの位置が、今の並びと合わない。初めから探してください"
   }
  },
  "ai_file": {

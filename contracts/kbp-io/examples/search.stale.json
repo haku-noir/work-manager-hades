@@ -36,10 +36,33 @@
    "documents": {
     "items": [
      {
+      "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
+      "class": "document",
+      "title": "撮影日の読み取り方の検討",
+      "summary": "写真の中の記録を先に見て、なければ日付なしとする",
+      "state": "available",
+      "collection": "WMH",
+      "updated_at": "2030-04-01T10:01:00.000Z",
+      "frozen": false,
+      "branch": null,
+      "other_versions": 0,
+      "ai": {
+       "all": "allow",
+       "except": {}
+      },
+      "external": "none",
+      "hit": {
+       "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2#sec=%E6%92%AE%E5%BD%B1%E6%97%A5%E3%81%AE%E8%AA%AD%E3%81%BF%E5%8F%96%E3%82%8A%E6%96%B9%E3%81%AE%E6%A4%9C%E8%A8%8E",
+       "heading": "撮影日の読み取り方の検討",
+       "excerpt": "写真の中の記録を先に見る。なければ、日付なしとする。ファイルの更新日は使わない。",
+       "bytes": 120
+      }
+     },
+     {
       "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa:docs/design/DATES.md",
       "class": "design",
       "title": "撮影日の扱い",
-      "summary": "撮影日を読む順と、日付のない写真の出し方",
+      "summary": "撮影日を読む順と、日付のない写真の出し方を決める。",
       "state": "available",
       "collection": "写真整理アプリ",
       "updated_at": "2030-04-01T10:16:00.000Z",
@@ -52,10 +75,10 @@
       },
       "external": "none",
       "hit": {
-       "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa:docs/design/DATES.md#sec=%E6%92%AE%E5%BD%B1%E6%97%A5%E3%81%AE%E6%89%B1%E3%81%84",
-       "heading": "撮影日の扱い",
-       "excerpt": "撮影日を読む順と、日付のない写真の出し方を決める。",
-       "bytes": 76
+       "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa:docs/design/DATES.md#sec=%E8%AA%AD%E3%81%BF%E5%8F%96%E3%82%8A%E3%81%AE%E9%A0%86",
+       "heading": "読み取りの順",
+       "excerpt": "写真の中の記録を読む。なければ日付なしとする。",
+       "bytes": 69
       }
      }
     ],
@@ -63,7 +86,31 @@
     "next": null
    },
    "past": {
-    "items": [],
+    "items": [
+     {
+      "ref": "kbp:source/01QAP3FGC06M7H1FGQYFKAETK5@1",
+      "class": "archive",
+      "title": "日付の読み取りの相談",
+      "summary": "前のアプリで、日付の読み方を相談した会話",
+      "state": "available",
+      "collection": null,
+      "updated_at": "2030-04-01T09:08:00.000Z",
+      "frozen": false,
+      "branch": null,
+      "other_versions": 0,
+      "ai": {
+       "all": "allow",
+       "except": {}
+      },
+      "external": "none",
+      "hit": {
+       "ref": "kbp:source/01QAP3FGC06M7H1FGQYFKAETK5@1#line=6-11",
+       "heading": null,
+       "excerpt": "［利用者］前のアプリで、古い順に並びません。 ［担当］並べる元を調べます。",
+       "bytes": 110
+      }
+     }
+    ],
     "limited": 0,
     "next": null
    },
@@ -98,7 +145,21 @@
     }
    },
    {
+    "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
     "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa:docs/design/DATES.md",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:source/01QAP3FGC06M7H1FGQYFKAETK5@1",
     "ai": {
      "all": "allow",
      "except": {}

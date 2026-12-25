@@ -88,6 +88,19 @@ def valued(x, skip=(), out=None):
     return out
 
 
+def one_value(ex):
+    """一つの返事の中で、同じ参照の値が、場所によって違わないか。値は箇所を除いた参照ごとに持つので、箇所を除いて比べる。会話は、Turnごとに持つ。
+    links の行の値は、結んだ先の値も合わせたもので、同じ知識でも行ごとに違ってよいので、比べない（KBP-IO.md の「links の項目」）。"""
+    if ex["op"] == "links" or not ex["stdout"]["ok"]:
+        return []
+    seen, out = {}, []
+    for r, v in valued(ex["stdout"]["data"]):
+        name = r if r.startswith("acz:") else r.split("#")[0]
+        if seen.setdefault(name, v) != v:
+            out.append("同じ参照の値が、場所によって違う: " + name)
+    return list(dict.fromkeys(out))
+
+
 def apart(x, out=None):
     """題を出さずに分けたもの（restricted）を、すべて集める。"""
     out = [] if out is None else out
@@ -155,7 +168,7 @@ def meaning(ex, defs):
                 out.append("送れないものを返している: " + r)
     elif re.search("|".join(re.escape(x) for x in SECRET_TITLES), answer["error"]["message"]):
         out.append("断る文に、題が入っている")
-    out += pointed(ex, reader)
+    out += pointed(ex, reader) + one_value(ex)
     if session:
         before, after = session["before"], session["after"]
         for i, line in enumerate(before + after):

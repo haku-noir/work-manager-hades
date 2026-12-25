@@ -1,22 +1,24 @@
 {
- "name": "search.internal",
+ "name": "search.collection-hidden",
  "op": "search",
- "about": "内部の異常",
+ "about": "どのパスも codex に送れない取り込み元を、名指しして探す。あることを示さず、ないときと同じ文で断る",
  "env": {
-  "KBP_FOR": "ai:claude",
-  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_FOR": "ai:codex",
+  "KBP_ACTOR": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
   "KBP_AI": "@run/thread-K/ai.jsonl"
  },
  "argv": [
   "kbp",
   "search",
   "撮影日",
+  "--collection",
+  "預かりもの",
   "--space",
   "main",
   "--json"
  ],
  "input": null,
- "exit": 4,
+ "exit": 1,
  "stdout": {
   "contract": "0.9",
   "ok": false,
@@ -26,11 +28,9 @@
    "rule": null,
    "refs": [],
    "missing": [],
-   "next": [
-    "sync"
-   ],
-   "code": "internal",
-   "message": "索引を読めなかった。同じ指定でやり直してください"
+   "next": [],
+   "code": "not_found",
+   "message": "その名前の取り込み元はない"
   }
  },
  "ai_file": {

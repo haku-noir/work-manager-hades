@@ -1,7 +1,7 @@
 {
  "name": "search.codex",
  "op": "search",
- "about": "codex に送れないものは、あることも示さない",
+ "about": "codex に送れないものだけに当たる語で探す。当たったことも、件数も示さない",
  "env": {
   "KBP_FOR": "ai:codex",
   "KBP_ACTOR": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
@@ -10,7 +10,7 @@
  "argv": [
   "kbp",
   "search",
-  "預かった写真",
+  "預かった",
   "--space",
   "main",
   "--json"
@@ -24,7 +24,7 @@
   "op": null,
   "data": {
    "words": [
-    "預かった写真"
+    "預かった"
    ],
    "partial": false,
    "indexed_at": "2030-04-01T10:36:00.000Z",
