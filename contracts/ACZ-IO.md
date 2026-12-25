@@ -8,7 +8,7 @@
 |---|---|
 | `acz-io/acz.schema.json` | 形の定義（JSON Schema） |
 | `acz-io/ops.json` | 操作の一覧と、断る記号と終了コードの対応 |
-| `acz-io/examples/*.json` | 例33件。一つのファイルに一回の呼び出し |
+| `acz-io/examples/*.json` | 例34件。一つのファイルに一回の呼び出し |
 | `acz-io/check.py` | 例が形と約束に合うかを確かめる。標準のPythonだけで動く |
 | `acz-io/make.py` | 上の3つを作る |
 

@@ -1,0 +1,142 @@
+{
+ "name": "brief.task-inputs",
+ "op": "brief",
+ "about": "資料のある作業。資料の今の状態を state に示す。置き換えられた資料なら replaced になる",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "brief",
+  "wmh:task/01QAP4EMF01XGQQACED87M4S8Q",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "ref": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@2",
+   "state": "in_review",
+   "rev": 17,
+   "changed": false,
+   "ai": {
+    "all": "allow",
+    "except": {}
+   },
+   "external": "none",
+   "sections": {
+    "title": {
+     "bytes": 24,
+     "text": "撮影日を読み取る"
+    },
+    "summary": {
+     "bytes": 48,
+     "text": "写真に記録された撮影日を読み取る"
+    },
+    "purpose": {
+     "bytes": 36,
+     "text": "並べ替えに使う日付を得る"
+    },
+    "scope": {
+     "bytes": 33,
+     "text": "写真ファイルの読み取り"
+    },
+    "out_of_scope": {
+     "bytes": 21,
+     "text": "日付の書き換え"
+    },
+    "conditions": {
+     "bytes": 207,
+     "items": [
+      {
+       "id": "01QAP32P705X855JFX2PRSM665",
+       "text": "撮影日のある写真は、その日付を読み取る"
+      },
+      {
+       "id": "01QAP32P70JG4HVNJA47ZYJGGM",
+       "text": "撮影日のない写真は、日付なしとして残す"
+      }
+     ]
+    },
+    "inputs": {
+     "bytes": 82,
+     "items": [
+      {
+       "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
+       "changed": false,
+       "state": "current"
+      }
+     ]
+    },
+    "integrate_into": {
+     "bytes": 26,
+     "text": "写真整理アプリ main"
+    },
+    "assignee": {
+     "bytes": 88,
+     "items": [
+      {
+       "ref": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+       "title": "実装担当",
+       "state": "active"
+      }
+     ]
+    },
+    "acceptors": {
+     "bytes": 85,
+     "items": [
+      {
+       "ref": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+       "title": "リード",
+       "state": "active"
+      }
+     ]
+    },
+    "open_questions": {
+     "bytes": 165,
+     "items": [
+      {
+       "ref": "wmh:question/01QAP6CWN0M2694QZDHZYHE46K@1",
+       "title": "読み取り方の案を採ってよいか",
+       "state": "open",
+       "to": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK"
+      }
+     ]
+    },
+    "waits": {
+     "bytes": 2,
+     "items": []
+    },
+    "my_rights": {
+     "bytes": 2,
+     "items": []
+    },
+    "related": {
+     "bytes": 128,
+     "items": [
+      {
+       "ref": "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93@2",
+       "title": "撮った日で並べ替える",
+       "state": "in_progress",
+       "role": "parent"
+      }
+     ]
+    }
+   }
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

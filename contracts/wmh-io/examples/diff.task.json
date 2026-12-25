@@ -1,7 +1,7 @@
 {
  "name": "diff.task",
  "op": "diff",
- "about": "Taskの二つの版の違い",
+ "about": "Taskの二つの版の違い。参照する資料は、第2版で足した",
  "env": {
   "WMH_FOR": "ai:claude"
  },
@@ -33,6 +33,13 @@
      "after": [
       "撮影日のある写真は、その日付を読み取る",
       "撮影日のない写真は、日付なしとして残す"
+     ]
+    },
+    {
+     "field": "inputs",
+     "before": [],
+     "after": [
+      "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2"
      ]
     }
    ]

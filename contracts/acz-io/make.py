@@ -26,7 +26,7 @@ DEFS = {
     "ai": obj({"all": {"enum": ["allow", "deny"]}}, {"except": {"type": "object", "additionalProperties": {"enum": ["allow", "deny"]}}}, False),
     "external": {"enum": ["none", "limited", "public"]},
     "warning": obj({"code": S, "message": S}, {"ref": R("any_ref"), "next": {"type": "array", "items": S}}),
-    "more": obj({"limited": I, "withheld": I, "next": MAYBE(S)}, None, False),
+    "more": obj({"limited": I, "withheld": MAYBE(I), "next": MAYBE(S)}, None, False),
     "missing": obj({"field": S, "message": S}),
     "ok": obj({"contract": S, "ok": {"const": True}, "space": S, "op": MAYBE(R("ulid")), "data": {"type": "object"},
                "warnings": {"type": "array", "items": R("warning")}, "more": R("more")}, None, False),
@@ -58,7 +58,7 @@ DEFS = {
                         "erased": B, "pending": B, "backups_erased": I,
                         "outside": {"type": "array", "items": obj({"kind": {"enum": ["provider_history", "workspace_file", "backup_copy", "export", "broken"]}, "place": S, "at": MAYBE(R("time"))}, None, False)}}, None, False),
 }
-EXITS = {"0": ["ok"], "1": ["not_found", "withheld", "not_permitted", "needs_person", "blocked", "resync"], "2": ["invalid_input", "unsupported"], "3": ["busy", "unavailable"], "4": ["internal"]}
+EXITS = {"0": ["ok"], "1": ["not_found", "withheld", "not_permitted", "needs_person", "blocked", "op_mismatch", "resync"], "2": ["invalid_input", "unsupported"], "3": ["busy", "unavailable"], "4": ["internal"]}
 OPS = [("version", [], "data_version"), ("resolve", ["<参照>..."], "data_items"),
        ("thread read", ["<thread の参照>"], "data_read"), ("changes", [], "data_changes"), ("redact", [], "data_redact")]
 
@@ -185,6 +185,8 @@ ex("redact.outside-threads", "redact", "会話のほかの所にもある。会�
    env="human", opid="01QAP8QZ00T5C8Y1V4X7J2M9QE")
 ex("redact.count-needed", "redact", "短い文字列を、件数を確かめずに消そうとした。何も消さない", ["--match", "-", "--reason", "暗証の番号を書いていた", "--as", USER, "--op", "01QAP8QZ00K2S6X9D3G7N1W5TA"],
    error=("blocked", "短い文字列なので、消す前に件数を確かめる。今は4件に当たる。--dry-run で見て、--count で渡す", ["redact --dry-run"]), env="human", opid="01QAP8QZ00K2S6X9D3G7N1W5TA", rule="ACZ-9")
+ex("redact.op-mismatch", "redact", "消した後に、同じ文字列がまた書かれた。同じ操作IDで送り直しても、消さない", ["--match", "-", "--reason", "鍵を貼り付けていた", "--as", USER, "--op", "01QAP8QZ00M6V3H9Q2E7J5S0YD"],
+   error=("op_mismatch", "この操作IDの消去は終わっている。同じ文字列が、その後にまた書かれている。消すなら、新しい操作IDで行う", []), env="human", opid="01QAP8QZ00M6V3H9Q2E7J5S0YD", rule="ACZ-9")
 ex("redact.agent", "redact", "エージェントは消せない", ["--match", "-", "--op", "01QAP8QZ00F8B1Z6R4P0G3K7WN"], error=("needs_person", "消せるのは、利用者だけです。画面か、自分の端末から行ってください", []), opid="01QAP8QZ00F8B1Z6R4P0G3K7WN")
 ex("changes.redacted", "changes", "人が文章を消した。写しを持つ側は、first_turn 以降のTurnから写したものを見直す", ["--after", GEN + ":57"],
    {"position": GEN + ":58", "items": [

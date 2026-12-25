@@ -61,7 +61,8 @@
       "inputs": [
        {
         "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
-        "changed": false
+        "changed": false,
+        "state": "current"
        }
       ],
       "integrate_into": "写真整理アプリ main",

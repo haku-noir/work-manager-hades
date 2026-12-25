@@ -43,12 +43,12 @@ def enum(*v):
     return {"enum": list(v)}
 
 
-def wref(*kinds, version=False):
-    """WMHの参照。version=True なら版まで要る。今の値だけの種類（NOW）は、版も箇所も持たない。"""
+def wref(*kinds, version=False, spot=True):
+    """WMHの参照。version=True なら版まで要る。spot=False なら箇所を付けられない。今の値だけの種類（NOW）は、版も箇所も持たない。"""
     kinds = kinds or KINDS
     now, rest = [k for k in kinds if k in NOW], [k for k in kinds if k not in NOW]
     v = "@[1-9][0-9]*" if version else "(@[1-9][0-9]*)?"
-    parts = (["%s/%s" % (now[0] if len(now) == 1 else "(%s)" % "|".join(now), ULID)] if now else []) + (["(%s)/%s%s(#.+)?" % ("|".join(rest), ULID, v)] if rest else [])
+    parts = (["%s/%s" % (now[0] if len(now) == 1 else "(%s)" % "|".join(now), ULID)] if now else []) + (["(%s)/%s%s%s" % ("|".join(rest), ULID, v, "(#.+)?" if spot else "")] if rest else [])
     return {"type": "string", "pattern": "^wmh:%s$" % (parts[0] if len(parts) == 1 else "(%s)" % "|".join(parts))}
 
 
@@ -100,10 +100,12 @@ judged = {"decided_by": ref("actor_ref"), "recorded_by": ref("actor_ref"), "chan
 defs.update({
     "judgment": obj(judged, {"proxy": null(enum("unreviewed", "confirmed", "rejected")), "reason": null(S)}),
     "returned": obj(dict(judged, kind=enum("returned", "withdrawn"), reason=S)),
+    "achievement": obj(dict(judged, goal_version=N), {"proxy": null(enum("unreviewed", "confirmed", "rejected")), "note": null(S)}),
     "condition": obj({"id": ref("ulid"), "text": S}),
+    "input": dict(obj({"ref": ref("any_ref"), "changed": null(B), "state": null(S)}), description="Taskの資料。state は今の状態。ほかの製品のものは分からないので、changed も state も null"),
     "acceptance": obj(dict(judged, task_version=N, report=wref("report"),
                            artifacts=arr(wref("artifact", version=True)), meets_current=B, own_result=B,
-                           by_entrusted=B, withdrawn=null(ref("judgment"))),
+                           by_entrusted=B),
                       {"proxy": null(enum("unreviewed", "confirmed", "rejected")), "note": null(S)}),
     "need_review": obj({"code": enum("dependency_cancelled", "dependency_corrected", "integration_plan_changed",
                                      "question_withdrawn", "child_reopened", "report_not_accepted",
@@ -111,7 +113,7 @@ defs.update({
                         "ref": ref("wmh_ref")}),
     "detail_task": obj(dict(who, purpose=null(S), scope=null(S), out_of_scope=null(S),
                             conditions=arr(ref("condition")),
-                            inputs=arr(obj({"ref": ref("any_ref"), "changed": null(B)})),
+                            inputs=arr(ref("input")),
                             integrate_into=null(S), assignee=null(ref("actor_ref")), parent=null(wref("task")),
                             children=arr(wref("task")), goals=arr(wref("goal")), projects=arr(wref("project")),
                             depends_on=arr(obj({"on": wref("task"), "kind": enum("done", "integrated"), "met": B})),
@@ -127,7 +129,7 @@ defs.update({
                                               "needs_recheck": arr(ref("need_review"))},
                                              dict(PROXIED, op=ref("ulid")))),
                             parents=arr(wref("goal")), projects=arr(wref("project")),
-                            achievement=null(ref("judgment")))),
+                            achievement=null(ref("achievement")))),
     "option": obj({"no": {"type": "integer", "minimum": 1}, "label": S}, {"text": null(S)}),
     "conclusion": obj(dict(judged, question_version=N, choice=null(N), text=null(S), scope=null(S),
                            evidence=arr(ref("evidence_ref")), targets=arr(ref("any_ref"))),
@@ -179,6 +181,7 @@ defs.update({
     "data_brief": obj({"ref": wref("goal", "task"), "state": S, "rev": N, "changed": B, "ai": ref("ai"),
                        "external": ref("external"),
                        "sections": {"type": "object", "minProperties": 1,
+                                    "properties": {"inputs": obj({"bytes": N, "items": arr(ref("input"))})},
                                     "additionalProperties": {"anyOf": [section_text, section_items]}}}),
     "data_inbox": obj({"items": arr(obj(
         {"kind": enum("question_decide", "question_answer", "question_judge", "task_review", "goal_judge",
@@ -191,7 +194,8 @@ defs.update({
                                         "reasons": arr(obj({"code": enum("draft", "not_taken", "dependency", "question",
                                                                          "external", "running", "in_review"),
                                                             "message": S}, {"ref": ref("wmh_ref")})),
-                                        "needs_review": arr(ref("need_review"))})),
+                                        "needs_review": arr(ref("need_review"))},
+                                       {"returned": wref("report")})),
                       "goals": arr(obj({"ref": wref("goal"), "title": TITLE, "rev": N, "message": S}))}),
     "data_check": obj({"ref": wref("task"), "can_ready": B, "missing": arr(ref("missing")),
                        "notes": arr(ref("warning"))}),
@@ -214,8 +218,9 @@ defs.update({
     "data_init": obj({"data_root": S, "settings": enum("created", "same"), "admin": ref("actor_ref")}),
     "data_backup": obj({"backup": ref("backup")}),
     "data_export": obj({"place": S, "at": ref("time"), "schema": N, "objects": N, "bytes": N, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}),
-    "data_restore": obj({"backup": ref("backup"), "position": S, "numbers": enum("carried", "skipped"),
-                         "reapplied": obj({"visibility": N, "redacted": N}), "previous_place": null(S)}),
+    "data_restore": obj({"backup": ref("backup"), "position": null(S), "numbers": enum("carried", "skipped"),
+                         "reapplied": obj({"visibility": N, "redacted": N}), "previous_place": null(S), "complete": B},
+                        {"database": enum("readable", "broken", "missing"), "resync": {"const": True}}),
     "data_changed": obj({"items": arr(ref("changed"), minItems=1)}, {"grant": ref("ulid")}),
     "data_redact": obj({"found": arr(obj({"ref": ref("wmh_ref"), "field": S, "count": N})), "erased": B,
                         "pending": B, "backups_erased": N,
@@ -223,21 +228,26 @@ defs.update({
 })
 
 # ---- 変更の操作の入力 ----
+def whole(*kinds):
+    """対象の全体を指す項目。箇所は付けられない。"""
+    return wref(*kinds, spot=False)
+
+
 text_list = arr(S)
 derived = {"derived_from": arr({"anyOf": [ref("wmh_ref"), obj({"ref": ref("any_ref"), "ai": ref("ai"),
                                                            "external": ref("external")})]})}
 vis = dict(derived, ai=ref("ai"), external=ref("external"))
 goal_f = {"summary": SUMMARY, "outcome": S, "scope": S, "out_of_scope": S,
-          "criteria": arr(obj({"text": S}, {"id": ref("ulid"), "requires": arr(wref("goal"))})),
+          "criteria": arr(obj({"text": S}, {"id": ref("ulid"), "requires": arr(whole("goal"))})),
           "assignee": null(ref("actor_ref")), "requester": ref("actor_ref"), "projects": arr(wref("project"))}
 task_f = {"summary": SUMMARY, "purpose": S, "scope": S, "out_of_scope": S, "conditions": text_list,
-          "inputs": arr(ref("evidence_ref")), "integrate_into": null(S), "parent": null(wref("task")),
-          "goals": arr(wref("goal")), "projects": arr(wref("project")), "requester": ref("actor_ref"),
+          "inputs": arr(ref("evidence_ref")), "integrate_into": null(S), "parent": null(whole("task")),
+          "goals": arr(whole("goal")), "projects": arr(wref("project")), "requester": ref("actor_ref"),
           "assignee": null(ref("actor_ref"))}
 question_one = obj({"kind": enum("decide", "fact"), "title": TITLE, "text": S},
                    dict({"summary": SUMMARY, "to": ref("actor_ref"),
                          "options": arr(obj({"label": S}, {"text": S})), "recommended": N, "recommended_reason": S,
-                         "targets": arr(ref("evidence_ref")), "links": arr(wref("goal", "task")), "person_only": B,
+                         "targets": arr(ref("evidence_ref")), "links": arr(whole("goal", "task")), "person_only": B,
                          "requester": ref("actor_ref"),
                          "conclusion": obj({}, {"choice": N, "text": S, "scope": S, "evidence": arr(ref("evidence_ref"))})},
                         **vis))
@@ -258,7 +268,7 @@ inputs = {
     "goal add": obj({"title": TITLE}, dict(goal_f, **vis)),
     "goal edit": obj({}, dict(goal_f, title=TITLE, reason=S, **derived)),
     "goal start": obj({}),
-    "goal require": obj({"criterion": ref("ulid"), "child": wref("goal")}, {"remove": B}),
+    "goal require": obj({"criterion": ref("ulid"), "child": whole("goal")}, {"remove": B}),
     "goal assess": obj({"criterion": ref("ulid"), "result": enum("met", "unmet", "unknown")},
                        {"evidence": arr(ref("evidence_ref")), "note": S}),
     "goal achieve": obj({}, {"note": S}),
@@ -267,11 +277,11 @@ inputs = {
     "question ask": {"anyOf": [question_one, obj({"questions": arr(question_one, minItems=1)}, {"group_title": TITLE})]},
     "question edit": obj({}, dict({"title": TITLE, "summary": SUMMARY, "text": S,
                               "options": arr(obj({"label": S}, {"text": S})), "recommended": N, "recommended_reason": S,
-                              "targets": arr(ref("evidence_ref")), "links": arr(wref("goal", "task")),
+                              "targets": arr(ref("evidence_ref")), "links": arr(whole("goal", "task")),
                               "person_only": B}, **derived)),
     "question answer": obj({"kind": enum("answer", "counter"), "text": S}, {"evidence": arr(ref("evidence_ref"))}),
     "question conclude": {"anyOf": [obj({}, conclude_one),
-                                    obj({"items": arr(obj({"question": wref("question"), "expect": N}, conclude_one),
+                                    obj({"items": arr(obj({"question": whole("question"), "expect": N}, conclude_one),
                                                       minItems=1)})]},
     "question defer": obj({"condition": S}, {"reason": S}),
     "question withdraw": obj({"reason": S}),
@@ -280,19 +290,19 @@ inputs = {
     "task edit": obj({}, dict(task_f, title=TITLE, reason=S, **derived)),
     "task ready": obj({}),
     "task take": obj({}),
-    "task wait": {"anyOf": [obj({"kind": enum("question", "external"), "blocks": B}, {"on": wref("question"), "text": S}),
+    "task wait": {"anyOf": [obj({"kind": enum("question", "external"), "blocks": B}, {"on": whole("question"), "text": S}),
                             obj({"clear": ref("ulid")})]},
-    "task depend": obj({"on": wref("task"), "kind": enum("done", "integrated")}, {"remove": B, "reason": S}),
-    "task accept": obj({"report": wref("report")}, {"meets_current": B, "note": S}),
+    "task depend": obj({"on": whole("task"), "kind": enum("done", "integrated")}, {"remove": B, "reason": S}),
+    "task accept": obj({"report": whole("report")}, {"meets_current": B, "note": S}),
     "task return": obj({"reason": S}),
     "task correct": obj({"reason": S}),
-    "task cancel": obj({"reason": S}, {"keep": arr(wref("task")), "end_runs": B}),
+    "task cancel": obj({"reason": S}, {"keep": arr(whole("task")), "end_runs": B}),
     "task reopen": obj({"reason": S}, {"detach": B}),
     "run start": obj({}),
     "run report": obj({"result": enum("succeeded", "failed", "interrupted"), "summary": SUMMARY, "body": S},
-                      dict({"checked": S, "unchecked": S, "corrects": wref("report"), "executor": ref("actor_ref"),
-                       "artifacts": arr({"anyOf": [obj({"ref": wref("artifact", version=True)}),
-                                                   obj({"artifact": wref("artifact"), "place": S}, {k: v for k, v in artifact_new.items() if k != "kind"}, extra=False),
+                      dict({"checked": S, "unchecked": S, "corrects": whole("report"), "executor": ref("actor_ref"),
+                       "artifacts": arr({"anyOf": [obj({"ref": wref("artifact", version=True, spot=False)}),
+                                                   obj({"artifact": whole("artifact"), "place": S}, {k: v for k, v in artifact_new.items() if k != "kind"}, extra=False),
                                                    obj({"title": TITLE, "kind": S, "place": S}, artifact_new)]})}, **vis)),
     "run settle": obj({"to": enum("unknown", "failed", "interrupted"), "reason": S}),
     "artifact add": obj({"title": TITLE, "kind": S}, dict(artifact_new, summary=SUMMARY, **vis)),
@@ -301,7 +311,7 @@ inputs = {
     "doc add": obj({"title": TITLE, "body": S},
                    dict({"summary": SUMMARY, "state": enum("draft", "current"), "projects": arr(wref("project"))}, **vis)),
     "doc revise": obj({}, dict({"title": TITLE, "body": S, "summary": SUMMARY, "projects": arr(wref("project")), "state": enum("draft", "current", "replaced", "rejected"),
-                                "replaced_by": wref("doc"), "note": S}, **derived)),
+                                "replaced_by": whole("doc"), "note": S}, **derived)),
     "grant give": obj({"right": enum("manage", "plan", "accept", "achieve", "answer", "own-results"),
                        "to": ref("actor_ref")}, {"may_delegate": B, "on_behalf_of": ref("actor_ref")}),
     "grant take-over": obj({}),

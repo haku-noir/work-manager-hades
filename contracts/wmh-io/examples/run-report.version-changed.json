@@ -1,0 +1,48 @@
+{
+ "name": "run-report.version-changed",
+ "op": "run report",
+ "about": "引き受けた後にTaskの版が変わったのに、どの版の報告かを示さずに、作業へ直接報告した",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "run",
+  "report",
+  "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00CS1EDNVWE1AW6HP5",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "result": "failed",
+  "summary": "古い順で止まった",
+  "body": "古い順を選ぶと、一覧が開かなかった。"
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00CS1EDNVWE1AW6HP5",
+  "error": {
+   "code": "conflict",
+   "message": "作業中になってから、Taskの版が変わった。読み直し、どの版の報告かを <作業>@<版> で示してください",
+   "rule": "WMH-1",
+   "missing": [],
+   "next": [
+    "show",
+    "run report"
+   ],
+   "refs": [
+    "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93@2"
+   ]
+  }
+ }
+}

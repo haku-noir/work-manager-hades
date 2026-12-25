@@ -35,7 +35,9 @@
    "rule": "WMH-23",
    "missing": [],
    "next": [],
-   "refs": []
+   "refs": [
+    "wmh:goal/01QAP3N050933E7M22CJFFDBEA"
+   ]
   }
  }
 }

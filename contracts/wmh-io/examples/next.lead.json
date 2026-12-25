@@ -1,7 +1,7 @@
 {
  "name": "next.lead",
  "op": "next",
- "about": "リードの番",
+ "about": "リードの番。goals には、結んだTaskがすべて終わった目標と、まだTaskのない目標が入る",
  "env": {
   "WMH_FOR": "ai:claude"
  },
@@ -61,7 +61,20 @@
      "needs_review": []
     }
    ],
-   "goals": []
+   "goals": [
+    {
+     "ref": "wmh:goal/01QAP3Y540799NFRNSCXGR0KVB@1",
+     "title": "写真を消す前に確かめられる",
+     "rev": 3,
+     "message": "まだTaskがない。次の手を決める"
+    },
+    {
+     "ref": "wmh:goal/01QAP3WAH0F06NB2Z6JR5581JF@1",
+     "title": "アルバムを注文できる",
+     "rev": 3,
+     "message": "まだTaskがない。次の手を決める"
+    }
+   ]
   },
   "warnings": [],
   "more": {

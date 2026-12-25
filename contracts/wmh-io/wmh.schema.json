@@ -468,6 +468,77 @@
    ],
    "additionalProperties": true
   },
+  "achievement": {
+   "type": "object",
+   "properties": {
+    "decided_by": {
+     "$ref": "#/$defs/actor_ref"
+    },
+    "recorded_by": {
+     "$ref": "#/$defs/actor_ref"
+    },
+    "channel": {
+     "enum": [
+      "cli",
+      "screen"
+     ]
+    },
+    "source": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/any_ref"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "at": {
+     "$ref": "#/$defs/time"
+    },
+    "op": {
+     "$ref": "#/$defs/ulid"
+    },
+    "goal_version": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "proxy": {
+     "anyOf": [
+      {
+       "enum": [
+        "unreviewed",
+        "confirmed",
+        "rejected"
+       ]
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "note": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "at",
+    "channel",
+    "decided_by",
+    "goal_version",
+    "op",
+    "recorded_by",
+    "source"
+   ],
+   "additionalProperties": true
+  },
   "condition": {
    "type": "object",
    "properties": {
@@ -483,6 +554,41 @@
     "text"
    ],
    "additionalProperties": true
+  },
+  "input": {
+   "type": "object",
+   "properties": {
+    "ref": {
+     "$ref": "#/$defs/any_ref"
+    },
+    "changed": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "state": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "changed",
+    "ref",
+    "state"
+   ],
+   "additionalProperties": true,
+   "description": "Taskの資料。state は今の状態。ほかの製品のものは分からないので、changed も state も null"
   },
   "acceptance": {
    "type": "object",
@@ -539,16 +645,6 @@
     "by_entrusted": {
      "type": "boolean"
     },
-    "withdrawn": {
-     "anyOf": [
-      {
-       "$ref": "#/$defs/judgment"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
     "proxy": {
      "anyOf": [
       {
@@ -586,8 +682,7 @@
     "recorded_by",
     "report",
     "source",
-    "task_version",
-    "withdrawn"
+    "task_version"
    ],
    "additionalProperties": true
   },
@@ -693,27 +788,7 @@
     "inputs": {
      "type": "array",
      "items": {
-      "type": "object",
-      "properties": {
-       "ref": {
-        "$ref": "#/$defs/any_ref"
-       },
-       "changed": {
-        "anyOf": [
-         {
-          "type": "boolean"
-         },
-         {
-          "type": "null"
-         }
-        ]
-       }
-      },
-      "required": [
-       "changed",
-       "ref"
-      ],
-      "additionalProperties": true
+      "$ref": "#/$defs/input"
      }
     },
     "integrate_into": {
@@ -1089,7 +1164,7 @@
     "achievement": {
      "anyOf": [
       {
-       "$ref": "#/$defs/judgment"
+       "$ref": "#/$defs/achievement"
       },
       {
        "type": "null"
@@ -2210,6 +2285,28 @@
     "sections": {
      "type": "object",
      "minProperties": 1,
+     "properties": {
+      "inputs": {
+       "type": "object",
+       "properties": {
+        "bytes": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "items": {
+         "type": "array",
+         "items": {
+          "$ref": "#/$defs/input"
+         }
+        }
+       },
+       "required": [
+        "bytes",
+        "items"
+       ],
+       "additionalProperties": true
+      }
+     },
      "additionalProperties": {
       "anyOf": [
        {
@@ -2430,6 +2527,10 @@
         "items": {
          "$ref": "#/$defs/need_review"
         }
+       },
+       "returned": {
+        "type": "string",
+        "pattern": "^wmh:(report)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
        }
       },
       "required": [
@@ -2901,7 +3002,14 @@
      "$ref": "#/$defs/backup"
     },
     "position": {
-     "type": "string"
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
     },
     "numbers": {
      "enum": [
@@ -2936,10 +3044,24 @@
        "type": "null"
       }
      ]
+    },
+    "complete": {
+     "type": "boolean"
+    },
+    "database": {
+     "enum": [
+      "readable",
+      "broken",
+      "missing"
+     ]
+    },
+    "resync": {
+     "const": true
     }
    },
    "required": [
     "backup",
+    "complete",
     "numbers",
     "position",
     "previous_place",
@@ -3335,7 +3457,7 @@
         "type": "array",
         "items": {
          "type": "string",
-         "pattern": "^wmh:(goal)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+         "pattern": "^wmh:(goal)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
         }
        }
       },
@@ -3439,7 +3561,7 @@
         "type": "array",
         "items": {
          "type": "string",
-         "pattern": "^wmh:(goal)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+         "pattern": "^wmh:(goal)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
         }
        }
       },
@@ -3526,7 +3648,7 @@
     },
     "child": {
      "type": "string",
-     "pattern": "^wmh:(goal)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+     "pattern": "^wmh:(goal)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
     },
     "remove": {
      "type": "boolean"
@@ -3664,7 +3786,7 @@
        "type": "array",
        "items": {
         "type": "string",
-        "pattern": "^wmh:(goal|task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+        "pattern": "^wmh:(goal|task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
        }
       },
       "person_only": {
@@ -3806,7 +3928,7 @@
           "type": "array",
           "items": {
            "type": "string",
-           "pattern": "^wmh:(goal|task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+           "pattern": "^wmh:(goal|task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
           }
          },
          "person_only": {
@@ -3950,7 +4072,7 @@
      "type": "array",
      "items": {
       "type": "string",
-      "pattern": "^wmh:(goal|task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+      "pattern": "^wmh:(goal|task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
      }
     },
     "person_only": {
@@ -4053,7 +4175,7 @@
         "properties": {
          "question": {
           "type": "string",
-          "pattern": "^wmh:(question)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+          "pattern": "^wmh:(question)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
          },
          "expect": {
           "type": "integer",
@@ -4183,7 +4305,7 @@
      "anyOf": [
       {
        "type": "string",
-       "pattern": "^wmh:(task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+       "pattern": "^wmh:(task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
       },
       {
        "type": "null"
@@ -4194,7 +4316,7 @@
      "type": "array",
      "items": {
       "type": "string",
-      "pattern": "^wmh:(goal)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+      "pattern": "^wmh:(goal)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
      }
     },
     "projects": {
@@ -4308,7 +4430,7 @@
      "anyOf": [
       {
        "type": "string",
-       "pattern": "^wmh:(task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+       "pattern": "^wmh:(task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
       },
       {
        "type": "null"
@@ -4319,7 +4441,7 @@
      "type": "array",
      "items": {
       "type": "string",
-      "pattern": "^wmh:(goal)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+      "pattern": "^wmh:(goal)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
      }
     },
     "projects": {
@@ -4413,7 +4535,7 @@
       },
       "on": {
        "type": "string",
-       "pattern": "^wmh:(question)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+       "pattern": "^wmh:(question)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
       },
       "text": {
        "type": "string"
@@ -4444,7 +4566,7 @@
    "properties": {
     "on": {
      "type": "string",
-     "pattern": "^wmh:(task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+     "pattern": "^wmh:(task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
     },
     "kind": {
      "enum": [
@@ -4470,7 +4592,7 @@
    "properties": {
     "report": {
      "type": "string",
-     "pattern": "^wmh:(report)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+     "pattern": "^wmh:(report)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
     },
     "meets_current": {
      "type": "boolean"
@@ -4518,7 +4640,7 @@
      "type": "array",
      "items": {
       "type": "string",
-      "pattern": "^wmh:(task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+      "pattern": "^wmh:(task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
      }
     },
     "end_runs": {
@@ -4577,7 +4699,7 @@
     },
     "corrects": {
      "type": "string",
-     "pattern": "^wmh:(report)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+     "pattern": "^wmh:(report)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
     },
     "executor": {
      "$ref": "#/$defs/actor_ref"
@@ -4591,7 +4713,7 @@
         "properties": {
          "ref": {
           "type": "string",
-          "pattern": "^wmh:(artifact)/[0-9A-HJKMNP-TV-Z]{26}@[1-9][0-9]*(#.+)?$"
+          "pattern": "^wmh:(artifact)/[0-9A-HJKMNP-TV-Z]{26}@[1-9][0-9]*$"
          }
         },
         "required": [
@@ -4604,7 +4726,7 @@
         "properties": {
          "artifact": {
           "type": "string",
-          "pattern": "^wmh:(artifact)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+          "pattern": "^wmh:(artifact)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
          },
          "place": {
           "type": "string"
@@ -4968,7 +5090,7 @@
     },
     "replaced_by": {
      "type": "string",
-     "pattern": "^wmh:(doc)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+     "pattern": "^wmh:(doc)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
     },
     "note": {
      "type": "string"

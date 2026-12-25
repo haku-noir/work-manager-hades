@@ -215,6 +215,11 @@
    {
     "code": "stale_source",
     "message": "WMHに届かない。公開範囲は 2030-04-01T10:20:00.000Z に確かめた値"
+   },
+   {
+    "code": "cite_source",
+    "message": "codex には送れない。この内容を元に書くときは、basis に挙げてください",
+    "ref": "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1"
    }
   ],
   "more": {

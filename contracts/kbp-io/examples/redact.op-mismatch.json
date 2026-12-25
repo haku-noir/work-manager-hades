@@ -1,0 +1,39 @@
+{
+ "name": "redact.op-mismatch",
+ "op": "redact",
+ "about": "消した後に、同じ文字列がまた書かれた。同じ操作IDで送り直しても、消さない",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "redact",
+  "--match",
+  "-",
+  "--reason",
+  "鍵を貼り付けていた",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--op",
+  "01QAP8QZ006TJCAPEQ43PXY47N",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ006TJCAPEQ43PXY47N",
+  "error": {
+   "rule": "KBP-5",
+   "refs": [],
+   "missing": [],
+   "next": [],
+   "code": "op_mismatch",
+   "message": "この操作IDの消去は終わっている。同じ文字列が、その後にまた書かれている。消すなら、新しい操作IDで行う"
+  }
+ }
+}

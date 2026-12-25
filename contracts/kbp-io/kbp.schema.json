@@ -998,6 +998,12 @@
       "detail": {
        "type": "object"
       },
+      "hidden": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
       "note": {
        "type": "string"
       }
@@ -1241,7 +1247,14 @@
      ]
     },
     "created_by": {
-     "$ref": "#/$defs/actor_ref"
+     "anyOf": [
+      {
+       "$ref": "#/$defs/actor_ref"
+      },
+      {
+       "type": "null"
+      }
+     ]
     },
     "created_at": {
      "$ref": "#/$defs/time"

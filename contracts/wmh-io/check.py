@@ -73,6 +73,8 @@ def unknown_fields(value, shape, defs, path="$"):
         for k, v in value.items():
             if k in shape["properties"]:
                 out += unknown_fields(v, shape["properties"][k], defs, path + "." + k)
+            elif isinstance(shape.get("additionalProperties"), dict):       # 名前の決まっていない項目の形
+                out += unknown_fields(v, shape["additionalProperties"], defs, path + "." + k)
             else:
                 out.append(path + "." + k)
     return out
@@ -136,10 +138,21 @@ def swapped(ex):
     return out
 
 
+# 対象の属性で絞る指定
+FILTERS = {"list": {"--state", "--project", "--goal", "--depth", "--assignee"}, "grant list": {"--to"}, "changes": {"--type"}}
+
+
+def counted(ex):
+    """絞り込みを付けた一覧と、文での検索なのに、送れないものの件数を示していないか。0件でも示さない"""
+    narrowed = ex["op"] == "find" or FILTERS.get(ex["op"], set()) & set(ex["argv"])
+    told = ex["stdout"]["ok"] and ex["stdout"]["more"]["withheld"] is not None
+    return ["絞り込んだのに、送れないものの件数を示している"] if narrowed and told else []
+
+
 def problems(ex, defs, ops, exits):
     """一つの例の、形と約束に合わない所"""
     op, out = ops[ex["op"]], ex["stdout"]
-    found = validate(out, defs["ok" if out["ok"] else "error"], defs) + leaks(ex) + pointed(ex) + swapped(ex)
+    found = validate(out, defs["ok" if out["ok"] else "error"], defs) + leaks(ex) + pointed(ex) + swapped(ex) + counted(ex)
     if out["contract"] != CONTRACT:
         found.append("約束の版が違う")
     if not out["ok"]:

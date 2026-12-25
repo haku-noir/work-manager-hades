@@ -1,0 +1,94 @@
+{
+ "name": "show.goal-achieved",
+ "op": "show",
+ "about": "達成した目標。どの版で達成したかを goal_version に示す",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "show",
+  "wmh:goal/01QAP3TFY08GC57GP83SJY5CTE",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:goal/01QAP3TFY08GC57GP83SJY5CTE",
+     "status": "ok",
+     "title": "印刷する写真を選べる",
+     "summary": "選んだ写真を、印刷する一覧に入れられる",
+     "state": "achieved",
+     "version": 1,
+     "current_version": 1,
+     "changed": false,
+     "rev": 5,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:29:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "detail": {
+      "requester": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+      "owner": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+      "created_by": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+      "created_at": "2030-04-01T09:14:00.000Z",
+      "source": null,
+      "outcome": "選んだ写真が、印刷する一覧に残る",
+      "scope": null,
+      "out_of_scope": null,
+      "assignee": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+      "criteria": [
+       {
+        "id": "01QAP32P70DPTKS7AT5JKJN1EX",
+        "text": "選んだ写真が、開き直しても一覧に残る",
+        "requires": [],
+        "result": "met",
+        "evidence": [
+         "wmh:doc/01QAP4CSW0NWS8TG6Q9DFGSD9V@1"
+        ],
+        "note": null,
+        "assessed_by": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+        "needs_recheck": []
+       }
+      ],
+      "parents": [
+       "wmh:goal/01QAP3WAH0F06NB2Z6JR5581JF"
+      ],
+      "projects": [
+       "wmh:project/01QAP3A0K0BHHE14DRR1B5Y6XF"
+      ],
+      "achievement": {
+       "op": "01QAP4NYV03DJKNRMKMVKDF1E4",
+       "decided_by": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+       "recorded_by": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+       "channel": "cli",
+       "source": null,
+       "at": "2030-04-01T09:29:00.000Z",
+       "goal_version": 1,
+       "proxy": null,
+       "note": null
+      }
+     }
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

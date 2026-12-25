@@ -219,8 +219,9 @@ add("A2", "artifact", 70, "取り込み中の表示", "available", 1, 2, 76, Non
 # 動画の試写と、その箇所に結んだ文書
 add("A3", "artifact", 21, "試写の映像", "available", 2, 3, 24, "並べ替えの説明の動画", akind="video", owner="L", by="L", source=turn("L", 5),
     places={1: "file:preview/0401-1.mp4", 2: "file:preview/0401-2.mp4"}, made={1: None, 2: None}, integrated=[])
-doc("N4", 22, "1回目の試写で気付いた点", "current", 1, 1, 22, "第1版の映像について", "# 1回目\n\n説明が長い。\n", "L")
-doc("N5", 24, "2回目の試写で気付いた点", "current", 1, 1, 24, "第2版の映像について", "# 2回目\n\n並べ替えの場面が速すぎる。\n", "L")
+# 映像に結んだので、更新番号は、作ったときより1多い
+doc("N4", 22, "1回目の試写で気付いた点", "current", 1, 2, 22, "第1版の映像について", "# 1回目\n\n説明が長い。\n", "L")
+doc("N5", 24, "2回目の試写で気付いた点", "current", 1, 2, 24, "第2版の映像について", "# 2回目\n\n並べ替えの場面が速すぎる。\n", "L")
 question("Q6", 23, "試写の映像を、この長さで進めるか", "resolved", 1, 2, 25, "decide", "L", "U", "映像の長さをこのままにするかを決めてください。",
          options=["このまま", "短くする"], recommended=1, reason="説明に足りるため", targets=[("A3", 2)],
          conclusion=dict(choice=1, text="このまま進める。", decided="U", recorded="U", source=None, at=25, record=None))

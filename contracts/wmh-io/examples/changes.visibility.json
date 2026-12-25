@@ -1,7 +1,7 @@
 {
  "name": "changes.visibility",
  "op": "changes",
- "about": "公開範囲が変わった対象を1件ずつ返す。どこにも送れなくなったものも、参照だけは返す",
+ "about": "公開範囲が変わった対象を1件ずつ返す。報告を厳しくすると、一緒に登録した成果物にも伝わる。どこにも送れなくなったものも、参照だけは返す",
  "env": {
   "WMH_FOR": "index"
  },
@@ -45,6 +45,14 @@
      "at": "2030-04-01T10:38:00.000Z"
     },
     {
+     "ref": "wmh:artifact/01QAP65J902THPX1QPZVAX8SFZ@2",
+     "type": "visibility",
+     "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=11",
+     "actor": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "op": "01QAP8M9T0KW4NXKV0ZQYAH73W",
+     "at": "2030-04-01T10:38:00.000Z"
+    },
+    {
      "ref": "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@1",
      "type": "redacted",
      "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=8",
@@ -57,7 +65,7 @@
   "warnings": [],
   "more": {
    "limited": 0,
-   "withheld": 0,
+   "withheld": null,
    "next": null
   }
  }

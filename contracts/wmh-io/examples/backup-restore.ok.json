@@ -44,7 +44,8 @@
     "visibility": 3,
     "redacted": 1
    },
-   "previous_place": "backups/wmh-20300401-1040.sqlite3"
+   "previous_place": "backups/wmh-20300401-1040.sqlite3",
+   "complete": true
   },
   "warnings": [],
   "more": {

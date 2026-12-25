@@ -118,7 +118,7 @@
      "items": []
     },
     "related": {
-     "bytes": 251,
+     "bytes": 396,
      "items": [
       {
        "ref": "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93@2",
@@ -131,6 +131,12 @@
        "title": "撮影日を読み取る",
        "state": "in_review",
        "role": "depends_on"
+      },
+      {
+       "ref": "wmh:question/01QAP6VHD01WKY3GZ3ZFR6MEJC@1",
+       "title": "並べ替えの選択を、どこに置くか",
+       "state": "resolved",
+       "role": "question"
       }
      ]
     }

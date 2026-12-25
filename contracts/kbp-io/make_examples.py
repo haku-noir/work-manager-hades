@@ -276,6 +276,19 @@ ex("show.value-file-failed", "show", "会話の値のファイルに書き足せ
    warnings=[("value_file_failed", "会話の値のファイルに書き足せない。制限のあるものは返さない")])
 ex("show.entry", "show", "投入の全体。まだ変更案に使われていない", [eref("E1")], {"items": [item(eref("E1"), "回転した写真で、日付が読めないことがある", None, "unhandled", None, None, 1,
    at(91), detail=e1_detail)]}, who="L", session=START)
+new = lambda name: "kbp:entry/" + ulid("new-" + name, NOW)
+
+
+def veiled(reference, title, hides, **more):
+    """読める投入の中で、送れない参照を伏せたもの。"""
+    detail = {"body": title + "。", "refs": [], "source": None, "created_by": wmh("K"), "created_at": at(NOW), "used_in": None, "dropped_reason": None}
+    return {"items": [item(reference, title, None, "unhandled", None, None, 1, at(NOW), hidden=hides, detail=dict(detail, **more))]}
+
+
+ex("show.hidden-refs", "show", "挙げた二つのうち、送れない知識の参照だけを省き、件の hidden に項目の名前を示す。旧い参照は、送れるかをKBPが知らないので返す", [new("f")],
+   veiled(new("f"), "撮影日のない写真がある", ["refs"], refs=["wp:goal/g-1"]), who="L", reader="ai:codex", session=START)
+ex("show.hidden-thread", "show", "担当のない会話が書いた投入。後からその会話を送れなくしたので、発端だけでなく、書いた人も伏せる", [new("g")],
+   veiled(new("g"), "一覧の色分けは、三つまでが見やすい", ["source", "created_by"], created_by=None), who="L", reader="ai:codex", session=START)
 ex("show.tool", "show", "道具の台帳", [sref("S2")], {"items": [item(sref("S2"), s2["title"], s2["summary"], s2["state"], 2, 2, None, at(6), detail={
     "class": "tool", "place": s2["place"], "caution": s2["caution"], "terms": s2["terms"], "own": False, "version_check": s2["version_check"], "toc": [], "files": []})]},
    who="K", session=START)
@@ -315,12 +328,14 @@ ex("search.internal", "search", "内部の異常", ["撮影日"], error=err("int
 # ---- 読む：照合 ----
 TASK = {"title": "撮った日の読み取りを直す", "purpose": "回転した写真でも、日付を読めるようにする", "scope": "写真ファイルの読み取り"}
 text = "\n".join(TASK.values())
-ex("match.ok", "match", "作業の始めに、ACZが題、目的、範囲を渡す。影響の大きいものが先に出る", [], matched(text, "ai:claude"), given=TASK, withheld=None)
+# 会話の値のファイルを渡さないので、制限のあるものを返したことを、知らせで伝える
+cite = ("cite_source", "codex には送れない。この内容を元に書くときは、basis に挙げてください", kref("K5"))
+ex("match.ok", "match", "作業の始めに、ACZが題、目的、範囲を渡す。影響の大きいものが先に出る", [], matched(text, "ai:claude"), given=TASK, withheld=None, warnings=[cite])
 ex("match.codex", "match", "同じ作業を codex に頼む。送れない知識は、あることも件数も示さない", [], matched(text, "ai:codex"), reader="ai:codex", given=TASK, withheld=None)
 ex("match.conversation", "match", "作業の途中で、担当が照合する。見落とさないよう、制限のある知識も見出しを出し、会話が厳しくなることを知らせる", [], matched(text, "ai:claude"), given=TASK, who="K", session=START,
    withheld=None, warnings=[("conversation_stricter", "codex には送れない。この会話は、これから codex に送れなくなる", kref("K5"))])
 ex("match.wmh-mismatch", "match", "WMHの約束の版が合わない。WMHは読まず、最後に確かめた値で答え、更新する製品を示す", [], matched(text, "ai:claude"), given=TASK, withheld=None, warnings=[
-   ("product_mismatch", "wmh の約束は0.8で、この kbp（0.9）とつながらない。wmh を更新してください"), ("stale_source", "WMHを読めない。公開範囲は %s に確かめた値" % at(80))])
+   ("product_mismatch", "wmh の約束は0.8で、この kbp（0.9）とつながらない。wmh を更新してください"), ("stale_source", "WMHを読めない。公開範囲は %s に確かめた値" % at(80)), cite])
 none = {"title": "画面の色を選べるようにする", "purpose": "見やすい色で使えるようにする", "scope": "一覧の画面"}
 ex("match.no-words", "match", "辞書の語を一つも拾えない。ないとは言い切らず、探し方を示す", [], matched("\n".join(none.values()), "ai:claude"), given=none, withheld=None,
    warnings=[("no_words", "対象の語を拾えなかった。search で探すか、topics で指定してください")])
@@ -328,7 +343,7 @@ more = {"title": "速さを測る準備", "topics": ["写真ファイル"], "wor
 ex("match.given", "match", "作業の種類と対象を指定する。作業の途中で道具が変わったときにも使う", [], matched(more["title"], "ai:claude", topics=more["topics"], works=more["works"]),
    given=more, who="K", session=START, withheld=None)
 ex("match.wmh-down", "match", "WMHに届かない。最後に確かめた値で返し、いつ確かめたかを示す", [], matched(text, "ai:claude"), given=TASK, withheld=None,
-   warnings=[("stale_source", "WMHに届かない。公開範囲は %s に確かめた値" % at(80))])
+   warnings=[("stale_source", "WMHに届かない。公開範囲は %s に確かめた値" % at(80)), cite])
 ex("match.empty", "match", "渡すものがない", [], error=err("invalid_input", "題、目的、範囲、語のどれかが要る", missing=[{"field": "title", "message": "照合する文がない"}]), given={})
 
 # ---- 読む：段ごと ----
@@ -432,7 +447,8 @@ ex_links("links.range", "箇所を付けると、範囲が重なるものだけ�
 ex_links("links.other-version", "違う版へのリンクも、印を付けて返す", [wmh("N1", 1)], "K")
 ex_links("links.restricted", "会話の値より厳しいものは、参照だけを分ける。リンクだけに制限があるときも同じ", [wmh("N3", 1)], "K")
 ex_links("links.commit", "パスのないGitの参照で引く。コミットの全体に結んだものだけを返し、ファイルごとのものは混ぜない", [commit], "U", "human", None)
-ex_links("links.codex", "送れないものは、件数だけを withheld に示す", [wmh("N3", 1)], "L", "ai:codex")
+ex_links("links.codex", "読める知識に、送れない変更案が結び付いている。件数だけを withheld に示す", [kref("K1")], "L", "ai:codex")
+ex("links.withheld", "links", "送れない文書を渡した。使われているかが分かるので、件数も返さない", [wmh("N3", 1)], error=err("withheld", "codex には送れない", rule="KBP-11", refs=[wmh("N3", 1)]), who="L", reader="ai:codex", session=START)
 
 
 # ---- 読む：変化（WMHと同じ形） ----
@@ -447,7 +463,7 @@ def ex_changes(name, about, after=None, types=None, limit=None, wait=None, who="
     last = sent[-1][0] if limit and len(sent) < len(rows) else EVENTS[-1][0]
     args = (["--after", place(after)] if after is not None else []) + (["--type", ",".join(types)] if types else []) + (["--limit", str(limit)] if limit else []) + (["--wait", str(wait)] if wait else [])
     ex(name, "changes", about, args, {"position": place(last), "items": [{"ref": r, "type": t, "source": s, "actor": wmh(a), "op": ulid("op-event-%d" % n, m), "at": at(m)} for n, r, t, s, a, m in shown]},
-       who=who, reader=reader, session=session, limited=len(rows) - len(sent), withheld=len(sent) - len(shown), nxt=place(last) if len(sent) < len(rows) else None)
+       who=who, reader=reader, session=session, limited=len(rows) - len(sent), withheld=None if types else len(sent) - len(shown), nxt=place(last) if len(sent) < len(rows) else None)
 
 
 ex_changes("changes.start", "今の位置だけを知る。渡した知識の全体を読み直す前に呼ぶ")
@@ -487,6 +503,8 @@ ex("visibility.high-impact", "visibility", "影響の大きい知識を伏せた
 items, _ = tightened("K2", NO_CODEX, "ai:claude")
 ex("visibility.note-failed", "visibility", "控えの後の記録を書けない。厳しくすることは止めず、知らせて、次の操作で足す", [every("K2")], {"items": items}, who="L", session=START, given={"ai": NO_CODEX},
    warnings=[("backup_note_failed", "控えの後の記録を書けなかった。次の操作で足す。その前にDBが壊れると、戻したときに緩む")])
+ex("visibility.source", "visibility", "版が2つある資料を、版を省いて厳しくする。版1にも効き、版1を元にした知識があれば伝わる。返事では、今の版の1件にまとめる", [sref("S2").split("@")[0]],
+   {"items": [changed(sref("S2"), "available", 2, None, ai=NO_CODEX)]}, who="L", session=START, given={"ai": NO_CODEX})
 ex("visibility.loosen-agent", "visibility", "エージェントが、公開範囲を緩めようとした", [kref("K5")], error=err("needs_person", "公開範囲を緩められるのは、人が本人として行うときだけ", rule="KBP-7", refs=[kref("K5")],
    next=["proposal add"]), who="K", session=START, given={"ai": ALLOW})
 ex("visibility.loosen-knowledge", "visibility", "知識は、本人でもこの操作では緩められない。変更案で行う", [kref("K5")], error=err("blocked", "知識の公開範囲を緩めるときは、変更案で理由を残す", rule="KBP-7",
@@ -494,7 +512,6 @@ ex("visibility.loosen-knowledge", "visibility", "知識は、本人でもこの�
 
 # ---- 変える：投入 ----
 memo = {"body": "回転した3枚で、日付の場所が違った。回転する前の記録を読むと合う。", "refs": [thread("K", 17)], "basis": [thread("K", 17)]}
-new = lambda name: "kbp:entry/" + ulid("new-" + name, NOW)
 ex("capture.ok", "capture", "気づきを投入する", [], {"items": [changed(new("a"), "unhandled", None, 1, True, ALLOW)]}, who="K", session=START, given=memo)
 ex("capture.thread", "capture", "担当のない会話からの投入。この会話は、WMHとACZの例には出てこない", [], {"items": [changed(new("b"), "unhandled", None, 1, True, ALLOW)]}, who=thread("Z"), session=START,
    given={"body": "一覧の色分けは、三つまでが見やすかった。"})
@@ -576,6 +593,10 @@ ex("proposal-return.no-reason", "proposal return", "理由がない", [pref("P1"
    "message": "作成者が直せるように、理由が要る"}]), who="L", session=START, given={})
 ex("proposal-reject.ok", "proposal reject", "利用者が、伏せたままにすると決める", [pref("P4"), "--expect", "1"] + as_screen, {"items": [changed(pref("P4"), "rejected", 1, 2)]}, who="U", reader="human",
    given={"reason": "位置の扱いは、外に出さない資料に基づくため"})
+# 影響が「大」の K3 を、codex に送れなくした後にできた変更案。claude の担当は読める
+restore = "kbp:proposal/" + ulid("restore-K3", NOW) + "@1"
+ex("proposal-reject.proxy-hidden", "proposal reject", "K3を codex に送れなくした後、元に戻すかを尋ねる変更案を、エージェントが、利用者が却下したことにして残そうとした。差し戻しも同じ", [restore, "--expect", "1"] + said,
+   error=err("needs_person", "伏せられた、影響が「大」の知識を元に戻すかは、利用者が画面かコマンドで決める", rule="KBP-7", refs=[kref("K3")], next=["inbox"]), who="L", session=START, given={"reason": "伏せたままでよいと聞いた"})
 ex("proposal-reject.persons", "proposal reject", "人が書いた変更案を、エージェントが却下しようとした", [pref("P5"), "--expect", "1"], error=err("not_permitted",
    "人が書いた変更案は却下できない。差し戻しはできる", rule="KBP-7", refs=[pref("P5")], next=["proposal return"]), who="L", session=START, given={"reason": "似た知識がある"})
 
@@ -604,6 +625,8 @@ ex("redact.ok", "redact", "本文、写し、索引、KBPの控えから消す�
    "backups_erased": 7, "outside": outside}, who="U", reader="human", warnings=[("revoke_secret", "AIに送った分は消えない。鍵そのものを無効にしてください")])
 ex("redact.count-needed", "redact", "短い文字列を、件数を確かめずに消そうとした。何も消さない", ["--match", "-", "--reason", "暗証の番号を書いていた"], error=err("blocked",
    "短い文字列なので、消す前に件数を確かめる。今は2件に当たる。--dry-run で見て、--count で渡す", rule="KBP-21", next=["redact --dry-run"]), who="U", reader="human")
+ex("redact.op-mismatch", "redact", "消した後に、同じ文字列がまた書かれた。同じ操作IDで送り直しても、消さない", ["--match", "-", "--reason", "鍵を貼り付けていた"], error=err("op_mismatch",
+   "この操作IDの消去は終わっている。同じ文字列が、その後にまた書かれている。消すなら、新しい操作IDで行う", rule="KBP-5"), who="U", reader="human")
 ex("redact.agent", "redact", "エージェントが消そうとした", ["--match", "-", "--reason", "鍵らしい文字列"], error=err("needs_person", "本文を消せるのは、人が本人として行うときだけ", rule="KBP-2"), who="K", session=START)
 ex("source-check.ok", "source check", "公開するファイルに、台帳の資料と同じものがないかを調べる（最小版の後）", [], {"checked": 2, "matches": [{"name": "docs/dates.pdf", "sha256": "a" * 64,
    "source": sref("S1"), "title": S["S1"]["title"], "class": "paper"}]}, who="K", given={"files": [{"name": "docs/dates.pdf", "sha256": "a" * 64, "bytes": 120000},

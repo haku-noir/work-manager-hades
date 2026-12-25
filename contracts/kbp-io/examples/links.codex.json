@@ -1,7 +1,7 @@
 {
  "name": "links.codex",
  "op": "links",
- "about": "送れないものは、件数だけを withheld に示す",
+ "about": "読める知識に、送れない変更案が結び付いている。件数だけを withheld に示す",
  "env": {
   "KBP_FOR": "ai:codex",
   "KBP_ACTOR": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
@@ -10,7 +10,7 @@
  "argv": [
   "kbp",
   "links",
-  "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE@1",
+  "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@2",
   "--space",
   "main",
   "--json"
@@ -25,8 +25,54 @@
   "data": {
    "results": [
     {
-     "ref": "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE@1",
-     "items": [],
+     "ref": "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@2",
+     "items": [
+      {
+       "ref": "kbp:proposal/01QAP8B4V0PA7TBGHJ8K8T0XH7@1",
+       "role": "basis",
+       "title": "撮影日は、写真の中の記録から読む",
+       "state": "open",
+       "to": "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@2",
+       "match": "object",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:proposal/01QAP711608Q4501D3AJ2JVEKR@1",
+       "role": "basis",
+       "title": "撮影日は、写真の中の記録から読む",
+       "state": "open",
+       "to": "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@1",
+       "match": "object",
+       "other_version": true,
+       "impact": null,
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      },
+      {
+       "ref": "kbp:proposal/01QAP85N20EQQAQWJ11MN8KJYA@1",
+       "role": "basis",
+       "title": "撮影日は、写真の中の記録から読む",
+       "state": "accepted",
+       "to": "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@1",
+       "match": "object",
+       "other_version": true,
+       "impact": null,
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      }
+     ],
      "restricted": []
     }
    ]
@@ -34,7 +80,7 @@
   "warnings": [],
   "more": {
    "limited": 0,
-   "withheld": 5,
+   "withheld": 1,
    "next": null
   }
  },
@@ -49,6 +95,27 @@
   ],
   "after": [
    {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:proposal/01QAP8B4V0PA7TBGHJ8K8T0XH7@1",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:proposal/01QAP711608Q4501D3AJ2JVEKR@1",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:proposal/01QAP85N20EQQAQWJ11MN8KJYA@1",
     "ai": {
      "all": "allow",
      "except": {}

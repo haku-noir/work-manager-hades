@@ -1,0 +1,72 @@
+{
+ "name": "run-report.old-version",
+ "op": "run report",
+ "about": "引き受けた後にTaskの版が変わった。読んだ版を付けて、作業へ直接報告する。その版の報告として残る",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "run",
+  "report",
+  "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93@1",
+  "--as",
+  "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00AAR50B9BHF5HVED1",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "result": "failed",
+  "summary": "新しい順には並べられたが、古い順で止まった",
+  "body": "古い順を選ぶと、一覧が開かなかった。原因は分かっていない。"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00AAR50B9BHF5HVED1",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:run/01QAP8QZ002CYZ29DVNX26YS90",
+     "state": "failed",
+     "version": null,
+     "rev": 1,
+     "made": true
+    },
+    {
+     "ref": "wmh:report/01QAP8QZ002CBPZQK4SRME2HAT",
+     "state": "recorded",
+     "version": null,
+     "rev": 1,
+     "made": true
+    },
+    {
+     "ref": "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93@2",
+     "state": "in_progress",
+     "version": 2,
+     "rev": 13,
+     "made": false
+    }
+   ]
+  },
+  "warnings": [
+   {
+    "code": "older_version",
+    "message": "報告は、今より古い版で行われた",
+    "ref": "wmh:report/01QAP8QZ002CBPZQK4SRME2HAT"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

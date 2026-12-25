@@ -146,7 +146,7 @@
   "warnings": [],
   "more": {
    "limited": 0,
-   "withheld": 0,
+   "withheld": null,
    "next": null
   }
  }

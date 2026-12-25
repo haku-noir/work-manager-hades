@@ -44,7 +44,8 @@
     "visibility": 4,
     "redacted": 1
    },
-   "previous_place": "backups/broken-20300401-1040"
+   "previous_place": "backups/broken-20300401-1040",
+   "complete": true
   },
   "warnings": [
    {

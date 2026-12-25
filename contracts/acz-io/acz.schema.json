@@ -103,8 +103,15 @@
      "minimum": 0
     },
     "withheld": {
-     "type": "integer",
-     "minimum": 0
+     "anyOf": [
+      {
+       "type": "integer",
+       "minimum": 0
+      },
+      {
+       "type": "null"
+      }
+     ]
     },
     "next": {
      "anyOf": [

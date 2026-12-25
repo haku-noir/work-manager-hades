@@ -211,7 +211,13 @@
     }
    ]
   },
-  "warnings": [],
+  "warnings": [
+   {
+    "code": "cite_source",
+    "message": "codex には送れない。この内容を元に書くときは、basis に挙げてください",
+    "ref": "kbp:knowledge/01QAP6SPT0GGHTZ1X9J5EK0YYZ@1"
+   }
+  ],
   "more": {
    "limited": 0,
    "withheld": null,

@@ -1,7 +1,7 @@
 {
  "name": "links.thread",
  "op": "links",
- "about": "ほかの製品の参照も、文字列で引ける。箇所を省くと、そのThreadの全部",
+ "about": "ほかの製品の参照も、文字列で引ける。箇所を省くと、そのThreadの全部。発端は、その操作が変えたもののすべてについて、使った時の版を付けて返す",
  "env": {
   "WMH_FOR": "ai:claude"
  },
@@ -26,20 +26,20 @@
    "ref": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A",
    "items": [
     {
-     "ref": "wmh:run/01QAP6QW70E4X5QCPHE346GJ9Q",
+     "ref": "wmh:task/01QAP56E608FAX80326Z8Z2KBA@1",
      "role": "source",
-     "title": "撮影日を読み取る（2回目）",
-     "state": "succeeded",
-     "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=13",
+     "title": "同じ写真をまとめる",
+     "state": "in_review",
+     "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17",
      "match": "object",
      "other_version": false
     },
     {
-     "ref": "wmh:question/01QAP6SPT06BC37WT8SRVQS363@1",
+     "ref": "wmh:report/01QAP85N20TS9V05PV3PMFBCVF",
      "role": "source",
-     "title": "撮影日のない写真を、どこに並べるか",
-     "state": "open",
-     "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=13",
+     "title": "撮影日を読み取る（2回目）",
+     "state": "pending",
+     "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=18",
      "match": "object",
      "other_version": false
     }
@@ -48,9 +48,9 @@
   },
   "warnings": [],
   "more": {
-   "limited": 9,
+   "limited": 25,
    "withheld": 0,
-   "next": "01QAP6SPT06BC37WT8SRVQS363"
+   "next": "01QAP85N20TS9V05PV3PMFBCVF"
   }
  }
 }

@@ -1,0 +1,109 @@
+{
+ "name": "next.returned",
+ "op": "next",
+ "about": "差し戻された後の、担当の番（task-return.ok の後）。差し戻された報告を returned に示す。報告し直すと、なくなる",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "next",
+  "--as",
+  "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "tasks": [
+    {
+     "ref": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@2",
+     "title": "撮影日を読み取る",
+     "state": "in_progress",
+     "rev": 18,
+     "can_start": true,
+     "reasons": [],
+     "needs_review": [],
+     "returned": "wmh:report/01QAP85N20TS9V05PV3PMFBCVF"
+    },
+    {
+     "ref": "wmh:task/01QAP4QSE0086G3SDS4SVT76BC@1",
+     "title": "取り込みの速さを測る",
+     "state": "in_progress",
+     "rev": 6,
+     "can_start": false,
+     "reasons": [
+      {
+       "code": "running",
+       "message": "動いている実行がある",
+       "ref": "wmh:run/01QAP7KB4030T9KAQERAWWMDXX"
+      }
+     ],
+     "needs_review": []
+    },
+    {
+     "ref": "wmh:task/01QAP4GF20BQB7YZXSRMMWPA14@1",
+     "title": "一覧に並べ替えを付ける",
+     "state": "in_progress",
+     "rev": 6,
+     "can_start": false,
+     "reasons": [
+      {
+       "code": "dependency",
+       "message": "「撮影日を読み取る」が、写真整理アプリ main に入るのを待っている",
+       "ref": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q"
+      },
+      {
+       "code": "question",
+       "message": "「撮影日のない写真を、どこに並べるか」の答えを待っている",
+       "ref": "wmh:question/01QAP6SPT06BC37WT8SRVQS363"
+      }
+     ],
+     "needs_review": []
+    },
+    {
+     "ref": "wmh:task/01QAP56E608FAX80326Z8Z2KBA@2",
+     "title": "同じ写真をまとめる",
+     "state": "in_review",
+     "rev": 10,
+     "can_start": false,
+     "reasons": [
+      {
+       "code": "in_review",
+       "message": "受入を待っている"
+      }
+     ],
+     "needs_review": []
+    },
+    {
+     "ref": "wmh:task/01QAP52S00D4C05T2MFT1RTWAY",
+     "title": "写真の向きをそろえる",
+     "state": "draft",
+     "rev": 1,
+     "can_start": false,
+     "reasons": [
+      {
+       "code": "draft",
+       "message": "まだ下書きで、依頼されていない"
+      }
+     ],
+     "needs_review": []
+    }
+   ],
+   "goals": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

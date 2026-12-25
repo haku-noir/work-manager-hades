@@ -21,10 +21,13 @@ CASES = [
     ("書いたものが、会話の値より緩い", "capture.conversation-value", lambda e: data(e)["items"][0].update(ai={"all": "allow", "except": {}})),
     ("書き足せないのに、制限のあるものを返した", "show.value-file-failed", lambda e: data(e)["items"][0].update(ai=NO_CODEX)),
     ("ファイルがないのに、制限を知らせていない", "search.no-value-file", lambda e: e["stdout"]["warnings"].pop()),
+    ("担当の指定がない照合で、制限を知らせていない", "match.ok", lambda e: e["stdout"]["warnings"].pop()),
     ("伏せた一覧に題が付いた", "search.ok", lambda e: data(e)["restricted"][0].update(title="題")),
     ("送れない対象に題が付いた", "resolve.ok", lambda e: data(e)["items"][5].update(title="題")),
     ("断る文に題が入った", "open.withheld", lambda e: e["stdout"]["error"].update(message="「預かった写真は、別の場所で試す」は送れない")),
     ("断る返事に、送れない対象の参照が出た", "proposal-accept.withheld", lambda e: e["stdout"]["error"]["refs"].append(kref("K6"))),
+    ("読める投入の中に、送れない知識の参照が出た", "show.hidden-refs", lambda e: data(e)["items"][0]["detail"]["refs"].append(kref("K5"))),
+    ("伏せた項目の名前を、detail の中に置いた", "show.hidden-refs", lambda e: data(e)["items"][0]["detail"].update(hidden=data(e)["items"][0].pop("hidden"))),
     ("会話より厳しいものの題を、逆引きに出した", "links.ok", lambda e: (data(e)["results"][0]["items"][0].update(ai=NO_CODEX), e["ai_file"]["after"].append(
         {"ref": data(e)["results"][0]["items"][0]["ref"], "ai": NO_CODEX}))),
     ("会話より厳しい根拠を、分けずに出した", "open.level4", lambda e: (data(e)["parts"][0]["items"][0].update(ai=NO_CODEX), e["ai_file"]["after"].append(

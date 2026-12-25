@@ -117,10 +117,13 @@ def listed_values(ex, session):
 
 
 def pointed(ex, reader):
-    """断る返事に、読む相手に送れない対象の参照を、呼ぶ側が渡していないのに出していないか。あることが分かってしまう。"""
-    given, told = json.dumps([ex["argv"], ex["input"]]), json.dumps(ex["stdout"]["error"])
+    """返事に、読む相手に送れない対象の参照を、呼ぶ側が渡していないのに出していないか。あることが分かってしまう。
+    人には伏せない。自動処理（index）には、送れなくなったことが届くように、参照を返す。"""
+    if reader in ("human", "index"):
+        return []
+    given, told = json.dumps([ex["argv"], ex["input"]]), json.dumps(ex["stdout"])
     hidden = [o for table in (K, P, E, S) for o in table.values() if not readable(o["ai"], reader)]
-    return ["断る返事に、送れない対象の参照が出ている: " + o["id"] for o in hidden if o["id"] in told and o["id"] not in given]
+    return ["返事に、送れない対象の参照が出ている: " + o["id"] for o in hidden if o["id"] in told and o["id"] not in given]
 
 
 def meaning(ex, defs):
@@ -152,8 +155,7 @@ def meaning(ex, defs):
                 out.append("送れないものを返している: " + r)
     elif re.search("|".join(re.escape(x) for x in SECRET_TITLES), answer["error"]["message"]):
         out.append("断る文に、題が入っている")
-    if not answer["ok"]:
-        out += pointed(ex, reader)
+    out += pointed(ex, reader)
     if session:
         before, after = session["before"], session["after"]
         for i, line in enumerate(before + after):
@@ -176,7 +178,7 @@ def meaning(ex, defs):
             for r, v in valued(answer["data"], skip=("restricted", "basis")):
                 if written.get(r) != v:
                     out.append("会話の値のファイルに書き足していない: " + r)
-    elif answer["ok"] and reader != "human" and "KBP_ACTOR" in env and ex["op"] not in CHANGES:
+    elif answer["ok"] and reader not in ("human", "index") and ex["op"] not in CHANGES:
         told = {w.get("ref") for w in answer["warnings"] if w["code"] == "cite_source"}
         for r, v in valued(answer["data"], skip=("restricted", "basis", "hit")):
             if limited(v) and r not in told:

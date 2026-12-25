@@ -1,0 +1,54 @@
+{
+ "name": "links.withheld",
+ "op": "links",
+ "about": "送れない文書を渡した。使われているかが分かるので、件数も返さない",
+ "env": {
+  "KBP_FOR": "ai:codex",
+  "KBP_ACTOR": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "links",
+  "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE@1",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": null,
+  "error": {
+   "rule": "KBP-11",
+   "refs": [
+    "wmh:doc/01QAP54KK05PG9W7XCE7RJAZGE@1"
+   ],
+   "missing": [],
+   "next": [],
+   "code": "withheld",
+   "message": "codex には送れない"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}
