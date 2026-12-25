@@ -86,6 +86,8 @@ pub struct World {
     pub proxies: BTreeMap<ProxyId, (Proxy, Option<Reviewed>)>,
     /// 対象ごとの、状態が移った履歴。直接置いた分の操作は [`UNNAMED`] とする。
     pub turned: BTreeMap<Obj, Vec<Turned>>,
+    /// 対象ごとの、更新日時になる操作。直接置いた分は持たない。
+    pub updated: BTreeMap<Obj, OpId>,
     /// Taskが作業中に入った時の版。履歴ではなく、Taskの状態の変わり方から求める。
     pub entered: BTreeMap<TaskId, Ver>,
     /// 対象と操作ごとの履歴。
@@ -647,6 +649,7 @@ impl World {
             versions: Vec::new(),
             proxies: BTreeMap::new(),
             turned: BTreeMap::new(),
+            updated: BTreeMap::new(),
             entered: BTreeMap::new(),
             told: BTreeMap::new(),
             events: Vec::new(),
@@ -759,6 +762,17 @@ impl World {
                 self.versions.extend(version_made(own));
             }
             self.enter(change);
+            let written = match change {
+                Change::Make(own) => Some(own.obj()),
+                Change::Put(own) => Some(own.obj()),
+                _ => None,
+            };
+            if let Some(obj) = written {
+                match self.op {
+                    UNNAMED => self.updated.remove(&obj),
+                    op => self.updated.insert(obj, op),
+                };
+            }
             if let Change::Event(own) = change
                 && let Some(Value::State(to)) = own.to
             {
@@ -797,6 +811,7 @@ impl World {
                     assert!(self.objects.insert(object.obj(), object).is_none());
                 }
                 Change::Put(row) => assert!(self.objects.get_mut(&row.obj()).unwrap().set(row)),
+                Change::Bump(obj, rev) => self.objects.get_mut(&obj).unwrap().renumber(rev),
                 Change::Add(Fixed::Ref { id, from, role, to }) => {
                     assert!(self.refs.insert(id, (from, role, to)).is_none());
                 }

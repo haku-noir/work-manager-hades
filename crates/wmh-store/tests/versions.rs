@@ -314,6 +314,69 @@ fn a_condition_keeps_its_task_after_it_is_dropped() {
     set(&mut desk, true);
 }
 
+/// WMH-17。更新番号だけを進めてよいのは、子が増えたか減った親だけ。更新日時は、前の操作のまま
+#[test]
+fn wmh_17_only_a_parent_is_bumped_without_a_date() {
+    let mut desk = Desk::new("bumped");
+    let (task, parent) = (desk.task.id, desk.other_task());
+    let updated = |desk: &Desk, id: TaskId| -> String {
+        let sql = "SELECT updated_op FROM tasks WHERE id = ?1";
+        let conn = desk.both.raw();
+        let id = id.0.to_string();
+        conn.query_row(sql, [id], |row| row.get(0)).unwrap()
+    };
+    let Object::Task(above) = desk.both.world.objects[&parent.into()].clone() else {
+        panic!("作業ではない")
+    };
+    let next = Rev(above.now.held.rev.0 + 1);
+    let bump = |rev| Change::Bump(parent.into(), rev);
+    let mut dated = above.clone();
+    dated.now.held.rev = next;
+    let dated = Change::Put(Row::Task(parent, dated.now));
+
+    let before = [task, parent].map(|id| updated(&desk, id));
+    let moved = desk.put_task(|now| now.parent = Some(parent));
+    let mut changes = desk.move_task(&moved);
+    changes.push(Change::Event(Event {
+        kind: EventKind::Link,
+        obj: task.into(),
+        version: None,
+        field: None,
+        from: None,
+        to: Some(Value::Obj(parent.into())),
+        reason: None,
+    }));
+    let with = |more: Vec<Change>| [changes.clone(), more].concat();
+
+    let alone = "更新番号だけを進めた対象に、結び付きの変更がない";
+    desk.refuse_because("子の変わらない対象", alone, &[bump(next)]);
+    let own = desk.put_task(|_| ());
+    let own = [desk.move_task(&own), vec![bump(next)]].concat();
+    desk.refuse_because("ほかの作業だけが変わった", alone, &own);
+    let twice = "更新番号だけを、二度進めている";
+    desk.refuse_because("二度", twice, &with(vec![bump(next), bump(next)]));
+    let after = with(vec![dated.clone(), bump(next)]);
+    desk.refuse_because("内容を置き換えた後", twice, &after);
+    desk.refuse_all("飛んだ番号", &with(vec![bump(Rev(next.0 + 1))]));
+    desk.refuse_all("増えない番号", &with(vec![bump(above.now.held.rev)]));
+    let mut more = dated.clone();
+    if let Change::Put(Row::Task(_, now)) = &mut more {
+        now.held.rev.0 += 1;
+    }
+    desk.refuse_all("続けて進めた番号", &with(vec![bump(next), more]));
+
+    // 同じ操作で親自身も変わるなら、番号は1だけ増え、日時も進む
+    let mut both = Desk::new("bumped-and-dated");
+    both.hand(&with(vec![bump(next), dated]));
+    let now = [task, parent].map(|id| updated(&both, id));
+    assert_eq!(now[0], now[1]);
+
+    desk.hand(&with(vec![bump(next)]));
+    let now = [task, parent].map(|id| updated(&desk, id));
+    assert_ne!(now[0], before[0]);
+    assert_eq!(now[1], before[1]);
+}
+
 /// 一つの操作で書いた理由は、その操作で変わったほかの対象の履歴からも指せる
 #[test]
 fn a_reason_is_shared_only_within_its_operation() {

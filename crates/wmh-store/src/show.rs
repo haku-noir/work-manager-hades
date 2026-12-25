@@ -205,7 +205,8 @@ impl DbView<'_> {
         Ok(!found.is_empty())
     }
 
-    /// 対象を最後に作ったか置き換えた操作の時刻。対象がなければ `None`
+    /// 対象を最後に作ったか置き換えた操作の時刻。子が増えたか減っただけのように、
+    /// 相手の側から結ばれただけでは進まない（WMH-17）。対象がなければ `None`
     pub fn updated_at(&self, obj: Obj) -> Result<Option<Time>, StoreError> {
         let table = match obj.kind {
             Kind::Project => "projects",

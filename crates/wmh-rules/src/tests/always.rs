@@ -62,6 +62,7 @@ pub fn check(world: &World, old: &World, request: &Request, op: &Op, outcome: &O
     wmh_6_achievements(world, old);
     wmh_7_goals_stay(world, old, op);
     wmh_11_numbers(world, old, outcome);
+    wmh_17_dates(world, old, outcome);
     wmh_13_nothing_fixed_changes(world, old);
     wmh_14_answers(world, old, op);
     wmh_15_16_waiting(world, old, op);
@@ -284,6 +285,56 @@ fn wmh_11_numbers(world: &World, old: &World, outcome: &Outcome) {
             "WMH-11"
         );
         assert_eq!(own.made, !old.objects.contains_key(&own.obj), "WMH-11");
+    }
+}
+
+/// 対象の、親。
+fn parent_of(object: &Object) -> Option<Obj> {
+    match object {
+        Object::Project(own) => own.now.parent.map(Obj::from),
+        Object::Task(own) => own.now.parent.map(Obj::from),
+        _ => None,
+    }
+}
+
+/// 相手の側から結ばれたことは、更新日時に出さない。子が増えたか減っただけの親と、報告が訂正されただけのTaskは、
+/// 更新番号だけが進む。更新日時が進むのは、内容が変わったか、自分の履歴か確かめた結果が残った対象だけ（WMH-17）。
+fn wmh_17_dates(world: &World, old: &World, outcome: &Outcome) {
+    let mut moved = BTreeSet::new();
+    for (obj, now) in &world.objects {
+        let ends = [old.objects.get(obj).and_then(parent_of), parent_of(now)];
+        if ends[0] != ends[1] {
+            moved.extend(ends.into_iter().flatten());
+        }
+    }
+    // 実行は、Taskの値に従うので、Taskの記録とみなす。報告は、Taskより厳しい値を持てる
+    let mut told = BTreeSet::new();
+    for change in &outcome.changes {
+        match change {
+            Change::Event(own) => _ = told.insert(own.obj),
+            Change::End(End::Proxy { id, .. }) => _ = told.insert(old.proxies[id].0.obj),
+            Change::Make(Object::Run(own)) => _ = told.insert(own.task.into()),
+            Change::Put(Row::Run(id, _)) => {
+                let Object::Run(own) = &world.objects[&(*id).into()] else {
+                    panic!()
+                };
+                told.insert(own.task.into());
+            }
+            Change::Make(Object::Report(own)) if own.corrects.is_some() => {
+                moved.insert(own.task.into());
+            }
+            _ => {}
+        }
+    }
+    for (obj, before) in &old.objects {
+        let now = &world.objects[obj];
+        let mut same = before.clone();
+        *same.rev_mut() = now.rev();
+        let own = same != *now || told.contains(obj);
+        let dated = world.updated.get(obj) != old.updated.get(obj);
+        assert_eq!(dated, own, "WMH-17：{obj}");
+        let bumped = before.rev() != now.rev();
+        assert_eq!(bumped, own || moved.contains(obj), "WMH-17：{obj}");
     }
 }
 

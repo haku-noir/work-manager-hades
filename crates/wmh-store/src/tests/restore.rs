@@ -195,6 +195,31 @@ fn wmh_36_a_restore_brings_back_content_with_new_numbers() {
     );
 }
 
+/// WMH-17、36。控えの後に子が増えたか減っただけの親は、戻しても、更新番号だけが新しくなる。更新日時は変わらず、
+/// 消えた子があったと分からない
+#[test]
+fn wmh_17_36_a_restore_dates_only_what_itself_changed() {
+    let dir = TempDir::new("restore-parent");
+    let store = patient(&made(&dir, "root"));
+    let [quiet, edited] = [0; 2].map(|_| new_project(&store, NOON));
+    let updated = |id: ProjectId| view(&store, |view| view.updated_at(id.into()).unwrap().unwrap());
+    let backup = now(&store, NOON);
+    for (parent, time) in [(quiet, NOON + 1), (edited, NOON + 2)] {
+        let add = Op::ProjectAdd(ProjectAdd {
+            parent: Some(parent),
+            ..add_project("架空の子")
+        });
+        applied(run(&store, &at(&store, time), &add));
+    }
+    applied(edit(&store, edited, NOON + 3));
+    assert_eq!([quiet, edited].map(updated), [NOON, NOON + 3].map(Time));
+    let used = [quiet, edited].map(|id| rev(&store, id));
+    restore(&store, backup.id, NOON + 4);
+    assert_eq!([quiet, edited].map(updated), [NOON, NOON + 4].map(Time));
+    let now = [quiet, edited].map(|id| rev(&store, id));
+    assert_eq!(now, used.map(|rev| rev + 1));
+}
+
 /// WMH-36、37。今のDBにない対象は、上限の次の番号から始め、記録にある不可を当て直す。先の上限は、書き戻す
 /// 前に書く
 #[test]

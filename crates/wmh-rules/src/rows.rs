@@ -523,6 +523,11 @@ impl Object {
         *rev_of!(self, &)
     }
 
+    /// 更新番号だけを置き換える。
+    pub fn renumber(&mut self, rev: Rev) {
+        *self.rev_mut() = rev;
+    }
+
     pub(crate) fn rev_mut(&mut self) -> &mut Rev {
         rev_of!(self, &mut)
     }

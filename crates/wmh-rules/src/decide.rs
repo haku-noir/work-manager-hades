@@ -686,12 +686,27 @@ impl<V: View> Desk<'_, V> {
         self.now.push(Change::Put(object.row()))
     }
 
-    /// 子が増えたか減った親の、更新番号を増やす。
-    fn bump(&mut self, obj: Obj) -> Result<(), Stop<V::Error>> {
+    /// 内容は同じまま、更新したことにする。確かめた結果のように、自分の記録が別の行に残るとき。
+    fn touch(&mut self, obj: Obj) -> Result<(), Stop<V::Error>> {
         match find(&self.now, obj)? {
             Some(object) => self.put(object),
             None => Ok(()),
         }
+    }
+
+    /// 子が増えたか減った親や、報告が訂正されただけのTaskの、更新番号だけを増やす。結んだのは相手の側なので、相手を
+    /// 送れなくても分からないよう、更新日時は変えない（WMH-17）。同じ操作で親自身も変われば、[`Desk::put`] が日時も進める。
+    fn bump(&mut self, obj: Obj) -> Result<(), Stop<V::Error>> {
+        if self.touched.contains(&obj) {
+            return Ok(());
+        }
+        let Some(object) = find(&self.now, obj)? else {
+            return Ok(());
+        };
+        self.touched.push(obj);
+        let rev = object.rev().next();
+        let rev = rev.ok_or(Stop::Broken("更新番号が尽きた"))?;
+        self.now.push(Change::Bump(obj, rev))
     }
 
     /// 書いた文章の値。エージェントが書いたものには、会話の値も合わせる（WMH-33）。

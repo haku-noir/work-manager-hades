@@ -717,7 +717,21 @@ impl Known<'_> {
         Ok((turned, told.into_iter().collect()))
     }
 
-    /// 番号と公開範囲を書く。内容が今と違う対象の更新番号は、使ったことのない番号にする（WMH-36）
+    /// 最後に内容を変えた操作が、控えと今のDBで同じか。更新番号だけが違えば、相手の側から結ばれただけ
+    fn is_same_since(&self, view: &DbView, obj: Obj) -> Result<bool, StoreError> {
+        let Some(now) = self.now.as_ref().filter(|_| self.is_current()) else {
+            return Ok(false);
+        };
+        let table = table_of(obj.kind)?;
+        let last = |view: &DbView| {
+            let sql = format!("SELECT updated_op FROM {table} WHERE id = ?1");
+            view.all(&sql, [obj.id.to_string()], |row| ulid(row, "updated_op"))
+        };
+        Ok(last(view)? == last(now)?)
+    }
+
+    /// 番号と公開範囲を書く。内容が今と違う対象の更新番号は、使ったことのない番号にする（WMH-36）。子が増えた
+    /// だけの親などは、更新番号だけを新しくし、更新日時は控えのままにする（WMH-17）
     fn number(
         &self,
         tx: &Transaction,
@@ -749,7 +763,7 @@ impl Known<'_> {
             .iter()
             .find(|own| own.0 == obj.kind)
             .ok_or_else(broken)?;
-        let (id, op) = (obj.id.to_string(), act.op.0.to_string());
+        let id = obj.id.to_string();
         if versioned {
             fixed.top = fixed.top.max(used);
             let sql = format!("UPDATE {table} SET used = ?2 WHERE id = ?1");
@@ -758,8 +772,12 @@ impl Known<'_> {
         if kept {
             return Ok(());
         }
-        let sql = format!("UPDATE {table} SET rev = ?2, updated_op = ?3 WHERE id = ?1");
-        tx.execute(&sql, (&id, rev, &op))?;
+        let op = match turned.is_none() && self.is_same_since(&DbView(tx), obj)? {
+            true => None,
+            false => Some(act.op.0.to_string()),
+        };
+        let sql = "SET rev = ?2, updated_op = coalesce(?3, updated_op) WHERE id = ?1";
+        tx.execute(&format!("UPDATE {table} {sql}"), (&id, rev, &op))?;
         if let Some((old, new)) = turned {
             let sql = format!("UPDATE {table} SET ai = ?2, external = ?3 WHERE id = ?1");
             tx.execute(&sql, (&id, ai_text(&new.ai), new.external.name()))?;

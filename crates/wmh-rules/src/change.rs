@@ -201,8 +201,11 @@ pub enum Change {
     Text(NewText),
     /// 対象を作る。
     Make(Object),
-    /// 対象の今の状態を置き換える。
+    /// 対象の今の状態を置き換える。更新日時も、この操作のものになる。
     Put(Row),
+    /// 更新番号だけを進める。更新日時も内容も変えない。相手の側から
+    /// 結ばれただけのもの（子が増えたか減った親、報告が訂正されたTask）に使う。
+    Bump(Obj, Rev),
     Add(Fixed),
     End(End),
     Link(Edge),

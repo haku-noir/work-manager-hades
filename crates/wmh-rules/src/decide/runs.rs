@@ -291,7 +291,11 @@ impl<V: View> Desk<'_, V> {
         targets.extend([Obj::from(old.id), own.id.into()]);
         self.put(Object::Report(old))?;
         self.event(event)?;
-        self.put(Object::Task(own))?;
+        // 受入待ちでなければ、Taskは変わらない。結んだのは報告の側なので、日時は進めない
+        match pending {
+            true => self.put(Object::Task(own))?,
+            false => self.bump(own.id.into())?,
+        }
         Ok((targets, NOT_JUDGED))
     }
 

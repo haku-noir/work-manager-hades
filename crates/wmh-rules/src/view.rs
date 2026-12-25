@@ -405,6 +405,14 @@ impl<'a, V: View> Overlay<'a, V> {
                 self.objects
                     .extend(object.map(|object| (row.obj(), object)));
             }
+            Change::Bump(obj, rev) => {
+                let mut object = find(self, *obj)?;
+                object
+                    .as_mut()
+                    .ok_or(Stop::Broken("置き換える対象がない"))?
+                    .renumber(*rev);
+                self.objects.extend(object.map(|object| (*obj, object)));
+            }
             Change::End(
                 End::Grant {
                     id: GrantId(id), ..

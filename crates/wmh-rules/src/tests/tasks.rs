@@ -1016,6 +1016,9 @@ pub fn check(
         let bumped = moved || parents.contains(&Some(*other));
         expected.rev_mut().0 += u64::from(bumped);
         assert_eq!(*is, expected, "{op:?}");
+        // 子が増えたか減っただけなら、更新日時は変わらない（WMH-17）
+        let dated = old.updated.get(other) != world.updated.get(other);
+        assert_eq!(dated, moved, "WMH-17：{op:?}");
         if bumped && shown(old, *other, reader) {
             items.push((*other, is.rev(), false));
         }

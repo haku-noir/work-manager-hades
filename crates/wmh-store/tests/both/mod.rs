@@ -609,8 +609,38 @@ impl Both {
     }
 
     /// 対象、文章、参照、履歴のすべてが、同じか
+    /// 更新日時になる操作は、規則が出した変更のとおりに書いている（WMH-17）
+    fn check_updated(&self) {
+        let conn = self.raw();
+        let tables = [
+            (Kind::Project, "projects"),
+            (Kind::Actor, "actors"),
+            (Kind::Goal, "goals"),
+            (Kind::Question, "questions"),
+            (Kind::Task, "tasks"),
+            (Kind::Run, "runs"),
+            (Kind::Report, "reports"),
+            (Kind::Artifact, "artifacts"),
+            (Kind::Doc, "documents"),
+        ];
+        for (kind, table) in tables {
+            let sql = format!("SELECT id, updated_op FROM {table}");
+            let mut all = conn.prepare(&sql).unwrap();
+            let read = |row: &rusqlite::Row| Ok((row.get(0)?, row.get(1)?));
+            let all: BTreeMap<String, String> = all
+                .query_map([], read)
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            for (obj, op) in self.world.updated.iter().filter(|own| own.0.kind == kind) {
+                assert_eq!(all[&obj.id.to_string()], op.0.to_string(), "{obj}");
+            }
+        }
+    }
+
     pub fn compare(&self) {
         let world = &self.world;
+        self.check_updated();
         let compared = self.store.read(|view| {
             assert!(!view.is_empty()?);
             for (obj, object) in &world.objects {

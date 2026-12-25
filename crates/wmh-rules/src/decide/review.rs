@@ -778,7 +778,7 @@ impl<V: View> Desk<'_, V> {
             reason,
             act: self.act,
         }))?;
-        self.bump(obj)
+        self.touch(obj)
     }
 
     /// 判断を取り消し、書いた理由を返す。もとの操作と同じ条件に従うが、今の権利は問わない。

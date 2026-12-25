@@ -111,6 +111,8 @@ fn write_all(
         act,
         op,
         written: BTreeMap::new(),
+        bumped: BTreeMap::new(),
+        parents: BTreeSet::new(),
         pointed: BTreeSet::new(),
         used: Vec::new(),
         reasons: BTreeMap::new(),
@@ -285,6 +287,10 @@ struct Writer<'a> {
     act: &'a Act,
     op: &'a str,
     written: BTreeMap<Obj, Written>,
+    /// 更新番号だけを進めた対象と、その番号
+    bumped: BTreeMap<Obj, Rev>,
+    /// 子が増えたか減った親
+    parents: BTreeSet<Obj>,
     /// 種類とIDで指した対象。全部を当ててから、あるかを確かめる
     pointed: BTreeSet<Obj>,
     /// 使った文章と、その文章があるはずの対象と項目。同じく、後で確かめる
@@ -339,6 +345,7 @@ impl Writer<'_> {
             Change::Text(text) => self.text(text),
             Change::Make(object) => self.make(object),
             Change::Put(row) => self.put(row),
+            Change::Bump(obj, rev) => self.bump(*obj, *rev),
             Change::Add(Fixed::Ref { id, from, role, to }) => self.refer(*id, *from, *role, to),
             Change::Add(Fixed::Proxy(proxy)) => self.proxy(proxy),
             Change::Event(event) => self.event(event),
@@ -525,6 +532,7 @@ impl Writer<'_> {
         self.check_versions()?;
         self.check_told_versions()?;
         self.check_ties()?;
+        self.check_bumped()?;
         self.check_related()?;
         self.check_waits()?;
         self.check_turns()?;
@@ -849,6 +857,7 @@ impl Writer<'_> {
         if old != new {
             for (parent, added) in [(old, false), (new, true)] {
                 if let Some(parent) = parent {
+                    self.parents.insert(parent);
                     self.tie(obj, parent, added);
                 }
             }
@@ -901,13 +910,45 @@ impl Writer<'_> {
     /// 置き換える前の更新番号。一つの操作で増えるのは1だけで、同じ操作の中の二度目からは
     /// 増えない（WMH-11）
     fn old_rev(&mut self, obj: Obj, new: Rev) -> Result<u64, StoreError> {
-        let old = match self.written.get(&obj) {
-            Some(own) => Some(own.rev.0).filter(|rev| *rev == new.0),
+        let before = self.written.get(&obj).map(|own| own.rev);
+        let old = match before.or(self.bumped.get(&obj).copied()) {
+            Some(rev) => Some(rev.0).filter(|rev| *rev == new.0),
             None => new.0.checked_sub(1),
         };
         let made = self.written.get(&obj).is_some_and(|own| own.made);
         self.written.insert(obj, Written { rev: new, made });
         old.ok_or_else(|| internal("更新番号が続いていない"))
+    }
+
+    /// 更新番号だけを進める。内容と更新日時は変えない
+    fn bump(&mut self, obj: Obj, rev: Rev) -> Result<(), StoreError> {
+        if self.written.contains_key(&obj) || self.bumped.insert(obj, rev).is_some() {
+            return Err(internal("更新番号だけを、二度進めている"));
+        }
+        self.remember(obj)?;
+        let old = rev.0.checked_sub(1);
+        let old = old.ok_or_else(|| internal("更新番号が続いていない"))?;
+        let table = crate::restore::table_of(obj.kind)?;
+        self.write(
+            &format!("UPDATE {table} SET rev = ?2 WHERE id = ?1 AND rev = ?3"),
+            params![obj.id.to_string(), count(rev.0), count(old)],
+        )
+    }
+
+    /// 更新番号だけを進めたのは、この操作で、子が増えたか減った親か、報告が訂正されたTaskだけ。自分の記録が変わった
+    /// 対象は、更新日時も進める（WMH-17）
+    fn check_bumped(&self) -> Result<(), StoreError> {
+        let view = DbView(self.tx);
+        let mut tied = self.parents.clone();
+        for obj in &self.replaced {
+            if let Some(Object::Report(own)) = view.object(*obj)? {
+                tied.insert(own.task.into());
+            }
+        }
+        match self.bumped.keys().all(|obj| tied.contains(obj)) {
+            true => Ok(()),
+            false => Err(internal("更新番号だけを進めた対象に、結び付きの変更がない")),
+        }
     }
 
     fn text(&mut self, text: &NewText) -> Result<(), StoreError> {
