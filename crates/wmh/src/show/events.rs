@@ -139,11 +139,18 @@ fn read(view: &DbView, after: Position, asked: &Asked) -> Result<Found, Refusal>
 
 /// 変化を示してよいか。今の公開範囲で決める。
 ///
-/// 公開範囲と消去の変化は、受けた側が写しを片付ける合図なので、送れない相手にも、参照だけを示す
+/// 公開範囲と消去の変化は、受けた側が写しを片付ける合図なので、送れない相手にも、参照だけを示す。
+/// 状態、回答、受入の変化は、待っている人に判断があったと知らせる合図なので、索引を読む製品には、どこにも送れない
+/// 対象でも、参照だけを示す（WMH-17）
 fn shows(view: &DbView, reader: &Reader, kind: EventKind, obj: Obj) -> Result<bool, Refusal> {
     Ok(match (kind, view.object(obj)?) {
         // 控えから戻して、対象が失われていることもある
         (EventKind::Redacted, _) | (EventKind::Visibility, Some(_)) => true,
+        (EventKind::State | EventKind::Answer | EventKind::Acceptance, _)
+            if *reader == Reader::Index =>
+        {
+            true
+        }
         (_, object) => audience_of(view, &object.ok_or_else(broken)?)?.readable(reader),
     })
 }

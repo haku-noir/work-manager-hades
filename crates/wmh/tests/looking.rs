@@ -860,6 +860,144 @@ fn wmh_17_a_source_is_returned_only_when_its_target_can_be_sent() {
     }
 }
 
+/// WMH-17。どこにも送れない対象でも、状態、回答、受入の変化は、`index` に参照だけを返す。作っただけのものや、
+/// ほかの種類の変化は返さない。AIには件数だけ、人には今までどおり
+#[test]
+fn wmh_17_the_index_is_told_of_judgments_on_what_can_be_sent_nowhere() {
+    const TOLD: [&str; 3] = ["state", "answer", "acceptance"];
+    let (place, person, _) = team();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let index = json!({"name": "索引作り", "kind": "automation"});
+    let index = human.make("actor add", &me, index);
+    let start = human.ok("changes", &me, None)["data"]["position"].take();
+    let start = format!("{}:0", start.as_str().unwrap().split_once(':').unwrap().0);
+    let before = human.ok("changes", &["--after", &start, "--as", &person], None);
+    let after = before["data"]["position"].as_str().unwrap().to_owned();
+    let nowhere = || json!({"all": "deny"});
+    // 読む相手ごとに、位置の後の変化を読む
+    let read = |reader: &str, more: &[&str]| {
+        let who = if reader == "index" { &index } else { &person };
+        let args = [&["--after", &after, "--as", who][..], more].concat();
+        place
+            .with(&[("WMH_FOR", reader)])
+            .ok("changes", &args, None)
+    };
+    let items = |got: &Value| got["data"]["items"].as_array().unwrap().clone();
+
+    let ask = json!({"kind": "decide", "to": person, "title": "架空の問い", "text": "文",
+        "options": [{"label": "上"}, {"label": "下"}], "ai": nowhere()});
+    let question = human.make("question ask", &me, ask);
+    let task = json!({"title": "架空の作業", "purpose": "目的", "conditions": ["条件"],
+        "assignee": person, "ai": nowhere()});
+    let task = human.make("task add", &me, task);
+    // 作っただけでは、参照は出ない
+    assert_eq!(items(&read("index", &[])), Vec::<Value>::new());
+
+    let rev = |on: &str| {
+        let own = human.ok("show", &[on, "--as", &person], None);
+        own["data"]["items"][0]["rev"].to_string()
+    };
+    let at = rev(&question);
+    let args = [
+        &*question, "--as", &person, "--expect", &at, "--kind", "answer",
+    ];
+    human.ok(
+        "question answer",
+        &[&args[..], &["--text", "上にする"]].concat(),
+        None,
+    );
+    let at = rev(&question);
+    let args = [&*question, "--as", &person, "--expect", &at];
+    human.ok("question conclude", &args, Some(r#"{"choice": 1}"#));
+    human.ok("task ready", &[&task, "--as", &person], None);
+    human.ok("task take", &[&task, "--as", &person], None);
+    let judge = |op: &str, more: &[&str]| {
+        let at = rev(&task);
+        let args = [&[&*task, "--as", &person, "--expect", &at][..], more].concat();
+        human.ok(op, &args, None);
+    };
+    let report = || {
+        let input = json!({"result": "succeeded", "summary": "要点", "body": "本文"}).to_string();
+        let own = human.ok("run report", &[&task, "--as", &person], Some(&input));
+        let all = refs(&own["data"]["items"]).into_iter();
+        let mut all = all.filter(|own| own.starts_with("wmh:report/"));
+        all.next().unwrap()
+    };
+    report();
+    judge("task return", &["--reason", "足りない"]);
+    human.ok("run start", &[&task, "--as", &person], None);
+    let second = report();
+    judge("task accept", &["--report", &second]);
+
+    let all = read("human", &[]);
+    let all = items(&all);
+    let judged = all
+        .iter()
+        .filter(|own| TOLD.contains(&own["type"].as_str().unwrap()));
+    let judged: Vec<&Value> = judged.collect();
+    assert!(judged.len() < all.len(), "{all:?}");
+    for kind in TOLD {
+        assert!(judged.iter().any(|own| own["type"] == kind), "{kind}");
+    }
+    // 差し戻しと受入
+    assert_eq!(
+        judged
+            .iter()
+            .filter(|own| own["type"] == "acceptance")
+            .count(),
+        2
+    );
+
+    // 索引には、人が見るのと同じ判断を、参照だけで返す
+    let got = read("index", &[]);
+    assert_eq!(items(&got).iter().collect::<Vec<_>>(), judged);
+    assert_eq!(got["more"]["withheld"], all.len() - judged.len());
+    for own in items(&got) {
+        let mut names: Vec<&str> = own
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            ["actor", "at", "op", "ref", "source", "type"],
+            "{own}"
+        );
+    }
+    for reader in ["ai", "ai:codex"] {
+        let got = read(reader, &[]);
+        assert_eq!(items(&got), Vec::<Value>::new(), "{reader}");
+        assert_eq!(got["more"]["withheld"], all.len(), "{reader}");
+    }
+
+    // 種類で絞って1件ずつ読んでも、返す分だけを数える
+    let kinds = TOLD.join(",");
+    let (mut at, mut seen) = (after.clone(), Vec::new());
+    loop {
+        let args = [
+            "--after", &at, "--as", &index, "--type", &kinds, "--limit", "1",
+        ];
+        let got = place
+            .with(&[("WMH_FOR", "index")])
+            .ok("changes", &args, None);
+        assert_eq!(got["more"]["withheld"], Value::Null);
+        seen.extend(items(&got));
+        assert_eq!(got["more"]["limited"], judged.len() - seen.len());
+        if seen.len() == judged.len() {
+            break;
+        }
+        at = got["data"]["position"].as_str().unwrap().into();
+    }
+    assert_eq!(seen.iter().collect::<Vec<_>>(), judged);
+    let got = read("index", &["--type", "created"]);
+    assert_eq!((items(&got).len(), &got["more"]["limited"]), (0, &json!(0)));
+    let got = read("ai:codex", &["--type", &kinds, "--limit", "1"]);
+    assert_eq!((items(&got).len(), &got["more"]["limited"]), (0, &json!(0)));
+}
+
 // ---- 次にすること ----
 
 /// WMH-15。始められるかは、`run start` の答えと同じ。待つ相手を送れなくても、始められないことは示す
