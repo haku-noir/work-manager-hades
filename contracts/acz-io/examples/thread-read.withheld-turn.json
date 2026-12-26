@@ -25,6 +25,9 @@
    "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=10-12",
    "status": "ok",
    "title": null,
+   "hidden": [
+    "title"
+   ],
    "turns": [
     {
      "no": 10,

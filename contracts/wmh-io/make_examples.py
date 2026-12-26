@@ -228,6 +228,12 @@ example("show.report-returned", "差し戻された報告。差し戻した人�
 example("resolve.lost-version", "控えから戻して失われた版。記録はあるので題は返し、中身は返さない", [r("N6", 3), r("N6", 4)],
         {"items": [item("N6", 3, status="lost"), item("N6", 4)]}, env=CLAUDE)
 example("show.report-for-index", "KBPが索引のために読む。受け入れられた報告", [r("R4")], {"items": [item("R4", detail=True)]}, actor="X", env=INDEX)
+# 題を作業から借りる報告。作業の値の方が厳しければ、題を種類の名前に替え、依頼者と決定権者も伏せる
+BORROWED = {"title": "報告", "hidden": ["title"]}
+APART = item("R8", detail=True, title="報告", hidden=["title", "requester", "owner"])
+APART["detail"].update(requester=None, owner=None)
+example("show.report-title-for-index", "KBPが索引のために読む。作業は codex に送れず、その報告だけを緩めてある。件の値はどの相手にも送れるので、作業から借りる題は入れない", [r("R8")],
+        {"items": [APART]}, actor="X", env=INDEX)
 example("show.doc-replaced", "置き換え済みの文書。後の文書を replaced_by に示す", [r("N2")], {"items": [item("N2", detail=True)]}, actor="X", env=INDEX)
 example("show.index-keeps-value-file", "KBPが、エージェントに呼ばれた中で索引のために読む。WMH_AI があっても書き足さない", [r("N3")], {"items": [item("N3", detail=True)]}, actor="X",
         env={"WMH_FOR": "index", "WMH_AI": "@run/thread-K/ai.jsonl"}, ai_file=([{"ai": ALLOW}], [{"ai": ALLOW}]))
@@ -268,8 +274,8 @@ example("list.show-restricted", "--show-restricted を付けると、制限の�
         ai_file=([{"ai": ALLOW}], [{"ai": ALLOW}] + [line(k, W[k]["version"]) for k in DOCS[:1] + ["N3"] + DOCS[1:]]), more=UNTOLD)
 example("list.already-limited", "会話が既に codex に送れないときは、同じ制限のものを普通に返す", ["task", "--state", "ready"],
         {"items": [item("T9"), item("T12")]}, actor="K", env=WITH_FILE, ai_file=([{"ai": NO_CODEX}], [{"ai": NO_CODEX}, line("T9", 1), line("T12", 1)]), more=UNTOLD)
-example("list.reports-for-index", "状態は、コンマで区切って複数を渡せる", ["report", "--state", "accepted,recorded"],
-        {"items": [item("R4"), item("R0")]}, actor="X", env=INDEX, more=UNTOLD)
+example("list.reports-for-index", "状態は、コンマで区切って複数を渡せる。題を伏せた報告も、同じ形で並ぶ", ["report", "--state", "accepted,recorded"],
+        {"items": [item("R4"), item("R8", **BORROWED), item("R0")]}, actor="X", env=INDEX, more=UNTOLD)
 example("list.paged", "上限で切ったとき。続きは next の値を --after に渡す", ["task", "--state", "in_review", "--limit", "2"],
         {"items": [item("T13"), item("T2")]}, env=CLAUDE, more=dict(UNTOLD, limited=2, next=W["T2"]["id"]))
 example("find.ok", "決定、報告、文書を、日本語の部分一致で探す", ["撮影日", "--kind", "decision,report,doc"],

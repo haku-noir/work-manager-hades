@@ -1,7 +1,7 @@
 {
  "name": "redact.look",
  "op": "redact",
- "about": "消す前に、同じ文字列のある所を一覧で見る。文字列は標準入力で渡す",
+ "about": "消す前に、同じ文字列のある所と、消しても残る所を一覧で見る。文字列は標準入力で渡す",
  "env": {
   "ACZ_FOR": "human"
  },
@@ -47,7 +47,18 @@
    "erased": false,
    "pending": false,
    "backups_erased": 0,
-   "outside": []
+   "outside": [
+    {
+     "kind": "provider_history",
+     "place": "claude",
+     "at": "2030-04-01T10:29:00.000Z"
+    },
+    {
+     "kind": "workspace_file",
+     "place": "写真整理アプリ: .env",
+     "at": null
+    }
+   ]
   },
   "warnings": [],
   "more": {

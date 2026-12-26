@@ -13,6 +13,7 @@ def obj(req, opt=None, more=True):
     return {"type": "object", "properties": p, "required": sorted(req), "additionalProperties": more}
 LINE = lambda n: {"type": "string", "maxLength": n, "pattern": "^[^\\n\\r]*$"}
 U = "[0-9A-HJKMNP-TV-Z]{26}"
+HIDDEN = {"type": "array", "items": S}
 TURN = {"enum": ["waiting", "sent", "completed", "interrupted", "unknown"]}
 
 DEFS = {
@@ -37,7 +38,7 @@ DEFS = {
     "item_ok": obj({"ref": R("acz_ref"), "status": {"enum": ["ok", "undone"]}, "title": dict(LINE(120), minLength=1),
                     "summary": MAYBE(LINE(240)), "state": S, "version": N, "current_version": N, "changed": B, "rev": I,
                     "replaced_by": N, "updated_at": R("time"), "ai": R("ai"), "external": R("external")},
-                   {"turns": {"type": "array", "items": R("turn_mark")}, "actor": MAYBE(R("actor_ref"))}),
+                   {"turns": {"type": "array", "items": R("turn_mark")}, "actor": MAYBE(R("actor_ref")), "hidden": HIDDEN}),
     "item_closed": obj({"ref": R("any_ref"), "status": {"enum": ["not_found", "withheld", "foreign", "unavailable"]}}, None, False),
     "item_lost": obj({"ref": R("acz_ref"), "status": {"const": "lost"}}, {"note": LINE(240)}, False),
     "item": {"anyOf": [R("item_ok"), R("item_lost"), R("item_closed")]},
@@ -45,18 +46,18 @@ DEFS = {
     "utterance": obj({"no": {"type": "integer", "minimum": 1}, "at": R("time"), "speaker": R("speaker"), "text": S, "masked": I}, None, False),
     "turn_ok": obj({"no": {"type": "integer", "minimum": 1}, "status": {"enum": ["ok", "undone"]}, "state": TURN, "ai": R("ai"),
                     "started_at": MAYBE(R("time")), "ended_at": MAYBE(R("time")), "provider": MAYBE(S), "model": MAYBE(S),
-                    "utterances": {"type": "array", "items": R("utterance")}}, None, False),
+                    "utterances": {"type": "array", "items": R("utterance")}}, {"hidden": HIDDEN}, False),
     "turn_closed": obj({"no": {"type": "integer", "minimum": 1}, "status": {"enum": ["withheld", "lost"]}}, None, False),
     "data_version": obj({"product": S, "contract": S, "schema": I}),
     "data_items": obj({"items": {"type": "array", "items": R("item")}}),
     "data_read": obj({"ref": R("thread_ref"), "status": {"enum": ["ok", "undone", "lost"]}, "title": MAYBE(S),
-                      "turns": {"type": "array", "items": {"anyOf": [R("turn_ok"), R("turn_closed")]}}}),
+                      "turns": {"type": "array", "items": {"anyOf": [R("turn_ok"), R("turn_closed")]}}}, {"hidden": HIDDEN}),
     "data_changes": obj({"position": R("position"), "items": {"type": "array", "items": obj(
         {"ref": R("thread_ref"), "type": {"enum": ["visibility", "redacted", "lost"]}, "first_turn": MAYBE({"type": "integer", "minimum": 1}),
          "source": N, "actor": MAYBE(R("actor_ref")), "op": R("ulid"), "at": R("time")})}}),
-    "data_redact": obj({"found": {"type": "array", "items": obj({"ref": MAYBE(R("acz_ref")), "field": {"enum": ["title", "input", "utterance", "tool_result", "note", "message", "handover", "attachment", "approval", "outside", "notice", "instructions", "setting", "reason"]}, "count": I}, None, False)},
+    "data_redact": obj({"found": {"type": "array", "items": obj({"ref": MAYBE(R("acz_ref")), "field": {"enum": ["title", "input", "utterance", "tool_call", "tool_result", "file_name", "note", "message", "handover", "attachment", "approval", "outside", "notice", "instructions", "setting", "reason"]}, "count": I}, None, False)},
                         "erased": B, "pending": B, "backups_erased": I,
-                        "outside": {"type": "array", "items": obj({"kind": {"enum": ["provider_history", "workspace_file", "backup_copy", "export", "broken"]}, "place": S, "at": MAYBE(R("time"))}, None, False)}}, None, False),
+                        "outside": {"type": "array", "items": obj({"kind": {"enum": ["provider_history", "workspace_file", "backup_copy", "export", "broken", "unusable_backup"]}, "place": S, "at": MAYBE(R("time"))}, None, False)}}, None, False),
 }
 EXITS = {"0": ["ok"], "1": ["not_found", "withheld", "not_permitted", "needs_person", "blocked", "op_mismatch", "resync"], "2": ["invalid_input", "unsupported"], "3": ["busy", "unavailable"], "4": ["internal"]}
 OPS = [("version", [], "data_version"), ("resolve", ["<参照>..."], "data_items"),
@@ -66,7 +67,8 @@ OPS = [("version", [], "data_version"), ("resolve", ["<参照>..."], "data_items
 WORK, LEAD, DIR = "01QAP30VM0NM418HTA2QJPQM4A", "01QAP30VM0P3WHJWZ8S2GTZJ0Y", "01QAP30VM0SK2MJHHSDZYQQ1XE"
 GONE, PLAIN = "01QAP30VM0GQ6T1MZB0W4K7E2D", "01QAP30VM0K5V9C3R8N2X6J1TF"
 USER, A_DIR, A_LEAD, A_WORK = ("wmh:actor/" + x for x in ("01QAP30VM0M9AH7HZ0YVNAG2HK", "01QAP32P707WWXBGT8WPVST1Q8", "01QAP34GT0EBFWZC64E2P2AQ6Y", "01QAP36BD0GTZ9MNBP5MRPMC16"))
-MSG, PROFILE, SPACE = "01QAP4F2T0R9D5W3E7H1K8B6CQ", "01QAP30VM0B2Y7Q4Z9S5A1G3HN", "01QAP30VM0E8J3M6X1T5R9V2WC"
+MSG, MSG2 = "01QAP4F2T0R9D5W3E7H1K8B6CQ", "01QAP6A5B0J7M3X9V1C4D8N2ST"
+PROFILE, SPACE = "01QAP30VM0B2Y7Q4Z9S5A1G3HN", "01QAP30VM0E8J3M6X1T5R9V2WC"
 GEN, OLDGEN = "01QAP30VM0H4N8P2C6F0Q9D7ZA", "01QAP30VM02B6K1W5Y8G3S7RXE"
 ALLOW, NOCODEX = {"all": "allow", "except": {}}, {"all": "allow", "except": {"codex": "deny"}}
 at = lambda h, m: "2030-04-01T%02d:%02d:00.000Z" % (h, m)
@@ -91,6 +93,9 @@ T4 = turn(4, [say(1, 9, 25, {"kind": "thread", "name": "ディレクター", "ac
 T7 = turn(7, [say(1, 9, 40, person, "写真の置き場所の鍵は token=[伏せた値] です。使い終わったら消します。", 1),
               say(2, 9, 41, agent("claude", A_LEAD), "受け取りました。記録には残しません。")], s=at(9, 40), e=at(9, 41))
 
+# 送り手のTurn（LEADの11）は、頼んだ後に、codexに送れないものを読んだ
+T13 = dict(turn(13, [say(1, 9, 58, {"kind": "thread", "name": "リード", "actor": A_LEAD, "message": "acz:message/" + MSG2}, "撮影日のない写真を、どう並べるつもりですか。"),
+                     say(2, 9, 59, agent("claude", A_WORK), "一覧の最後にまとめる案です。")], s=at(9, 58), e=at(9, 59)), hidden=["utterances.0.speaker.thread"])
 T1 = turn(1, [say(1, 9, 1, person, "写真を整理するアプリを作りたい。"),
               say(2, 9, 2, agent("claude", A_DIR), "まず、何枚くらいの写真を、どう探したいかを教えてください。")], s=at(9, 1), e=at(9, 2))
 T10 = turn(10, [say(1, 9, 56, {"kind": "system", "name": "ACZ"}, "実装担当から、結果が届きました。"),
@@ -118,11 +123,15 @@ ex("resolve.ok", "resolve", "Threadだけの参照の値は、全部のTurnを�
               item("acz:workspace/" + SPACE, "写真整理アプリ", "active", when=at(9, 0))]}, env="human")
 ex("resolve.mixed", "resolve", "取り消したTurn、送れないTurn、削除したThread、ほかの製品、存在しないものが混ざる。送れないものは題も返さない",
    [th(DIR, "8-9"), th(LEAD, "11"), th(GONE, "3"), "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@1", th(PLAIN[:-1] + "Z", "1")],
-   {"items": [item(th(DIR, "8-9"), "写真整理アプリの相談", "completed", status="undone", when=at(9, 45), actor=A_DIR, turns=[mark(8), mark(9, undone=True)]),
+   {"items": [item(th(DIR, "8-9"), "写真整理アプリの相談", "interrupted", status="undone", when=at(9, 45), actor=A_DIR, turns=[mark(8), mark(9, "interrupted", undone=True)]),
               {"ref": th(LEAD, "11"), "status": "withheld"},
               {"ref": th(GONE, "3"), "status": "lost", "note": "利用者が削除した"},
               {"ref": "wmh:task/01QAP4EMF01XGQQACED87M4S8Q@1", "status": "foreign"},
               {"ref": th(PLAIN[:-1] + "Z", "1"), "status": "not_found"}]}, env="ai:codex", more=(0, 1, None))
+NO_TITLE = {"code": "title_withheld", "message": "題は、送れないTurnを含むため返さない"}
+ex("resolve.title-hidden", "resolve", "Turnは送れるが、会話の題は、全部のTurnを合わせた値に従うので送れない。題を種類の名前に替え、hidden に示す", [th(LEAD, "4")],
+   {"items": [item(th(LEAD, "4"), "会話", "completed", when=at(9, 26), actor=A_LEAD, turns=[mark(4)], hidden=["title"])]}, env="ai:codex",
+   warnings=[dict(NO_TITLE, ref=th(LEAD, "4"))])
 ex("resolve.lost-turn", "resolve", "控えから戻して失われたTurn。値も一緒に失われたので、題も値も返さない。使う側は、前に確かめた値を使う。戻した後のTurnは、ずっと大きい番号になる", [th(LEAD, "19"), th(LEAD, "1019")],
    {"items": [{"ref": th(LEAD, "19"), "status": "lost", "note": "控えから戻したときに失われた"},
               item(th(LEAD, "1019"), "撮った日で並べ替える", "completed", NOCODEX, when=at(12, 5), actor=A_LEAD, turns=[mark(1019, ai=NOCODEX)])]})
@@ -137,13 +146,17 @@ ex("thread-read.from-thread", "thread read", "ほかのThreadからの依頼は�
 ex("thread-read.masked", "thread read", "秘密らしい文字列は伏せ、その数を masked に示す。人が読むときも同じ", [th(LEAD, "7")],
    {"ref": th(LEAD, "7"), "status": "ok", "title": "撮った日で並べ替える", "turns": [T7]}, env="human")
 ex("thread-read.withheld-turn", "thread read", "範囲の一部だけが送れない。そのTurnは番号だけを返す。送れないものを渡したTurnから後は、すべて送れない", [th(LEAD, "10-12")],
-   {"ref": th(LEAD, "10-12"), "status": "ok", "title": None, "turns": [T10, {"no": 11, "status": "withheld"}, {"no": 12, "status": "withheld"}]}, env="ai:codex", more=(0, 2, None),
-   warnings=[{"code": "title_withheld", "message": "題は、送れないTurnを含むため返さない"}])
+   {"ref": th(LEAD, "10-12"), "status": "ok", "title": None, "hidden": ["title"], "turns": [T10, {"no": 11, "status": "withheld"}, {"no": 12, "status": "withheld"}]}, env="ai:codex", more=(0, 2, None),
+   warnings=[NO_TITLE])
 ex("thread-read.paged", "thread read", "箇所を省くと、初めから順に返す。limited は、上限で省いたTurnの数。続きは next を --after に渡す", [th(DIR), "--limit", "1"],
    {"ref": th(DIR), "status": "ok", "title": "写真整理アプリの相談", "turns": [T1]}, more=(17, 0, "2"))
 ex("thread-read.index", "thread read", "索引のために読む。値を必ず付ける", [th(LEAD, "11")],
    {"ref": th(LEAD, "11"), "status": "ok", "title": "撮った日で並べ替える", "turns": [
        turn(11, [say(1, 9, 57, agent("claude", A_LEAD), "撮影日のない写真の扱いが確かめられていないので、差し戻しました。")], NOCODEX, s=at(9, 57), e=at(9, 58))]}, env="index")
+ex("thread-read.index-title-hidden", "thread read", "索引のために読む。題の値が、一緒に返すTurnの値より厳しい。Turnの値で題を覚えると、送れない相手に渡るので、伏せる", [th(LEAD, "4")],
+   {"ref": th(LEAD, "4"), "status": "ok", "title": None, "hidden": ["title"], "turns": [T4]}, env="index", warnings=[NO_TITLE])
+ex("thread-read.sender-hidden", "thread read", "送り手のTurnの値が、届いたTurnの値より厳しい。送り手のTurnの参照を伏せ、そのTurnの直下の hidden に示す", [th(WORK, "13")],
+   {"ref": th(WORK, "13"), "status": "ok", "title": "撮影日を読み取る", "turns": [T13]}, env="index")
 ex("thread-read.undone", "thread read", "巻き戻しで取り消したTurn。読めるが、取り消し済みと示す", [th(DIR, "9")],
    {"ref": th(DIR, "9"), "status": "undone", "title": "写真整理アプリの相談", "turns": [
        turn(9, [say(1, 9, 44, person, "古い順にしてください。")], status="undone", state="interrupted", s=at(9, 44), e=at(9, 45))]})
@@ -174,14 +187,15 @@ ex("changes.resync", "changes", "控えから戻した後。全体を読み直�
 
 FOUND = [{"ref": th(LEAD, "7"), "field": "utterance", "count": 1}, {"ref": th(LEAD, "7"), "field": "tool_result", "count": 2},
          {"ref": th(WORK, "14"), "field": "message", "count": 1}]
-ex("redact.look", "redact", "消す前に、同じ文字列のある所を一覧で見る。文字列は標準入力で渡す", ["--match", "-", "--dry-run", "--as", USER, "--op", "01QAP8QZ00D4N7W2C9K5T8R1XB"],
-   {"found": FOUND, "erased": False, "pending": False, "backups_erased": 0, "outside": []}, env="human", opid="01QAP8QZ00D4N7W2C9K5T8R1XB")
+STAYS = [{"kind": "provider_history", "place": "claude", "at": at(10, 29)}, {"kind": "workspace_file", "place": "写真整理アプリ: .env", "at": None}]
+ex("redact.look", "redact", "消す前に、同じ文字列のある所と、消しても残る所を一覧で見る。文字列は標準入力で渡す", ["--match", "-", "--dry-run", "--as", USER, "--op", "01QAP8QZ00D4N7W2C9K5T8R1XB"],
+   {"found": FOUND, "erased": False, "pending": False, "backups_erased": 0, "outside": STAYS}, env="human", opid="01QAP8QZ00D4N7W2C9K5T8R1XB")
 ex("redact.ok", "redact", "消す。控えの中も消す。プロバイダ側と作業フォルダに残るものは、一覧で知らせる", ["--match", "-", "--reason", "鍵を貼り付けていた", "--as", USER, "--op", "01QAP8QZ00M6V3H9Q2E7J5S0YD"],
-   {"found": FOUND, "erased": True, "pending": False, "backups_erased": 9, "outside": [
-       {"kind": "provider_history", "place": "claude", "at": at(9, 41)}, {"kind": "workspace_file", "place": "写真整理アプリ: .env", "at": None}]},
+   {"found": FOUND, "erased": True, "pending": False, "backups_erased": 9, "outside": STAYS},
    env="human", opid="01QAP8QZ00M6V3H9Q2E7J5S0YD", warnings=[{"code": "revoke_secret", "message": "AIに送った分は消せない。鍵は、発行した側で無効にする"}])
-ex("redact.outside-threads", "redact", "会話のほかの所にもある。会話に属さないものは、ref が null になる", ["--match", "-", "--dry-run", "--as", USER, "--op", "01QAP8QZ00T5C8Y1V4X7J2M9QE"],
-   {"found": [{"ref": th(WORK, "14"), "field": "approval", "count": 1}, {"ref": None, "field": "setting", "count": 1}], "erased": False, "pending": False, "backups_erased": 0, "outside": []},
+ex("redact.outside-threads", "redact", "会話のほかの所にもある。設定のように参照のないものは、ref が null になる", ["--match", "-", "--dry-run", "--as", USER, "--op", "01QAP8QZ00T5C8Y1V4X7J2M9QE"],
+   {"found": [{"ref": th(WORK, "14"), "field": "approval", "count": 1}, {"ref": None, "field": "setting", "count": 1}], "erased": False, "pending": False, "backups_erased": 0,
+    "outside": [{"kind": "provider_history", "place": "claude", "at": at(10, 5)}]},
    env="human", opid="01QAP8QZ00T5C8Y1V4X7J2M9QE")
 ex("redact.count-needed", "redact", "短い文字列を、件数を確かめずに消そうとした。何も消さない", ["--match", "-", "--reason", "暗証の番号を書いていた", "--as", USER, "--op", "01QAP8QZ00K2S6X9D3G7N1W5TA"],
    error=("blocked", "短い文字列なので、消す前に件数を確かめる。今は4件に当たる。--dry-run で見て、--count で渡す", ["redact --dry-run"]), env="human", opid="01QAP8QZ00K2S6X9D3G7N1W5TA", rule="ACZ-9")

@@ -118,7 +118,8 @@
 
 ### KBPが索引のために読むとき
 
-- `--for index` と、自動処理のActorを使う。エージェントから受け継いだ `WMH_ACTOR`、`WMH_FOR`、`WMH_AI` は外して呼ぶ。残したままでは、値の替えとして断る。例は `show.report-for-index`、`show.doc-replaced`、`changes.acceptance`、`changes.visibility`。
+- `--for index` と、自動処理のActorを使う。エージェントから受け継いだ `WMH_ACTOR`、`WMH_FOR`、`WMH_AI` は外して呼ぶ。残したままでは、値の替えとして断る。例は `show.report-for-index`、`show.report-title-for-index`、`show.doc-replaced`、`changes.acceptance`、`changes.visibility`。
+- 件の中のものは、約束の4章の、`index` に返すときの決まりで伏せる。WMHで当たるのは、作業から題を借りる報告、条件の文、理由と注記、確定した答え、発端の文字、結んだ対象の題と参照。値の付かない `changes`・`history`・`links`・`diff` では、参照する対象の値で決める。
 - 入れるものは、`report` の `accepted` と、`detail.result` が `failed` か `interrupted` の `recorded`、`doc` の `current`。
 - `redacted` を受けたら、その版の写しと抜粋を消し、`show` で読み直す。一部だけを消した場合は、残りの本文が返る。全部を消した場合は `lost` になる。
 - どのプロバイダにも送れなくなったものは、`show` では `withheld` になる。`changes` の `visibility` で知る。

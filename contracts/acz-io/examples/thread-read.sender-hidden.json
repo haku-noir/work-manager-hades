@@ -1,0 +1,79 @@
+{
+ "name": "thread-read.sender-hidden",
+ "op": "thread read",
+ "about": "送り手のTurnの値が、届いたTurnの値より厳しい。送り手のTurnの参照を伏せ、そのTurnの直下の hidden に示す",
+ "env": {
+  "ACZ_FOR": "index"
+ },
+ "argv": [
+  "acz",
+  "thread",
+  "read",
+  "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=13",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "ref": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=13",
+   "status": "ok",
+   "title": "撮影日を読み取る",
+   "turns": [
+    {
+     "no": 13,
+     "status": "ok",
+     "state": "completed",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "started_at": "2030-04-01T09:58:00.000Z",
+     "ended_at": "2030-04-01T09:59:00.000Z",
+     "provider": "claude",
+     "model": "claude-opus-5-6",
+     "utterances": [
+      {
+       "no": 1,
+       "at": "2030-04-01T09:58:00.000Z",
+       "speaker": {
+        "kind": "thread",
+        "name": "リード",
+        "actor": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+        "message": "acz:message/01QAP6A5B0J7M3X9V1C4D8N2ST"
+       },
+       "text": "撮影日のない写真を、どう並べるつもりですか。",
+       "masked": 0
+      },
+      {
+       "no": 2,
+       "at": "2030-04-01T09:59:00.000Z",
+       "speaker": {
+        "kind": "agent",
+        "name": "claude",
+        "actor": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16"
+       },
+       "text": "一覧の最後にまとめる案です。",
+       "masked": 0
+      }
+     ],
+     "hidden": [
+      "utterances.0.speaker.thread"
+     ]
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

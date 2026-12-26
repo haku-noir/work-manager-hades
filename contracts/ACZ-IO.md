@@ -8,7 +8,7 @@
 |---|---|
 | `acz-io/acz.schema.json` | 形の定義（JSON Schema） |
 | `acz-io/ops.json` | 操作の一覧と、断る記号と終了コードの対応 |
-| `acz-io/examples/*.json` | 例34件。一つのファイルに一回の呼び出し |
+| `acz-io/examples/*.json` | 例37件。一つのファイルに一回の呼び出し |
 | `acz-io/check.py` | 例が形と約束に合うかを確かめる。標準のPythonだけで動く |
 | `acz-io/make.py` | 上の3つを作る |
 
@@ -23,21 +23,27 @@
 | `resolve` | 参照を50件まで | `items` |
 | `thread read <参照>` | `#turn=12`、`#turn=12-15`、箇所なし。`--limit`（Turnの数）、`--after` | `ref`、`status`、`title`、`turns` |
 | `changes` | `--after`、`--type`、`--wait`、`--limit`（初めは200件）。`--after` を省くと、今の位置だけを返す | `position`、`items` |
-| `redact` | `--match -`（文字列は標準入力から）、`--dry-run`、`--count`、`--reason`、`--as` | `found`、`erased`、`pending`、`backups_erased`、`outside` |
+| `redact` | `--match -`（文字列は標準入力から）、`--dry-run`、`--count`、`--reason`、`--as`、`--accept-unreachable`、`--continues` | `found`、`erased`、`pending`、`backups_erased`、`outside` |
 
 ### 決め足したこと
 
 - **値**：`#turn` を付けた参照の値は、そのTurnの値。Threadだけの参照の値は、全部のTurnを合わせた値で、最も厳しい。題と要点も同じ値に従う。
+- **題だけを送れないとき**（Turnは送れるが、会話には送れないTurnがある）は、題を伏せ、`hidden` に `title` を示す。`resolve` では、題を種類の名前（「会話」）に替える。`thread read` では、`title` を `null` にする。`warnings` の `title_withheld` も付ける。`index` でも、題の値が、一緒に返すTurnの値のどれかより厳しければ、同じにする。例は `resolve.title-hidden`、`thread-read.index-title-hidden`。
+- **`hidden` を置く所**は、`resolve` の1件、`thread read` の `data`（題）、Turnの直下（発言の中の参照）。伏せたものがなければ、項目ごと省く。会話に題がないだけのときも、`thread read` の `title` は `null` になり、`hidden` は付かない。
 - **送れないTurn**は、番号と `withheld` だけを返す。前後の番号がずれないようにするため。全部が送れなければ `withheld` で断る。
-- **発言**は、利用者、エージェント、ほかのThread、ACZの4種。ほかのThreadからの依頼には、送り手のTurnとメッセージの参照を付ける。ツールの呼び出しと結果は含まない。
+- **発言**は、利用者、エージェント、ほかのThread、ACZの4種。ほかのThreadからの依頼には、送り手のTurnとメッセージの参照を付ける。ツールの呼び出しと結果は含まない。送り手のTurnの値が、届いたTurnの値より厳しければ、送り手のTurnの参照を省き、届いたTurnの `hidden` に `utterances.0.speaker.thread` の形で示す。数字は、`utterances` の中の並び（0から）。例は `thread-read.sender-hidden`。
 - **伏せた文字列**は `[伏せた値]` に置き換え、数を `masked` に示す。人が読むときも同じ。
 - **取り消したTurn**は、読めるが `undone` と示す。範囲に一つでもあれば、全体も `undone` とする。
 - **削除したThreadと、控えから戻して失われたTurn**は `lost`。題と値を返さない。値も一緒に失われ、今の値を返すと、送れなかったものが「送ってよい」に見えるため。使う側は、前に確かめた値を使う。
+- 範囲の中に、失われたTurnが一つでもあれば、`resolve` は全体を `lost` とする。残りだけでは、範囲の値を決められないため。まだない番号を含む範囲は `not_found`。
 - 番号は使い回さず、戻した後のTurnは、前の番号より大きくなる。戻す前のDBが読めないときは、大きく飛ぶことがある。
 - `version` と `current_version` は、いつも `null`。`changed` は、いつも `false`。
 - `actor` は、そのThreadの担当。担当がなければ `null`。
 - `workspace` は、名前だけを返す。フォルダの場所は返さない。
-- 一度に返すのは、Turnの単位で256 KBまで。
+- 一度に返すのは、Turnの単位で256 KBまで。一つのTurnだけで超えるときは、そのTurnだけを返す。
+- `thread read` に箇所を渡さないときは、失われた番号を並べない。戻すと番号が大きく飛ぶことがあり、並びが終わらないため。
+- Turnの参照の `rev` は、いつも1。Turnには更新番号がない。
+- 続きを読むときは、`next` の値を、中を読まずに `--after` へ渡す。形と意味は操作ごとに違う。
 
 ### `state` の値
 
@@ -64,15 +70,38 @@ Threadには発端がないので、`source` はいつも `null`。
 
 ### `redact`
 
-- 形はWMHとそろえる。`outside` の種類に、プロバイダ側に残った会話（`provider_history`）と、作業フォルダのファイル（`workspace_file`）を加えた。
-- `found` の `field` は、見つけた所。会話の中は `title` `input` `utterance` `tool_result` `note` `message` `handover` `attachment`。ほかに、`approval`（許可で尋ねた内容と答え）、`outside`（WMHとKBPへ送った操作の内容と結果）、`notice`（知らせ）、`instructions`（Profileと共通の指示）、`setting`（設定）、`reason`（終わった理由、消した理由）。会話に属さないものは、`ref` が `null` になる。
+- 形はWMHとそろえる。`outside` は、消去が届かない所。**`--dry-run` でも、消した後と同じに並べる。** 何が残るかを知ってから、決められるようにするため。
+
+| `kind` | 所 | `place` | `at` |
+|---|---|---|---|
+| `provider_history` | プロバイダ側に残った会話 | プロバイダの名前 | 見つかった会話を、そのプロバイダへ最後に送った時刻 |
+| `workspace_file` | 作業フォルダのファイル | 作業場所の名前とファイルの名前 | `null` |
+| `export` | 前に書き出したもの | 書き出した場所 | 書き出した時刻 |
+| `unusable_backup` | 使えないので、中を調べられない控え | 控えの番号 | 控えを作った時刻 |
+| `broken` | 壊れて、戻すときに移したDB | 移した先の名前 | `null` |
+
+- 作業フォルダは、見つかった会話のTurnで変わったファイルだけを調べる。会話に見つからなければ、調べない。調べていないときと、調べ残しがあるときは、`warnings` の `not_checked` で示す。**知らせがないときだけ、`workspace_file` がないことを「残っていない」と読める。**
+- `unusable_backup` か `broken` があれば、`blocked` で断る。残ることを承知で続けるときは、`--accept-unreachable` を付ける。それらがなくなるまで `pending` が真になる。
+- 途中で止まった消去は、同じ操作IDで送り直すと続きを行う。同じ文字列かを確かめられずに `op_mismatch` になれば、新しい操作IDに `--continues <止まった操作ID>` を付ける。
+- `found` の `field` は、見つけた所。会話の中は `title` `input` `utterance` `tool_call`（道具の呼び出しと、その許可の記録） `tool_result` `file_name`（Turnで変わったファイルの名前） `note` `message` `handover` `attachment`。ほかに、`approval`（許可で尋ねた内容と答え）、`outside`（WMHとKBPへ送った操作の内容と結果）、`notice`（知らせ）、`instructions`（Profileと共通の指示）、`setting`（設定）、`reason`（終わった理由、消した理由）。会話に属さないものでも、開ける参照があれば（Profile、作業場所）、`ref` に入れる。設定のように、参照がないものは `null` になる。
 - 利用者本人だけが行える。エージェントからは `needs_person` で断る。
 - 短い文字列では、一覧で見た件数を `--count` で渡す（約束の3章）。渡さなければ `blocked` で断る。例は `redact.count-needed`。
 - `pending` が真なら、まだ消し切れていない所がある。次の操作のときにやり直す。
 
 ### `warnings` の記号
 
-`backup_failed`、`backup_note_failed`、`backup_note_restarted`、`restore_may_miss`、`revoke_secret`、`value_file_failed` は、WMHと同じ意味で使う。
+`backup_failed`、`backup_note_failed`、`backup_note_restarted`、`restore_may_miss`、`revoke_secret`、`value_file_failed` は、WMHと同じ意味で使う。ACZだけのものは次のとおり。
+
+| 記号 | 意味 | 受けた側がすること |
+|---|---|---|
+| `title_withheld` | 題を伏せた。`hidden` にもある | — |
+| `not_checked` | `redact` で、確かめられていない所がある。作業フォルダ、読めないファイル、答えない会話、前と同じ文字列かなど | 「残っていない」と読まない |
+| `not_erased` | `redact` で、文字列があるのに消していない所がある。消した後にまた書かれた所、一時ファイル、文章ではない添付、ACZの決めた言葉と重なる所 | 文にある所を、自分で消すか、もう一度行う |
+| `still_answering` | `ref` の会話は応答中で、この後にも同じ文字列を書くことがある | 応答が終わってから、もう一度見る |
+| `unusable_backup` | 使えない控えがある。`outside` にもある | 直すか消す |
+| `guard_removed` | 消すと、探す語か、送らない場所の守りがなくなる | 設定を見直す |
+| `newline_trimmed` | 渡された文字列の、終わりの改行を取り除いて探した | — |
+| `result_lost` | 送り直しだが、控えから戻したときに、最初の結果が失われた（約束の3章）。`ref` は、消した会話 | `found` と `outside` を「なかった」と読まない |
 
 ### 使う側へのお願い
 

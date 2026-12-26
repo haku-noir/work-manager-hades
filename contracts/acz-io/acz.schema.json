@@ -398,6 +398,12 @@
        "type": "null"
       }
      ]
+    },
+    "hidden": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
     }
    },
    "required": [
@@ -608,6 +614,12 @@
      "items": {
       "$ref": "#/$defs/utterance"
      }
+    },
+    "hidden": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
     }
    },
    "required": [
@@ -714,6 +726,12 @@
        }
       ]
      }
+    },
+    "hidden": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
     }
    },
    "required": [
@@ -818,7 +836,9 @@
          "title",
          "input",
          "utterance",
+         "tool_call",
          "tool_result",
+         "file_name",
          "note",
          "message",
          "handover",
@@ -865,7 +885,8 @@
          "workspace_file",
          "backup_copy",
          "export",
-         "broken"
+         "broken",
+         "unusable_backup"
         ]
        },
        "place": {

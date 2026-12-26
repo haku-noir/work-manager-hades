@@ -122,6 +122,9 @@ task("T12", 37, "預かった写真で試す", "ready", 1, 2, 38, "預かった�
 task("T13", 38, "同じ写真をまとめる", "in_review", 2, 10, 92, "重なった写真を一つにまとめて出す", "U", "D", "K",
      source=turn("D", 11), goals=["G1"], purpose="一覧を見やすくする",
      conditions=[("k14", "同じ写真は一つだけ出る"), ("k15", "まとめた写真を元に戻せる")], runs=["E7"], review="R7")
+# 作業は codex に送れないまま、報告だけを、後から利用者が緩めた
+task("T14", 39, "預かった写真の枚数を数える", "done", 1, 6, 57, "預かった写真の枚数を、月ごとに数える", "U", "D", "L", ai=NO_CODEX,
+     source=turn("D", 12), purpose="試す量を決める", conditions=[("k16", "月ごとの枚数がある")], runs=["E8"], accept="R8")
 
 # ---- 実行と報告 ----
 def run(key, minute, tkey, tver, who, state, end, report):
@@ -130,10 +133,10 @@ def run(key, minute, tkey, tver, who, state, end, report):
         source=turn("K" if who == "K" else "L", minute // 5))
 
 
-def report(key, minute, rkey, state, summary, body, artifacts=(), checked=None, unchecked=None, returned=None, judged=None, checks=()):
-    r = W[rkey]                              # judged は、差し戻しか受入の分。報告も変わる
+def report(key, minute, rkey, state, summary, body, artifacts=(), checked=None, unchecked=None, returned=None, judged=None, checks=(), loosened=None):
+    r = W[rkey]                              # judged は、差し戻しか受入の分。loosened は、公開範囲を緩めた分。報告も変わる
     judged = returned["at"] if returned else judged
-    add(key, "report", minute, W[rkey]["title"], state, None, 2 if judged else 1, judged or minute, summary, run=rkey, body=body,
+    add(key, "report", minute, W[rkey]["title"], state, None, 1 + bool(judged) + bool(loosened), loosened or judged or minute, summary, run=rkey, body=body,
         artifacts=list(artifacts), checked=checked, unchecked=unchecked, checks=list(checks), returned=returned, by=r["executor"], owner=W[r["task"]]["owner"],
         source=turn(r["executor"], minute // 5))
 
@@ -159,6 +162,8 @@ run("E6", 82, "T8", 1, "L", "succeeded", 88, "R6")
 report("R6", 88, "E6", "pending", "12項目のうち11項目を確かめた", "画面の文言のほかは、確かめ終わった。", unchecked="画面の文言")
 run("E7", 72, "T13", 1, "K", "succeeded", 86, "R7")
 report("R7", 86, "E7", "pending", "同じ写真は一つだけ出る", "同じ写真を2枚ずつ入れ、一つだけ出ることを確かめた。", checked="同じ写真10組")
+run("E8", 46, "T14", 1, "L", "succeeded", 52, "R8")
+report("R8", 52, "E8", "accepted", "どの月も、試すのに足りる枚数がある", "12か月分を数え、いちばん少ない月でも40枚あった。", judged=57, loosened=60)
 
 # ---- 問い ----
 def question(key, minute, title, state, version, rev, updated, kind, asker, to, text, **more):

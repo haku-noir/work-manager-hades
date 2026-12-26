@@ -1,0 +1,73 @@
+{
+ "name": "resolve.title-hidden",
+ "op": "resolve",
+ "about": "Turnは送れるが、会話の題は、全部のTurnを合わせた値に従うので送れない。題を種類の名前に替え、hidden に示す",
+ "env": {
+  "ACZ_FOR": "ai:codex"
+ },
+ "argv": [
+  "acz",
+  "resolve",
+  "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=4",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=4",
+     "status": "ok",
+     "title": "会話",
+     "summary": null,
+     "state": "completed",
+     "version": null,
+     "current_version": null,
+     "changed": false,
+     "rev": 1,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:26:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "actor": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+     "turns": [
+      {
+       "no": 4,
+       "state": "completed",
+       "undone": false,
+       "ai": {
+        "all": "allow",
+        "except": {}
+       }
+      }
+     ],
+     "hidden": [
+      "title"
+     ]
+    }
+   ]
+  },
+  "warnings": [
+   {
+    "code": "title_withheld",
+    "message": "題は、送れないTurnを含むため返さない",
+    "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=4"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,79 @@
+{
+ "name": "show.report-title-for-index",
+ "op": "show",
+ "about": "KBPが索引のために読む。作業は codex に送れず、その報告だけを緩めてある。件の値はどの相手にも送れるので、作業から借りる題は入れない",
+ "env": {
+  "WMH_FOR": "index"
+ },
+ "argv": [
+  "wmh",
+  "show",
+  "wmh:report/01QAP602G0XGC5F5EQ279WTTTP",
+  "--as",
+  "wmh:actor/01QAP386009DMAPE27ZVD7TV32",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:report/01QAP602G0XGC5F5EQ279WTTTP",
+     "status": "ok",
+     "title": "報告",
+     "summary": "どの月も、試すのに足りる枚数がある",
+     "state": "accepted",
+     "version": null,
+     "current_version": null,
+     "changed": false,
+     "rev": 3,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T10:00:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "detail": {
+      "requester": null,
+      "owner": null,
+      "created_by": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+      "created_at": "2030-04-01T09:52:00.000Z",
+      "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=10",
+      "task": "wmh:task/01QAP588S0FZJHM9VAMH7KK0Y1@1",
+      "run": "wmh:run/01QAP5N2Y0N38A24BY53QYKPDW",
+      "result": "succeeded",
+      "executor": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+      "recorded_by": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+      "body": "12か月分を数え、いちばん少ない月でも40枚あった。",
+      "checked": null,
+      "unchecked": null,
+      "checks": [],
+      "artifacts": [],
+      "corrects": null,
+      "corrected_by": null,
+      "returned": null
+     },
+     "hidden": [
+      "title",
+      "requester",
+      "owner"
+     ]
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

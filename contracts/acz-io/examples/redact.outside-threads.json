@@ -1,7 +1,7 @@
 {
  "name": "redact.outside-threads",
  "op": "redact",
- "about": "会話のほかの所にもある。会話に属さないものは、ref が null になる",
+ "about": "会話のほかの所にもある。設定のように参照のないものは、ref が null になる",
  "env": {
   "ACZ_FOR": "human"
  },
@@ -42,7 +42,13 @@
    "erased": false,
    "pending": false,
    "backups_erased": 0,
-   "outside": []
+   "outside": [
+    {
+     "kind": "provider_history",
+     "place": "claude",
+     "at": "2030-04-01T10:05:00.000Z"
+    }
+   ]
   },
   "warnings": [],
   "more": {
