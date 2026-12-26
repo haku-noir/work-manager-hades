@@ -911,12 +911,15 @@ impl<'a, 'b> Page<'a, 'b> {
 
     /// 発端の参照。根拠と同じに、WMHの対象なら、その対象も送れるときだけ返す（WMH-17）。
     ///
-    /// 発端の指す先は、保存するときに確かめないので、ないことがある。送れるかを決められないので、送れないときと
-    /// 同じに伏せる
+    /// 発端の指す先は、保存するときに確かめないので、ないことがある。AIと `index` には、送れないときと同じに伏せる。
+    /// 人には隠すものがなく、消えた対象の番号もたどる手がかりになるので、そのまま返す
     pub fn origin(&mut self, to: Ref<TextId>) -> Result<Option<Ref>, Refusal> {
         if let Ref::Wmh(obj, ..) = to
             && self.view.object(obj)?.is_none()
         {
+            if self.reader == Reader::Human {
+                return self.words("source", to);
+            }
             self.hide("source");
             return Ok(None);
         }
