@@ -30,7 +30,7 @@ use wmh_rules::{
 use wmh_rules::{
     DocAdd, DocRevise, LinkRole, LinkStep, ProxyReview, ReviewAction, ReviewItem, TEXT_COLUMNS,
 };
-use wmh_store::{Position, StoreError};
+use wmh_store::{Position, Shown, StoreError};
 
 mod both;
 
@@ -2815,9 +2815,8 @@ impl Follower {
                 let shows = |kind, obj| {
                     let always = [EventKind::Visibility, EventKind::Redacted].contains(&kind);
                     let object = View::object(view, obj)?.unwrap();
-                    Ok::<_, StoreError>(
-                        always || audience_of(view, &object).unwrap().readable(&self.reader),
-                    )
+                    let own = always || audience_of(view, &object).unwrap().readable(&self.reader);
+                    Ok::<_, StoreError>(if own { Shown::All } else { Shown::Nothing })
                 };
                 let own = view.changes_shown(self.position, self.kinds, self.limit, shows)?;
                 Ok::<_, StoreError>((own, view.position()?))

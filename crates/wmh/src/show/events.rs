@@ -8,7 +8,7 @@ use wmh_rules::change::{EventKind, Field, Value};
 use wmh_rules::ids::RefId;
 use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::{Audience, Given, Reader, View, audience_of, caller};
-use wmh_store::{DbView, Position, Recorded};
+use wmh_store::{DbView, Position, Recorded, Shown};
 
 use super::page::{self, Item, Page, actor_ref, broken, is_limited, versions};
 use super::{deliver, is_ai, limit, parse};
@@ -128,7 +128,7 @@ fn read(view: &DbView, after: Position, asked: &Asked) -> Result<Found, Refusal>
         position: own.position,
     };
     for own in own.items {
-        if shows(own.event.kind, own.event.obj)? {
+        if shows(own.event.kind, own.event.obj)?.includes(own.act.op) {
             found.items.push(change(view, &reader, own)?);
         } else {
             found.withheld += 1;
@@ -137,21 +137,25 @@ fn read(view: &DbView, after: Position, asked: &Asked) -> Result<Found, Refusal>
     Ok(found)
 }
 
-/// 変化を示してよいか。今の公開範囲で決める。
+/// 対象の、ある種類の変化のうち、示してよいもの。今の公開範囲で決める。
 ///
 /// 公開範囲と消去の変化は、受けた側が写しを片付ける合図なので、送れない相手にも、参照だけを示す。
 /// 状態、回答、受入の変化は、待っている人に判断があったと知らせる合図なので、索引を読む製品には、どこにも送れない
-/// 対象でも、参照だけを示す（WMH-17）
-fn shows(view: &DbView, reader: &Reader, kind: EventKind, obj: Obj) -> Result<bool, Refusal> {
+/// 対象でも、参照だけを示す。対象を作った操作のものは、作っただけで参照が出ないように、示さない（WMH-17）
+fn shows(view: &DbView, reader: &Reader, kind: EventKind, obj: Obj) -> Result<Shown, Refusal> {
+    let judged = *reader == Reader::Index
+        && matches!(
+            kind,
+            EventKind::State | EventKind::Answer | EventKind::Acceptance
+        );
     Ok(match (kind, view.object(obj)?) {
         // 控えから戻して、対象が失われていることもある
-        (EventKind::Redacted, _) | (EventKind::Visibility, Some(_)) => true,
-        (EventKind::State | EventKind::Answer | EventKind::Acceptance, _)
-            if *reader == Reader::Index =>
-        {
-            true
-        }
-        (_, object) => audience_of(view, &object.ok_or_else(broken)?)?.readable(reader),
+        (EventKind::Redacted, _) | (EventKind::Visibility, Some(_)) => Shown::All,
+        (_, Some(object)) if audience_of(view, &object)?.readable(reader) => Shown::All,
+        (_, Some(object)) if judged => Shown::Except(object.made().op),
+        (_, Some(_)) => Shown::Nothing,
+        (_, None) if judged => Shown::All,
+        (_, None) => return Err(broken()),
     })
 }
 

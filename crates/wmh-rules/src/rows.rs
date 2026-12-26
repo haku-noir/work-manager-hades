@@ -418,6 +418,13 @@ macro_rules! rows {
                 }
             }
 
+            /// 対象を作った操作。
+            pub fn made(&self) -> Act {
+                match self {
+                    $(Self::$name(own) => own.made,)+
+                }
+            }
+
             /// 今の状態を置き換える。違う対象の行なら、何も変えずに `false`。
             pub fn set(&mut self, row: Row) -> bool {
                 match (self, row) {

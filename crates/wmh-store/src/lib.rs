@@ -34,7 +34,7 @@ mod stop;
 mod tests;
 
 pub use backup::{Backup, Backups, Trouble};
-pub use changes::{Changes, Position, Recorded};
+pub use changes::{Changes, Position, Recorded, Shown};
 pub use config::{
     ConfigError, CosmosFile, DataRoot, Places, Settings, claim_data_root, data_root, settings,
 };

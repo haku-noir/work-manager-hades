@@ -860,7 +860,7 @@ fn wmh_17_a_source_is_returned_only_when_its_target_can_be_sent() {
     }
 }
 
-/// WMH-17。どこにも送れない対象でも、状態、回答、受入の変化は、`index` に参照だけを返す。作っただけのものや、
+/// WMH-17。どこにも送れない対象でも、状態、回答、受入の変化は、`index` に参照だけを返す。作った操作の変化と、
 /// ほかの種類の変化は返さない。AIには件数だけ、人には今までどおり
 #[test]
 fn wmh_17_the_index_is_told_of_judgments_on_what_can_be_sent_nowhere() {
@@ -873,17 +873,65 @@ fn wmh_17_the_index_is_told_of_judgments_on_what_can_be_sent_nowhere() {
     let start = human.ok("changes", &me, None)["data"]["position"].take();
     let start = format!("{}:0", start.as_str().unwrap().split_once(':').unwrap().0);
     let before = human.ok("changes", &["--after", &start, "--as", &person], None);
-    let after = before["data"]["position"].as_str().unwrap().to_owned();
+    let first = before["data"]["position"].as_str().unwrap().to_owned();
     let nowhere = || json!({"all": "deny"});
     // 読む相手ごとに、位置の後の変化を読む
-    let read = |reader: &str, more: &[&str]| {
+    let since = |after: &str, reader: &str, more: &[&str]| {
         let who = if reader == "index" { &index } else { &person };
-        let args = [&["--after", &after, "--as", who][..], more].concat();
+        let args = [&["--after", after, "--as", who][..], more].concat();
         place
             .with(&[("WMH_FOR", reader)])
             .ok("changes", &args, None)
     };
     let items = |got: &Value| got["data"]["items"].as_array().unwrap().clone();
+    let rev = |on: &str| {
+        let own = human.ok("show", &[on, "--as", &person], None);
+        own["data"]["items"][0]["rev"].to_string()
+    };
+
+    // 作る操作に状態が付いても、どこにも送れない対象は、参照を出さず、件数に数える
+    let ready = |title: &str, ai: Value| {
+        let input = json!({"title": title, "purpose": "目的", "conditions": ["条件"],
+            "assignee": person, "ready": true, "ai": ai});
+        human.make("task add", &me, input)
+    };
+    let closed = ready("架空の下準備", nowhere());
+    let decided = json!({"kind": "decide", "to": person, "title": "架空の決めごと", "text": "文",
+        "options": [{"label": "上"}, {"label": "下"}], "conclusion": {"choice": 1}, "ai": nowhere()});
+    human.make("question ask", &me, decided);
+    let all = items(&since(&first, "human", &[]));
+    let states = all.iter().filter(|own| own["type"] == "state").count();
+    assert_eq!(states, 2, "{all:?}");
+    let got = since(&first, "index", &[]);
+    assert_eq!(items(&got), Vec::<Value>::new());
+    assert_eq!(got["more"]["withheld"], all.len());
+    let got = since(&first, "index", &["--type", "state", "--limit", "1"]);
+    assert_eq!((items(&got).len(), &got["more"]["limited"]), (0, &json!(0)));
+
+    // 送れる対象は、作る操作の状態も返す。送れない対象も、後の操作の判断は返す
+    let narrow = ready("架空の片付け", no_codex());
+    let at = rev(&closed);
+    let args = [
+        &*closed,
+        "--as",
+        &person,
+        "--expect",
+        &at,
+        "--reason",
+        "やめる",
+    ];
+    human.ok("task cancel", &args, None);
+    let got = items(&since(&first, "index", &["--type", "state"]));
+    let got: Vec<&str> = got.iter().map(|own| own["ref"].as_str().unwrap()).collect();
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert!(
+        got[0].starts_with(&narrow) && got[1].starts_with(&closed),
+        "{got:?}"
+    );
+
+    let after = since(&first, "human", &[])["data"]["position"].take();
+    let after = after.as_str().unwrap().to_owned();
+    let read = |reader: &str, more: &[&str]| since(&after, reader, more);
 
     let ask = json!({"kind": "decide", "to": person, "title": "架空の問い", "text": "文",
         "options": [{"label": "上"}, {"label": "下"}], "ai": nowhere()});
@@ -894,10 +942,6 @@ fn wmh_17_the_index_is_told_of_judgments_on_what_can_be_sent_nowhere() {
     // 作っただけでは、参照は出ない
     assert_eq!(items(&read("index", &[])), Vec::<Value>::new());
 
-    let rev = |on: &str| {
-        let own = human.ok("show", &[on, "--as", &person], None);
-        own["data"]["items"][0]["rev"].to_string()
-    };
     let at = rev(&question);
     let args = [
         &*question, "--as", &person, "--expect", &at, "--kind", "answer",

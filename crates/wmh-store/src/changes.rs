@@ -7,7 +7,7 @@ use std::fmt;
 use rusqlite::{Params, Row};
 use wmh_rules::View;
 use wmh_rules::change::{Event, EventKind, Field};
-use wmh_rules::ids::{RefId, TextId, Ulid, Ver};
+use wmh_rules::ids::{OpId, RefId, TextId, Ulid, Ver};
 use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::rows::Act;
 
@@ -37,6 +37,26 @@ impl Position {
 impl fmt::Display for Position {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}:{}", self.generation, self.seq)
+    }
+}
+
+/// ある対象の、ある種類の変化のうち、返すもの
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    All,
+    Nothing,
+    /// この操作のものだけを返さない
+    Except(OpId),
+}
+
+impl Shown {
+    /// 操作 `op` の変化を返すか
+    pub fn includes(self, op: OpId) -> bool {
+        match self {
+            Self::All => true,
+            Self::Nothing => false,
+            Self::Except(own) => own != op,
+        }
     }
 }
 
@@ -86,20 +106,20 @@ impl DbView<'_> {
         self.events(after, None, kinds, limit)
     }
 
-    /// `after` の後の、`kinds` の履歴のうち、`shows` が真のものだけを、古い順に `limit` 件まで返す。
+    /// `after` の後の、`kinds` の履歴のうち、`shows` が返すとしたものだけを、古い順に `limit` 件まで返す。
     ///
-    /// 残りも、`shows` が真のものだけを数える。残りがあれば、位置は最後に返したものまで、なければ、調べ終えた所
-    /// まで進む。偽だったものがあったことは、返すもの、残り、位置のどれにも表れない。位置は、返したものの番号か、
+    /// 残りも、返すものだけを数える。残りがあれば、位置は最後に返したものまで、なければ、調べ終えた所
+    /// まで進む。返さないものがあったことは、返すもの、残り、位置のどれにも表れない。位置は、返したものの番号か、
     /// 今の位置だけになる
     pub fn changes_shown<E: From<StoreError>>(
         &self,
         after: Position,
         kinds: &[EventKind],
         limit: u32,
-        mut shows: impl FnMut(EventKind, Obj) -> Result<bool, E>,
+        mut shows: impl FnMut(EventKind, Obj) -> Result<Shown, E>,
     ) -> Result<Changes, E> {
         let now = self.reached(after)?;
-        let sql = "SELECT seq, kind, obj_kind, obj_id FROM events
+        let sql = "SELECT seq, kind, obj_kind, obj_id, op_id FROM events
                    WHERE seq > ?1 AND kind IN (SELECT value FROM json_each(?2)) ORDER BY seq";
         let found = self.all(sql, (number(after.seq)?, names(kinds)), |row| {
             let obj = Obj {
@@ -110,17 +130,18 @@ impl DbView<'_> {
                 unsigned(row, "seq")?,
                 named(row, "kind", EventKind::from_name)?,
                 obj,
+                OpId(ulid(row, "op_id")?),
             ))
         })?;
         // 同じ対象の変化が続くことが多いので、一度確かめたものは覚えておく
         let mut known = BTreeMap::new();
         let mut shown = Vec::new();
-        for (seq, kind, obj) in found {
+        for (seq, kind, obj, op) in found {
             let own = match known.entry((kind.name(), obj)) {
                 Entry::Occupied(own) => *own.get(),
                 Entry::Vacant(own) => *own.insert(shows(kind, obj)?),
             };
-            shown.extend(own.then_some(seq));
+            shown.extend(own.includes(op).then_some(seq));
         }
         let remaining = shown.len().saturating_sub(limit as usize);
         shown.truncate(limit as usize);
