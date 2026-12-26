@@ -1556,7 +1556,7 @@ fn wmh_17_hidden_partners_are_hidden_whether_they_ended_or_not() {
     }
 }
 
-/// WMH-17。発端が送れない対象を指していても、指す対象がないときと、返事は一字も違わない
+/// WMH-17。AIには、発端が送れない対象を指していても、指す対象がないときと、返事は一字も違わない
 #[test]
 fn wmh_17_a_withheld_source_looks_like_a_missing_one() {
     let told = ["source_missing", "source_withheld"].map(|flag| {

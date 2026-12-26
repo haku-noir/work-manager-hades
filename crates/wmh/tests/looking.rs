@@ -734,8 +734,8 @@ fn sourced<'a>(person: &'a str, source: &'a str) -> [&'a str; 4] {
     ["--as", person, "--source", source]
 }
 
-/// WMH-17。発端が指すWMHの対象を送れない相手と、指す対象がないときは、`source` を返さず、その1件の `hidden` に
-/// 示す。ほかの製品やGitの参照は返す
+/// WMH-17。AIと `index` には、発端が指すWMHの対象が送れないときも、ないときも、`source` を返さず、その1件の
+/// `hidden` に示す。人と、ほかの製品やGitの参照には、そのまま返す
 #[test]
 fn wmh_17_a_source_is_returned_only_when_its_target_can_be_sent() {
     let (place, person, _) = team();
@@ -774,7 +774,7 @@ fn wmh_17_a_source_is_returned_only_when_its_target_can_be_sent() {
         let check = |value: &Value, holder: &Value, source: &str| {
             let hidden = holder["hidden"].as_array();
             let hidden = hidden.is_some_and(|own| own.contains(&json!("source")));
-            let wanted = match source == git || (source == secret && sees) {
+            let wanted = match source == git || sees {
                 true => (json!(source), false),
                 false => (Value::Null, true),
             };
