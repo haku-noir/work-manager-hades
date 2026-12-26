@@ -77,20 +77,25 @@ pub fn run(call: &Call) -> Result<Reply, Refusal> {
         .iter()
         .map(|own| json!({"kind": own.kind.name(), "place": own.place, "at": rfc3339(own.at)}));
     let mut warnings: Vec<Value> = Vec::new();
-    let mut warn = |code: WarningCode, message: &str| {
-        warnings.push(json!({"code": code.name(), "message": message}));
+    let mut warn = |code: &str, message: &str| {
+        warnings.push(json!({"code": code, "message": message}));
     };
+    if own.lost {
+        let message = "この操作の最初の結果が失われている。空の項目は、なかったという意味ではない（0 と false も同じ）";
+        warn("result_lost", message);
+    }
     let sent = "AIに送った分は消えない。秘密そのものを無効にしてください";
     let named = "プロバイダの名前か、控えを写した場所の名前にも、同じ文字列がある。文章ではないので、消せない";
-    match (own.erased, own.elsewhere) {
-        (true, true) => warn(WarningCode::RevokeSecret, &format!("{named}。{sent}")),
-        (true, false) => warn(WarningCode::RevokeSecret, sent),
-        (false, true) => warn(WarningCode::RevokeSecret, named),
+    let revoke = WarningCode::RevokeSecret.name();
+    match (own.erased || own.lost, own.elsewhere) {
+        (true, true) => warn(revoke, &format!("{named}。{sent}")),
+        (true, false) => warn(revoke, sent),
+        (false, true) => warn(revoke, named),
         (false, false) => {}
     }
     if own.unnoted {
         let code = WarningCode::BackupNoteFailed;
-        warn(code, warning(code));
+        warn(code.name(), warning(code));
     }
     warnings.extend(troubles(&own.troubles));
     Ok(Reply {

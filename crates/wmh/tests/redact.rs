@@ -461,6 +461,55 @@ fn wmh_27_37_changes_tell_erasures_after_a_restore() {
     assert_eq!(own["field"], "summary");
 }
 
+/// 最初の結果が失われた消去の送り直しは、`--json` でも人向けでも、なかったのではないと示す。消した文字列も、題も
+/// 出さない
+#[test]
+fn wmh_10_27_37_a_lost_result_is_said() {
+    let place = Place::new();
+    let person = place.init();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let input = json!({"title": "架空の題", "summary": format!("鍵 {SECRET}")});
+    human.make("task add", &me, input);
+    let backup = human.ok("backup create", &me, None)["data"]["backup"]["id"].take();
+    let op = "01QAP8QZ00YYPN7BZNJT28ZW04";
+    let args = ["--as", &person, "--reason", "誤って書いた", "--op", op];
+    assert_eq!(done(&place, SECRET, &args)["found"][0]["count"], 1);
+    // 確定した後、済んだことを記録に書く前に止まり、DBも読めなくなった形にする
+    let record = place.db().with_file_name("backups").join("notes.jsonl");
+    let text = fs::read_to_string(&record).unwrap();
+    let (kept, last) = text.trim_end().rsplit_once('\n').unwrap();
+    assert!(last.contains(r#""kind":"erased""#), "{last}");
+    fs::write(&record, format!("{kept}\n")).unwrap();
+    let _ = fs::remove_file(place.db().with_file_name("wmh.sqlite3-wal"));
+    fs::write(place.db(), "壊れた").unwrap();
+    let back = [&me[..], &["--backup", backup.as_str().unwrap()]].concat();
+    human.ok("backup restore", &back, None);
+
+    let told = "空の項目は、なかったという意味ではない";
+    for _ in 0..2 {
+        let own = redact(&place, SECRET, &args);
+        assert_eq!(own["data"]["found"], json!([]));
+        assert_eq!(own["data"]["erased"], true);
+        let all = own["warnings"].as_array().unwrap();
+        let all: Vec<&Value> = all
+            .iter()
+            .filter(|own| own["code"] == "result_lost")
+            .collect();
+        assert!(all.len() == 1 && all[0]["message"].as_str().unwrap().contains(told));
+        let args = [&["redact", "--match", "-"], &args[..]].concat();
+        let shown = human.run(&args, Some(SECRET.as_bytes()));
+        assert!(
+            shown.code == 0 && shown.stdout.contains(told),
+            "{}",
+            shown.stdout
+        );
+        for text in [own.to_string(), shown.stdout] {
+            assert!(!text.contains(SECRET) && !text.contains("架空の題"));
+        }
+    }
+}
+
 /// 対象で消すと、その版を開いても `lost` と返る。ほかの版と題は残る。根拠にしていた目標は「要再確認」になる
 #[test]
 fn wmh_27_an_erased_version_is_lost() {

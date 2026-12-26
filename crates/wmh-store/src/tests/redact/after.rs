@@ -473,3 +473,181 @@ fn wmh_27_the_record_of_an_erasure_holds_no_words() {
     let names: Vec<&String> = own["reply"].as_object().unwrap().keys().collect();
     assert_eq!(names, ["act", "erased"]);
 }
+
+// ---- 最初の結果が失われた消去 ----
+
+/// 消去が確定した直後に止まり、そのDBも読めなくなって、`backup` から戻した所。返すのは、止まった消去
+fn lose_result(root: &Path, store: &Store, backup: &crate::Backup, words: &str) -> Request {
+    let request = by_person(store, NOON + 10);
+    stop_redacting_words(root, "redact:committed", &request, words);
+    break_db(root);
+    restore_after(store, &request, backup, NOON + 11);
+    request
+}
+
+fn restore_after(store: &Store, person: &Request, backup: &crate::Backup, time: u64) {
+    let input = Input::new("backup restore", &json!(time));
+    let by = again(person, time);
+    let done = store.restore(&by, &input, Source::Id(backup.id), false);
+    assert!(done.unwrap().is_some());
+}
+
+/// 当て直しで消えた文章の消去を送り直すと、結果が失われたことを示し、分からないものを埋めない。何度送り直しても、
+/// また戻しても同じ
+#[test]
+fn wmh_10_27_37_a_lost_result_is_told() {
+    let dir = TempDir::new("lost-result");
+    let root = made(&dir, "root");
+    let store = patient(&root);
+    let project = write(&store, &format!("鍵 {SECRET}"), NOON);
+    let to = dir.join("to");
+    fs::create_dir(&to).unwrap();
+    let copy = back_up(&store, &by_person(&store, NOON), to.to_str()).unwrap();
+    let backup = back_up(&store, &by_person(&store, NOON + 1), None).unwrap();
+    let request = lose_result(&root, &store, &backup, SECRET);
+    assert_eq!(summary(&store, project), ERASED);
+    // 控えの後の記録から分かる場所は、読めずに移したDBも含めて、すべて返す
+    let answer = |broken: usize| {
+        let mut own = redact_as(&store, &request, SECRET, None).unwrap();
+        let outside = std::mem::take(&mut own.outside);
+        let kinds = outside.iter().filter(|own| own.kind == OutsideKind::Broken);
+        assert_eq!(kinds.count(), broken);
+        let away = |own: &crate::Outside| Path::new(&own.place) == Path::new(&copy.place);
+        assert!(outside.iter().any(away));
+        own
+    };
+    let first = answer(1);
+    assert!(first.lost && first.erased && first.found.is_empty());
+    assert_eq!(answer(1), first);
+    restore_after(&store, &request, &backup, NOON + 12);
+    assert_eq!(answer(1), first);
+    break_db(&root);
+    restore_after(&store, &request, &backup, NOON + 13);
+    assert_eq!(answer(2), first);
+    // 新しい操作では、知らせは付かない
+    let new = redact_as(&store, &by_person(&store, NOON + 14), SECRET, None).unwrap();
+    assert!(!new.lost && !new.erased);
+}
+
+/// 対象ごと失われた文章でも同じ。その文章を消したことを、変化にも一つだけ出す
+#[test]
+fn wmh_27_37_a_lost_result_of_a_lost_object_is_told() {
+    let dir = TempDir::new("lost-object-result");
+    let root = made(&dir, "root");
+    let store = patient(&root);
+    let empty = back_up(&store, &by_person(&store, NOON), None).unwrap();
+    let project = write(&store, &format!("鍵 {SECRET}"), NOON);
+    let request = lose_result(&root, &store, &empty, SECRET);
+    let all = told(&store);
+    let marks: Vec<_> = all.iter().map(|own| (own.1, &*own.3)).collect();
+    assert_eq!(marks, [(project.into(), "summary")]);
+    let done = redact_as(&store, &request, SECRET, None).unwrap();
+    // 消し終えたかは分からない
+    assert!(done.lost && !done.erased && done.found.is_empty());
+    for (time, broken) in [(12, false), (13, true), (14, false)] {
+        if broken {
+            break_db(&root);
+        }
+        restore_after(&store, &request, &empty, NOON + time);
+        same(told(&store), all.clone(), &format!("{time}"));
+    }
+}
+
+/// 記録の途中が欠けて、読める行をすべて当てるときも、戻した内容にもうある知らせを重ねない
+#[test]
+fn wmh_27_37_a_lost_result_is_told_once_from_a_gapped_record() {
+    let dir = TempDir::new("lost-gapped");
+    let root = made(&dir, "root");
+    let store = patient(&root);
+    let empty = back_up(&store, &by_person(&store, NOON), None).unwrap();
+    write(&store, &format!("鍵 {SECRET}"), NOON);
+    let request = lose_result(&root, &store, &empty, SECRET);
+    let all = told(&store);
+    assert_eq!(all.len(), 1);
+    let [later, dropped, _] =
+        [12, 13, 14].map(|time| back_up(&store, &again(&request, NOON + time), None).unwrap());
+    let record = backups(&root).join("notes.jsonl");
+    let text = fs::read_to_string(&record).unwrap();
+    let id = dropped.id.to_string();
+    let kept = text.split_inclusive('\n').filter(|own| !own.contains(&id));
+    fs::write(&record, kept.collect::<String>()).unwrap();
+    let input = Input::new("backup restore", &json!("架空"));
+    let by = again(&request, NOON + 15);
+    let done = store.restore(&by, &input, Source::Id(later.id), true);
+    assert!(done.unwrap().is_some());
+    same(told(&store), all, "欠けた記録");
+}
+
+/// 確定する前に止まっただけなら、送り直しで、いつもどおり消す
+#[test]
+fn wmh_10_27_an_unfinished_redaction_is_not_taken_for_lost() {
+    let dir = TempDir::new("lost-unfinished");
+    let root = made(&dir, "root");
+    let store = patient(&root);
+    let project = write(&store, &format!("鍵 {SECRET}"), NOON);
+    let request = by_person(&store, NOON + 1);
+    stop_redacting(&root, "redact:noted", &request);
+    let done = redact_as(&store, &request, SECRET, None).unwrap();
+    assert!(!done.lost && done.erased && done.found.len() == 1);
+    assert_eq!(summary(&store, project), format!("鍵 {ERASED}"));
+    // どこにもない文字列に替えて送り直しても、まだ消していないものを、消したとは言わない
+    let request = by_person(&store, NOON + 2);
+    write(&store, &format!("鍵 {OTHER}"), NOON + 2);
+    stop_redacting_words(&root, "redact:noted", &request, OTHER);
+    let done = redact_as(&store, &request, SECRET, None).unwrap();
+    assert!(!done.lost && !done.erased);
+}
+
+/// 結果が失われた後に、同じ文字列を新しく書いていれば、送り直しで消さない
+#[test]
+fn wmh_10_27_a_lost_redaction_erases_nothing_new() {
+    let dir = TempDir::new("lost-later");
+    let root = made(&dir, "root");
+    let store = patient(&root);
+    write(&store, &format!("鍵 {SECRET}"), NOON);
+    let backup = back_up(&store, &by_person(&store, NOON + 1), None).unwrap();
+    let request = lose_result(&root, &store, &backup, SECRET);
+    let later = write(&store, &format!("後から書いた {SECRET}"), NOON + 12);
+    let refused = redact_as(&store, &request, SECRET, None);
+    assert_eq!(refused, Err(ChangeError::OpMismatch));
+    assert!(summary(&store, later).contains(SECRET));
+}
+
+/// 控えの中だけを直してから、DBが読めなくなっても、消したことを変化に出す
+#[test]
+fn wmh_27_37_an_erasure_only_backups_know_is_told() {
+    let dir = TempDir::new("lost-cleaned");
+    let root = made(&dir, "root");
+    let store = patient(&root);
+    let project = write(&store, &format!("鍵 {SECRET}"), NOON);
+    let backup = back_up(&store, &by_person(&store, NOON + 1), None).unwrap();
+    let request = by_person(&store, NOON + 10);
+    stop_redacting(&root, "redact:committed", &request);
+    // 断られる操作でも、片付けの続きは行う
+    let missing = Source::Id(Ulid::parse(GENERATION).unwrap());
+    let input = Input::new("backup restore", &json!("架空"));
+    let by = again(&request, NOON + 10);
+    assert_eq!(store.restore(&by, &input, missing, false), Ok(None));
+    assert_eq!(with(&root, SECRET), [""; 0]);
+    break_db(&root);
+    restore_after(&store, &request, &backup, NOON + 11);
+    let all = told(&store);
+    assert_eq!((all.len(), all[0].1), (1, project.into()));
+    assert!(redact_as(&store, &request, SECRET, None).unwrap().lost);
+}
+
+/// 0件の消去が確定した直後に止まり、DBも読めなくなっても、操作IDを覚えている
+#[test]
+fn wmh_10_27_none_is_remembered_even_if_stopped() {
+    let dir = TempDir::new("lost-none");
+    let root = made(&dir, "root");
+    let store = patient(&root);
+    let backup = back_up(&store, &by_person(&store, NOON), None).unwrap();
+    let request = lose_result(&root, &store, &backup, SECRET);
+    let later = write(&store, &format!("後から書いた {SECRET}"), NOON + 12);
+    let refused = redact_as(&store, &request, SECRET, None);
+    assert_eq!(refused, Err(ChangeError::OpMismatch));
+    assert!(summary(&store, later).contains(SECRET));
+    let done = redact_as(&store, &request, OTHER, None).unwrap();
+    assert!(!done.lost && !done.erased);
+}

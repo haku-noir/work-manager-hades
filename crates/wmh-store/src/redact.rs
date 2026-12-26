@@ -10,7 +10,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization;
 use wmh_rules::change::EventKind;
@@ -201,6 +201,8 @@ pub struct Redacted {
     pub elsewhere: bool,
     /// 消したことを、控えの後の記録に書けなかった。次の操作で足す
     pub unnoted: bool,
+    /// 送り直しだが、最初の結果が失われている。空の項目は、なかったという意味ではない
+    pub lost: bool,
     /// 控えの場所で起きたこと。残さないので、再送では空
     pub troubles: Vec<Trouble>,
 }
@@ -217,6 +219,17 @@ struct Hit {
     live: bool,
     /// 消すものが残っている控え
     holders: Vec<String>,
+}
+
+impl Hit {
+    fn marks(&self) -> Vec<erasures::Mark> {
+        let all = self.versions.iter().map(|version| erasures::Mark {
+            obj: self.row.of,
+            version: *version,
+            field: self.row.field.clone(),
+        });
+        all.collect()
+    }
 }
 
 /// 控えの中で直す文章。本文がなければ、全体を消す
@@ -417,6 +430,7 @@ impl Looked {
 }
 
 /// 今の内容と控えを調べた結果
+#[derive(Default)]
 struct Looked {
     hits: Vec<Hit>,
     /// 今の回数より前のままの控えがある文章。前に直せなかったか、後から置かれたもの
@@ -552,31 +566,57 @@ impl Store {
                 Err(ChangeError::Refused(own)) if own.reason == Reason::NotFound => Vec::new(),
                 looked => looked?.hits,
             };
-            for left in hits {
-                // 直せない控えに残っているのは、分かっている
-                let mut others = false;
-                for name in left.holders.iter().filter(|_| !rest) {
-                    others |= !self.is_beyond_repair(&tx, name)?;
-                }
-                if left.live || others {
-                    return Err(ChangeError::OpMismatch);
-                }
+            if self.still_holds(&tx, &hits, rest)? {
+                return Err(ChangeError::OpMismatch);
             }
             own.pending = rest;
-            own.outside = self.outside(&tx, words, Some(request.op))?;
+            // 結果が失われていれば、その後に移した、読めないDBにも残っている
+            let until = (!own.lost).then_some(request.op);
+            own.outside = self.outside(&tx, words, until)?;
             return Ok(own);
         }
-        let looked = self.look(&view, what)?.seen()?;
+        // 済んだ記録はないのに、消し始めた行があれば、確定する前に止まったか、確定した記録を失ったか
+        let begun = self.begun(request.op)?;
+        let mut looked = match self.look(&view, what) {
+            Err(ChangeError::Refused(own))
+                if own.reason == Reason::NotFound && !begun.is_empty() =>
+            {
+                Looked::default()
+            }
+            looked => looked?.seen()?,
+        };
+        let mut lost = false;
+        if !begun.is_empty() {
+            if self.still_holds(&tx, &looked.hits, rest)? {
+                // 消し始めた文章に残っていれば、確定していないので、いつもどおり消す。ほかの所だけにあれば、後から
+                // 書いたものか、違う文字列
+                let own = |own: &Hit| begun.contains_key(&own.row.text);
+                if !looked.hits.iter().any(own) {
+                    return Err(ChangeError::OpMismatch);
+                }
+            } else {
+                lost = !is_untouched(&tx, &begun)?;
+            }
+        }
+        if lost {
+            looked.hits.clear();
+        }
         let by = check_authors(&view, request, &looked.hits)?;
         let key = key?;
         let mut done = Redacted::none(places(&looked.hits));
+        done.lost = lost;
+        // 今のDBで消えていれば、消したことは分かる
+        done.erased = lost && is_any_erased(&tx, &begun)?;
         done.elsewhere = words.is_some_and(|words| looked.others.hold(words));
         if looked.hits.is_empty() {
             add_tasks(&tx, &looked.stale)?;
             begin_packing(&tx)?;
             keep(&tx, request, &key, by, &done)?;
+            // 何も消さないので、確定する前に、控えの後の記録に書いてよい。確定した後に止まっても、失われない
+            notes::note(&tx, &self.folder, request.at, &Effect::default(), &met)?;
             tx.commit().map_err(StoreError::from)?;
-            let _ = self.say_unsaid(&mut conn, request.at, &met);
+            #[cfg(test)]
+            crate::stop::at("redact:committed");
             // 一覧が空でも、前に書き換えた文字が、WALや空き領域に残っていることがある
             let cleaned = self.clean_up(&mut conn, deadline)?;
             done.pending = cleaned.pending;
@@ -611,7 +651,7 @@ impl Store {
             gone: looked
                 .hits
                 .iter()
-                .map(|own| (own.row.text.clone(), own.erasures))
+                .map(|own| (own.row.text.clone(), own.erasures, own.marks()))
                 .collect(),
             op: request.op.0.to_string(),
             ..Effect::default()
@@ -669,6 +709,28 @@ impl Store {
         let all = erasures::known(None, &notes::whole(&self.folder)?.bodies())?;
         let own = all.iter().find(|own| own.op == op.0.to_string());
         own.map(Record::of).transpose()
+    }
+
+    /// 控えの後の記録に、この操作が消し始めたとある文章と、何回目の消去になるか
+    fn begun(&self, op: OpId) -> Result<BTreeMap<String, i64>, StoreError> {
+        let mut lines = notes::whole(&self.folder)?.bodies();
+        lines.retain(|own| own["op"] == op.0.to_string());
+        Ok(gone_in(&lines))
+    }
+
+    /// 消すものが、まだ残っているか。片付けが済んでいれば（`rest` が偽）、直せない控えに残っているのは、分かって
+    /// いるので数えない
+    fn still_holds(&self, conn: &Connection, hits: &[Hit], rest: bool) -> Result<bool, StoreError> {
+        for left in hits {
+            let mut others = false;
+            for name in left.holders.iter().filter(|_| !rest) {
+                others |= !self.is_beyond_repair(conn, name)?;
+            }
+            if left.live || others {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// 今のDBと、控えの中を探す
@@ -1093,6 +1155,7 @@ impl Redacted {
             outside: Vec::new(),
             elsewhere: false,
             unnoted: false,
+            lost: false,
             troubles: Vec::new(),
         }
     }
@@ -1313,6 +1376,29 @@ fn add_tasks(tx: &Transaction, all: &[Task]) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// 消し始めた文章のそれぞれの、今のDBでの回数が、足りているか。今のDBになければ `None`
+fn reached(
+    conn: &Connection,
+    begun: &BTreeMap<String, i64>,
+) -> Result<Vec<Option<bool>>, StoreError> {
+    let sql = "SELECT erasures FROM texts WHERE id = ?1";
+    let all = begun.iter().map(|(text, to)| {
+        let own = conn.query_row(sql, [text], |row| row.get::<_, i64>(0));
+        Ok(own.optional()?.map(|own| own >= *to))
+    });
+    all.collect()
+}
+
+/// どの文章も今のDBにあり、まだ消していないか。それなら、確定する前に止まっただけ
+fn is_untouched(conn: &Connection, begun: &BTreeMap<String, i64>) -> Result<bool, StoreError> {
+    let all = reached(conn, begun)?;
+    Ok(all.iter().all(|own| *own == Some(false)))
+}
+
+fn is_any_erased(conn: &Connection, begun: &BTreeMap<String, i64>) -> Result<bool, StoreError> {
+    Ok(reached(conn, begun)?.contains(&Some(true)))
+}
+
 /// DBを詰め直し、WALを空にするまで残す印
 fn begin_packing(tx: &Transaction) -> Result<(), StoreError> {
     tx.execute("INSERT OR IGNORE INTO unpacked(one) VALUES (1)", [])?;
@@ -1524,7 +1610,7 @@ fn reply(own: &Redacted) -> Value {
     });
     json!({
         "found": found.collect::<Vec<_>>(), "erased": own.erased, "backups": own.backups,
-        "elsewhere": own.elsewhere, "unnoted": own.unnoted,
+        "elsewhere": own.elsewhere, "unnoted": own.unnoted, "lost": own.lost,
     })
 }
 
@@ -1546,6 +1632,7 @@ fn read_reply(own: &Value) -> Option<Redacted> {
         outside: Vec::new(),
         elsewhere: own["elsewhere"].as_bool()?,
         unnoted: own["unnoted"].as_bool()?,
+        lost: own["lost"] == true,
         troubles: Vec::new(),
     })
 }

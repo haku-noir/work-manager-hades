@@ -49,7 +49,8 @@ pub(crate) struct Erasure {
     pub op: String,
     /// 誰が、誰に見せるために、何をしたかの照合値
     who: Vec<u8>,
-    /// `requests` の返事。消去なら `erased`、戻す操作なら `restored` と、当て直した所（`told`）
+    /// `requests` の返事。消去なら `erased`、戻す操作なら `restored` と、当て直した所（`told`）、その元の操作
+    /// （`covers`）
     pub reply: Value,
 }
 
@@ -87,6 +88,12 @@ impl Erasure {
 
     pub fn who(&self) -> Result<[u8; 32], StoreError> {
         self.who[..].try_into().map_err(|_| broken())
+    }
+
+    /// 済んだ記録を失った消去のうち、この操作が代わりに知らせたもの
+    pub fn covers(&self) -> impl Iterator<Item = &str> {
+        let all = self.reply["covers"].as_array().into_iter().flatten();
+        all.filter_map(Value::as_str)
     }
 
     /// 消した所

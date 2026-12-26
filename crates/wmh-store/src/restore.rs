@@ -25,7 +25,7 @@ use crate::backup::{
     look, new_id, open, problems, tell, to_note,
 };
 use crate::codec::{ai_text, broken, event_value, named, number, read_ai_value, ulid};
-use crate::erasures::{self, Mark};
+use crate::erasures::{self, Erasure, Mark};
 use crate::lock::Lock;
 use crate::notes::{self, Book, FOLDER};
 use crate::redact::{self, versions_with, whole};
@@ -121,6 +121,8 @@ struct Fixed {
     again: BTreeSet<Mark>,
     /// この操作で消したと知らせた所
     told: BTreeSet<Mark>,
+    /// 済んだ記録を失った消去のうち、この操作が代わりに知らせたもの
+    covers: BTreeSet<String>,
 }
 
 /// 戻したら、どうなるか
@@ -382,7 +384,9 @@ impl Store {
         // DBが読めずに記録を失った、この操作の前の回で消した所も、続けて覚える
         for own in erasures.iter().filter(|own| own.op == op) {
             fixed.told.extend(own.marks()?);
+            fixed.covers.extend(own.covers().map(Into::into));
         }
+        known.retell(&tx, &act, &erasures, &mut fixed)?;
         match &live {
             Some(conn) => carry(conn, &tx)?,
             None => notes::adopt(&tx, known.limit.clone()?)?,
@@ -439,9 +443,10 @@ impl Store {
             troubles: Vec::new(),
         };
         let mut reply = json!({"restored": reply(&done)});
-        if !fixed.told.is_empty() {
+        if !(fixed.told.is_empty() && fixed.covers.is_empty()) {
             // 当て直して消した所も、次に戻すときに分かるようにする。記録には、書き戻した後に足す
             reply["told"] = fixed.told.iter().map(Mark::json).collect();
+            reply["covers"] = fixed.covers.iter().cloned().collect();
             reply["act"] = erasures::act(request, Some(by))?;
             let line = erasures::line(request.op, &key.who, &reply);
             tx.execute("INSERT INTO unsaid(body) VALUES (?1)", [line])
@@ -879,6 +884,50 @@ impl Known<'_> {
         }
         fixed.redacted += 1;
         Ok(())
+    }
+
+    /// 済んだ記録を失った消去を、消し始めた行から知らせる。対象ごと失われたものと、控えのファイルがもう直して
+    /// あるものは、戻した内容を見ても、消したことが分からない。一度知らせた操作は、もう知らせない
+    fn retell(
+        &self,
+        tx: &Transaction,
+        act: &Acting,
+        erasures: &[Erasure],
+        fixed: &mut Fixed,
+    ) -> Result<(), StoreError> {
+        let known = erasures.iter().flat_map(|own| {
+            let own_op = std::iter::once(own.op.as_str());
+            own_op.chain(own.covers())
+        });
+        let known: BTreeSet<&str> = known.collect();
+        let op = act.op.0.to_string();
+        for (lines, live) in [(&self.ahead, true), (&self.after, false)] {
+            for line in lines.iter().filter(|own| own["kind"] == "gone") {
+                let (Some(from), Some(text)) = (line["op"].as_str(), line["text"].as_str()) else {
+                    continue;
+                };
+                // 今のDBにある文章には、DBより先に進んだ行だけを当てる（[`Known::erase`] と同じ）
+                if known.contains(from) || self.has_text(text)? != live {
+                    continue;
+                }
+                fixed.covers.insert(from.into());
+                for own in line["marks"].as_array().into_iter().flatten() {
+                    let mark = Mark::read(own).ok_or_else(broken)?;
+                    if !fixed.again.contains(&mark) && fixed.told.insert(mark.clone()) {
+                        redact::tell(tx, &op, mark.obj, mark.version, &mark.field, &None)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn has_text(&self, id: &str) -> Result<bool, StoreError> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM texts WHERE id = ?1)";
+        match &self.now {
+            Some(now) => Ok(now.0.query_row(sql, [id], |row| row.get(0))?),
+            None => Ok(false),
+        }
     }
 }
 

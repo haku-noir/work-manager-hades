@@ -22,6 +22,7 @@ use wmh_rules::refs::Obj;
 use crate::StoreError;
 use crate::backup::{Met, Trouble};
 use crate::codec::{ai_value, broken, number};
+use crate::erasures::Mark;
 use crate::store::sync_folder;
 
 /// 控えと、控えの後の記録を置くフォルダ。DBの隣に作る
@@ -37,8 +38,8 @@ pub(crate) struct Effect {
     pub top: u64,
     /// 前からある対象と、新しく送れなくなった分だけの値
     pub shut: Vec<(Obj, Audience)>,
-    /// 消した文章のIDと、何回目の消去になるか。それと、消した操作
-    pub gone: Vec<(String, i64)>,
+    /// 消した文章のIDと、何回目の消去になるかと、消した所。それと、消した操作
+    pub gone: Vec<(String, i64, Vec<Mark>)>,
     pub op: String,
 }
 
@@ -158,9 +159,11 @@ pub(crate) fn note_in(
         .collect::<Result<_, _>>()?;
     let known = told.len();
     told.extend(effect.shut.iter().map(|(obj, own)| shut(*obj, own, time)));
-    told.extend(effect.gone.iter().map(|(text, erasures)| {
-        json!({"kind": "gone", "text": text, "erasures": erasures, "at": time, "op": effect.op})
-            .to_string()
+    told.extend(effect.gone.iter().map(|(text, erasures, marks)| {
+        let marks: Vec<Value> = marks.iter().map(Mark::json).collect();
+        json!({"kind": "gone", "text": text, "erasures": erasures, "at": time, "op": effect.op,
+               "marks": marks})
+        .to_string()
     }));
     if write_in(tx, book, at, effect.top, &told, met)? {
         tx.execute("DELETE FROM unsaid", [])?;
