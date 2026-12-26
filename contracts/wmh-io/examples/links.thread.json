@@ -32,7 +32,12 @@
      "state": "in_review",
      "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17",
      "match": "object",
-     "other_version": false
+     "other_version": false,
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
     },
     {
      "ref": "wmh:report/01QAP85N20TS9V05PV3PMFBCVF",
@@ -41,7 +46,12 @@
      "state": "pending",
      "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=18",
      "match": "object",
-     "other_version": false
+     "other_version": false,
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
     }
    ],
    "restricted": []

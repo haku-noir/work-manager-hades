@@ -450,7 +450,7 @@ def link_rows(target):
         got = rules.link_match(target, to)
         if got:
             rows.append({"ref": ref, "role": role, "title": title, "state": state, "to": to, "match": got[0], "other_version": got[1], "impact": impact,
-                         "excerpt_bytes": size(excerpt) if excerpt else 0, "ai": rules.combine([ai, link_ai])})
+                         "excerpt_bytes": size(excerpt) if excerpt else 0, "ai": rules.combine([ai, link_ai]), "external": "none"})
     for key, k in K.items():
         for r in k["evidence"]:
             add(kref(key), k["title"], k["state"], r[2], r[1], k["ai"], r[4], k["impact"], r[6])

@@ -384,6 +384,57 @@ fn uses(own: &Caller, args: &[&str]) -> Vec<(String, String, String)> {
         .collect()
 }
 
+/// WMH-17。どの行にも、使っている対象の値を、`show` と同じ形で付ける。人向けの文では、初めの値なら書かない
+#[test]
+fn wmh_17_each_use_carries_the_values_of_the_record_that_uses_it() {
+    let (place, person, _) = team();
+    let own = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let index = json!({"name": "索引作り", "kind": "automation"});
+    let index = own.make("actor add", &me, index);
+    let doc = |title: &str, ai: Value, external: &str| {
+        let input = json!({
+            "title": title, "body": "本文", "state": "current", "ai": ai, "external": external,
+        });
+        own.make("doc add", &me, input)
+    };
+    let used = doc("使う", open(), "none");
+    let narrow = doc("狭い値", no_codex(), "limited");
+    for from in [&doc("初めの値", open(), "none"), &narrow] {
+        let args = [from, "--as", &person, "--to", &used, "--role", "related"];
+        own.ok("link add", &args, None);
+    }
+
+    let indexer = place.with(&[("WMH_FOR", "index")]);
+    for (reader, args) in [
+        (&own, vec![used.as_str(), "--as", &person]),
+        (&indexer, vec![used.as_str(), "--as", &index]),
+    ] {
+        let got = reader.ok("links", &args, None);
+        let items = got["data"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2, "{got}");
+        for item in items {
+            let at = item["ref"].as_str().unwrap();
+            let shown = own.ok("show", &[at, "--as", &person], None)["data"]["items"][0].take();
+            for name in ["ai", "external"] {
+                assert_eq!(item[name], shown[name], "{at} {name}");
+            }
+        }
+        let limited = items.iter().find(|own| own["external"] == "limited");
+        assert_eq!(limited.unwrap()["ai"]["except"]["codex"], "deny");
+    }
+
+    let text = own.run(&["links", &used, "--as", &person], None).stdout;
+    assert_eq!(
+        text.matches("ai: all=allow,codex=deny").count(),
+        1,
+        "{text}"
+    );
+    assert_eq!(text.matches("external: limited").count(), 1, "{text}");
+    assert_eq!(text.matches("ai: ").count(), 1, "{text}");
+    assert_eq!(text.matches("external: ").count(), 1, "{text}");
+}
+
 /// どの版で使っているかを示し、外したものと、もう使っていない根拠は返さない
 #[test]
 fn links_tell_which_version_uses_it() {

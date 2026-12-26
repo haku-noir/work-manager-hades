@@ -30,7 +30,12 @@
      "state": "current",
      "to": "wmh:artifact/01QAP47A302ECB6XQXSKH5RPJK@2#t=500-520",
      "match": "overlap",
-     "other_version": false
+     "other_version": false,
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
     },
     {
      "ref": "wmh:question/01QAP4AZ90Z2YZYFXSH14YNJ8R@1",
@@ -39,7 +44,12 @@
      "state": "resolved",
      "to": "wmh:artifact/01QAP47A302ECB6XQXSKH5RPJK@2",
      "match": "whole",
-     "other_version": false
+     "other_version": false,
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
     },
     {
      "ref": "wmh:doc/01QAP494P0WJ3JT3MHRVEQ50GB@1",
@@ -48,7 +58,12 @@
      "state": "current",
      "to": "wmh:artifact/01QAP47A302ECB6XQXSKH5RPJK@1#t=505-515",
      "match": "overlap",
-     "other_version": true
+     "other_version": true,
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none"
     }
    ],
    "restricted": []

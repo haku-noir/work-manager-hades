@@ -40,7 +40,8 @@
        "ai": {
         "all": "allow",
         "except": {}
-       }
+       },
+       "external": "none"
       },
       {
        "ref": "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@2",
@@ -55,7 +56,8 @@
        "ai": {
         "all": "allow",
         "except": {}
-       }
+       },
+       "external": "none"
       }
      ],
      "restricted": []

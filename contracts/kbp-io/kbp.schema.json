@@ -2065,11 +2065,15 @@
           },
           "ai": {
            "$ref": "#/$defs/ai"
+          },
+          "external": {
+           "$ref": "#/$defs/external"
           }
          },
          "required": [
           "ai",
           "excerpt_bytes",
+          "external",
           "impact",
           "match",
           "other_version",

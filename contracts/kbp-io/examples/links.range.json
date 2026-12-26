@@ -42,7 +42,8 @@
        "ai": {
         "all": "allow",
         "except": {}
-       }
+       },
+       "external": "none"
       },
       {
        "ref": "kbp:knowledge/01QAP6P1M0F3AADN9MSQ0EH7WR@1",
@@ -57,7 +58,8 @@
        "ai": {
         "all": "allow",
         "except": {}
-       }
+       },
+       "external": "none"
       }
      ],
      "restricted": []
@@ -78,7 +80,8 @@
        "ai": {
         "all": "allow",
         "except": {}
-       }
+       },
+       "external": "none"
       },
       {
        "ref": "kbp:entry/01QAP87FN0Q6P07CZBS9Y0ENJE",
@@ -93,7 +96,8 @@
        "ai": {
         "all": "allow",
         "except": {}
-       }
+       },
+       "external": "none"
       },
       {
        "ref": "kbp:proposal/01QAP8B4V0PA7TBGHJ8K8T0XH7@1",
@@ -108,7 +112,8 @@
        "ai": {
         "all": "allow",
         "except": {}
-       }
+       },
+       "external": "none"
       },
       {
        "ref": "kbp:proposal/01QAP8B4V0PA7TBGHJ8K8T0XH7@1",
@@ -123,7 +128,8 @@
        "ai": {
         "all": "allow",
         "except": {}
-       }
+       },
+       "external": "none"
       },
       {
        "ref": "kbp:proposal/01QAP8B4V0PA7TBGHJ8K8T0XH7@1",
@@ -138,7 +144,8 @@
        "ai": {
         "all": "allow",
         "except": {}
-       }
+       },
+       "external": "none"
       }
      ],
      "restricted": [

@@ -16,7 +16,7 @@ use super::parse;
 use crate::call::Call;
 use crate::refusal::Refusal;
 use crate::reply::{Reply, reference};
-use crate::value_file::ValueFile;
+use crate::value_file::{ValueFile, ai_json};
 
 /// 引いた箇所との合い方。小さいものを先に並べる
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -245,6 +245,7 @@ fn item(view: &DbView, reader: &Reader, asked: &Ref, own: &Found) -> Result<Item
     let mut json = json!({
         "ref": at, "role": own.role, "title": title, "state": head(&object).state,
         "to": own.to.to_string(), "match": own.how.name(), "other_version": other,
+        "ai": ai_json(&audience.ai), "external": audience.external.name(),
     });
     if !page.hidden.is_empty() {
         json["hidden"] = page.hidden.into();

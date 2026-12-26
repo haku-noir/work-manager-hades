@@ -433,7 +433,8 @@ example("task-check.notes", "依頼はできるが、気を付けること", [r(
         "notes": [{"code": "not_for_all_providers", "message": "codex には送れない"},
                   {"code": "no_assignee", "message": "担当が決まっていない"}]}, env=CLAUDE)
 def use(key, role, to, match="object", other=False, at=None):
-    return {"ref": at or cur(key), "role": role, "title": W[key]["title"], "state": W[key]["state"], "to": to, "match": match, "other_version": other}
+    return {"ref": at or cur(key), "role": role, "title": W[key]["title"], "state": W[key]["state"], "to": to, "match": match, "other_version": other,
+            "ai": W[key]["ai"], "external": W[key]["external"]}
 
 
 example("links.ok", "その参照を使っている対象", [r("N1")], {"ref": r("N1"), "items": [

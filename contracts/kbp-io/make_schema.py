@@ -108,7 +108,7 @@ defs.update({
     "data_links": obj({"results": arr(obj({"ref": ref("any_ref"), "restricted": arr(ref("restricted")), "items": arr(obj({
         "ref": {"anyOf": [kref("knowledge", "proposal"), kref("entry")]}, "role": enum("origin", "support", "counter", "case", "applied", "basis", "source"), "title": TITLE,
         "state": S, "to": ref("any_ref"), "match": enum("overlap", "whole", "object", "unclear"), "other_version": B, "impact": null(IMPACT), "excerpt_bytes": N,
-        "ai": ref("ai")}))}))}),
+        "ai": ref("ai"), "external": ref("external")}))}))}),
     "judgment": judgment,
     "withdrawn": dict(obj({"decided_by": ref("actor_ref"), "recorded_by": ref("actor_ref"), "channel": enum("cli", "screen"), "source": null(ref("any_ref")), "at": ref("time"), "op": ref("ulid")},
                           {"reason": null(S)}), description="代理の記録を、本人が取り消した操作。WMHの受入の withdrawn と同じ項目"),

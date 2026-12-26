@@ -2982,9 +2982,17 @@
        },
        "other_version": {
         "type": "boolean"
+       },
+       "ai": {
+        "$ref": "#/$defs/ai"
+       },
+       "external": {
+        "$ref": "#/$defs/external"
        }
       },
       "required": [
+       "ai",
+       "external",
        "match",
        "other_version",
        "ref",

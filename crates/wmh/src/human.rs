@@ -303,7 +303,7 @@ impl Page {
         if own["match"] != "object" {
             all.extend(words(own, &["match"]));
         }
-        all.extend(words(own, &["other_version"]));
+        all.extend(words(own, &["other_version", "ai", "external"]));
         self.entry(
             own["state"].as_str().unwrap_or("-"),
             &own["title"],

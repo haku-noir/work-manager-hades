@@ -42,7 +42,8 @@
         "except": {
          "codex": "deny"
         }
-       }
+       },
+       "external": "none"
       },
       {
        "ref": "kbp:proposal/01QAP8M9T00ZJDWYXAWA6G201J@1",
@@ -59,7 +60,8 @@
         "except": {
          "codex": "deny"
         }
-       }
+       },
+       "external": "none"
       }
      ],
      "restricted": []
