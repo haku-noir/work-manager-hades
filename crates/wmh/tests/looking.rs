@@ -729,6 +729,86 @@ fn wmh_17_a_hidden_heading_cannot_be_probed() {
     assert_eq!(error["rule"], "WMH-17");
 }
 
+/// 発端を付けて、`person` が操作する引数
+fn sourced<'a>(person: &'a str, source: &'a str) -> [&'a str; 4] {
+    ["--as", person, "--source", source]
+}
+
+/// WMH-17。発端が指すWMHの対象を送れない相手と、指す対象がないときは、`source` を返さず、その1件の `hidden` に
+/// 示す。ほかの製品やGitの参照は返す
+#[test]
+fn wmh_17_a_source_is_returned_only_when_its_target_can_be_sent() {
+    let (place, person, _) = team();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let index = json!({"name": "索引作り", "kind": "automation"});
+    let index = human.make("actor add", &me, index);
+    let secret = json!({"title": "架空の控え", "body": "本文", "ai": no_codex()});
+    let secret = human.make("doc add", &me, secret);
+    let none = "wmh:doc/01QAP8QZ00YYPN7BZNJT28ZW04";
+    let git = "git:abcdef0@abcdef1:docs/a.md";
+    let start = human.ok("changes", &me, None)["data"]["position"].take();
+    let task = |source: &str| {
+        let input = json!({"title": "架空の作業"});
+        human.make("task add", &sourced(&person, source), input)
+    };
+    let tasks = [&secret, none, git].map(|source| (task(source), source));
+    let ask = json!({"kind": "decide", "to": person, "title": "架空の問い", "text": "文",
+        "links": [tasks[0].0], "options": [{"label": "上"}, {"label": "下"}]});
+    let question = human.make("question ask", &sourced(&person, &secret), ask);
+    let args = [
+        &[&*question, "--expect", "1"][..],
+        &sourced(&person, &secret),
+    ]
+    .concat();
+    human.ok("question conclude", &args, Some(r#"{"choice": 1}"#));
+    let all = [&tasks[..], &[(question, &*secret)]].concat();
+
+    for (reader, who, sees) in [
+        ("human", &person, true),
+        ("ai:codex", &person, false),
+        ("index", &index, false),
+    ] {
+        let own = place.with(&[("WMH_FOR", reader)]);
+        let who = ["--as", who.as_str()];
+        let check = |value: &Value, holder: &Value, source: &str| {
+            let hidden = holder["hidden"].as_array();
+            let hidden = hidden.is_some_and(|own| own.contains(&json!("source")));
+            let wanted = match source == git || (source == secret && sees) {
+                true => (json!(source), false),
+                false => (Value::Null, true),
+            };
+            assert_eq!(
+                (value.clone(), hidden),
+                wanted,
+                "{reader} {source} {holder}"
+            );
+        };
+        let refs: Vec<&str> = all.iter().map(|own| own.0.as_str()).collect();
+        let shown = own.ok("show", &[&refs[..], &who].concat(), None);
+        for (at, (_, source)) in all.iter().enumerate() {
+            let item = &shown["data"]["items"][at];
+            check(&item["detail"]["source"], item, source);
+        }
+        let item = &shown["data"]["items"][3];
+        check(&item["detail"]["conclusion"]["source"], item, &secret);
+
+        let after = format!("{}:0", start.as_str().unwrap().split_once(':').unwrap().0);
+        let changes = own.ok("changes", &[&["--after", &after][..], &who].concat(), None);
+        for (of, source) in &all {
+            let past = own.ok("history", &[&[of.as_str()][..], &who].concat(), None);
+            let past = past["data"]["events"].as_array().unwrap().iter();
+            let told = changes["data"]["items"].as_array().unwrap().iter();
+            let told = told.filter(|own| own["ref"].as_str().unwrap().starts_with(of.as_str()));
+            let (past, told): (Vec<_>, Vec<_>) = (past.collect(), told.collect());
+            assert!(!past.is_empty() && !told.is_empty(), "{reader} {of}");
+            past.into_iter()
+                .chain(told)
+                .for_each(|own| check(&own["source"], own, source));
+        }
+    }
+}
+
 // ---- 次にすること ----
 
 /// WMH-15。始められるかは、`run start` の答えと同じ。待つ相手を送れなくても、始められないことは示す

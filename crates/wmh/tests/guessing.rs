@@ -58,6 +58,8 @@ struct Twin {
     minute: u64,
     flags: Vec<&'static str>,
     source: Option<String>,
+    /// `source` を指定しない操作に、付ける発端
+    origin: Option<String>,
     judge: Option<usize>,
     talk: Conversation,
 }
@@ -75,6 +77,7 @@ impl Twin {
             minute: 200,
             flags: flags.to_vec(),
             source: None,
+            origin: None,
             judge: None,
             talk: Conversation::NotGiven,
         }
@@ -108,7 +111,11 @@ impl Twin {
             },
             decided_by: self.judge.take().map(|own| self.actor(own)),
             channel: Channel::Cli,
-            source: self.source.take().and_then(|own| Ref::parse(&own)),
+            source: self
+                .source
+                .take()
+                .or_else(|| self.origin.clone())
+                .and_then(|own| Ref::parse(&own)),
             at: Time(at),
             op: OpId(Ulid::from_bits(base | 0xffff_ffff)),
             conversation: std::mem::replace(&mut self.talk, Conversation::NotGiven),
@@ -656,6 +663,13 @@ impl Twin {
         own.make("P", U, false, project("見えるProject", false));
         step(&mut own);
         own.make("HP", U, false, project("秘密のProject", true));
+        // 後の操作の発端を、送れないProjectか、ない対象にする
+        if own.has("source_withheld") {
+            own.origin = Some(own.text("HP"));
+        }
+        if own.has("source_missing") {
+            own.origin = Some(format!("wmh:project/{MISSING}"));
+        }
         let p = ProjectId(own.obj("P").id);
         step(&mut own);
         own.add_doc("N", "一\n二\n三\n四\n五\n六\n", false, vec![p]);
@@ -1540,6 +1554,42 @@ fn wmh_17_hidden_partners_are_hidden_whether_they_ended_or_not() {
             assert_eq!(waits, hidden, "{task}");
         }
     }
+}
+
+/// WMH-17。発端が送れない対象を指していても、指す対象がないときと、返事は一字も違わない
+#[test]
+fn wmh_17_a_withheld_source_looks_like_a_missing_one() {
+    let told = ["source_missing", "source_withheld"].map(|flag| {
+        let own = Twin::build(&[flag]);
+        let mut calls = few(&own);
+        let readable = ["N3", "T4", "T5", "R5", "Q1", "G3"].map(|name| own.text(name));
+        for op in ["show", "history"] {
+            calls.extend(readable.iter().map(|on| (op, vec![on.clone()])));
+        }
+        let replies = own.see_all(&calls);
+        for (call, reply) in calls.iter().zip(&replies) {
+            own.shows_no_secret(call, reply);
+        }
+        let now = own.see("changes", &[])["data"]["position"].take();
+        let start = format!("{}:0", now.as_str().unwrap().split_once(':').unwrap().0);
+        let changes = own.see("changes", &["--after", &start, "--limit", "200"]);
+        (replies, changes["data"]["items"].clone())
+    });
+    let ((missing, changes), (withheld, others)) = (&told[0], &told[1]);
+    assert_eq!(missing.len(), withheld.len());
+    for (one, two) in missing.iter().zip(withheld) {
+        let out = differences(one, two);
+        assert!(out.is_empty(), "{out:?}");
+    }
+    let out = differences(changes, others);
+    assert!(out.is_empty(), "{out:?}");
+    // 伏せた所がなければ、比べたことにならない
+    let hid = |own: &Value| own["source"].is_null() && own["hidden"] == json!(["source"]);
+    assert!(others.as_array().unwrap().iter().any(hid));
+    let events = withheld.last().unwrap()["data"]["events"]
+        .as_array()
+        .unwrap();
+    assert!(events.iter().all(hid), "{events:?}");
 }
 
 /// WMH-17。読めるものに付いた、送れない文章の中身だけが違えば、どの返事も同じ

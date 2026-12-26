@@ -902,8 +902,26 @@ impl<'a, 'b> Page<'a, 'b> {
 
     /// 操作の発端
     pub fn source(&mut self, act: Act) -> Result<Option<String>, Refusal> {
-        let to = act.source.map(|id| self.reference("source", id));
-        Ok(to.transpose()?.flatten().map(|own| own.to_string()))
+        let Some(id) = act.source else {
+            return Ok(None);
+        };
+        let (.., to) = self.view.reference(id)?.ok_or_else(broken)?;
+        Ok(self.origin(to)?.map(|own| own.to_string()))
+    }
+
+    /// 発端の参照。根拠と同じに、WMHの対象なら、その対象も送れるときだけ返す（WMH-17）。
+    ///
+    /// 発端の指す先は、保存するときに確かめないので、ないことがある。送れるかを決められないので、送れないときと
+    /// 同じに伏せる
+    pub fn origin(&mut self, to: Ref<TextId>) -> Result<Option<Ref>, Refusal> {
+        if let Ref::Wmh(obj, ..) = to
+            && self.view.object(obj)?.is_none()
+        {
+            self.hide("source");
+            return Ok(None);
+        }
+        let to = self.words("source", to)?;
+        self.reached("source", to)
     }
 
     /// 実行か報告の題。Taskの題に、何回目の実行かを付ける。Taskを送れなければ伏せる

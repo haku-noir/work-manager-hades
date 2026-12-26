@@ -159,7 +159,7 @@ fn change(view: &DbView, reader: &Reader, own: Recorded) -> Result<Json, Refusal
     let audience = audience.unwrap_or_else(Audience::unrestricted);
     let mut page = Page::new(view, reader, &audience);
     let mut source = match own.origin {
-        Some(origin) => page.words("source", origin)?,
+        Some(origin) => page.origin(origin)?,
         None => None,
     };
     if is_ai(reader) && page.values.iter().any(is_limited) {
