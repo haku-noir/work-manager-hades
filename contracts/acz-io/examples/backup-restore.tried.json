@@ -1,0 +1,82 @@
+{
+ "name": "backup-restore.tried",
+ "op": "backup restore",
+ "about": "戻す前に試す。何も変えない。戻すまで決まらない position と previous_place は null",
+ "env": {
+  "ACZ_FOR": "human"
+ },
+ "argv": [
+  "acz",
+  "backup",
+  "restore",
+  "01QAP8R1C0B5W8Y3H6N2F9J4SA",
+  "--dry-run",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--op",
+  "01QAP8V5T0B7D9G2J4M6Q8S1VX",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8V5T0B7D9G2J4M6Q8S1VX",
+  "data": {
+   "backup": {
+    "id": "01QAP8R1C0B5W8Y3H6N2F9J4SA",
+    "at": "2030-04-01T10:45:00.000Z",
+    "by": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+    "place": "backup/01QAP8R1C0B5W8Y3H6N2F9J4SA.sqlite3.gz",
+    "schema": 1,
+    "position": "01QAP30VM0H4N8P2C6F0Q9D7ZA:58",
+    "objects": 412,
+    "reason": "asked",
+    "threads": 6,
+    "turns": 84
+   },
+   "position": null,
+   "numbers": "carried",
+   "reapplied": {
+    "visibility": 1,
+    "redacted": 1,
+    "frozen": 0,
+    "push_denied": 1,
+    "browsers": 0,
+    "settings": 0,
+    "actors": 0,
+    "rewound": 0
+   },
+   "previous_place": null,
+   "complete": true,
+   "lost_threads": [
+    "acz:thread/01QAP30VM0K5V9C3R8N2X6J1TF"
+   ],
+   "lost_turns": [
+    {
+     "thread": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y",
+     "first": 19,
+     "last": 21
+    }
+   ],
+   "lost_results": 0,
+   "changed": [
+    "path_rules"
+   ],
+   "repositories": [],
+   "unsure": null,
+   "database": "readable",
+   "resync": true
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

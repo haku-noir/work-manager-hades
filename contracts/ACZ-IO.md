@@ -8,7 +8,7 @@
 |---|---|
 | `acz-io/acz.schema.json` | 形の定義（JSON Schema） |
 | `acz-io/ops.json` | 操作の一覧と、断る記号と終了コードの対応 |
-| `acz-io/examples/*.json` | 例37件。一つのファイルに一回の呼び出し |
+| `acz-io/examples/*.json` | 例48件。一つのファイルに一回の呼び出し |
 | `acz-io/check.py` | 例が形と約束に合うかを確かめる。標準のPythonだけで動く |
 | `acz-io/make.py` | 上の3つを作る |
 
@@ -16,13 +16,17 @@
 
 ## 2　操作
 
-`redact` のほかは読むだけで、サーバーが止まっていても答える。読む相手は `--for` か `ACZ_FOR` で示す。省くと `ai`（すべてのプロバイダに送れるものだけ）になる。`ACZ_FOR` で渡された相手を、`--for` で別の相手に替える呼び出しは断る（例 `thread-read.reader-changed`）。`ai` に狭めることはできる。
+読むだけの操作は、サーバーが止まっていても答える。変えるのは `redact`、`backup create`、`backup restore`、`export`。読む相手は `--for` か `ACZ_FOR` で示す。省くと `ai`（すべてのプロバイダに送れるものだけ）になる。`ACZ_FOR` で渡された相手を、`--for` で別の相手に替える呼び出しは断る（例 `thread-read.reader-changed`）。`ai` に狭めることはできる。
 
 | 操作 | 引数と主な指定 | `data` |
 |---|---|---|
 | `resolve` | 参照を50件まで | `items` |
 | `thread read <参照>` | `#turn=12`、`#turn=12-15`、箇所なし。`--limit`（Turnの数）、`--after` | `ref`、`status`、`title`、`turns` |
 | `changes` | `--after`、`--type`、`--wait`、`--limit`（初めは200件）。`--after` を省くと、今の位置だけを返す | `position`、`items` |
+| `backup list`、`backup verify <控え>` | — | `backups`・`unusable`、`backup`・`good`・`problems` |
+| `backup create` | `--as` | `backup` |
+| `backup restore <控え>` | `--place`（ほかの場所へ写した控え）、`--dry-run`、`--accept-loss`、`--only acz`、`--as` | `backup`、`position`、`numbers`、`reapplied`、`previous_place`、`complete` と、下の項目 |
+| `export` | `--to`（まだないフォルダ）、`--as` | `place`、`at`、`schema`、`objects`、`bytes`、`sha256` と、下の項目 |
 | `redact` | `--match -`（文字列は標準入力から）、`--dry-run`、`--count`、`--reason`、`--as`、`--accept-unreachable`、`--continues` | `found`、`erased`、`pending`、`backups_erased`、`outside` |
 
 ### 決め足したこと
@@ -30,7 +34,7 @@
 - **値**：`#turn` を付けた参照の値は、そのTurnの値。Threadだけの参照の値は、全部のTurnを合わせた値で、最も厳しい。題と要点も同じ値に従う。
 - **題だけを送れないとき**（Turnは送れるが、会話には送れないTurnがある）は、題を伏せ、`hidden` に `title` を示す。`resolve` では、題を種類の名前（「会話」）に替える。`thread read` では、`title` を `null` にする。`warnings` の `title_withheld` も付ける。`index` でも、題の値が、一緒に返すTurnの値のどれかより厳しければ、同じにする。例は `resolve.title-hidden`、`thread-read.index-title-hidden`。
 - **`hidden` を置く所**は、`resolve` の1件、`thread read` の `data`（題）、Turnの直下（発言の中の参照）。伏せたものがなければ、項目ごと省く。会話に題がないだけのときも、`thread read` の `title` は `null` になり、`hidden` は付かない。
-- **送れないTurn**は、番号と `withheld` だけを返す。前後の番号がずれないようにするため。全部が送れなければ `withheld` で断る。
+- **送れないTurn**は、番号と `withheld` だけを返す。前後の番号がずれないようにするため。全部が送れなければ `withheld` で断る。まだ送っていないTurnも同じ。利用者が「届けない」と決めた依頼や返信の番号は、中身のない `interrupted` として残る（約束の4章の、残る限界）。
 - **発言**は、利用者、エージェント、ほかのThread、ACZの4種。ほかのThreadからの依頼には、送り手のTurnとメッセージの参照を付ける。ツールの呼び出しと結果は含まない。送り手のTurnの値が、届いたTurnの値より厳しければ、送り手のTurnの参照を省き、届いたTurnの `hidden` に `utterances.0.speaker.thread` の形で示す。数字は、`utterances` の中の並び（0から）。例は `thread-read.sender-hidden`。
 - **伏せた文字列**は `[伏せた値]` に置き換え、数を `masked` に示す。人が読むときも同じ。
 - **取り消したTurn**は、読めるが `undone` と示す。範囲に一つでもあれば、全体も `undone` とする。
@@ -44,6 +48,24 @@
 - `thread read` に箇所を渡さないときは、失われた番号を並べない。戻すと番号が大きく飛ぶことがあり、並びが終わらないため。
 - Turnの参照の `rev` は、いつも1。Turnには更新番号がない。
 - 続きを読むときは、`next` の値を、中を読まずに `--after` へ渡す。形と意味は操作ごとに違う。
+
+### 控え、復元、書き出し
+
+項目の意味は、WMHの `backup`・`export` と同じ。違うのは次の所。
+
+- **WMHにつないでいなければ、`--as` を省ける。** 利用者の担当（`user_actor`）がまだ決まっていないACZに限り、`backup create`、`backup restore`、`export`、`redact` で省ける。書ける担当がないため。省くと、控えの `by` は `null` になる。担当が決まっていれば、必ず要り、省くと `invalid_input` で断る。つなぎを解いた後も、担当が決まったままなら同じ。どちらでも、利用者の端末からだけ行える。例は `backup-create.without-wmh`。
+- **どの操作も、利用者だけが行える。** `list` と `verify` も、エージェントには `needs_person` で断る。会話の数と、使っていた時期が分かるため。例は `backup-list.by-agent`。
+- `backup` の1件には、作った訳（`reason`）、会話の数（`threads`）、応答の数（`turns`）を足す。
+- **使えない控えは、`backups` に混ぜず `unusable` に分ける。** 必ず返す項目の多くが読めないため。`verify` では、その控えの `backup` は `id` と `place` だけになる。例は `backup-list.ok`、`backup-verify.broken`。
+- `reapplicable` と `troubles` は返さない。当て直せるかは、`backup restore --dry-run` の `complete` と `unsure`（分からない訳。なければ `null`）で分かる。
+- **戻すのは、サーバーを止めてから行う。** 動いていれば `busy` で断る。3製品の組はまだないので、`--only` に書けるのは `acz` だけ。
+- `backup restore` には、次も付く。
+  - `lost_threads`：控えの後に作った会話。なくなる。
+  - `lost_turns`：なくなる応答の番号の範囲（`thread`、`first`、`last`）。`lost_results` は、全文が欠けているツールの結果の数。
+  - `changed`：控えの後に変わっていた、設定の表の名前。控えの時点に戻るので、利用者が見直す。`repositories` は、公開の区分とpushの方針を選び直すリポジトリ。
+  - `reapplied`：当て直した数。`visibility` と `redacted` のほかに、`frozen`、`push_denied`、`browsers`、`settings`、`actors`、`rewound`（取り消したTurn）。
+  - `processes_left`：止めきれずに残ったプロセスの番号。試したときは付かない。
+- **`export` は、フォルダに書く。** `bytes` と `sha256` は、その中の `acz.jsonl` のもの。種類ごとの件数を `counts` に、横に写した結果と添付の数を `results` と `attachments` に、失われていて写せなかったものを `lost` に示す。`notice` は、後の消去が届かないことの知らせ。
 
 ### `state` の値
 

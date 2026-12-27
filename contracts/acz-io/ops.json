@@ -69,6 +69,50 @@
    "input": null,
    "data": "data_redact",
    "expect": false
+  },
+  {
+   "op": "backup list",
+   "type": "read",
+   "args": [],
+   "input": null,
+   "data": "data_backups",
+   "expect": false
+  },
+  {
+   "op": "backup verify",
+   "type": "read",
+   "args": [
+    "<控え>"
+   ],
+   "input": null,
+   "data": "data_verify",
+   "expect": false
+  },
+  {
+   "op": "backup create",
+   "type": "change",
+   "args": [],
+   "input": null,
+   "data": "data_backup",
+   "expect": false
+  },
+  {
+   "op": "backup restore",
+   "type": "change",
+   "args": [
+    "<控え>"
+   ],
+   "input": null,
+   "data": "data_restore",
+   "expect": false
+  },
+  {
+   "op": "export",
+   "type": "change",
+   "args": [],
+   "input": null,
+   "data": "data_export",
+   "expect": false
   }
  ]
 }

@@ -1,0 +1,41 @@
+{
+ "name": "backup-verify.broken",
+ "op": "backup verify",
+ "about": "控えの記録か本体が読めない。backup は、番号と場所だけになる",
+ "env": {
+  "ACZ_FOR": "human"
+ },
+ "argv": [
+  "acz",
+  "backup",
+  "verify",
+  "01QAP8R1C0P7D1Z4R6T3V9G2XK",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "backup": {
+    "id": "01QAP8R1C0P7D1Z4R6T3V9G2XK",
+    "place": "backup/01QAP8R1C0P7D1Z4R6T3V9G2XK.sqlite3.gz"
+   },
+   "good": false,
+   "problems": [
+    "控えの本体が、作った時と違う"
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,52 @@
+{
+ "name": "export.ok",
+ "op": "export",
+ "about": "すべての会話と設定を、新しいフォルダに書き出す。bytes と sha256 は、その中の acz.jsonl のもの",
+ "env": {
+  "ACZ_FOR": "human"
+ },
+ "argv": [
+  "acz",
+  "export",
+  "--to",
+  "外付けの保存場所/acz-20300401",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--op",
+  "01QAP8W2J0C4F7H0K3N6R9T2WZ",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8W2J0C4F7H0K3N6R9T2WZ",
+  "data": {
+   "place": "外付けの保存場所/acz-20300401",
+   "at": "2030-04-01T10:50:00.000Z",
+   "schema": 1,
+   "objects": 412,
+   "bytes": 268114,
+   "sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+   "counts": {
+    "thread": 6,
+    "turn": 84,
+    "profile": 4
+   },
+   "results": 3,
+   "attachments": 1,
+   "lost": [],
+   "notice": "この書き出しは、ACZの外にあります。後からACZで会話や秘密を消しても、ここからは消えません。要らなくなったら、フォルダごと自分で消してください。"
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

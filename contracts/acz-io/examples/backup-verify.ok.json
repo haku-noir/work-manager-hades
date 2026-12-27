@@ -1,0 +1,47 @@
+{
+ "name": "backup-verify.ok",
+ "op": "backup verify",
+ "about": "控えが壊れていないかを確かめる",
+ "env": {
+  "ACZ_FOR": "human"
+ },
+ "argv": [
+  "acz",
+  "backup",
+  "verify",
+  "01QAP8R1C0B5W8Y3H6N2F9J4SA",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "backup": {
+    "id": "01QAP8R1C0B5W8Y3H6N2F9J4SA",
+    "at": "2030-04-01T10:45:00.000Z",
+    "by": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+    "place": "backup/01QAP8R1C0B5W8Y3H6N2F9J4SA.sqlite3.gz",
+    "schema": 1,
+    "position": "01QAP30VM0H4N8P2C6F0Q9D7ZA:58",
+    "objects": 412,
+    "reason": "asked",
+    "threads": 6,
+    "turns": 84
+   },
+   "good": true,
+   "problems": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,39 @@
+{
+ "name": "backup-restore.cannot-reapply",
+ "op": "backup restore",
+ "about": "控えの後に消したものと、送れなくしたものの記録が、すべては分からない",
+ "env": {
+  "ACZ_FOR": "human"
+ },
+ "argv": [
+  "acz",
+  "backup",
+  "restore",
+  "01QAP30VM0V7Q2T9X4C8M1K6ND",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--op",
+  "01QAP8V5T0K8M1Q4S7V0Y3B6EF",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8V5T0K8M1Q4S7V0Y3B6EF",
+  "error": {
+   "code": "blocked",
+   "message": "控えの後に消したものと、送れなくしたものを、すべては確かめられない（控えの後の記録が途切れている）。承知の上なら続けられる",
+   "rule": null,
+   "refs": [],
+   "missing": [],
+   "next": [
+    "backup restore --accept-loss"
+   ]
+  }
+ }
+}

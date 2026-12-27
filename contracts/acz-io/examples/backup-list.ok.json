@@ -1,0 +1,65 @@
+{
+ "name": "backup-list.ok",
+ "op": "backup list",
+ "about": "控えの一覧。新しい順。使えない控えは、読めない項目があるので unusable に分ける",
+ "env": {
+  "ACZ_FOR": "human"
+ },
+ "argv": [
+  "acz",
+  "backup",
+  "list",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "backups": [
+    {
+     "id": "01QAP8R1C0B5W8Y3H6N2F9J4SA",
+     "at": "2030-04-01T10:45:00.000Z",
+     "by": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "place": "backup/01QAP8R1C0B5W8Y3H6N2F9J4SA.sqlite3.gz",
+     "schema": 1,
+     "position": "01QAP30VM0H4N8P2C6F0Q9D7ZA:58",
+     "objects": 412,
+     "reason": "asked",
+     "threads": 6,
+     "turns": 84
+    },
+    {
+     "id": "01QAP30VM0V7Q2T9X4C8M1K6ND",
+     "at": "2030-04-01T09:00:00.000Z",
+     "by": null,
+     "place": "backup/01QAP30VM0V7Q2T9X4C8M1K6ND.sqlite3.gz",
+     "schema": 1,
+     "position": "01QAP30VM0H4N8P2C6F0Q9D7ZA:3",
+     "objects": 60,
+     "reason": "daily",
+     "threads": 1,
+     "turns": 0
+    }
+   ],
+   "unusable": [
+    {
+     "id": "01QAP8R1C0P7D1Z4R6T3V9G2XK",
+     "place": "backup/01QAP8R1C0P7D1Z4R6T3V9G2XK.sqlite3.gz",
+     "problem": "控えの本体が、作った時と違う"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

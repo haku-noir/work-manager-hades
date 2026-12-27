@@ -1,0 +1,32 @@
+{
+ "name": "backup-list.by-agent",
+ "op": "backup list",
+ "about": "エージェントが、控えの一覧を見ようとした。会話の数と、使っていた時期が分かるので、一覧も利用者だけに見せる",
+ "env": {
+  "ACZ_FOR": "ai:claude"
+ },
+ "argv": [
+  "acz",
+  "backup",
+  "list",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": null,
+  "error": {
+   "code": "needs_person",
+   "message": "控え、復元、書き出しは、利用者だけが行えます。自分の端末から行ってください",
+   "rule": null,
+   "refs": [],
+   "missing": [],
+   "next": []
+  }
+ }
+}

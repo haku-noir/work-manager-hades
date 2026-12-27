@@ -1,0 +1,80 @@
+{
+ "name": "backup-restore.ok",
+ "op": "backup restore",
+ "about": "サーバーを止めてから戻す。控えの後の会話と応答は失われる。控えの後に厳しくしたものと消したものは、当て直した",
+ "env": {
+  "ACZ_FOR": "human"
+ },
+ "argv": [
+  "acz",
+  "backup",
+  "restore",
+  "01QAP8R1C0B5W8Y3H6N2F9J4SA",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--op",
+  "01QAP8V5T0N3P6R9W2X5A8D1GH",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8V5T0N3P6R9W2X5A8D1GH",
+  "data": {
+   "backup": {
+    "id": "01QAP8R1C0B5W8Y3H6N2F9J4SA",
+    "at": "2030-04-01T10:45:00.000Z",
+    "by": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+    "place": "backup/01QAP8R1C0B5W8Y3H6N2F9J4SA.sqlite3.gz",
+    "schema": 1,
+    "position": "01QAP30VM0H4N8P2C6F0Q9D7ZA:58",
+    "objects": 412,
+    "reason": "asked",
+    "threads": 6,
+    "turns": 84
+   },
+   "position": "01QAP8V5T0X2K7M4C9R1H6W3ZE:62",
+   "numbers": "carried",
+   "reapplied": {
+    "visibility": 1,
+    "redacted": 1,
+    "frozen": 0,
+    "push_denied": 1,
+    "browsers": 0,
+    "settings": 0,
+    "actors": 0,
+    "rewound": 0
+   },
+   "previous_place": "backup/01QAP8R1C0P7D1Z4R6T3V9G2XK.sqlite3.gz",
+   "complete": true,
+   "lost_threads": [
+    "acz:thread/01QAP30VM0K5V9C3R8N2X6J1TF"
+   ],
+   "lost_turns": [
+    {
+     "thread": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y",
+     "first": 19,
+     "last": 21
+    }
+   ],
+   "lost_results": 0,
+   "changed": [
+    "path_rules"
+   ],
+   "repositories": [],
+   "unsure": null,
+   "processes_left": []
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

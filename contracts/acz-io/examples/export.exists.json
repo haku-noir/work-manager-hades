@@ -1,0 +1,42 @@
+{
+ "name": "export.exists",
+ "op": "export",
+ "about": "書き出し先が、もうある",
+ "env": {
+  "ACZ_FOR": "human"
+ },
+ "argv": [
+  "acz",
+  "export",
+  "--to",
+  "外付けの保存場所/acz-20300401",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--op",
+  "01QAP8W2J0S5V8X1Z4C7E0G3JM",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 2,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8W2J0S5V8X1Z4C7E0G3JM",
+  "error": {
+   "code": "invalid_input",
+   "message": "書き出し先が、もうある。新しいフォルダの名前を選ぶ",
+   "rule": null,
+   "refs": [],
+   "missing": [
+    {
+     "field": "to",
+     "message": "まだないフォルダの名前を書く"
+    }
+   ],
+   "next": []
+  }
+ }
+}

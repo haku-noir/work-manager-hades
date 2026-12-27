@@ -1,0 +1,62 @@
+{
+ "name": "changes.denied-for-index",
+ "op": "changes",
+ "about": "どのプロバイダにも送れなくなった問いに、答えが出た。待っている製品が知れるように、参照だけを返す。結び付きの変更は、件数だけになる",
+ "env": {
+  "WMH_FOR": "index"
+ },
+ "argv": [
+  "wmh",
+  "changes",
+  "--after",
+  "01QAP30VM0WSGZ9J9NX2JTGCT9:416",
+  "--as",
+  "wmh:actor/01QAP386009DMAPE27ZVD7TV32",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "position": "01QAP30VM0WSGZ9J9NX2JTGCT9:420",
+   "items": [
+    {
+     "ref": "wmh:question/01QAP5PXH0KZ2RY6NZ1N7H6HG9",
+     "type": "visibility",
+     "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=9",
+     "actor": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "op": "01QAP8SSK0PN99ZF35QW0AWKGC",
+     "at": "2030-04-01T10:41:00.000Z"
+    },
+    {
+     "ref": "wmh:question/01QAP5PXH0KZ2RY6NZ1N7H6HG9",
+     "type": "answer",
+     "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=9",
+     "actor": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "op": "01QAP8VM60YVXWRXVKREMFDJ78",
+     "at": "2030-04-01T10:42:00.000Z"
+    },
+    {
+     "ref": "wmh:question/01QAP5PXH0KZ2RY6NZ1N7H6HG9",
+     "type": "state",
+     "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=9",
+     "actor": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "op": "01QAP8VM60YVXWRXVKREMFDJ78",
+     "at": "2030-04-01T10:42:00.000Z"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 1,
+   "next": null
+  }
+ }
+}

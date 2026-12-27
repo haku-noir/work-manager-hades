@@ -920,6 +920,401 @@
     "pending"
    ],
    "additionalProperties": false
+  },
+  "backup": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "$ref": "#/$defs/ulid"
+    },
+    "at": {
+     "$ref": "#/$defs/time"
+    },
+    "by": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/actor_ref"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "place": {
+     "type": "string"
+    },
+    "schema": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "position": {
+     "type": "string"
+    },
+    "objects": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "reason": {
+     "type": "string"
+    },
+    "threads": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "turns": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "at",
+    "by",
+    "id",
+    "objects",
+    "place",
+    "position",
+    "reason",
+    "schema",
+    "threads",
+    "turns"
+   ],
+   "additionalProperties": true
+  },
+  "backup_unread": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "$ref": "#/$defs/ulid"
+    },
+    "place": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "place"
+   ],
+   "additionalProperties": false
+  },
+  "data_backup": {
+   "type": "object",
+   "properties": {
+    "backup": {
+     "$ref": "#/$defs/backup"
+    }
+   },
+   "required": [
+    "backup"
+   ],
+   "additionalProperties": true
+  },
+  "data_backups": {
+   "type": "object",
+   "properties": {
+    "backups": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/backup"
+     }
+    },
+    "unusable": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "$ref": "#/$defs/ulid"
+       },
+       "place": {
+        "type": "string"
+       },
+       "problem": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "id",
+       "place",
+       "problem"
+      ],
+      "additionalProperties": true
+     }
+    }
+   },
+   "required": [
+    "backups",
+    "unusable"
+   ],
+   "additionalProperties": true
+  },
+  "data_verify": {
+   "type": "object",
+   "properties": {
+    "backup": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/backup"
+      },
+      {
+       "$ref": "#/$defs/backup_unread"
+      }
+     ]
+    },
+    "good": {
+     "type": "boolean"
+    },
+    "problems": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "required": [
+    "backup",
+    "good",
+    "problems"
+   ],
+   "additionalProperties": true
+  },
+  "data_restore": {
+   "type": "object",
+   "properties": {
+    "backup": {
+     "$ref": "#/$defs/backup"
+    },
+    "position": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "numbers": {
+     "enum": [
+      "carried",
+      "skipped"
+     ]
+    },
+    "reapplied": {
+     "type": "object",
+     "properties": {
+      "visibility": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "redacted": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "frozen": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "push_denied": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "browsers": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "settings": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "actors": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "rewound": {
+       "type": "integer",
+       "minimum": 0
+      }
+     },
+     "required": [
+      "actors",
+      "browsers",
+      "frozen",
+      "push_denied",
+      "redacted",
+      "rewound",
+      "settings",
+      "visibility"
+     ],
+     "additionalProperties": true
+    },
+    "previous_place": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "complete": {
+     "type": "boolean"
+    },
+    "lost_threads": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/thread_ref"
+     }
+    },
+    "lost_turns": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "thread": {
+        "$ref": "#/$defs/thread_ref"
+       },
+       "first": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "last": {
+        "type": "integer",
+        "minimum": 0
+       }
+      },
+      "required": [
+       "first",
+       "last",
+       "thread"
+      ],
+      "additionalProperties": true
+     }
+    },
+    "lost_results": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "changed": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "repositories": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "unsure": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "database": {
+     "enum": [
+      "readable",
+      "broken",
+      "missing"
+     ]
+    },
+    "resync": {
+     "const": true
+    },
+    "processes_left": {
+     "type": "array",
+     "items": {
+      "type": "integer",
+      "minimum": 0
+     }
+    }
+   },
+   "required": [
+    "backup",
+    "changed",
+    "complete",
+    "lost_results",
+    "lost_threads",
+    "lost_turns",
+    "numbers",
+    "position",
+    "previous_place",
+    "reapplied",
+    "repositories",
+    "unsure"
+   ],
+   "additionalProperties": true
+  },
+  "data_export": {
+   "type": "object",
+   "properties": {
+    "place": {
+     "type": "string"
+    },
+    "at": {
+     "$ref": "#/$defs/time"
+    },
+    "schema": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "objects": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "bytes": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "sha256": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$"
+    },
+    "counts": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "results": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "attachments": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "lost": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "notice": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "at",
+    "attachments",
+    "bytes",
+    "counts",
+    "lost",
+    "notice",
+    "objects",
+    "place",
+    "results",
+    "schema",
+    "sha256"
+   ],
+   "additionalProperties": true
   }
  }
 }
