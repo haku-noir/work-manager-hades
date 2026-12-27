@@ -1,0 +1,48 @@
+{
+ "name": "actor-list.alone",
+ "op": "actor list",
+ "about": "KBPだけを使う領域の担当。automation は、WMHを読むときに使う担当か",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "actor",
+  "list",
+  "--as",
+  "name:利用者",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "name:利用者",
+     "actor_kind": "person",
+     "linked_to": null,
+     "automation": false
+    },
+    {
+     "ref": "name:ACZの自動処理",
+     "actor_kind": "automation",
+     "linked_to": null,
+     "automation": false
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

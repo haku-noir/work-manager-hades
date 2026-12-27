@@ -89,8 +89,9 @@
      "from": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
      "since": "2030-04-01T10:32:00.000Z",
      "source": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=15",
+     "op": "01QAP89A80PM3M3CB5NH0X2G5M",
      "target": "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@2",
-     "bytes": 483
+     "bytes": 517
     },
     {
      "kind": "proxy_review",
@@ -104,8 +105,9 @@
      "from": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
      "since": "2030-04-01T10:24:00.000Z",
      "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=16",
+     "op": "01QAP7TNG0WA55Q4R2KJ0TWVFG",
      "target": "kbp:knowledge/01QAP63QP0RW8FGP0885WWP7PX@2",
-     "bytes": 470
+     "bytes": 504
     }
    ]
   },

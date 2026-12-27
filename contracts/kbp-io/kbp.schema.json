@@ -2320,7 +2320,17 @@
      "$ref": "#/$defs/time"
     },
     "source": {
-     "$ref": "#/$defs/any_ref"
+     "anyOf": [
+      {
+       "$ref": "#/$defs/any_ref"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "op": {
+     "$ref": "#/$defs/ulid"
     },
     "target": {
      "anyOf": [
@@ -2336,6 +2346,12 @@
     "bytes": {
      "type": "integer",
      "minimum": 0
+    },
+    "hidden": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
     }
    },
    "required": [
@@ -2344,6 +2360,7 @@
     "from",
     "judgment",
     "kind",
+    "op",
     "record",
     "ref",
     "rev",
@@ -2816,6 +2833,53 @@
    ],
    "additionalProperties": true
   },
+  "data_actors": {
+   "type": "object",
+   "properties": {
+    "items": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "ref": {
+        "$ref": "#/$defs/actor_ref"
+       },
+       "actor_kind": {
+        "enum": [
+         "person",
+         "agent",
+         "automation"
+        ]
+       },
+       "linked_to": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/actor_ref"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "automation": {
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "actor_kind",
+       "automation",
+       "linked_to",
+       "ref"
+      ],
+      "additionalProperties": true
+     }
+    }
+   },
+   "required": [
+    "items"
+   ],
+   "additionalProperties": true
+  },
   "data_init": {
    "type": "object",
    "properties": {
@@ -3180,6 +3244,13 @@
       ],
       "additionalProperties": true
      }
+    },
+    "remaining": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "minItems": 1
     }
    },
    "required": [
@@ -3384,6 +3455,70 @@
      "additionalProperties": true
     }
    ]
+  },
+  "input_actor_add": {
+   "anyOf": [
+    {
+     "type": "object",
+     "properties": {
+      "name": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 120,
+       "pattern": "^[^\\n\\r]*$"
+      },
+      "kind": {
+       "enum": [
+        "person",
+        "agent",
+        "automation"
+       ]
+      }
+     },
+     "required": [
+      "kind",
+      "name"
+     ],
+     "additionalProperties": true
+    },
+    {
+     "type": "object",
+     "properties": {
+      "actor": {
+       "type": "string",
+       "pattern": "^wmh:actor/[0-9A-HJKMNP-TV-Z]{26}$"
+      }
+     },
+     "required": [
+      "actor"
+     ],
+     "additionalProperties": true
+    }
+   ]
+  },
+  "input_actor_link": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 120,
+     "pattern": "^[^\\n\\r]*$"
+    },
+    "actor": {
+     "type": "string",
+     "pattern": "^wmh:actor/[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "automation": {
+     "type": "string",
+     "pattern": "^wmh:actor/[0-9A-HJKMNP-TV-Z]{26}$"
+    }
+   },
+   "required": [
+    "actor",
+    "name"
+   ],
+   "additionalProperties": true
   },
   "input_export": {
    "type": "object",

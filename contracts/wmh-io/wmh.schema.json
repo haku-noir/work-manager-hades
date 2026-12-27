@@ -2581,99 +2581,183 @@
     "items": {
      "type": "array",
      "items": {
-      "type": "object",
-      "properties": {
-       "kind": {
-        "enum": [
-         "question_decide",
-         "question_answer",
-         "question_judge",
-         "task_review",
-         "goal_judge",
-         "proxy_review"
-        ]
+      "anyOf": [
+       {
+        "$ref": "#/$defs/inbox_turn"
        },
-       "ref": {
-        "$ref": "#/$defs/wmh_ref"
-       },
-       "title": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 120,
-        "pattern": "^[^\\n\\r]*$"
-       },
-       "summary": {
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 240,
-          "pattern": "^[^\\n\\r]*$"
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "rev": {
-        "type": "integer",
-        "minimum": 0
-       },
-       "since": {
-        "$ref": "#/$defs/time"
-       },
-       "from": {
-        "$ref": "#/$defs/actor_ref"
-       },
-       "person_only": {
-        "type": "boolean"
-       },
-       "group": {
-        "anyOf": [
-         {
-          "$ref": "#/$defs/ulid"
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "record": {
-        "$ref": "#/$defs/ulid"
-       },
-       "judgment": {
-        "type": "string"
-       },
-       "own_result": {
-        "type": "boolean"
-       },
-       "old_version": {
-        "type": "boolean"
-       },
-       "target_changed": {
-        "type": "boolean"
-       },
-       "hidden": {
-        "type": "array",
-        "items": {
-         "type": "string"
-        }
+       {
+        "$ref": "#/$defs/inbox_proxy"
        }
-      },
-      "required": [
-       "from",
-       "kind",
-       "ref",
-       "rev",
-       "since",
-       "summary",
-       "title"
-      ],
-      "additionalProperties": true
+      ]
      }
     }
    },
    "required": [
     "items"
+   ],
+   "additionalProperties": true
+  },
+  "inbox_proxy": {
+   "type": "object",
+   "properties": {
+    "kind": {
+     "const": "proxy_review"
+    },
+    "ref": {
+     "$ref": "#/$defs/wmh_ref"
+    },
+    "title": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 120,
+     "pattern": "^[^\\n\\r]*$"
+    },
+    "summary": {
+     "anyOf": [
+      {
+       "type": "string",
+       "maxLength": 240,
+       "pattern": "^[^\\n\\r]*$"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "rev": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "since": {
+     "$ref": "#/$defs/time"
+    },
+    "from": {
+     "$ref": "#/$defs/actor_ref"
+    },
+    "record": {
+     "$ref": "#/$defs/ulid"
+    },
+    "judgment": {
+     "type": "string"
+    },
+    "source": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/any_ref"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "op": {
+     "$ref": "#/$defs/ulid"
+    },
+    "own_result": {
+     "type": "boolean"
+    },
+    "hidden": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "required": [
+    "from",
+    "judgment",
+    "kind",
+    "op",
+    "record",
+    "ref",
+    "rev",
+    "since",
+    "source",
+    "summary",
+    "title"
+   ],
+   "additionalProperties": true
+  },
+  "inbox_turn": {
+   "type": "object",
+   "properties": {
+    "kind": {
+     "enum": [
+      "question_decide",
+      "question_answer",
+      "question_judge",
+      "task_review",
+      "goal_judge"
+     ]
+    },
+    "ref": {
+     "$ref": "#/$defs/wmh_ref"
+    },
+    "title": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 120,
+     "pattern": "^[^\\n\\r]*$"
+    },
+    "summary": {
+     "anyOf": [
+      {
+       "type": "string",
+       "maxLength": 240,
+       "pattern": "^[^\\n\\r]*$"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "rev": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "since": {
+     "$ref": "#/$defs/time"
+    },
+    "from": {
+     "$ref": "#/$defs/actor_ref"
+    },
+    "person_only": {
+     "type": "boolean"
+    },
+    "group": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/ulid"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "own_result": {
+     "type": "boolean"
+    },
+    "old_version": {
+     "type": "boolean"
+    },
+    "target_changed": {
+     "type": "boolean"
+    },
+    "hidden": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "required": [
+    "from",
+    "kind",
+    "ref",
+    "rev",
+    "since",
+    "summary",
+    "title"
    ],
    "additionalProperties": true
   },

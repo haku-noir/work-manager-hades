@@ -211,6 +211,33 @@
    "stage": "first"
   },
   {
+   "op": "actor list",
+   "type": "read",
+   "args": [],
+   "input": null,
+   "data": "data_actors",
+   "expect": false,
+   "stage": "first"
+  },
+  {
+   "op": "actor add",
+   "type": "change",
+   "args": [],
+   "input": "input_actor_add",
+   "data": "data_changed",
+   "expect": false,
+   "stage": "first"
+  },
+  {
+   "op": "actor link",
+   "type": "change",
+   "args": [],
+   "input": "input_actor_link",
+   "data": "data_changed",
+   "expect": false,
+   "stage": "first"
+  },
+  {
    "op": "init",
    "type": "change",
    "args": [],

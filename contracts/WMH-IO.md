@@ -137,6 +137,7 @@
 | `proxy_review` | 自分の判断として代わりに記録されたものを確かめる | `review` |
 
 - `task_review` の `own_result` が真なら、自分の結果のため、許可がなければ受け入れられない。`old_version` が真なら、報告は古い版で行われている。
+- `proxy_review` には、発端の `source`（なければ `null`）と、記録した操作の `op` が、いつも付く。`op` は、`history` の同じ操作の `op` と同じ値で、`review` に渡す `record` とは別。`source` の指す先を送れなければ `null` にし、その1件の `hidden` に示す。例は `inbox.person`。
 - `proxy_review` の `own_result` が真なら、実行した本人、報告を記録した人、本人が任せた相手のどれかが、その結果の受入を代理で記録している。
 
 ### `changes` の種類

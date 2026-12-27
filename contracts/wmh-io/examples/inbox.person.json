@@ -97,7 +97,9 @@
      "from": "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
      "record": "01QAP5WDA034CG8H0C79B7R1AE",
      "judgment": "question answer",
-     "own_result": false
+     "own_result": false,
+     "source": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=11",
+     "op": "01QAP5WDA0CVTKQ1RT9NR0G2N7"
     },
     {
      "kind": "proxy_review",
@@ -109,7 +111,9 @@
      "from": "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
      "record": "01QAP61X30S5Y146HQWSJADK5Y",
      "judgment": "question conclude",
-     "own_result": false
+     "own_result": false,
+     "source": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=12",
+     "op": "01QAP61X30YWEYS5KXMTBQDVJ3"
     },
     {
      "kind": "proxy_review",
@@ -121,7 +125,9 @@
      "from": "wmh:actor/01QAP32P707WWXBGT8WPVST1Q8",
      "record": "01QAP67CW0P26825GSNDN2G91D",
      "judgment": "goal assess",
-     "own_result": false
+     "own_result": false,
+     "source": "acz:thread/01QAP30VM0SK2MJHHSDZYQQ1XE#turn=13",
+     "op": "01QAP67CW0G5CSS0QVWTZS5TY9"
     }
    ]
   },

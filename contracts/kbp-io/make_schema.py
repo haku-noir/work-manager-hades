@@ -115,7 +115,7 @@ defs.update({
     "data_inbox": obj({"items": arr({"anyOf": [ref("inbox_proposal"), ref("inbox_proxy")]})}),
     "inbox_proxy": obj({"kind": {"const": "proxy_review"}, "ref": kref("proposal"), "rev": N, "title": TITLE, "summary": null(SUMMARY), "record": ref("ulid"),
                         "judgment": enum("proposal accept", "proposal return", "proposal reject"), "by_author": B, "from": ref("actor_ref"), "since": ref("time"),
-                        "source": ref("any_ref"), "target": null(kref("knowledge")), "bytes": N}),
+                        "source": null(ref("any_ref")), "op": ref("ulid"), "target": null(kref("knowledge")), "bytes": N}, {"hidden": arr(S)}),
     "inbox_proposal": obj({"kind": {"const": "proposal"}, "ref": kref("proposal"), "rev": N, "title": TITLE, "summary": null(SUMMARY),
                                          "action": enum("new", "revise", "link", "retire", "scope", "words"),
                                          "why": enum("loosen", "high_impact", "conflict", "hidden_high_impact"), "why_text": S, "before": null(S), "after": null(S),
@@ -132,6 +132,7 @@ defs.update({
                           **vis}, {"hidden": arr(S)}),
     "data_check": obj({"checked": N, "matches": arr(obj({"name": S, "sha256": S, "source": kref("source"), "title": TITLE, "class": CLASS}))}),
     # ---- 初めの設定と控え（WMHと同じ形） ----
+    "data_actors": obj({"items": arr(obj({"ref": ref("actor_ref"), "actor_kind": enum("person", "agent", "automation"), "linked_to": null(ref("actor_ref")), "automation": B}))}),
     "data_init": obj({"data_root": S, "settings": enum("created", "same"), "admin": ref("actor_ref")}),
     "backup": obj({"id": ref("ulid"), "at": ref("time"), "by": null(ref("actor_ref")), "place": S, "schema": N, "position": S, "objects": N}),
     "data_backup": obj({"backup": ref("backup")}),
@@ -147,7 +148,8 @@ defs.update({
     # ---- 変更の操作の data ----
     "data_changed": obj({"items": arr(ref("changed"), minItems=1)}),
     "data_redact": obj({"found": arr(obj({"ref": ref("any_ref"), "field": S, "count": N})), "erased": B, "pending": B, "backups_erased": N,
-                        "outside": arr(obj({"kind": enum("backup_copy", "export", "broken", "original", "source"), "place": S, "at": null(ref("time"))}))}),
+                        "outside": arr(obj({"kind": enum("backup_copy", "export", "broken", "original", "source"), "place": S, "at": null(ref("time"))}))},
+                       {"remaining": arr(S, minItems=1)}),
 })
 inputs = {
     "match": obj({}, {"title": S, "purpose": S, "scope": S, "text": S, "works": arr(enum(*WORKS)), "topics": arr(S), "env": arr(S), "project": ref("any_ref")}),
@@ -155,6 +157,8 @@ inputs = {
     "capture": obj({"body": S}, dict(refs=arr(ref("any_ref")), basis=arr(ref("evidence_ref")), **vis)),
     "visibility": {"anyOf": [obj({"ai": ref("ai")}, {"external": ref("external"), "reason": S}), obj({"external": ref("external")}, {"reason": S})]},
     "init": {"anyOf": [obj({"admin": {"type": "string", "pattern": "^wmh:actor/%s$" % ULID}, "automation": {"type": "string", "pattern": "^wmh:actor/%s$" % ULID}}), obj({"admin_name": TITLE})]},
+    "actor add": {"anyOf": [obj({"name": TITLE, "kind": enum("person", "agent", "automation")}), obj({"actor": {"type": "string", "pattern": "^wmh:actor/%s$" % ULID}})]},
+    "actor link": obj({"name": TITLE, "actor": {"type": "string", "pattern": "^wmh:actor/%s$" % ULID}}, {"automation": {"type": "string", "pattern": "^wmh:actor/%s$" % ULID}}),
     "export": obj({"to": S}),
     "backup create": obj({}, {"to": S}),
     "backup restore": {"anyOf": [obj({"backup": ref("ulid")}, {"accept_loss": B}), obj({"place": S}, {"accept_loss": B})]},
@@ -185,6 +189,7 @@ OPS = [("version", R, [], None, "data_version"), ("resolve", R, ["<参照>..."],
        ("capture", C, [], "capture", "data_changed"), ("visibility", C, ["<参照>..."], "visibility", "data_changed"), ("proposal accept", C, ["<変更案@版>"], "proposal accept", "data_changed"),
        ("proposal return", C, ["<変更案@版>"], "proposal return", "data_changed"), ("proposal reject", C, ["<変更案@版>"], "proposal reject", "data_changed"),
        ("review", C, [], "review", "data_changed"), ("redact", C, [], "redact", "data_redact"),
+       ("actor list", R, [], None, "data_actors"), ("actor add", C, [], "actor add", "data_changed"), ("actor link", C, [], "actor link", "data_changed"),
        ("init", C, [], "init", "data_init"), ("export", C, [], "export", "data_export"), ("changes", R, [], None, "data_changes"), ("backup list", R, [], None, "data_backups"), ("backup verify", R, ["<控え>"], None, "data_verify"), ("backup create", C, [], "backup create", "data_backup"),
        ("backup restore", C, [], "backup restore", "data_restore")]
 ops = [{"op": o, "type": t, "args": a, "input": "input_" + i.replace(" ", "_") if i else None, "data": d,

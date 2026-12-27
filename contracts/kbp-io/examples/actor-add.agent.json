@@ -1,0 +1,40 @@
+{
+ "name": "actor-add.agent",
+ "op": "actor add",
+ "about": "エージェントが担当を足そうとした",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "name:利用者"
+ },
+ "argv": [
+  "kbp",
+  "actor",
+  "add",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ0011PY83K9NC3W4YEN",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "name": "別の担当",
+  "kind": "agent"
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ0011PY83K9NC3W4YEN",
+  "error": {
+   "rule": null,
+   "refs": [],
+   "missing": [],
+   "next": [],
+   "code": "needs_person",
+   "message": "人が本人として行うときだけできる"
+  }
+ }
+}

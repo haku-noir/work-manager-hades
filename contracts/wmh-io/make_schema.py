@@ -192,13 +192,18 @@ defs.update({
                                     "properties": {"inputs": obj({"bytes": N, "items": arr(ref("input"))}),
                                                    "related": obj({"bytes": N, "items": arr(ref("related"))})},
                                     "additionalProperties": {"anyOf": [section_text, section_items]}}}, {"hidden": arr(S)}),
-    "data_inbox": obj({"items": arr(obj(
-        {"kind": enum("question_decide", "question_answer", "question_judge", "task_review", "goal_judge",
-                      "proxy_review"),
+    "data_inbox": obj({"items": arr({"anyOf": [ref("inbox_turn"), ref("inbox_proxy")]})}),
+    "inbox_proxy": obj(
+        {"kind": {"const": "proxy_review"}, "ref": ref("wmh_ref"), "title": TITLE, "summary": null(SUMMARY), "rev": N,
+         "since": ref("time"), "from": ref("actor_ref"), "record": ref("ulid"), "judgment": S,
+         "source": null(ref("any_ref")), "op": ref("ulid")},
+        {"own_result": B, "hidden": arr(S)}),
+    "inbox_turn": obj(
+        {"kind": enum("question_decide", "question_answer", "question_judge", "task_review", "goal_judge"),
          "ref": ref("wmh_ref"), "title": TITLE, "summary": null(SUMMARY), "rev": N, "since": ref("time"),
          "from": ref("actor_ref")},
-        {"person_only": B, "group": null(ref("ulid")), "record": ref("ulid"), "judgment": S, "own_result": B,
-         "old_version": B, "target_changed": B, "hidden": arr(S)}))}),
+        {"person_only": B, "group": null(ref("ulid")), "own_result": B,
+         "old_version": B, "target_changed": B, "hidden": arr(S)}),
     "data_next": obj({"tasks": arr(obj({"ref": wref("task"), "title": TITLE, "state": S, "rev": N, "can_start": B,
                                         "reasons": arr(obj({"code": enum("draft", "not_taken", "dependency", "question",
                                                                          "external", "running", "in_review"),

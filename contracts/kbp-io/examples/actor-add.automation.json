@@ -1,0 +1,50 @@
+{
+ "name": "actor-add.automation",
+ "op": "actor add",
+ "about": "KBPだけを使う領域で、利用者が、索引のために読む自動処理の担当を足す",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "actor",
+  "add",
+  "--as",
+  "name:利用者",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00M8BFCVTZ67Z1R6AB",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "name": "ACZの自動処理",
+  "kind": "automation"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00M8BFCVTZ67Z1R6AB",
+  "data": {
+   "items": [
+    {
+     "ref": "name:ACZの自動処理",
+     "state": "active",
+     "version": null,
+     "rev": null,
+     "made": true
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

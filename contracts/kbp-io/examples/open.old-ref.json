@@ -30,7 +30,7 @@
     "ref": "kbp:source/01QAP3FGC06M7H1FGQYFKAETK5@1",
     "class": "archive",
     "title": "日付の読み取りの相談",
-    "summary": "前のアプリで、日付の読み方を相談した会話",
+    "summary": "前のアプリで、古い順に並びません。",
     "state": "available",
     "collection": null,
     "updated_at": "2030-04-01T09:08:00.000Z",
@@ -48,7 +48,7 @@
      "name": "section",
      "bytes": 164,
      "text": "［利用者］日付は、ファイルの更新日でよいですか。\n［担当］写しを作ると変わるので、写真の中の記録を先に見ます。\n",
-     "ref": "kbp:source/01QAP3FGC06M7H1FGQYFKAETK5@1#line=41-47"
+     "ref": "kbp:source/01QAP3FGC06M7H1FGQYFKAETK5@1#line=12-17"
     }
    ],
    "next": [

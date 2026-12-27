@@ -222,13 +222,13 @@ S = {"S1": dict(id=ulid("kbp-S1", 5), minute=5, kind="paper", title="写真に�
                 version_check="datepeek --version"),
      "S3": dict(id=ulid("kbp-S3", 7), minute=7, kind="skill", title="photo-check", summary="写真の扱いを変える前に、確かめる手順", version=1,
                 state="available", ai=ALLOW, place="<home>/skills/photo-check", terms=None, caution=None, own=True, toc=[], digest=None),
-     "S4": dict(id=ulid("kbp-S4", 8), minute=8, kind="archive", title="日付の読み取りの相談", summary="前のアプリで、日付の読み方を相談した会話", version=1,
+     "S4": dict(id=ulid("kbp-S4", 8), minute=8, kind="archive", title="日付の読み取りの相談", summary="前のアプリで、古い順に並びません。", version=1,
                 state="available", ai=ALLOW, place="archive/ad-thread/0a1b2c.md", terms=None, caution=None, own=True, toc=[], digest="b" * 64,
                 old="ad:thread/0a1b2c3d4e5f")}
-# 写しの節：（行の範囲, 発言）。一つの節は、一つの入力とそれへの応答
+# 写しの節：（行の範囲, 発言）。一つの節は、一つの入力とそれへの応答。記録ごとに、印、本文、空行の3行。初めの5行は囲み
 S["S4"]["sections"] = [("line=6-11", "［利用者］前のアプリで、古い順に並びません。\n［担当］並べる元を調べます。\n"),
-                       ("line=41-47", "［利用者］日付は、ファイルの更新日でよいですか。\n［担当］写しを作ると変わるので、写真の中の記録を先に見ます。\n")]
-OLD_LINES = {(11762, 11765): (41, 47), (11770, 11770): None}     # 写しにある発言と、ツールの結果だけの番号
+                       ("line=12-17", "［利用者］日付は、ファイルの更新日でよいですか。\n［担当］写しを作ると変わるので、写真の中の記録を先に見ます。\n")]
+OLD_LINES = {(11762, 11765): (12, 17), (11770, 11770): None}     # 写しにある発言と、ツールの結果だけの番号
 OLD_IDS = {"x-0123456789abcdef": "git:%s@%s:docs/ai-context/x-0123456789abcdef/RESULT.md" % (OLD, C9)}
 
 

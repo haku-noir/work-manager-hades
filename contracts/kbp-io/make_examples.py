@@ -38,12 +38,12 @@ def refs_with_value(x, out):
 def ex(name, op, about, args, data=None, error=None, who=None, reader="ai:claude", session=None, given=None, limited=0, withheld=0, nxt=None,
        warnings=(), failed=False):
     """who: 担当の短い名前。人は --as、ほかは環境変数で渡す。session: 呼ぶ前のファイルの行。None はファイルなし。"""
-    change = op in ("capture", "visibility", "review", "redact", "init", "export", "backup create", "backup restore") or op.startswith("proposal ") and op != "proposal show"
+    change = op in ("capture", "visibility", "review", "redact", "init", "export", "backup create", "backup restore", "actor add", "actor link") or op.startswith("proposal ") and op != "proposal show"
     opid = ulid("op-" + name, NOW) if change else None
     env, argv = {"KBP_FOR": reader}, ["kbp"] + op.split() + list(args)
     if who:
         actor = who if ":" in who else wmh(who)
-        if who == "U":
+        if who == "U" or reader == "human":
             argv += ["--as", actor]
         else:
             env["KBP_ACTOR"] = actor
@@ -180,7 +180,7 @@ def inbox_item(key):
 def proxy_item(key):
     p, d = P[key], P[key]["decisions"][-1]
     x = {"kind": "proxy_review", "ref": pref(key), "rev": p["rev"], "title": p["title"], "summary": p["summary"], "record": d["record"], "judgment": "proposal accept",
-         "by_author": d["by_author"], "from": wmh(d["recorded"]), "since": at(d["minute"]), "source": d["source"], "target": kref(p["target"], d["made"])}
+         "by_author": d["by_author"], "from": wmh(d["recorded"]), "since": at(d["minute"]), "source": d["source"], "op": event_op(pref(key), d["minute"]), "target": kref(p["target"], d["made"])}
     return dict(x, bytes=size(x))
 
 
@@ -663,13 +663,15 @@ ex("review.by-proxy", "review", "エージェントが、代理の記録を、�
    session=START, given={"items": [{"record": rec7, "action": "confirm"}]})
 
 # ---- 変える：消去。後で足す：公開前の点検 ----
-spots = [{"ref": eref("E1"), "field": "body", "count": 1}, {"ref": sref("S4", 1, "#line=44"), "field": "archive", "count": 1}]
-outside = [{"kind": "backup_copy", "place": "外付けの保存場所", "at": at(40)}, {"kind": "original", "place": "旧版のDBの控え", "at": None},
+spots = [{"ref": eref("E1"), "field": "body", "count": 1}, {"ref": sref("S4", 1, "#line=16"), "field": "archive", "count": 1}]
+outside = [{"kind": "backup_copy", "place": "外付けの保存場所", "at": at(40)}, {"kind": "original", "place": "廃止した製品のDBとその控え、写しを作ったフォルダ", "at": None},
            {"kind": "source", "place": E["E1"]["source"], "at": at(91)}]
 ex("redact.look", "redact", "消す前に、同じ文字列のある所を一覧で見る。文字列は標準入力で渡す", ["--match", "-", "--dry-run"], {"found": spots, "erased": False, "pending": False,
    "backups_erased": 0, "outside": outside}, who="U", reader="human")
 ex("redact.ok", "redact", "本文、写し、索引、KBPの控えから消す。ほかの場所のものと、その文章が書かれた会話は、一覧で知らせる", ["--match", "-", "--reason", "鍵を貼り付けていた"], {"found": spots, "erased": True, "pending": False,
    "backups_erased": 7, "outside": outside}, who="U", reader="human", warnings=[("revoke_secret", "AIに送った分は消えない。鍵そのものを無効にしてください")])
+ex("redact.pending", "redact", "使用中で直せない控えがある。本文は消したが、残っている場所を remaining に示す。次の操作でやり直す", ["--match", "-", "--reason", "鍵を貼り付けていた"], {"found": spots, "erased": True, "pending": True,
+   "backups_erased": 6, "outside": outside, "remaining": ["控え kbp-20300401-0930.sqlite3（使用中）"]}, who="U", reader="human", warnings=[("revoke_secret", "AIに送った分は消えない。鍵そのものを無効にしてください")])
 ex("redact.count-needed", "redact", "短い文字列を、件数を確かめずに消そうとした。何も消さない", ["--match", "-", "--reason", "暗証の番号を書いていた"], error=err("blocked",
    "短い文字列なので、消す前に件数を確かめる。今は2件に当たる。--dry-run で見て、--count で渡す", rule="KBP-21", next=["redact --dry-run"]), who="U", reader="human")
 ex("redact.op-mismatch", "redact", "消した後に、同じ文字列がまた書かれた。同じ操作IDで送り直しても、消さない", ["--match", "-", "--reason", "鍵を貼り付けていた"], error=err("op_mismatch",
@@ -684,6 +686,16 @@ root = ["--data", "D:/cosmos"]
 ex("init.ok", "init", "領域を作る。WMHを先に用意したときは、その管理者を最初の人にし、WMHを読むときに使う自動処理の担当も渡す。cosmos.toml には、同じ場所が書いてある", root, {"data_root": "D:/cosmos", "settings": "same", "admin": wmh("U")}, reader="human",
    given={"admin": wmh("U"), "automation": wmh("X")})
 ex("init.alone", "init", "KBPだけを使う。名前だけの担当を作り、cosmos.toml がないので作る", root, {"data_root": "D:/cosmos", "settings": "created", "admin": "name:利用者"}, reader="human", given={"admin_name": "利用者"})
+alone, auto = "name:利用者", "name:ACZの自動処理"
+ex("actor-add.automation", "actor add", "KBPだけを使う領域で、利用者が、索引のために読む自動処理の担当を足す", [], {"items": [{"ref": auto, "state": "active", "version": None, "rev": None, "made": True}]}, who=alone, reader="human",
+   given={"name": "ACZの自動処理", "kind": "automation"})
+ex("actor-add.taken", "actor add", "同じ名前の担当がもういる", [], error=err("blocked", "同じ担当がもういる", rule="KBP-40"), who=alone, reader="human", given={"name": "ACZの自動処理", "kind": "automation"})
+ex("actor-add.agent", "actor add", "エージェントが担当を足そうとした", [], error=err("needs_person", "人が本人として行うときだけできる"), who=alone, given={"name": "別の担当", "kind": "agent"})
+ex("actor-list.alone", "actor list", "KBPだけを使う領域の担当。automation は、WMHを読むときに使う担当か", [], {"items": [{"ref": alone, "actor_kind": "person", "linked_to": None, "automation": False},
+   {"ref": auto, "actor_kind": "automation", "linked_to": None, "automation": False}]}, who=alone, reader="human")
+ex("actor-link.first", "actor link", "後からWMHにつなぐ。最初は、利用者が自分の名前を自分のWMHの担当に結び、WMHを読む自動処理の担当も渡す", [], {"items": [{"ref": alone, "state": "active", "version": None, "rev": None, "made": False},
+   {"ref": wmh("U"), "state": "active", "version": None, "rev": None, "made": True}]}, who=alone,
+   reader="human", given={"name": "利用者", "actor": wmh("U"), "automation": wmh("X")})
 ex("init.other-place", "init", "cosmos.toml に、別の場所が書いてある", root, error=err("blocked", "データの根元は、設定ファイルで E:/cosmos に決まっている。3製品で同じ場所を使うため、別の場所には作れない", next=["init"]), reader="human",
    given={"admin_name": "利用者"})
 ex("init.admin-unknown", "init", "渡された管理者が、WMHにいない", root, error=err("not_found", "その担当はいない"), reader="human", given={"admin": nobody, "automation": wmh("X")})

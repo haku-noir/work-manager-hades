@@ -1,0 +1,41 @@
+{
+ "name": "actor-add.taken",
+ "op": "actor add",
+ "about": "同じ名前の担当がもういる",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "actor",
+  "add",
+  "--as",
+  "name:利用者",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00Q3MKQXTKNGJ5H1WQ",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "name": "ACZの自動処理",
+  "kind": "automation"
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00Q3MKQXTKNGJ5H1WQ",
+  "error": {
+   "rule": "KBP-40",
+   "refs": [],
+   "missing": [],
+   "next": [],
+   "code": "blocked",
+   "message": "同じ担当がもういる"
+  }
+ }
+}

@@ -1,0 +1,79 @@
+{
+ "name": "redact.pending",
+ "op": "redact",
+ "about": "使用中で直せない控えがある。本文は消したが、残っている場所を remaining に示す。次の操作でやり直す",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "redact",
+  "--match",
+  "-",
+  "--reason",
+  "鍵を貼り付けていた",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--op",
+  "01QAP8QZ00AS601NY9YW17F96E",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00AS601NY9YW17F96E",
+  "data": {
+   "found": [
+    {
+     "ref": "kbp:entry/01QAP87FN0Q6P07CZBS9Y0ENJE",
+     "field": "body",
+     "count": 1
+    },
+    {
+     "ref": "kbp:source/01QAP3FGC06M7H1FGQYFKAETK5@1#line=16",
+     "field": "archive",
+     "count": 1
+    }
+   ],
+   "erased": true,
+   "pending": true,
+   "backups_erased": 6,
+   "outside": [
+    {
+     "kind": "backup_copy",
+     "place": "外付けの保存場所",
+     "at": "2030-04-01T09:40:00.000Z"
+    },
+    {
+     "kind": "original",
+     "place": "廃止した製品のDBとその控え、写しを作ったフォルダ",
+     "at": null
+    },
+    {
+     "kind": "source",
+     "place": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=17",
+     "at": "2030-04-01T10:31:00.000Z"
+    }
+   ],
+   "remaining": [
+    "控え kbp-20300401-0930.sqlite3（使用中）"
+   ]
+  },
+  "warnings": [
+   {
+    "code": "revoke_secret",
+    "message": "AIに送った分は消えない。鍵そのものを無効にしてください"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}
