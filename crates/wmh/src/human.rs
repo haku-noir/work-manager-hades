@@ -343,20 +343,26 @@ impl Page {
             "from",
             "since",
             "record",
+            "source",
             "person_only",
             "target_changed",
             "own_result",
             "old_version",
             "group",
         ];
-        let judgment = own["judgment"].as_str();
-        let judgment = judgment.map(|own| format!("judgment: {own}"));
+        // 操作IDは、ほかの表示では省く。代理の記録では、元の発言をたどるときに要る
+        let last = ["judgment", "op"].map(|name| Some(format!("{name}: {}", own[name].as_str()?)));
+        let last: Vec<String> = last.into_iter().flatten().collect();
         self.entry(
             &format!("{what}（{kind}）"),
             &own["title"],
             words(own, &names),
-            judgment,
+            (!last.is_empty()).then(|| last.join("  ")),
         );
+        // 日本語の見出しやパスを含む参照は、ほかの値と同じ行に並べない
+        if let (Some(source), None) = (own["source"].as_str(), word("source", &own["source"])) {
+            self.line(1, &format!("source: {}", one_line(source)));
+        }
         self.hidden(own);
     }
 
@@ -650,6 +656,29 @@ mod tests {
                 let words = line.trim_start();
                 assert!(!words.starts_with("ref: wmh:task/偽"), "{told}");
             }
+        }
+    }
+
+    #[test]
+    fn a_proxy_turn_tells_its_source_in_any_letters() {
+        let turn = |source: &str| {
+            let item = json!({
+                "kind": "proxy_review", "ref": "wmh:task/A", "title": "題", "source": source,
+                "op": "OP", "judgment": "task edit",
+            });
+            shown("inbox", json!({"items": [item]}))
+        };
+        for source in [
+            "acz:thread/A#turn=3",
+            "git:9f1c2d3@1111aaaa:docs/一覧.md#sec=見出し",
+        ] {
+            let told = turn(source);
+            assert_eq!(
+                told.matches(&format!("source: {source}")).count(),
+                1,
+                "{told}"
+            );
+            assert!(told.contains("op: OP"), "{told}");
         }
     }
 

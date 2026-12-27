@@ -87,9 +87,12 @@ fn collect(view: &DbView, reader: &Reader, who: &Actor) -> Result<(Vec<Item>, us
     let proxies = unreviewed(view, reader, who.id)?;
     withheld += proxies.withheld;
     for own in &proxies.shown {
+        let object = view.object(own.obj)?.ok_or_else(broken)?;
+        let mut page = Page::new(view, reader, &audience_of(view, &object)?);
         let more = json!({
             "record": own.id.0.to_string(), "judgment": judgment(view, own)?,
-            "own_result": own.own_result,
+            "own_result": own.own_result, "source": page.source(own.act)?,
+            "op": own.act.op.0.to_string(),
         });
         let waiting = Waiting {
             kind: "proxy_review",
@@ -97,8 +100,6 @@ fn collect(view: &DbView, reader: &Reader, who: &Actor) -> Result<(Vec<Item>, us
             from: own.act.by,
             more,
         };
-        let object = view.object(own.obj)?.ok_or_else(broken)?;
-        let page = Page::new(view, reader, &audience_of(view, &object)?);
         match item(page, own.obj, waiting)? {
             Some(own) => all.push(own),
             None => withheld += 1,

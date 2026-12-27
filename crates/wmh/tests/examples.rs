@@ -725,7 +725,7 @@ fn a_judgment_on_a_closed_question_is_told_like_the_example() {
     let text = |at: usize, key: &str| items[at][key].as_str().unwrap();
     let human = place.with(&[("WMH_FOR", "human")]);
     let person = common::world::reference("U");
-    let question = text(0, "ref");
+    let question = text(0, "ref").split('@').next().unwrap();
     // 今の更新番号を指定して、問いを変える
     let judge = |op: &str, more: &[&str], input: Option<&str>| {
         let own = human.ok("show", &[question, "--as", &person], None);
@@ -733,7 +733,6 @@ fn a_judgment_on_a_closed_question_is_told_like_the_example() {
         let args = [question, "--as", &person, "--expect", &rev];
         human.ok(op, &[&args[..], more].concat(), input);
     };
-    judge("question reopen", &["--reason", "見直す"], None);
     let start = position(&place);
     let shut = json!({"ai": {"all": "deny"}, "linked": false}).to_string();
     let args = [question, "--as", &person, "--op", text(0, "op")];
@@ -743,22 +742,15 @@ fn a_judgment_on_a_closed_question_is_told_like_the_example() {
         question, "--as", &person, "--to", &task, "--role", "related",
     ];
     human.ok("link add", &args, None);
-    let answer = ["--kind", "answer", "--text", "新しい順にする"];
+    let answer = ["--kind", "answer", "--text", "消してよい"];
     let answer = [&answer[..], &["--op", text(1, "op")]].concat();
     judge("question answer", &answer, None);
-    judge("question conclude", &[], Some(r#"{"choice": 1}"#));
+    let op = ["--op", text(2, "op")];
+    judge("question conclude", &op, Some(r#"{"text": "消してよい"}"#));
 
     let from = format!(":{start}");
     let mut got = play(&place, &replaced(&wanted, &[(":416", &from)]));
     let mut wanted = wanted["stdout"].clone();
-    // 例の参照には版がない。再開した後の版が付く
-    for own in got["data"]["items"].as_array_mut().unwrap() {
-        let at = own["ref"].as_str().unwrap().strip_suffix("@2");
-        own["ref"] = at.unwrap().to_owned().into();
-    }
-    // 確定は、答えと別の操作
-    assert_ne!(got["data"]["items"][2]["op"], got["data"]["items"][1]["op"]);
-    got["data"]["items"][2]["op"] = wanted["data"]["items"][2]["op"].clone();
     for own in [&mut got, &mut wanted] {
         own["data"]["position"] = Value::Null;
         let items = own["data"]["items"].as_array_mut().unwrap();

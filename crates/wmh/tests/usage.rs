@@ -7466,3 +7466,78 @@ fn wmh_17_the_inbox_shows_only_what_the_reader_may_know() {
     );
     assert_eq!(codes(&claude.ok("inbox", &me, None)), ["cite_source"]);
 }
+
+/// WMH-17、25。代理の記録には、いつも、発端と、記録した操作のIDを付ける。発端の指す先を送れなければ伏せ、その1件に
+/// 示す
+#[test]
+fn wmh_17_25_a_proxy_in_the_inbox_tells_where_it_came_from() {
+    let (place, person, agent) = team();
+    let (human, claude) = (place.with(&HUMAN), place.with(&CLAUDE));
+    let me = ["--as", person.as_str()];
+    let task = human.make("task add", &me, ready_task(json!({"all": "allow"})));
+    let secret = human.make("task add", &me, ready_task(no_codex()));
+    let thread = format!("acz:thread/{OP}#turn=3");
+    let gone = "wmh:task/01QAP8QZ00KS6GDKDDSRFWKH94";
+    let sources = [thread.as_str(), &format!("{secret}@1"), gone];
+    let mut ops = Vec::new();
+    for (at, source) in sources.iter().enumerate() {
+        let title = format!("架空の題{at}");
+        let args = [
+            &task,
+            "--title",
+            &title,
+            "--as",
+            &agent,
+            "--decided-by",
+            &person,
+            "--source",
+            source,
+        ];
+        let own = claude.ok("task edit", &args, None);
+        ops.push(own["op"].clone());
+    }
+    // 代理のほかの番
+    let ask = json!({"kind": "decide", "to": person, "title": "架空の問い", "text": "本文"});
+    human.make("question ask", &me, ask);
+
+    let told = |own: &Value| -> Vec<Value> {
+        let items = own["data"]["items"].as_array().unwrap().iter();
+        let (proxies, others): (Vec<&Value>, Vec<_>) =
+            items.partition(|own| own["kind"] == "proxy_review");
+        assert_eq!(others.len(), 1);
+        for own in others {
+            assert!(own.get("source").is_none() && own.get("op").is_none());
+        }
+        let ids = proxies.iter().map(|own| own["op"].clone());
+        assert_eq!(ids.collect::<Vec<_>>(), ops);
+        let pick = |own: &&Value| json!([own["source"], own["hidden"]]);
+        proxies.iter().map(pick).collect()
+    };
+    let shown = |own: &str| json!([own, null]);
+    let hidden = json!([null, ["source"]]);
+    // 人には、もうない相手の参照も、たどる手がかりとして返す
+    let all = human.ok("inbox", &me, None);
+    assert_eq!(told(&all), sources.map(shown));
+    let inbox = |name: &str| told(&place.with(&[("WMH_FOR", name)]).ok("inbox", &me, None));
+    let by_claude = [shown(sources[0]), shown(sources[1]), hidden.clone()];
+    assert_eq!(inbox("ai:claude"), by_claude);
+    let by_codex = [shown(sources[0]), hidden.clone(), hidden];
+    assert_eq!(inbox("ai:codex"), by_codex);
+
+    // `history` の同じ操作と、同じ値
+    let history = human.ok("history", &[&[task.as_str()][..], &me].concat(), None);
+    let events = history["data"]["events"].as_array().unwrap();
+    for (op, source) in ops.iter().zip(sources) {
+        let mut same = events.iter().filter(|own| own["op"] == *op);
+        assert_eq!(same.next().unwrap()["source"], source);
+    }
+
+    // 人向けの表示
+    let text = human.run(&["inbox", "--as", &person], None).stdout;
+    for own in ops.iter().map(|own| own.as_str().unwrap()).chain(sources) {
+        assert!(text.contains(own), "{own} がない:\n{text}");
+    }
+    let codex = place.with(&[("WMH_FOR", "ai:codex")]);
+    let text = codex.run(&["inbox", "--as", &person], None).stdout;
+    assert!(!text.contains(&secret), "{text}");
+}
