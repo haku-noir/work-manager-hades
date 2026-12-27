@@ -288,9 +288,8 @@ impl<V: View> Desk<'_, V> {
                 turns.push(Turn { obj, before, after });
             }
         }
-        let own = self.by.kind == ActorKind::Person && self.act.by == self.act.decided_by;
-        if turns.iter().any(Turn::opens) && !own {
-            return Err(Reason::NeedsPersonToLoosen.stop());
+        if turns.iter().any(Turn::opens) {
+            self.needs_person(InPerson::Loosen)?;
         }
         let person = self.judge.kind == ActorKind::Person;
         let along = match change.linked {

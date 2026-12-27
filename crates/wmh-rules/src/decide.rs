@@ -8,7 +8,7 @@ use alloc::{string::String, vec::Vec};
 
 use crate::{
     audience::*,
-    caller::{Given, caller},
+    caller::{Caller, Given, InPerson, changer},
     change::*,
     ids::*,
     refs::*,
@@ -380,10 +380,9 @@ fn at_desk<V: View>(
     request: &Request,
     work: impl FnOnce(&mut Desk<V>) -> Done<V>,
 ) -> Result<Outcome, Stop<V::Error>> {
-    let caller = caller(view, &request.given)?;
-    let by = caller
-        .actor
-        .ok_or_else(|| Reason::Missing(Input::As).stop())?;
+    let caller = changer(view, &request.given)?;
+    let by = caller.actor.clone();
+    let by = by.ok_or_else(|| Reason::Missing(Input::As).stop())?;
     let judge = judge(view, &by, &caller.reader, request)?;
     if by.kind == ActorKind::Agent && request.conversation == Conversation::Unreadable {
         return Err(Reason::ConversationUnreadable.stop());
@@ -400,7 +399,8 @@ fn at_desk<V: View>(
         now: Overlay::new(view),
         ids,
         request,
-        reader: caller.reader,
+        reader: caller.reader.clone(),
+        caller,
         by,
         judge,
         act,
@@ -467,6 +467,7 @@ struct Desk<'a, V> {
     now: Overlay<'a, V>,
     ids: &'a mut dyn Ids,
     request: &'a Request,
+    caller: Caller,
     reader: Reader,
     by: Actor,
     judge: Actor,
@@ -490,12 +491,9 @@ struct Desk<'a, V> {
 impl<V: View> Desk<'_, V> {
     // ---- 確かめる ----
 
-    /// 人が本人として行う操作か。
-    fn needs_person(&self) -> Result<(), Stop<V::Error>> {
-        match self.by.kind == ActorKind::Person && self.act.by == self.act.decided_by {
-            true => Ok(()),
-            false => Err(Reason::NeedsPerson.stop()),
-        }
+    /// 人が本人として行っているか。
+    fn needs_person(&self, what: InPerson) -> Result<(), Stop<V::Error>> {
+        self.caller.in_person(self.request.decided_by, what)
     }
 
     /// 判断した人が、管理者か（WMH-8、23）。

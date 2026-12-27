@@ -681,6 +681,187 @@ fn wmh_8_a_refusal_says_which_right_and_whom_to_ask() {
     }
 }
 
+/// WMH-25、26、40、41。AIか自動処理に渡す環境では、人を名乗る変更を、どれも通さない。相手を `ai` に狭めても、
+/// 試すだけでも、送り直しでも同じ。引数だけでプロバイダを挙げたときは、本人が行う操作だけを断る
+#[test]
+fn wmh_40_nobody_changes_as_a_person_in_an_ai_environment() {
+    let (place, person, agent) = team();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let open = json!({"all": "allow"});
+    let task = human.make("task add", &me, ready_task(open.clone()));
+    let ask = json!({
+        "kind": "decide", "to": person, "title": "架空の問い", "text": "どうするか",
+        "person_only": true, "ai": open,
+    });
+    let claude = place.with(&CLAUDE);
+    let question = claude.make("question ask", &["--as", &agent], ask.clone());
+    let marked = claude.make("question ask", &["--as", &agent], ask);
+    let source = format!("acz:thread/{OP}#turn=3");
+    let proxied = [
+        &task,
+        "--as",
+        &agent,
+        "--decided-by",
+        &person,
+        "--source",
+        &source,
+    ];
+    let retitle = [&proxied[..], &["--title", "架空の次の題"]].concat();
+    claude.ok("task edit", &retitle, None);
+    let record = records(&place).pop().unwrap();
+    let backup = human.ok("backup create", &me, None);
+    let backup = backup["data"]["backup"]["id"].as_str().unwrap().to_owned();
+    let (out, copy) = (place.path("out.jsonl"), place.path("copies"));
+    fs::create_dir(&copy).unwrap();
+
+    let loosen = json!({"external": "public"}).to_string();
+    let review = json!({"items": [{"record": record, "action": "confirm"}]}).to_string();
+    let conclude = json!({"text": "架空の答え"}).to_string();
+    let another = ready_task(json!({"all": "allow"})).to_string();
+    let doc = json!({"title": "架空の覚え書き", "body": "架空の本文"}).to_string();
+    // 操作、引数、入力、引数でプロバイダを挙げたときの決まりの番号（空なら通る）
+    type Way<'a> = (&'a str, Vec<&'a str>, Option<&'a str>, &'a str);
+    let ways: [Way; 15] = [
+        ("export", vec!["--to", &out], None, "WMH-41"),
+        ("backup create", vec!["--to", &copy], None, "WMH-41"),
+        (
+            "backup restore",
+            vec!["--backup", &backup, "--dry-run"],
+            None,
+            "WMH-41",
+        ),
+        (
+            "actor add",
+            vec!["--kind", "person", "--name", "架空の人"],
+            None,
+            "",
+        ),
+        (
+            "actor add",
+            vec!["--kind", "person", "--name", "架空の人", "--admin"],
+            None,
+            "WMH-25",
+        ),
+        ("grant take-over", vec![&task], None, "WMH-25"),
+        ("visibility", vec![&question], Some(&loosen), "WMH-26"),
+        (
+            "visibility",
+            vec![&marked, "--dry-run"],
+            Some(&loosen),
+            "WMH-26",
+        ),
+        ("review", vec![], Some(&review), "WMH-25"),
+        (
+            "question answer",
+            vec![&question, "--kind", "answer", "--text", "架空の答え"],
+            None,
+            "WMH-25",
+        ),
+        (
+            "question conclude",
+            vec![&marked, "--expect", "1"],
+            Some(&conclude),
+            "WMH-25",
+        ),
+        ("task add", vec![], Some(&another), ""),
+        (
+            "task edit",
+            vec![&task, "--title", "架空の別の題"],
+            None,
+            "",
+        ),
+        ("doc add", vec![], Some(&doc), ""),
+        ("backup create", vec![], None, ""),
+    ];
+    // 環境変数と、足す引数
+    type Setting<'a> = (&'a [(&'a str, &'a str)], &'a [&'a str]);
+    let settings: [Setting; 6] = [
+        (&CLAUDE, &[]),
+        (&CLAUDE, &["--for", "ai"]),
+        (&CLAUDE, &["--for", "ai:claude"]),
+        (&[("WMH_FOR", "ai")], &[]),
+        (&[("WMH_FOR", "index")], &[]),
+        (&[("WMH_FOR", "index")], &["--for", "ai"]),
+    ];
+    let shut = |op: &str, args: &[&str], input: Option<&str>| {
+        for (env, more) in settings {
+            let args = [args, more].concat();
+            let error = place.with(env).refused(op, &args, input, "needs_person");
+            assert_eq!(error["rule"], "WMH-40", "{op} {env:?} {more:?}");
+            let message = error["message"].as_str().unwrap();
+            let told = ["WMH_FOR", "自分の端末", "--decided-by"];
+            assert!(told.iter().all(|own| message.contains(own)), "{message}");
+        }
+    };
+    let own = place.with(&[]);
+    let provider = ["--for", "ai:claude"];
+    for (op, args, input, rule) in &ways {
+        let args = [&args[..], &me].concat();
+        shut(op, &args, *input);
+        if !rule.is_empty() {
+            let args = [&args[..], &provider].concat();
+            let error = own.refused(op, &args, *input, "needs_person");
+            assert_eq!(error["rule"], *rule, "{op}");
+            assert!(error["message"].as_str().unwrap().contains("--for"));
+        }
+        // 端末で、相手を省いて行えば通る
+        if args.contains(&"--dry-run") {
+            own.ok(op, &args, *input);
+            continue;
+        }
+        let id = ulid_after(op, rule, args.len());
+        let args = [&args[..], &["--op", &id]].concat();
+        let first = own.ok(op, &args, *input);
+        // 同じ操作IDで送り直しても、済んだ操作を試しても、返事を渡さない
+        shut(op, &args, *input);
+        if !["export", "backup create"].contains(op) {
+            shut(op, &[&args[..], &["--dry-run"]].concat(), *input);
+        }
+        // 引数の相手を替えた送り直しは、前と同じ操作ではない
+        let other = [&args[..], &provider].concat();
+        own.refused(op, &other, *input, "op_mismatch");
+        // 本人の端末からなら、最初の返事を受け取れる
+        assert_eq!(own.ok(op, &args, *input)["data"], first["data"], "{op}");
+    }
+    let redact = ["redact", "--match", "-", "--dry-run", "--json"];
+    for (env, more) in settings {
+        let args = [&redact[..], &me, more].concat();
+        let own = place.with(env).reply("redact", &args, Some("架空"));
+        assert_eq!(own["error"]["code"], "needs_person", "{more:?} {own}");
+    }
+
+    // エージェントが代理で記録するのと、人を名乗って読むのは、変わらず通る
+    let title = [&proxied[..], &["--title", "架空のその次の題"]].concat();
+    claude.ok("task edit", &title, None);
+    claude.ok("inbox", &me, None);
+    claude.ok("show", &[&[task.as_str()][..], &me].concat(), None);
+}
+
+/// WMH-40。最初の管理者は人なので、AIか自動処理に渡す環境からは作れない。何も作らない
+#[test]
+fn wmh_40_the_first_admin_is_not_made_in_an_ai_environment() {
+    let place = Place::new();
+    let input = json!({"admin_name": "架空の管理者"}).to_string();
+    for env in ["ai:claude", "ai", "index"] {
+        for more in [&[][..], &["--for", "ai"]] {
+            let own = place.with(&[("WMH_FOR", env)]);
+            let error = own.refused("init", more, Some(&input), "needs_person");
+            assert_eq!(error["rule"], "WMH-40");
+            let message = error["message"].as_str().unwrap();
+            assert!(message.contains("WMH_FOR") && message.contains("自分の端末"));
+        }
+    }
+    assert!(!place.db().exists());
+    place.with(&HUMAN).ok("init", &[], Some(&input));
+}
+
+/// 試験の中で重ならない、操作ID
+fn ulid_after(op: &str, rule: &str, count: usize) -> String {
+    let sum: usize = op.bytes().chain(rule.bytes()).map(usize::from).sum();
+    format!("01QAP8QZ00YYPN7BZNJT{:06}", sum * 10 + count)
+}
+
 /// WMH-25。代理の記録には、発端が要る。発端は、ファイルなら操作のたびに読む
 #[test]
 fn wmh_25_a_proxy_needs_a_source() {
@@ -1064,9 +1245,9 @@ fn people_see_what_they_need_and_where_the_rest_is() {
     let task = place
         .with(&HUMAN)
         .make("task add", &["--as", &person], task);
-    let own = place.with(&CLAUDE);
+    let own = place.with(&[]);
     let read = |args: &[&str]| {
-        let own = own.run(args, None);
+        let own = own.run(&[args, &["--for", "ai:claude"]].concat(), None);
         assert_eq!(own.code, 0, "{own}");
         // 端末を操作する文字は、そのまま出さない
         assert!(!own.stdout.contains('\u{1b}'));
@@ -1123,7 +1304,8 @@ fn people_see_what_they_need_and_where_the_rest_is() {
         let args = [args, &me, &["--dry-run"]].concat();
         let tried = read(&args);
         has(&tried, &[kind, "IDは、保存するときに決まる"]);
-        let json = own.run(&[&args[..], &["--json"]].concat(), None).json();
+        let json = [&args[..], &["--for", "ai:claude", "--json"]].concat();
+        let json = own.run(&json, None).json();
         let made = &json["data"]["items"][0];
         let own = match made["made"] == true {
             true => made["ref"].as_str(),
@@ -1803,8 +1985,8 @@ fn cancelling_shows_the_tasks_below_before_choosing() {
     let all = [&top, &one, &two, &below, &hidden].map(|own| (own, "cancelled"));
     assert_eq!(states(&human.ok("task cancel", &look, None)), expect(&all));
     // WMH-17。送れないものが一緒に中止されることは、示さない
-    let codex = place.with(&[("WMH_FOR", "ai:codex")]);
-    let shown = codex.ok("task cancel", &look, None);
+    let codex = [&look[..], &["--for", "ai:codex"]].concat();
+    let shown = place.with(&[]).ok("task cancel", &codex, None);
     assert_eq!(states(&shown), expect(&all[..4]));
     assert_eq!(
         shown["more"],
@@ -3415,10 +3597,9 @@ fn visibility_shows_what_would_change_with_it() {
 
     // WMH-17。返事には、読む相手が前から読めなかったものを示さない
     let agentless = make(json!({"parent": top, "ai": {"all": "allow", "except": {"agy": "deny"}}}));
-    let agy = place.with(&[("WMH_FOR", "ai:agy")]);
-    let seen = refs_of(&agy.ok(
+    let seen = refs_of(&place.with(&[]).ok(
         "visibility",
-        &[&args[..], &["--dry-run"]].concat(),
+        &[&args[..], &["--dry-run", "--for", "ai:agy"]].concat(),
         Some(&shut),
     ));
     assert!(

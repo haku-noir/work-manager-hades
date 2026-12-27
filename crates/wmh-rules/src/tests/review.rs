@@ -256,6 +256,7 @@ pub fn allowed(world: &World, request: &Request, review: &ProxyReview, by: &Acto
     let reader = reader_of(request);
     let records: BTreeSet<ProxyId> = review.items.iter().map(|own| own.record).collect();
     by.kind == ActorKind::Person
+        && !borrows(world, request)
         && !review.items.is_empty()
         && records.len() == review.items.len()
         && records.iter().all(|id| {
@@ -968,11 +969,10 @@ fn wmh_17_an_unseen_report_keeps_its_acceptance() {
     let mut hidden = world.clone();
     let object = hidden.objects.get_mut(&row.report.into()).unwrap();
     object.audience_mut().unwrap().ai = deny("codex");
-    let mut codex = by(person);
-    codex.given.reader_arg = Some(Reader::Ai(provider("codex")));
+    // 本人が、読む相手を省いて確かめる
     let op = reviewing(&[cancel(one.id)]);
-    assert!(world.decide(&codex, &op).is_ok());
-    let got = refused(hidden.decide(&codex, &op));
+    assert!(world.decide(&by(person), &op).is_ok());
+    let got = refused(hidden.decide(&by(person), &op));
     let about = vec![(row.report.into(), None)];
     assert_eq!((got.reason, got.refs), (Reason::Withheld, about));
 

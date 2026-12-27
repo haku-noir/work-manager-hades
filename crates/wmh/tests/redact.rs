@@ -770,8 +770,13 @@ fn wmh_17_only_for_a_human_reader() {
     let human = place.with(&HUMAN);
     let me = ["--as", person.as_str()];
     human.make("task add", &me, json!({"title": SECRET}));
-    let told: Vec<Value> = [SECRET, "どこにもない文字列"]
-        .map(|words| {
+    let claude = [("WMH_FOR", "ai:claude")];
+    // 端末で相手を省いたときと、AIに渡す環境で人を名乗ったとき（WMH-40）
+    for (env, code, rule) in [
+        (&[][..], "not_permitted", "WMH-17"),
+        (&claude, "needs_person", "WMH-40"),
+    ] {
+        let told = [SECRET, "どこにもない文字列"].map(|words| {
             let args = [
                 "redact",
                 "--match",
@@ -783,14 +788,12 @@ fn wmh_17_only_for_a_human_reader() {
                 "--op",
                 "01QAP8QZ00YYPN7BZNJT28ZW04",
             ];
-            place
-                .with(&[("WMH_FOR", "ai:claude")])
-                .reply("redact", &args, Some(words))
-        })
-        .into();
-    assert_eq!(told[0]["error"]["code"], "not_permitted");
-    assert_eq!(told[0]["error"]["rule"], "WMH-17");
-    assert_eq!(told[0], told[1]);
+            place.with(env).reply("redact", &args, Some(words))
+        });
+        assert_eq!(told[0]["error"]["code"], code);
+        assert_eq!(told[0]["error"]["rule"], rule);
+        assert_eq!(told[0], told[1]);
+    }
 }
 
 /// 消した対象の更新番号が進む。消す前に読んだ番号では、消した本文を書き戻せない（WMH-11）

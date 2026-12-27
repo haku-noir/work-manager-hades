@@ -9,7 +9,7 @@ use wmh_rules::{Conversation, Ids, Init, Op, init as first_admin};
 use wmh_store::{CosmosFile, Done, Input, SCHEMA_VERSION, Store, claim_data_root, settings};
 
 use crate::backup;
-use crate::call::{Call, reader_only, warnings};
+use crate::call::{Call, first_reader, warnings};
 use crate::export;
 use crate::input::{Fields, TITLE};
 use crate::place::{agree, config_is_given, places};
@@ -843,7 +843,7 @@ pub fn init(call: &Call) -> Result<Reply, Refusal> {
         let own = Refusal::from(Reason::Missing(Item::AdminName));
         return Err(own.with_ways(call.args.operation, |_| false));
     }
-    let reader = reader_only(call.reader_arg()?)?;
+    let reader = first_reader(call.reader_arg()?)?;
     let conversation = ValueFile::read().conversation;
     if conversation == Conversation::Unreadable {
         return Err(Reason::ConversationUnreadable.into());

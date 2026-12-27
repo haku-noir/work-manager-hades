@@ -113,7 +113,9 @@ fn wmh_17_unseen_changes_are_not_returned() {
             reason: None,
         })
     };
-    let reader = reads(by(admin), "codex");
+    // 人は、端末で相手を挙げて行う
+    let mut reader = by(admin);
+    reader.given.reader_arg = Some(Reader::Ai(provider("codex")));
     // 直したときに、どれも `claude` に送れなくなっている。変わらなければ、数えない
     for (names, count) in [(&["claude"][..], 0), (&["claude", "agy"], 1)] {
         let outcome = world.clone().run(&reader, &close(names));
@@ -125,7 +127,7 @@ fn wmh_17_unseen_changes_are_not_returned() {
         ai: Some(deny("codex")),
         ..add_project()
     };
-    let outcome = world.run(&reads(by(admin), "codex"), &Op::ProjectAdd(hidden));
+    let outcome = world.run(&reader, &Op::ProjectAdd(hidden));
     assert_eq!(outcome.items.len(), 1);
 }
 

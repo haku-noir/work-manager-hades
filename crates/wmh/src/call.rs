@@ -10,7 +10,8 @@ use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::reject::{Reason, Reject, Stop};
 use wmh_rules::rows::Channel;
 use wmh_rules::{
-    Conversation, Given, Op, Provider, Reader, Request, View, caller, decide, readable,
+    Conversation, Given, Op, Provider, Reader, Request, View, changer, decide, is_own_terminal,
+    readable,
 };
 use wmh_store::{
     DataRoot, DbView, Done, Input, Settings, Store, StoreError, Trouble, data_root, settings,
@@ -297,7 +298,7 @@ fn is_current(
     if named.is_empty() {
         return Ok(());
     }
-    let reader = caller(view, &request.given)?.reader;
+    let reader = changer(view, &request.given)?.reader;
     for (obj, version) in named {
         let Some(object) = view.object(*obj)? else {
             continue;
@@ -363,12 +364,14 @@ pub fn troubles(all: &[Trouble]) -> impl Iterator<Item = Value> {
         .map(|own| json!({"code": own.name(), "message": trouble(*own)}))
 }
 
-/// 読む相手だけを決める。操作する人のいない `init` で使う（WMH-40）
-pub fn reader_only(arg: Option<Reader>) -> Result<Reader, Refusal> {
+/// 最初の管理者を作る `init` の、読む相手。操作する人はまだいないが、作る管理者は人なので、AIか自動処理に渡す
+/// 環境からは作れない（WMH-40）
+pub fn first_reader(arg: Option<Reader>) -> Result<Reader, Refusal> {
     match (reader_env()?, arg) {
         (Some(env), Some(own)) if own != env && own != Reader::AnyAi => {
             Err(Reason::OtherReader.into())
         }
+        (env, _) if !is_own_terminal(env.as_ref()) => Err(Reason::AdminInAiEnv.into()),
         (env, own) => Ok(own.or(env).unwrap_or(Reader::AnyAi)),
     }
 }

@@ -256,7 +256,7 @@ impl<V: View> Desk<'_, V> {
     /// 管理者が、本人として決定権者になる。前の決定権者が任せた分は、たどれなくなって止まる。
     pub(super) fn take_over(&mut self, take: &GrantTakeOver) -> Done<V> {
         let mut object = self.target(take.on)?;
-        self.needs_person()?;
+        self.needs_person(InPerson::Act)?;
         self.needs_admin()?;
         self.expect(take.expect, object.item(false))?;
         let (obj, new) = (Obj::from(take.on), self.judge.id);

@@ -3,6 +3,7 @@
 use alloc::vec::Vec;
 
 use crate::{
+    caller::InPerson,
     ids::*,
     names::names,
     refs::{Kind, Obj},
@@ -184,6 +185,12 @@ pub enum Reason {
     NeedsPersonToCopy,
     /// すべての本文の書き出しと、控えから戻すことは、人が本人として行う。
     NeedsPersonForAll,
+    /// 読む相手にプロバイダを挙げたので、人を名乗っても、本人とはみなさない。
+    ForProvider(InPerson),
+    /// 環境変数の読む相手が人でないので、人として変更できない。
+    PersonInAiEnv,
+    /// 環境変数の読む相手が人でないので、最初の管理者を作れない。
+    AdminInAiEnv,
     /// 自分の結果への許可を、許される本人か、本人が任せた相手が代理で記録しようとした。
     PermitRecorder,
     /// 自動処理は判断できない。
@@ -344,6 +351,8 @@ impl Reason {
             Self::NeedsPerson => (NeedsPerson, Some(25), &[]),
             Self::NeedsPersonToCopy => (NeedsPerson, Some(41), &[Next::BackupCreate]),
             Self::NeedsPersonForAll => (NeedsPerson, Some(41), &[]),
+            Self::ForProvider(what) => what.reason().facts(),
+            Self::PersonInAiEnv | Self::AdminInAiEnv => (NeedsPerson, Some(40), &[]),
             Self::PermitRecorder => (NeedsPerson, Some(22), &[]),
             Self::PermitNotAllowed => (NotPermitted, Some(22), &[]),
             Self::PermitNotNeeded => (Blocked, Some(22), &[]),

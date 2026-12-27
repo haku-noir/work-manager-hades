@@ -192,8 +192,8 @@ impl<V: View> Desk<'_, V> {
 
     /// 「本人が答える」問いの答えは、代理では記録できない（WMH-25）。
     pub(super) fn answers_in_person(&self, person_only: bool) -> Result<(), Stop<V::Error>> {
-        match person_only && self.act.by != self.act.decided_by {
-            true => Err(Reason::AskedOnly.stop()),
+        match person_only {
+            true => self.needs_person(InPerson::Answer),
             false => Ok(()),
         }
     }

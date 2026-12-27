@@ -222,8 +222,9 @@ pub fn allowed(world: &World, request: &Request, op: &Op, (by, judge): &(Actor, 
     let waits =
         |own: &Question| [QuestionState::Open, QuestionState::Deferred].contains(&own.now.state);
     let asks = |own: &Question| own.now.held.requester == Some(judge.id);
-    let in_person = |own: &Question| own.to == Some(by.id) && by.id == judge.id;
-    let is_proxy = by.id != judge.id;
+    // 「本人が答える」問いでは、プロバイダを挙げて人を名乗っても、本人とみなさない
+    let is_proxy = by.id != judge.id || borrows(world, request);
+    let in_person = |own: &Question| own.to == Some(by.id) && !is_proxy;
     judge.kind != ActorKind::Automation
         && match op {
             Op::QuestionAsk(ask) => {

@@ -260,7 +260,7 @@ fn may_be_silent(reason: Reason) -> bool {
         reason,
         // 操作する人、読む相手、発端の渡し方の誤り。対象を見る前に断る
         Missing(Input::As | Input::Source) | PersonByEnvironment | OtherActor | OtherReader
-            | ReaderNotAllowed | Retired | ProxyNotAllowed | ConversationUnreadable
+            | ReaderNotAllowed | PersonInAiEnv | Retired | ProxyNotAllowed | ConversationUnreadable
             // 妨げになる相手が送れなければ、あることを示さない
             | StillWaiting | ChildrenOpen | RunsLeft | AlreadyCorrected | OwnResult
             | ChildNotAchieved | EvidenceNotAccepted | EvidenceLost
@@ -1002,6 +1002,7 @@ fn walk(
                 // WMH-17：公開範囲を変える操作のほかでは、送れないものが一緒に変わったことを示さない
                 let changes = matches!(op, Op::Visibility(_));
                 assert!(changes || outcome.withheld == 0, "{op:?}");
+                in_person::check(&old, &request, &op);
                 match &op {
                     Op::Visibility(change) => {
                         visibility::check(&world, &old, &request, change, &outcome, seen);
@@ -1141,6 +1142,10 @@ fn every_outcome_happens() {
         "Visibility",
         "NoAudience",
         "NeedsPersonToLoosen",
+        "PersonInAiEnv",
+        "ForProvider(Act)",
+        "ForProvider(Loosen)",
+        "ForProvider(Answer)",
         "NeedsPersonToLink",
         "SourceStillClosed",
         "閉じる",

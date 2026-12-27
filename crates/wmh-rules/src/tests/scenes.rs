@@ -1343,7 +1343,7 @@ pub fn unseen_parents_do_not_change_the_order(stage: &mut dyn Stage) {
         });
         let mut items = pair.each_ref().map(|own| cancelling(own.id, "架空の理由"));
         for _ in 0..2 {
-            let got = stage.refuse(&reads(user, "codex"), &reviewing(&items));
+            let got = stage.refuse(&by(user), &reviewing(&items));
             assert_eq!(got.reason, Reason::RunsLeft);
             assert_eq!(got.refs[0], (pair[0].obj, None), "{above:?}");
             items.reverse();
@@ -1395,7 +1395,7 @@ pub fn any_order_is_refused_alike(stage: &mut dyn Stage) {
         reason: (id != silent.id).then(|| "架空の理由".into()),
         ..cancelling(id, "")
     });
-    let request = reads(user, "codex");
+    let request = by(user);
     // 一つずつ渡したときの答え。確かめてよい記録かは、何かを取り消す前に、IDの順に見る
     let unfit = [nothing, silent.id, others.id, hidden.id, known.id];
     let alone = items.each_ref().map(|item| {

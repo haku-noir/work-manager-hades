@@ -105,6 +105,14 @@ pub fn shown(world: &World, obj: Obj, reader: &Reader) -> bool {
     value.is_none_or(|own| sends(own, reader))
 }
 
+/// 引数で、読む相手にプロバイダを挙げて、人を名乗っているか。
+pub fn borrows(world: &World, request: &Request) -> bool {
+    let given = &request.given;
+    let by = given.actor_env.or(given.actor_arg);
+    let person = by.is_some_and(|id| world.actor(id).kind == ActorKind::Person);
+    person && matches!(given.reader_arg, Some(Reader::Ai(_)))
+}
+
 /// 操作する人、判断した人、読む相手が、渡し方の決まりに合うか。合えば、操作した人と判断した人。
 pub fn people(world: &World, request: &Request) -> Option<(Actor, Actor)> {
     let given = &request.given;
@@ -123,7 +131,9 @@ pub fn people(world: &World, request: &Request) -> Option<(Actor, Actor)> {
         Reader::Index => by.kind == ActorKind::Automation,
         _ => true,
     };
-    let by_env = given.actor_env.is_some() && by.kind == ActorKind::Person;
+    // 環境変数の相手が人でなければ、人として変更できない（WMH-40）
+    let terminal = [None, Some(Reader::Human)].contains(&given.reader_env);
+    let by_env = by.kind == ActorKind::Person && (given.actor_env.is_some() || !terminal);
     let judge = find(request.decided_by.unwrap_or(by.id))?;
     let proxy = by.kind == ActorKind::Agent
         && judge.kind == ActorKind::Person

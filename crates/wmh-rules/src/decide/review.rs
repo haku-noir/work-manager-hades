@@ -674,7 +674,7 @@ impl<V: View> Desk<'_, V> {
         }
         let about = || Vec::from([(proxy.obj, None)]);
         self.seen(proxy.obj, about)?;
-        self.needs_person()?;
+        self.needs_person(InPerson::Act)?;
         if proxy.act.decided_by != self.judge.id {
             return Err(Reason::NotJudge.about(about()));
         }

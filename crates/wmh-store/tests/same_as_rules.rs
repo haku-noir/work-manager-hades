@@ -10,8 +10,8 @@ use wmh_rules::ids::{
 };
 use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::rows::{
-    AnswerKind, Assessed, Availability, DocState, End, Fixed, Handed, Node, Object, QuestionKind,
-    ReportState, Right, Role, Row, RunState, TaskState,
+    ActorKind, AnswerKind, Assessed, Availability, DocState, End, Fixed, Handed, Node, Object,
+    QuestionKind, ReportState, Right, Role, Row, RunState, TaskState,
 };
 use wmh_rules::{
     Ai, Conversation, CriterionInput, DependKind, Ending, GoalAchieve, GoalAdd, GoalAssess,
@@ -36,7 +36,7 @@ mod both;
 
 use both::desk::{Desk, accept, hand_in_result};
 use both::world::{
-    add_project, by, close_only, deny, dice, fixed, from, provider, proxy, read, read_all,
+    World, add_project, by, close_only, deny, dice, fixed, from, provider, proxy, read, read_all,
     read_only_artifacts, read_only_docs, read_only_goals, read_only_questions, read_only_reviews,
     read_only_visibility, read_whole, rescope,
 };
@@ -64,6 +64,20 @@ fn hand_and_end(both: &mut Both) {
     }
 }
 
+/// 人の操作の多くを、自分の端末からのものにする。AIに渡す環境では、人は何も変えられないので（WMH-40）、短い列では、
+/// まれな場面に届かなくなる
+fn at_own_terminal(request: &mut Request, dice: &[u8], world: &World) {
+    let given = &mut request.given;
+    let who = given.actor_env.or(given.actor_arg);
+    let person = who.is_some_and(|own| {
+        world.actors.contains(&own) && world.actor(own).kind == ActorKind::Person
+    });
+    let sum: usize = dice.iter().map(|die| usize::from(*die)).sum();
+    if person && given.reader_env != Some(Reader::Human) && !sum.is_multiple_of(4) {
+        given.reader_env = None;
+    }
+}
+
 #[test]
 fn the_database_answers_like_the_world_in_memory() {
     const THREADS: usize = 8;
@@ -84,7 +98,8 @@ fn the_database_answers_like_the_world_in_memory() {
                         hand_and_end(&mut both);
                     }
                     for dice in steps {
-                        let (request, op) = read(dice, &both.world);
+                        let (mut request, op) = read(dice, &both.world);
+                        at_own_terminal(&mut request, dice, &both.world);
                         let name = match both.step(&request, &op) {
                             Ok(()) => format!("{op:?}").split('(').next().unwrap().into(),
                             Err(reason) => reason,
@@ -1836,10 +1851,11 @@ fn goals_are_the_same_in_the_database() {
                         let mut other = dice.clone();
                         let last = other.last_mut().unwrap();
                         *last = if *last % 10 == 8 { 3 } else { *last };
-                        let (request, op) = match at % 4 {
+                        let (mut request, op) = match at % 4 {
                             0 => read_all(&other, &both.world),
                             _ => read_only_goals(dice, &both.world),
                         };
+                        at_own_terminal(&mut request, dice, &both.world);
                         let name = match both.step(&request, &op) {
                             Ok(()) => format!("{op:?}").split('(').next().unwrap().into(),
                             Err(reason) => reason,

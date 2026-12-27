@@ -29,7 +29,7 @@ mod shown;
 mod view;
 
 pub use audience::{Ai, Audience, Conversation, External, Permission, Provider, Reader};
-pub use caller::{Caller, Given, caller};
+pub use caller::{Caller, Given, InPerson, caller, changer, is_own_terminal};
 pub use decide::{
     ActorAdd, ActorEdit, ArtifactAdd, ArtifactContent, ArtifactIntegrated, ArtifactVersionAdd,
     CheckInput, ConcludeItem, ConclusionInput, CriterionInput, CriterionStanding, DependKind,

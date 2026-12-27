@@ -26,22 +26,20 @@ pub fn authorize<V: View>(
     decided_by: Option<ActorId>,
     special: Special,
 ) -> Result<Actor, Stop<V::Error>> {
-    let by = caller(view, given)?.actor;
-    let by = by.ok_or_else(|| Reason::Missing(Input::As).stop())?;
-    let own = decided_by.is_none_or(|id| id == by.id);
-    if special == Special::Backup {
-        return match own {
-            true => Ok(by),
-            false => Err(Reason::ProxyNotAllowed.stop()),
-        };
+    let caller = changer(view, given)?;
+    let what = match special {
+        Special::Backup => None,
+        Special::BackupElsewhere => Some(InPerson::Copy),
+        Special::Export | Special::Restore => Some(InPerson::All),
+        Special::Redact { .. } => Some(InPerson::Act),
+    };
+    if let Some(what) = what {
+        caller.in_person(decided_by, what)?;
     }
-    if by.kind != ActorKind::Person || !own {
-        return Err(match special {
-            Special::Redact { .. } => Reason::NeedsPerson,
-            Special::BackupElsewhere => Reason::NeedsPersonToCopy,
-            _ => Reason::NeedsPersonForAll,
-        }
-        .stop());
+    let by = caller.actor;
+    let by = by.ok_or_else(|| Reason::Missing(Input::As).stop())?;
+    if decided_by.is_some_and(|id| id != by.id) {
+        return Err(Reason::ProxyNotAllowed.stop());
     }
     if matches!(special, Special::Redact { authors: [] }) {
         return Err(Reason::NothingToErase.stop());

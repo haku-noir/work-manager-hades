@@ -21,7 +21,8 @@ use wmh_rules::*;
 use wmh_store::{DbView, Done, Input, StoreError};
 
 const START: u64 = 1_901_264_400_000;
-const CODEX: [(&str, &str); 1] = [("WMH_FOR", "ai:codex")];
+/// 読む相手は、引数で挙げる。人が変える操作も試すので、環境変数では渡さない（WMH-40）
+const CODEX: [&str; 2] = ["--for", "ai:codex"];
 const THREAD: &str = "acz:thread/01QAP30VM0NM418HTA2QJPQM4A";
 const GIT: &str = "git:abcdef0@abcdef1:docs/a.md";
 const MISSING: &str = "01QAP8QZ00YYPN7BZNJT28ZW04";
@@ -966,7 +967,7 @@ impl Twin {
     /// `op` を、`ai:codex` として呼ぶ。`limits` では、呼ぶたびに新しい、会話の値のファイルを渡す
     fn see(&self, op: &str, args: &[&str]) -> Value {
         static FILES: AtomicUsize = AtomicUsize::new(0);
-        let caller = self.place.with(&CODEX);
+        let (caller, args) = (self.place.with(&[]), &[args, &CODEX].concat());
         if !self.has("limits") {
             return caller.call(op, args, None);
         }
@@ -1002,8 +1003,9 @@ impl Twin {
                 .into_iter()
                 .chain(args.iter().copied())
                 .chain(more)
+                .chain(CODEX)
                 .collect();
-            let own = self.place.with(&CODEX).run(&args, None);
+            let own = self.place.with(&[]).run(&args, None);
             let own = own.stdout + &own.stderr;
             let lines = own
                 .lines()
@@ -1692,7 +1694,8 @@ fn wmh_17_narrowed_counts_are_not_told() {
     for (op, args) in ways {
         assert_eq!(own.count(op, args), Value::Null, "{op} {args:?}");
         let text = [&op.split(' ').collect::<Vec<_>>()[..], args].concat();
-        let text = own.place.with(&CODEX).run(&text, None).stdout;
+        let text = [&text[..], &CODEX].concat();
+        let text = own.place.with(&[]).run(&text, None).stdout;
         assert!(!text.contains("送れずに省いた件数"), "{text}");
     }
     // 上限、続きの位置、分けずに返す指定は、絞り込みではない
@@ -1764,7 +1767,10 @@ fn wmh_17_places_that_cannot_be_shown_are_unknown() {
 #[test]
 fn wmh_17_untold_counts_are_not_in_the_text() {
     let own = Twin::build(&["texts", "mid_docs"]);
-    let text = |args: &[&str]| own.place.with(&CODEX).run(args, None).stdout;
+    let text = |args: &[&str]| {
+        let args = [args, &CODEX].concat();
+        own.place.with(&[]).run(&args, None).stdout
+    };
     assert_eq!(own.count("links", &["memo:秘密語 共通語"]), Value::Null);
     assert!(!text(&["links", "memo:秘密語 共通語"]).contains("送れずに省いた件数"));
     assert!(text(&["links", GIT]).contains("送れずに省いた件数"));
@@ -2070,9 +2076,9 @@ fn wmh_17_closing_tells_only_how_many_unseen_ones_follow() {
     }
     let (on, me) = (own.text("Da"), own.who(K));
     let call = |op: &str, args: &[&str], input: Value| {
-        own.place
-            .with(&CODEX)
-            .call(op, args, Some(&input.to_string()))
+        let args = [args, &CODEX].concat();
+        let caller = own.place.with(&[]);
+        caller.call(op, &args, Some(&input.to_string()))
     };
     let close = |names: &[&str], more: &[&str]| {
         let except: BTreeMap<&str, &str> = names.iter().map(|name| (*name, "deny")).collect();
@@ -2133,7 +2139,7 @@ fn wmh_17_closing_tells_only_how_many_unseen_ones_follow() {
     ];
     let dry = [&args[..], &["--dry-run"]].concat();
     for args in [&dry[..], &args] {
-        let got = own.place.with(&CODEX).call("task cancel", args, None);
+        let got = own.see("task cancel", args);
         assert_eq!(
             (&got["ok"], &got["more"]["withheld"]),
             (&json!(true), &json!(0))

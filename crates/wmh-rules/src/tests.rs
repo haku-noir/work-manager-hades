@@ -19,6 +19,7 @@ mod docs;
 mod examples;
 mod flow;
 mod goals;
+mod in_person;
 mod leaks;
 mod links;
 mod questions;

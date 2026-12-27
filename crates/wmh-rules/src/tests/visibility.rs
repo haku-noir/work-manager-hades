@@ -491,6 +491,7 @@ pub fn check(
         if opens {
             // WMH-26：人が本人として、読めるものだけを緩める
             assert!(own && person && sends(from, reader), "{obj}");
+            assert!(!tasks::borrows(old, request), "{obj}");
             // 一緒に緩めたなら、指定したものも含めて、ほかの元のすべてが読めて、もう送れる
             for (source, _) in pairs
                 .derived
@@ -859,10 +860,9 @@ fn wmh_26_one_that_cannot_open_stops_all() {
     let shut = Ai::new(Permission::Deny, BTreeMap::new());
     let mut request = by(agent);
     request.given.reader_env = Some(Reader::Ai(provider("claude")));
+    world.run(&sees_all(user), &op);
     world.run(&request, &Op::Visibility(change(child, shut)));
-    let mut request = by(user);
-    request.given.reader_arg = Some(Reader::Ai(provider("claude")));
-    let reject = refused(world.decide(&request, &op));
+    let reject = refused(world.decide(&by(user), &outside(&[task])));
     assert_eq!(
         (reject.reason, reject.refs),
         (Reason::Withheld, vec![(child.into(), None)])
@@ -1154,13 +1154,6 @@ fn deny_all(names: &[&str]) -> Ai {
     Ai::new(Permission::Allow, own.collect())
 }
 
-/// 人が、`claude` に読ませて行う。
-fn for_claude(person: ActorId) -> Request {
-    let mut request = by(person);
-    request.given.reader_arg = Some(Reader::Ai(provider("claude")));
-    request
-}
-
 /// 結んだ記録と一緒に緩める操作。
 fn open_linked(targets: &[TaskId]) -> Visibility {
     Visibility {
@@ -1178,17 +1171,27 @@ fn wmh_17_a_withheld_link_is_refused_whatever_its_value() {
     let child = world.put_task(user, Some(parent), &[]);
     let copy = world.put_task(user, None, &[]);
     world.put_ref(copy.into(), Role::DerivedFrom, child.into());
-    set(&mut world, parent, deny("codex"));
     for withheld in [child, copy] {
         for names in [&["claude"][..], &["claude", "codex"]] {
             let mut world = world.clone();
             set(&mut world, withheld, deny_all(names));
-            let op = Op::Visibility(open_linked(&[parent]));
-            let reject = refused(world.decide(&for_claude(user), &op));
+            let reject = refused(world.decide(&by(user), &outside(&[parent])));
             let expected = (Reason::Withheld, vec![(withheld.into(), None)]);
             assert_eq!((reject.reason, reject.refs), expected, "{names:?}");
         }
     }
+}
+
+/// 結んだ記録と一緒に、社外にも送れるようにする。本人が、読む相手を省いて行えば、一つでも送れない相手のある
+/// 対象は読めない。
+fn outside(targets: &[TaskId]) -> Op {
+    Op::Visibility(Visibility {
+        targets: targets.iter().map(|own| ((*own).into(), None)).collect(),
+        ai: None,
+        external: Some(External::Public),
+        linked: Some(true),
+        reason: None,
+    })
 }
 
 /// WMH-17、26：読めないほかの元は、値を確かめられないものとして断る。答えに、その値は表れない。
@@ -1199,14 +1202,10 @@ fn wmh_17_a_withheld_source_is_refused_whatever_its_value() {
     for source in [root, secret] {
         world.put_ref(both.into(), Role::DerivedFrom, source.into());
     }
-    for closed in [root, both] {
-        set(&mut world, closed, deny("codex"));
-    }
     for names in [&["claude"][..], &["claude", "codex"]] {
         set(&mut world, secret, deny_all(names));
         for targets in [&[root][..], &[root, both]] {
-            let op = Op::Visibility(open_linked(targets));
-            let reject = refused(world.decide(&for_claude(user), &op));
+            let reject = refused(world.decide(&by(user), &outside(targets)));
             let expected = (Reason::SourceStillClosed, vec![(both.into(), None)]);
             assert_eq!((reject.reason, reject.refs), expected, "{names:?}");
         }

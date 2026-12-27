@@ -7,7 +7,7 @@ impl<V: View> Desk<'_, V> {
     pub(super) fn add_actor(&mut self, add: &ActorAdd) -> Done<V> {
         let (kind, admin) = (add.kind, add.admin);
         if admin {
-            self.needs_person()?;
+            self.needs_person(InPerson::Act)?;
         }
         if admin || kind == ActorKind::Person {
             self.needs_admin()?;
@@ -44,7 +44,7 @@ impl<V: View> Desk<'_, V> {
         new.now.state = edit.state.unwrap_or(old.now.state);
         // 活動の再開で管理の権利が戻るときも、管理者の指名と同じに扱う
         if new.now.admin != old.now.admin || (new.is_admin() && !old.is_admin()) {
-            self.needs_person()?;
+            self.needs_person(InPerson::Act)?;
         }
         self.needs_admin()?;
         self.expect(edit.expect, Object::Actor(old.clone()).item(false))?;

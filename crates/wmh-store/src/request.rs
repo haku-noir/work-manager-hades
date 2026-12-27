@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use wmh_rules::change::{Item, Warning};
 use wmh_rules::ids::{ActorId, OpId, Ulid};
 use wmh_rules::reject::{Reject, Stop};
-use wmh_rules::{Reader, Request, caller};
+use wmh_rules::{Reader, Request, changer};
 
 use crate::codec::{broken, read_reply};
 use crate::erasures::Erasure;
@@ -41,9 +41,10 @@ pub(crate) struct Key {
 }
 
 impl Key {
-    /// 操作する人と読む相手の渡し方を、規則で確かめて作る（WMH-40）
+    /// 操作する人と読む相手の渡し方を、規則で確かめて作る。送り直しにも、変更してよい渡し方のときだけ、最初の返事を
+    /// 渡す（WMH-40）
     pub fn of(view: &DbView, request: &Request, input: &Input) -> Result<Self, Stop<StoreError>> {
-        let caller = caller(view, &request.given)?;
+        let caller = changer(view, &request.given)?;
         let actor = caller.actor.map(|actor| actor.id);
         let (op, judge) = (request.op, request.decided_by);
         Ok(Self::new(op, actor, judge, &caller.reader, input))

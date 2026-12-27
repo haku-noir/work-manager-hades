@@ -524,6 +524,21 @@ fn sentence(reason: Reason) -> String {
         Reason::NeedsPersonToLink => "結んだ記録にも当てはめると書けるのは、人が判断したときだけ",
         Reason::NeedsPersonToCopy => "控えをほかの場所へ書けるのは、人が本人として行うときだけ",
         Reason::NeedsPersonForAll => "すべての本文を扱う操作は、人が本人として行うときだけできる",
+        Reason::ForProvider(what) => {
+            return format!(
+                "{}。--for にプロバイダを挙げると、人を名乗っても、本人とはみなさない。--for を付けないか、\
+                 human にして行う",
+                sentence(what.reason())
+            );
+        }
+        Reason::PersonInAiEnv => {
+            "AIに渡す環境（WMH_FOR が human でない）からは、人として変更できない。人は、WMH_FOR のない自分の\
+             端末で行う。エージェントが人の判断を記録するなら、エージェントとして名乗り、--decided-by を付ける"
+        }
+        Reason::AdminInAiEnv => {
+            "最初の管理者は人なので、AIに渡す環境（WMH_FOR が human でない）からは作れない。人が、WMH_FOR の\
+             ない自分の端末で行う"
+        }
         Reason::PermitRecorder => {
             "自分の結果への許可は、許される本人と、本人が任せた相手には記録できない"
         }
