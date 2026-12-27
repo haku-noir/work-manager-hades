@@ -414,6 +414,27 @@ fn wmh_38_a_newer_database_is_left_alone() {
 
 // ---- 変更 ----
 
+/// 操作IDは、`--dry-run` でも、`--op` を省いても、返事の `op` に入れ、標準エラーに出す（WMH-10）。二つが同じことは、
+/// 呼ぶたびに確かめている
+#[test]
+fn wmh_10_the_operation_id_is_told_without_being_given() {
+    let (place, person, _) = team();
+    let human = place.with(&[("WMH_FOR", "human")]);
+    let me = ["--as", person.as_str()];
+    let told = |own: Value| {
+        assert!(
+            own["op"].as_str().is_some_and(|own| own.len() == 26),
+            "{own}"
+        )
+    };
+    let made = human.ok("backup create", &me, None);
+    let id = made["data"]["backup"]["id"].as_str().unwrap();
+    let args = [&me[..], &["--backup", id, "--dry-run"]].concat();
+    told(human.ok("backup restore", &args, None));
+    let args = [&me[..], &["--title", "架空の題"]].concat();
+    told(human.ok("task add", &args, None));
+}
+
 #[test]
 fn wmh_10_a_resend_returns_the_first_reply() {
     let (place, person, _) = team();

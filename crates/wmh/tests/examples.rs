@@ -712,6 +712,61 @@ fn a_closed_object_is_told_like_the_example() {
     assert_eq!(got, wanted);
 }
 
+/// どこにも送れなくした問いに答えが出たことを、索引のために読む（WMH-17）。時刻と位置は選べない。
+///
+/// 例の問いは、例の世界では確定済みなので、読み始める位置の前に再開する。このため、参照には版が付く。答えと確定は
+/// 別の操作なので、確定の操作IDは例と違う
+#[test]
+fn a_judgment_on_a_closed_question_is_told_like_the_example() {
+    let place = Place::new();
+    World::full(&place);
+    let wanted = example("changes.denied-for-index");
+    let items = wanted["stdout"]["data"]["items"].as_array().unwrap();
+    let text = |at: usize, key: &str| items[at][key].as_str().unwrap();
+    let human = place.with(&[("WMH_FOR", "human")]);
+    let person = common::world::reference("U");
+    let question = text(0, "ref");
+    // 今の更新番号を指定して、問いを変える
+    let judge = |op: &str, more: &[&str], input: Option<&str>| {
+        let own = human.ok("show", &[question, "--as", &person], None);
+        let rev = own["data"]["items"][0]["rev"].to_string();
+        let args = [question, "--as", &person, "--expect", &rev];
+        human.ok(op, &[&args[..], more].concat(), input);
+    };
+    judge("question reopen", &["--reason", "見直す"], None);
+    let start = position(&place);
+    let shut = json!({"ai": {"all": "deny"}, "linked": false}).to_string();
+    let args = [question, "--as", &person, "--op", text(0, "op")];
+    human.ok("visibility", &args, Some(&shut));
+    let task = common::world::reference("T2");
+    let args = [
+        question, "--as", &person, "--to", &task, "--role", "related",
+    ];
+    human.ok("link add", &args, None);
+    let answer = ["--kind", "answer", "--text", "新しい順にする"];
+    let answer = [&answer[..], &["--op", text(1, "op")]].concat();
+    judge("question answer", &answer, None);
+    judge("question conclude", &[], Some(r#"{"choice": 1}"#));
+
+    let from = format!(":{start}");
+    let mut got = play(&place, &replaced(&wanted, &[(":416", &from)]));
+    let mut wanted = wanted["stdout"].clone();
+    // 例の参照には版がない。再開した後の版が付く
+    for own in got["data"]["items"].as_array_mut().unwrap() {
+        let at = own["ref"].as_str().unwrap().strip_suffix("@2");
+        own["ref"] = at.unwrap().to_owned().into();
+    }
+    // 確定は、答えと別の操作
+    assert_ne!(got["data"]["items"][2]["op"], got["data"]["items"][1]["op"]);
+    got["data"]["items"][2]["op"] = wanted["data"]["items"][2]["op"].clone();
+    for own in [&mut got, &mut wanted] {
+        own["data"]["position"] = Value::Null;
+        let items = own["data"]["items"].as_array_mut().unwrap();
+        items.iter_mut().for_each(|own| own["at"] = Value::Null);
+    }
+    assert_eq!(got, wanted);
+}
+
 /// 控えの後にできた版は、戻すと失われる。その後の版は、番号を飛ばさずに続く（WMH-36）
 #[test]
 fn a_version_lost_by_a_restore_matches_the_example() {
