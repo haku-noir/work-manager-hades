@@ -1,0 +1,83 @@
+{
+ "name": "backup-verify.set",
+ "op": "backup verify",
+ "about": "組の全部を確かめる。KBPは届かないので、よいかは分からない",
+ "env": {
+  "ACZ_FOR": "human"
+ },
+ "argv": [
+  "acz",
+  "backup",
+  "verify",
+  "01QAP8R1C0B5W8Y3H6N2F9J4SA",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "backup": {
+    "id": "01QAP8R1C0B5W8Y3H6N2F9J4SA",
+    "at": "2030-04-01T10:45:00.000Z",
+    "by": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+    "place": "backup/01QAP8R1C0B5W8Y3H6N2F9J4SA.sqlite3.gz",
+    "schema": 1,
+    "position": "01QAP30VM0H4N8P2C6F0Q9D7ZA:58",
+    "objects": 412,
+    "reason": "asked",
+    "threads": 6,
+    "turns": 84,
+    "products": [
+     {
+      "product": "wmh",
+      "id": "01QAP8R1C0D4G7K0N3R6V9Y2BE",
+      "at": "2030-04-01T10:45:00.000Z",
+      "position": "01QAP30VM0WSGZ9J9NX2JTGCT9:120",
+      "version": "0.1.0",
+      "minutes_apart": 0,
+      "missing": null
+     },
+     {
+      "product": "kbp",
+      "id": null,
+      "at": null,
+      "position": null,
+      "version": null,
+      "minutes_apart": null,
+      "missing": "busy"
+     }
+    ]
+   },
+   "good": true,
+   "problems": [],
+   "products": [
+    {
+     "product": "wmh",
+     "good": true,
+     "problems": [],
+     "nearest": null
+    },
+    {
+     "product": "kbp",
+     "good": null,
+     "problems": [
+      "KBPに届かないので、確かめられない"
+     ],
+     "nearest": null
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

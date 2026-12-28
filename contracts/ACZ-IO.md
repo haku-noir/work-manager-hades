@@ -25,9 +25,9 @@
 | `changes` | `--after`、`--type`、`--wait`、`--limit`（初めは200件）。`--after` を省くと、今の位置だけを返す | `position`、`items` |
 | `backup list`、`backup verify <控え>` | — | `backups`・`unusable`、`backup`・`good`・`problems` |
 | `backup create` | `--as` | `backup` |
-| `backup restore <控え>` | `--place`（ほかの場所へ写した控え）、`--dry-run`、`--accept-loss`、`--only acz`、`--as` | `backup`、`position`、`numbers`、`reapplied`、`previous_place`、`complete` と、下の項目 |
+| `backup restore <控え>` | `--place`（ほかの場所へ写した控え）、`--dry-run`、`--accept-loss`、`--only`（`wmh` `kbp` `acz` を `,` で並べる）、`--as` | `backup`、`position`、`numbers`、`reapplied`、`previous_place`、`complete` と、下の項目 |
 | `export` | `--to`（まだないフォルダ）、`--as` | `place`、`at`、`schema`、`objects`、`bytes`、`sha256` と、下の項目 |
-| `redact` | `--match -`（文字列は標準入力から）、`--dry-run`、`--count`、`--reason`、`--as`、`--accept-unreachable`、`--continues` | `found`、`erased`、`pending`、`backups_erased`、`outside` |
+| `redact` | `--match -`（文字列は標準入力から）、`--dry-run`、`--count`、`--reason`、`--as`、`--accept-unreachable`、`--continues`。`--everywhere`（3製品で消す）と、そのときだけの `--accept-unread` | `found`、`erased`、`pending`、`backups_erased`、`outside` |
 
 ### 決め足したこと
 
@@ -61,7 +61,9 @@
 - `backup` の1件には、作った訳（`reason`）、会話の数（`threads`）、応答の数（`turns`）を足す。
 - **使えない控えは、`backups` に混ぜず `unusable` に分ける。** 必ず返す項目の多くが読めないため。`verify` では、その控えの `backup` は `id` と `place` だけになる。例は `backup-list.ok`、`backup-verify.broken`。
 - `reapplicable` と `troubles` は返さない。当て直せるかは、`backup restore --dry-run` の `complete` と `unsure`（分からない訳。なければ `null`）で分かる。
-- **戻すのは、サーバーを止めてから行う。** 動いていれば `busy` で断る。3製品の組はまだないので、`--only` に書けるのは `acz` だけ。
+- **戻すのは、サーバーを止めてから行う。** 動いていれば `busy` で断る。
+- **ACZは、つないだWMHとKBPの控えも一緒に取り、組にする。** 組の番号は、ACZの控えの番号。WMHとKBPの分は、省ける項目 `products` に、WMH、KBP、ACZの順に並べる。ACZの控えしかない組では、`products` は付かず、ほかの項目も今までと同じ。形は、下の「控えの組」。
+- **組にWMHかKBPの控えがあれば、`backup restore` に `--only` が要る。** なければ、何も戻さずに `invalid_input` で断り、`next` で選び方を示す（`--dry-run` でも同じ）。黙って3製品を戻すと、戻すつもりのなかった製品の、控えの後の分が失われるため。例は `backup-restore.only-needed`。
 - `backup restore` には、次も付く。
   - `lost_threads`：控えの後に作った会話。なくなる。
   - `lost_turns`：なくなる応答の番号の範囲（`thread`、`first`、`last`）。`lost_results` は、全文が欠けているツールの結果の数。
@@ -69,6 +71,23 @@
   - `reapplied`：当て直した数。`visibility` と `redacted` のほかに、`frozen`、`push_denied`、`browsers`、`settings`、`actors`、`rewound`（取り消したTurn）。
   - `processes_left`：止めきれずに残ったプロセスの番号。試したときは付かない。
 - **`export` は、フォルダに書く。** `bytes` と `sha256` は、その中の `acz.jsonl` のもの。種類ごとの件数を `counts` に、横に写した結果と添付の数を `results` と `attachments` に、失われていて写せなかったものを `lost` に示す。`notice` は、後の消去が届かないことの知らせ。
+
+### 控えの組
+
+| 所 | `products` の1件 |
+|---|---|
+| `backup`（`create`・`list`・`verify`・`restore`） | `product`、相手の控えの `id` `at` `position` `version`、`minutes_apart`（ACZの控えから何分後に取ったか）、`missing`（取れなかったわけ。取れていれば `null`） |
+| `backup verify` の `data` | `product`、`good`、`problems`、`nearest`（組の分が使えないときに代わりになる、それより前の控え。`id` `at` `minutes_apart`。なければ `null`） |
+| `backup restore` の `data` | `product`、`state`（`tried` か `restored`）、使う控えの `backup`、`in_set`、`minutes_apart`、相手の返事の `position` `numbers` `reapplied` `previous_place` `complete`、`relink`、`accept_loss` |
+
+- `missing` は、`unavailable`（届かない）、`product_mismatch`（約束の版が合わない）、`unknown`（返事がなく、分からない）、`no_data`、`busy`、`refused`、`no_actor`（自動処理の担当がない）、`unreadable`。つないでいなかった製品は、並べない。一つが取れなくても `backup create` は成功し、`warnings` の `backup_failed` で示す。
+- **`good` が `null` なら、確かめられていない。「よい」と読まない。** `data.good` と `data.problems` は、ACZの控えのもの。
+- `in_set` が偽なら、組の分がなく、それより前の、最も近い控えで戻す。`relink` が真なら、使う控えの中に、今の利用者か自動処理の担当がいないので、戻した後につなぎ直す。`accept_loss` が真なら、その製品を戻すのに `--accept-loss` が要る。
+- 組の分が取れていない製品も、つないであれば `--only` で選べる。断る文に、前の控えで戻すことと、その時刻を示す。つないでいなかった製品、知らない名前、重なり、空は `invalid_input`。
+- 書いた順によらず、WMH、KBP、ACZの順に戻す。初めに全部を試し、一つでも通らなければ、何も戻さない。
+- 途中で止まれば `ok` は偽で、文に、戻し終えた製品と、まだの製品を示す。**同じ指定と同じ操作IDで、続きから戻す。**
+- `acz` を選ばなければ、ACZの項目は `null` になる。`backup` は、いつも組のACZの控えを示す。
+- `--place`（ほかの場所の控え）から戻せるのは、ACZだけ。組の記録があれば同じに `--only` が要り、`wmh` か `kbp` を選べば `unsupported` で断る。
 
 ### `state` の値
 
@@ -84,7 +103,7 @@
 | `type` | いつ |
 |---|---|
 | `visibility` | 値が変わった。`first_turn` に、変わった最初のTurnの番号を示す。それより前のTurnは変わっていない |
-| `redacted` | 利用者が文章を消した。`first_turn` に、消した最初のTurnの番号を示す。同じ文章は後のTurnにもあり得るので、写しを持つ側は、`first_turn` 以降のTurnから写したものを見直す |
+| `redacted` | 利用者が文章を消した。`first_turn` に、消した最初のTurnの番号を示す。同じ文章は後のTurnにもあり得るので、写しを持つ側は、`first_turn` 以降のTurnから写したものを見直す。題だけを消したときと、控えから戻した会話に、消したTurnがもうないときは `null`。そのときは、会話の全体を見直す |
 | `lost` | Threadを削除した |
 
 元の資料が厳しくなって自動で変わったものの `actor` は、WMHにつないでいるときはACZの自動処理の担当、つないでいないときは `null`。人かエージェントが変えたものには、その人を入れる。担当は、名前ではなく、参照と種別（`automation`）で見分ける。
@@ -113,6 +132,20 @@ Threadには発端がないので、`source` はいつも `null`。
 - 短い文字列では、一覧で見た件数を `--count` で渡す（約束の3章）。渡さなければ `blocked` で断る。例は `redact.count-needed`。
 - `pending` が真なら、まだ消し切れていない所がある。次の操作のときにやり直す。
 
+**`redact --everywhere`** は、つないだWMHとKBPからも消す。付けなければ、ACZの中だけを消し、返事も今までと同じ。
+
+- 順番は、WMH、KBP、ACZ。操作IDは3製品で同じ。文字列は、相手にも標準入力だけで渡し、引数、環境変数、記録、DBに残さない。
+- 返事の `products` に、製品ごとの様子を並べる。ほかの項目はACZの分だけで、**`pending` は、一つの製品でも終わっていなければ真。** 終わっていない製品は、`warnings` の `erasure_unfinished` でも示す。
+- `state` は、消したときは `done`（終わった）、`pending`（途中）、`changed`（件数が変わったので止めた）、`refused`（相手が断った）、`unknown`（返事がない）、`waiting`（まだ始めていない）。`--dry-run` では `read`、`unavailable`（読めない）、`unlinked`（つないでいない）。
+- `shown` は初めに見た件数、`count` は今の件数。`why` は、終わらないか読めないわけ。続きの `--dry-run` では、前の様子を `before` に示す。
+- `--reason` が必ず要る（WMHが求めるため）。`--count` は、`wmh=3,kbp=1,acz=5` のように製品ごとに書く。`--dry-run` の `needs_count` が真なら要る。渡せば、いつも比べる。
+- 読めない製品があれば断る。残して先に進めるなら `--accept-unread wmh,kbp` を付ける。`--dry-run` の `needs` に、要る承知（`accept_unreachable` `wmh_unread` `kbp_unread`）を並べる。
+- 続きは、同じ文字列と同じ操作IDで行う（約束の3章）。`--continues` は使えない。`outside` で前に示した場所は、落とさない。今の返事で確かめられていないものには、`earlier`（真だけ）を付ける。
+- **初めにあったものが続きで見つからなければ、終わったことにしない。** 消えたのか、文字列が違うのか、分からないため。初めに見られなかった製品も同じ。その製品は呼ばず（操作IDを使わず）、`why` と `unsure`（真だけ）を付ける。`state` は、`waiting`・`changed`・`refused` なら `waiting`、`unknown` なら `unknown` のまま。`--count` を渡しても同じ。`pending` の製品は、相手が同じ文字列かを確かめるので、呼ぶ。例は `redact.everywhere-unsure`。
+  - 同じ回の中で、先の製品を消したために0件になったものは、これに当たらない。
+  - 本当に消えていて見つからないときは、利用者が、残っているかもしれないと知ったうえで、画面で閉じる。`state` は変えず、`closed`（真だけ）を付け、`erasure_unfinished` を止める。確かめられたことにはならないので、`data.pending` は真のまま。
+- 消した後に見直せなければ `unchecked`（真だけ）、また書かれていれば、その件数を `again` に示す。
+
 ### `warnings` の記号
 
 `backup_failed`、`backup_note_failed`、`backup_note_restarted`、`restore_may_miss`、`revoke_secret`、`value_file_failed` は、WMHと同じ意味で使う。ACZだけのものは次のとおり。
@@ -120,6 +153,7 @@ Threadには発端がないので、`source` はいつも `null`。
 | 記号 | 意味 | 受けた側がすること |
 |---|---|---|
 | `title_withheld` | 題を伏せた。`hidden` にもある | — |
+| `erasure_unfinished` | `redact --everywhere` で、消し終えていない製品がある | 同じ文字列と同じ操作IDで続ける |
 | `not_checked` | `redact` で、確かめられていない所がある。作業フォルダ、読めないファイル、答えない会話、前と同じ文字列かなど | 「残っていない」と読まない |
 | `not_erased` | `redact` で、文字列があるのに消していない所がある。消した後にまた書かれた所、一時ファイル、文章ではない添付、ACZの決めた言葉と重なる所 | 文にある所を、自分で消すか、もう一度行う |
 | `still_answering` | `ref` の会話は応答中で、この後にも同じ文字列を書くことがある | 応答が終わってから、もう一度見る |

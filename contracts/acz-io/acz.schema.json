@@ -942,6 +942,26 @@
       ],
       "additionalProperties": false
      }
+    },
+    "products": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/erase_side"
+     },
+     "minItems": 1
+    },
+    "needs_count": {
+     "type": "boolean"
+    },
+    "needs": {
+     "type": "array",
+     "items": {
+      "enum": [
+       "accept_unreachable",
+       "wmh_unread",
+       "kbp_unread"
+      ]
+     }
     }
    },
    "required": [
@@ -952,6 +972,119 @@
     "pending"
    ],
    "additionalProperties": false
+  },
+  "erase_side": {
+   "type": "object",
+   "properties": {
+    "product": {
+     "$ref": "#/$defs/product"
+    },
+    "state": {
+     "enum": [
+      "done",
+      "pending",
+      "changed",
+      "refused",
+      "unknown",
+      "waiting",
+      "read",
+      "unavailable",
+      "unlinked"
+     ]
+    },
+    "shown": {
+     "anyOf": [
+      {
+       "type": "integer",
+       "minimum": 0
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "count": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "found": {
+     "type": "array",
+     "items": {
+      "type": "object"
+     }
+    },
+    "pending": {
+     "type": "boolean"
+    },
+    "backups_erased": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "remaining": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "outside": {
+     "type": "array",
+     "items": {
+      "type": "object"
+     }
+    },
+    "why": {
+     "type": "string"
+    },
+    "before": {
+     "type": "object",
+     "properties": {
+      "state": {
+       "type": "string"
+      },
+      "shown": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "minimum": 0
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "required": [
+      "shown",
+      "state"
+     ],
+     "additionalProperties": true
+    },
+    "unsure": {
+     "const": true
+    },
+    "unchecked": {
+     "const": true
+    },
+    "again": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "closed": {
+     "const": true
+    }
+   },
+   "required": [
+    "product",
+    "state"
+   ],
+   "additionalProperties": true
+  },
+  "product": {
+   "enum": [
+    "wmh",
+    "kbp",
+    "acz"
+   ]
   },
   "backup": {
    "type": "object",
@@ -996,6 +1129,13 @@
     "turns": {
      "type": "integer",
      "minimum": 0
+    },
+    "products": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/set_side"
+     },
+     "minItems": 1
     }
    },
    "required": [
@@ -1009,6 +1149,249 @@
     "schema",
     "threads",
     "turns"
+   ],
+   "additionalProperties": true
+  },
+  "set_side": {
+   "type": "object",
+   "properties": {
+    "product": {
+     "enum": [
+      "wmh",
+      "kbp"
+     ]
+    },
+    "id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "at": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/time"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "position": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "version": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "minutes_apart": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "missing": {
+     "anyOf": [
+      {
+       "enum": [
+        "unavailable",
+        "product_mismatch",
+        "unknown",
+        "no_data",
+        "busy",
+        "refused",
+        "no_actor",
+        "unreadable"
+       ]
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "at",
+    "id",
+    "minutes_apart",
+    "missing",
+    "position",
+    "product",
+    "version"
+   ],
+   "additionalProperties": true
+  },
+  "verify_side": {
+   "type": "object",
+   "properties": {
+    "product": {
+     "enum": [
+      "wmh",
+      "kbp"
+     ]
+    },
+    "good": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "problems": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "nearest": {
+     "anyOf": [
+      {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "at": {
+         "$ref": "#/$defs/time"
+        },
+        "minutes_apart": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "at",
+        "id",
+        "minutes_apart"
+       ],
+       "additionalProperties": true
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "good",
+    "nearest",
+    "problems",
+    "product"
+   ],
+   "additionalProperties": true
+  },
+  "restore_side": {
+   "type": "object",
+   "properties": {
+    "product": {
+     "enum": [
+      "wmh",
+      "kbp"
+     ]
+    },
+    "state": {
+     "enum": [
+      "tried",
+      "restored"
+     ]
+    },
+    "backup": {
+     "type": "object",
+     "properties": {
+      "id": {
+       "type": "string"
+      },
+      "at": {
+       "$ref": "#/$defs/time"
+      }
+     },
+     "required": [
+      "at",
+      "id"
+     ],
+     "additionalProperties": true
+    },
+    "in_set": {
+     "type": "boolean"
+    },
+    "minutes_apart": {
+     "type": "integer"
+    },
+    "position": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "numbers": {
+     "enum": [
+      "carried",
+      "skipped"
+     ]
+    },
+    "reapplied": {
+     "type": "object"
+    },
+    "previous_place": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "complete": {
+     "type": "boolean"
+    },
+    "relink": {
+     "type": "boolean"
+    },
+    "accept_loss": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "accept_loss",
+    "backup",
+    "complete",
+    "in_set",
+    "minutes_apart",
+    "numbers",
+    "position",
+    "previous_place",
+    "product",
+    "reapplied",
+    "relink",
+    "state"
    ],
    "additionalProperties": true
   },
@@ -1100,6 +1483,13 @@
      "items": {
       "type": "string"
      }
+    },
+    "products": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/verify_side"
+     },
+     "minItems": 1
     }
    },
    "required": [
@@ -1126,58 +1516,72 @@
      ]
     },
     "numbers": {
-     "enum": [
-      "carried",
-      "skipped"
+     "anyOf": [
+      {
+       "enum": [
+        "carried",
+        "skipped"
+       ]
+      },
+      {
+       "type": "null"
+      }
      ]
     },
     "reapplied": {
-     "type": "object",
-     "properties": {
-      "visibility": {
-       "type": "integer",
-       "minimum": 0
+     "anyOf": [
+      {
+       "type": "object",
+       "properties": {
+        "visibility": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "redacted": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "frozen": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "push_denied": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "browsers": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "settings": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "actors": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "rewound": {
+         "type": "integer",
+         "minimum": 0
+        }
+       },
+       "required": [
+        "actors",
+        "browsers",
+        "frozen",
+        "push_denied",
+        "redacted",
+        "rewound",
+        "settings",
+        "visibility"
+       ],
+       "additionalProperties": true
       },
-      "redacted": {
-       "type": "integer",
-       "minimum": 0
-      },
-      "frozen": {
-       "type": "integer",
-       "minimum": 0
-      },
-      "push_denied": {
-       "type": "integer",
-       "minimum": 0
-      },
-      "browsers": {
-       "type": "integer",
-       "minimum": 0
-      },
-      "settings": {
-       "type": "integer",
-       "minimum": 0
-      },
-      "actors": {
-       "type": "integer",
-       "minimum": 0
-      },
-      "rewound": {
-       "type": "integer",
-       "minimum": 0
+      {
+       "type": "null"
       }
-     },
-     "required": [
-      "actors",
-      "browsers",
-      "frozen",
-      "push_denied",
-      "redacted",
-      "rewound",
-      "settings",
-      "visibility"
-     ],
-     "additionalProperties": true
+     ]
     },
     "previous_place": {
      "anyOf": [
@@ -1190,54 +1594,96 @@
      ]
     },
     "complete": {
-     "type": "boolean"
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ]
     },
     "lost_threads": {
-     "type": "array",
-     "items": {
-      "$ref": "#/$defs/thread_ref"
-     }
-    },
-    "lost_turns": {
-     "type": "array",
-     "items": {
-      "type": "object",
-      "properties": {
-       "thread": {
+     "anyOf": [
+      {
+       "type": "array",
+       "items": {
         "$ref": "#/$defs/thread_ref"
-       },
-       "first": {
-        "type": "integer",
-        "minimum": 0
-       },
-       "last": {
-        "type": "integer",
-        "minimum": 0
        }
       },
-      "required": [
-       "first",
-       "last",
-       "thread"
-      ],
-      "additionalProperties": true
-     }
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "lost_turns": {
+     "anyOf": [
+      {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "thread": {
+          "$ref": "#/$defs/thread_ref"
+         },
+         "first": {
+          "type": "integer",
+          "minimum": 0
+         },
+         "last": {
+          "type": "integer",
+          "minimum": 0
+         }
+        },
+        "required": [
+         "first",
+         "last",
+         "thread"
+        ],
+        "additionalProperties": true
+       }
+      },
+      {
+       "type": "null"
+      }
+     ]
     },
     "lost_results": {
-     "type": "integer",
-     "minimum": 0
+     "anyOf": [
+      {
+       "type": "integer",
+       "minimum": 0
+      },
+      {
+       "type": "null"
+      }
+     ]
     },
     "changed": {
-     "type": "array",
-     "items": {
-      "type": "string"
-     }
+     "anyOf": [
+      {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      {
+       "type": "null"
+      }
+     ]
     },
     "repositories": {
-     "type": "array",
-     "items": {
-      "type": "string"
-     }
+     "anyOf": [
+      {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      {
+       "type": "null"
+      }
+     ]
     },
     "unsure": {
      "anyOf": [
@@ -1265,6 +1711,13 @@
       "type": "integer",
       "minimum": 0
      }
+    },
+    "products": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/restore_side"
+     },
+     "minItems": 1
     }
    },
    "required": [

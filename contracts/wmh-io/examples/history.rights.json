@@ -1,0 +1,73 @@
+{
+ "name": "history.rights",
+ "op": "history",
+ "about": "任せて、後で取り消した権利の履歴。取り消した後でも、何をだれに任せたかを、中身で返す",
+ "env": {
+  "WMH_FOR": "ai:claude"
+ },
+ "argv": [
+  "wmh",
+  "history",
+  "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "ref": "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93",
+   "events": [
+    {
+     "at": "2030-04-01T09:21:00.000Z",
+     "type": "rights",
+     "ref": "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93",
+     "actor": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "op": "01QAP47A30E5GHHCYP2PX6FJ3C",
+     "source": null,
+     "decided_by": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "from": null,
+     "to": "01QAP47A30E4A31XGP9T9R0FCK",
+     "reason": null,
+     "grant": {
+      "id": "01QAP47A30E4A31XGP9T9R0FCK",
+      "right": "plan",
+      "to": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+      "may_delegate": false,
+      "on_behalf_of": null
+     }
+    },
+    {
+     "at": "2030-04-01T10:40:00.000Z",
+     "type": "rights",
+     "ref": "wmh:task/01QAP45FG03Y9P0FDN7FXDBJ93",
+     "actor": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "op": "01QAP8QZ00ZW134S5W6WKBMAY5",
+     "source": null,
+     "decided_by": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "from": "01QAP47A30E4A31XGP9T9R0FCK",
+     "to": null,
+     "reason": "担当を替える",
+     "grant": {
+      "id": "01QAP47A30E4A31XGP9T9R0FCK",
+      "right": "plan",
+      "to": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+      "may_delegate": false,
+      "on_behalf_of": null
+     }
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

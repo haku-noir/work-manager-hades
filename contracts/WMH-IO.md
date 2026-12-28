@@ -82,6 +82,7 @@
 - 問いの版を指定すると、`answers` はその版へのものだけになる。版を省けば、全部の版の分を返す。例は `show.question-version`。
 - 答えの `evidence` は、根拠を付けたときだけある。答えを代理で記録したときは、`proxy` と `recorded_by` が付く。目標の `criteria` にも、代理で評価したときだけ、`proxy`、`recorded_by`、`op` が付く。例は `show.goal-assessed-by-proxy`。
 - `history` の `type` が `link` のとき、`field` で何の結び付きかを見分ける。依存は `dependency`、内容の元は `derived_from`、`link add・remove` で結ぶ参照は `reference`、待つ理由は `wait`。親、目標、Projectには付かない。
+- `history` の `type` が `rights` で、権利を任せたか取り消したときは、その中身を `grant` に示す。項目は `grant list` と同じ `id` `right` `to` `may_delegate` `on_behalf_of`（`answer` のほかは `null`）。**取り消した後でも同じ中身を返す。** `grant list` は今ある権利しか返さず、代理の記録を確かめる人が、何をだれに任せたかを読めないため。今も効いているかは入れない。管理者の引き取り（`grant take-over`）は、権利の番号を持たないので付かない。例は `history.rights`。
 - `changes` と `history` の、一つの操作の中での順には、決まりがない。
 - `changes` の `position` は、返した所までの位置。`more.limited` が0になるまで、その位置を `--after` に渡して読む。例は `changes.more`。
 - `links` の `match` は、`overlap`（範囲が重なる）、`whole`（箇所を付けずに全体へ結んだ）、`object`（箇所を指定せずに引いた）、`unclear`（行と見出しのように、書き方が違って比べられない）。例は `links.range`、`links.unclear`。

@@ -1,0 +1,146 @@
+{
+ "name": "backup-restore.set-tried",
+ "op": "backup restore",
+ "about": "3製品を戻す前に試す。KBPは組の分がなく、前の日の控えで戻すので、承知が要る",
+ "env": {
+  "ACZ_FOR": "human"
+ },
+ "argv": [
+  "acz",
+  "backup",
+  "restore",
+  "01QAP8R1C0B5W8Y3H6N2F9J4SA",
+  "--only",
+  "wmh,kbp,acz",
+  "--dry-run",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--op",
+  "01QAP8V5T0R6V9Y2B5E8H1M4NS",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8V5T0R6V9Y2B5E8H1M4NS",
+  "data": {
+   "backup": {
+    "id": "01QAP8R1C0B5W8Y3H6N2F9J4SA",
+    "at": "2030-04-01T10:45:00.000Z",
+    "by": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+    "place": "backup/01QAP8R1C0B5W8Y3H6N2F9J4SA.sqlite3.gz",
+    "schema": 1,
+    "position": "01QAP30VM0H4N8P2C6F0Q9D7ZA:58",
+    "objects": 412,
+    "reason": "asked",
+    "threads": 6,
+    "turns": 84,
+    "products": [
+     {
+      "product": "wmh",
+      "id": "01QAP8R1C0D4G7K0N3R6V9Y2BE",
+      "at": "2030-04-01T10:45:00.000Z",
+      "position": "01QAP30VM0WSGZ9J9NX2JTGCT9:120",
+      "version": "0.1.0",
+      "minutes_apart": 0,
+      "missing": null
+     },
+     {
+      "product": "kbp",
+      "id": null,
+      "at": null,
+      "position": null,
+      "version": null,
+      "minutes_apart": null,
+      "missing": "busy"
+     }
+    ]
+   },
+   "position": null,
+   "numbers": "carried",
+   "reapplied": {
+    "visibility": 1,
+    "redacted": 1,
+    "frozen": 0,
+    "push_denied": 1,
+    "browsers": 0,
+    "settings": 0,
+    "actors": 0,
+    "rewound": 0
+   },
+   "previous_place": null,
+   "complete": true,
+   "lost_threads": [
+    "acz:thread/01QAP30VM0K5V9C3R8N2X6J1TF"
+   ],
+   "lost_turns": [
+    {
+     "thread": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y",
+     "first": 19,
+     "last": 21
+    }
+   ],
+   "lost_results": 0,
+   "changed": [
+    "path_rules"
+   ],
+   "repositories": [],
+   "unsure": null,
+   "database": "readable",
+   "resync": true,
+   "products": [
+    {
+     "product": "wmh",
+     "state": "tried",
+     "backup": {
+      "id": "01QAP8R1C0D4G7K0N3R6V9Y2BE",
+      "at": "2030-04-01T10:45:00.000Z"
+     },
+     "in_set": true,
+     "minutes_apart": 0,
+     "position": null,
+     "numbers": "carried",
+     "reapplied": {
+      "visibility": 3,
+      "redacted": 1
+     },
+     "previous_place": null,
+     "complete": true,
+     "relink": false,
+     "accept_loss": false
+    },
+    {
+     "product": "kbp",
+     "state": "tried",
+     "backup": {
+      "id": "01QAP30VM0F6J9N2R5V8Z1C4GH",
+      "at": "2030-03-31T10:45:00.000Z"
+     },
+     "in_set": false,
+     "minutes_apart": -1440,
+     "position": null,
+     "numbers": "carried",
+     "reapplied": {
+      "visibility": 0,
+      "redacted": 0
+     },
+     "previous_place": null,
+     "complete": true,
+     "relink": false,
+     "accept_loss": true
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

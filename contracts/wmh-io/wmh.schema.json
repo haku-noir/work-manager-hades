@@ -2375,6 +2375,9 @@
         "items": {
          "type": "string"
         }
+       },
+       "grant": {
+        "$ref": "#/$defs/history_grant"
        }
       },
       "required": [
@@ -2392,6 +2395,48 @@
    "required": [
     "events",
     "ref"
+   ],
+   "additionalProperties": true
+  },
+  "history_grant": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "$ref": "#/$defs/ulid"
+    },
+    "right": {
+     "enum": [
+      "manage",
+      "plan",
+      "accept",
+      "achieve",
+      "answer",
+      "own-results"
+     ]
+    },
+    "to": {
+     "$ref": "#/$defs/actor_ref"
+    },
+    "may_delegate": {
+     "type": "boolean"
+    },
+    "on_behalf_of": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/actor_ref"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "id",
+    "may_delegate",
+    "on_behalf_of",
+    "right",
+    "to"
    ],
    "additionalProperties": true
   },

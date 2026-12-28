@@ -1,0 +1,123 @@
+{
+ "name": "redact.everywhere-look",
+ "op": "redact",
+ "about": "3製品で消す前に見る。KBPを読めないので、残して進めるなら承知が要る",
+ "env": {
+  "ACZ_FOR": "human"
+ },
+ "argv": [
+  "acz",
+  "redact",
+  "--everywhere",
+  "--match",
+  "-",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--dry-run",
+  "--op",
+  "01QAP8QZ00Q3V6Z9C2F5J8M1RT",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00Q3V6Z9C2F5J8M1RT",
+  "data": {
+   "found": [
+    {
+     "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=7",
+     "field": "utterance",
+     "count": 1
+    },
+    {
+     "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=7",
+     "field": "tool_result",
+     "count": 2
+    },
+    {
+     "ref": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=14",
+     "field": "message",
+     "count": 1
+    }
+   ],
+   "erased": false,
+   "pending": false,
+   "backups_erased": 0,
+   "outside": [
+    {
+     "kind": "provider_history",
+     "place": "claude",
+     "at": "2030-04-01T10:29:00.000Z"
+    },
+    {
+     "kind": "workspace_file",
+     "place": "写真整理アプリ: .env",
+     "at": null
+    }
+   ],
+   "needs_count": false,
+   "needs": [
+    "kbp_unread"
+   ],
+   "products": [
+    {
+     "product": "wmh",
+     "state": "read",
+     "count": 3,
+     "found": [],
+     "outside": []
+    },
+    {
+     "product": "kbp",
+     "state": "unavailable",
+     "why": "KBPに届かない"
+    },
+    {
+     "product": "acz",
+     "state": "read",
+     "count": 4,
+     "found": [
+      {
+       "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=7",
+       "field": "utterance",
+       "count": 1
+      },
+      {
+       "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=7",
+       "field": "tool_result",
+       "count": 2
+      },
+      {
+       "ref": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=14",
+       "field": "message",
+       "count": 1
+      }
+     ],
+     "outside": [
+      {
+       "kind": "provider_history",
+       "place": "claude",
+       "at": "2030-04-01T10:29:00.000Z"
+      },
+      {
+       "kind": "workspace_file",
+       "place": "写真整理アプリ: .env",
+       "at": null
+      }
+     ]
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

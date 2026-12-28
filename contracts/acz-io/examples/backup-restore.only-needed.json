@@ -1,0 +1,45 @@
+{
+ "name": "backup-restore.only-needed",
+ "op": "backup restore",
+ "about": "組にWMHの控えがあるのに、--only がない。何も戻さない",
+ "env": {
+  "ACZ_FOR": "human"
+ },
+ "argv": [
+  "acz",
+  "backup",
+  "restore",
+  "01QAP8R1C0B5W8Y3H6N2F9J4SA",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--op",
+  "01QAP8V5T0P5S8W1Z4C7F0J3MQ",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 2,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8V5T0P5S8W1Z4C7F0J3MQ",
+  "error": {
+   "code": "invalid_input",
+   "message": "この控えには、WMHの控えも入っている。何を戻すかを `--only` で選ぶ。KBPの分は取れていない。選ぶと、前の控え（2030-03-31T10:45:00.000Z）で戻す。何も戻していない",
+   "rule": null,
+   "refs": [],
+   "missing": [
+    {
+     "field": "only",
+     "message": "全部なら `--only wmh,kbp,acz`、ACZだけなら `--only acz`"
+    }
+   ],
+   "next": [
+    "backup restore --only wmh,kbp,acz",
+    "backup restore --only acz"
+   ]
+  }
+ }
+}

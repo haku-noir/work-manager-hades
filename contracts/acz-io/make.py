@@ -58,20 +58,31 @@ DEFS = {
          "source": N, "actor": MAYBE(R("actor_ref")), "op": R("ulid"), "at": R("time")})}}),
     "data_redact": obj({"found": {"type": "array", "items": obj({"ref": MAYBE(R("acz_ref")), "field": {"enum": ["title", "input", "utterance", "tool_call", "tool_result", "file_name", "note", "message", "handover", "attachment", "approval", "outside", "notice", "instructions", "setting", "reason"]}, "count": I}, None, False)},
                         "erased": B, "pending": B, "backups_erased": I,
-                        "outside": {"type": "array", "items": obj({"kind": {"enum": ["provider_history", "workspace_file", "backup_copy", "export", "broken", "unusable_backup"]}, "place": S, "at": MAYBE(R("time"))}, None, False)}}, None, False),
+                        "outside": {"type": "array", "items": obj({"kind": {"enum": ["provider_history", "workspace_file", "backup_copy", "export", "broken", "unusable_backup"]}, "place": S, "at": MAYBE(R("time"))}, None, False)}},
+                       {"products": {"type": "array", "items": R("erase_side"), "minItems": 1}, "needs_count": B, "needs": {"type": "array", "items": {"enum": ["accept_unreachable", "wmh_unread", "kbp_unread"]}}}, False),
+    "erase_side": obj({"product": R("product"), "state": {"enum": ["done", "pending", "changed", "refused", "unknown", "waiting", "read", "unavailable", "unlinked"]}},
+                      {"shown": MAYBE(I), "count": I, "found": {"type": "array", "items": {"type": "object"}}, "pending": B, "backups_erased": I, "remaining": {"type": "array", "items": S},
+                       "outside": {"type": "array", "items": {"type": "object"}}, "why": S, "before": obj({"state": S, "shown": MAYBE(I)}),
+                       "unsure": {"const": True}, "unchecked": {"const": True}, "again": I, "closed": {"const": True}}),
+    "product": {"enum": ["wmh", "kbp", "acz"]},
     "backup": obj({"id": R("ulid"), "at": R("time"), "by": MAYBE(R("actor_ref")), "place": S, "schema": I, "position": S, "objects": I,
-                   "reason": S, "threads": I, "turns": I}),
+                   "reason": S, "threads": I, "turns": I}, {"products": {"type": "array", "items": R("set_side"), "minItems": 1}}),
+    "set_side": obj({"product": {"enum": ["wmh", "kbp"]}, "id": MAYBE(S), "at": MAYBE(R("time")), "position": MAYBE(S), "version": MAYBE(S), "minutes_apart": MAYBE({"type": "integer"}),
+                     "missing": MAYBE({"enum": ["unavailable", "product_mismatch", "unknown", "no_data", "busy", "refused", "no_actor", "unreadable"]})}),
+    "verify_side": obj({"product": {"enum": ["wmh", "kbp"]}, "good": MAYBE(B), "problems": {"type": "array", "items": S}, "nearest": MAYBE(obj({"id": S, "at": R("time"), "minutes_apart": {"type": "integer"}}))}),
+    "restore_side": obj({"product": {"enum": ["wmh", "kbp"]}, "state": {"enum": ["tried", "restored"]}, "backup": obj({"id": S, "at": R("time")}), "in_set": B, "minutes_apart": {"type": "integer"},
+                         "position": MAYBE(S), "numbers": {"enum": ["carried", "skipped"]}, "reapplied": {"type": "object"}, "previous_place": MAYBE(S), "complete": B, "relink": B, "accept_loss": B}),
     "backup_unread": obj({"id": R("ulid"), "place": S}, None, False),
     "data_backup": obj({"backup": R("backup")}),
     "data_backups": obj({"backups": {"type": "array", "items": R("backup")},
                          "unusable": {"type": "array", "items": obj({"id": R("ulid"), "place": S, "problem": S})}}),
-    "data_verify": obj({"backup": {"anyOf": [R("backup"), R("backup_unread")]}, "good": B, "problems": {"type": "array", "items": S}}),
-    "data_restore": obj({"backup": R("backup"), "position": MAYBE(S), "numbers": {"enum": ["carried", "skipped"]},
-                         "reapplied": obj({k: I for k in ("visibility", "redacted", "frozen", "push_denied", "browsers", "settings", "actors", "rewound")}),
-                         "previous_place": MAYBE(S), "complete": B, "lost_threads": {"type": "array", "items": R("thread_ref")},
-                         "lost_turns": {"type": "array", "items": obj({"thread": R("thread_ref"), "first": I, "last": I})}, "lost_results": I,
-                         "changed": {"type": "array", "items": S}, "repositories": {"type": "array", "items": S}, "unsure": MAYBE(S)},
-                        {"database": {"enum": ["readable", "broken", "missing"]}, "resync": {"const": True}, "processes_left": {"type": "array", "items": I}}),
+    "data_verify": obj({"backup": {"anyOf": [R("backup"), R("backup_unread")]}, "good": B, "problems": {"type": "array", "items": S}}, {"products": {"type": "array", "items": R("verify_side"), "minItems": 1}}),
+    "data_restore": obj({"backup": R("backup"), "position": MAYBE(S), "numbers": MAYBE({"enum": ["carried", "skipped"]}),
+                         "reapplied": MAYBE(obj({k: I for k in ("visibility", "redacted", "frozen", "push_denied", "browsers", "settings", "actors", "rewound")})),
+                         "previous_place": MAYBE(S), "complete": MAYBE(B), "lost_threads": MAYBE({"type": "array", "items": R("thread_ref")}),
+                         "lost_turns": MAYBE({"type": "array", "items": obj({"thread": R("thread_ref"), "first": I, "last": I})}), "lost_results": MAYBE(I),
+                         "changed": MAYBE({"type": "array", "items": S}), "repositories": MAYBE({"type": "array", "items": S}), "unsure": MAYBE(S)},
+                        {"database": {"enum": ["readable", "broken", "missing"]}, "resync": {"const": True}, "processes_left": {"type": "array", "items": I}, "products": {"type": "array", "items": R("restore_side"), "minItems": 1}}),
     "data_export": obj({"place": S, "at": R("time"), "schema": I, "objects": I, "bytes": I, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
                         "counts": {"type": "object", "additionalProperties": I}, "results": I, "attachments": I, "lost": {"type": "array", "items": S}, "notice": S}),
 }
@@ -215,6 +226,21 @@ ex("redact.look", "redact", "消す前に、同じ文字列のある所と、消
 ex("redact.ok", "redact", "消す。控えの中も消す。プロバイダ側と作業フォルダに残るものは、一覧で知らせる", ["--match", "-", "--reason", "鍵を貼り付けていた", "--as", USER, "--op", "01QAP8QZ00M6V3H9Q2E7J5S0YD"],
    {"found": FOUND, "erased": True, "pending": False, "backups_erased": 9, "outside": STAYS},
    env="human", opid="01QAP8QZ00M6V3H9Q2E7J5S0YD", warnings=[{"code": "revoke_secret", "message": "AIに送った分は消せない。鍵は、発行した側で無効にする"}])
+SIDE = lambda name, **more: dict({"product": name}, **more)
+DONE = lambda name, count, **more: SIDE(name, **dict(dict(state="done", shown=count, count=count, found=[], pending=False, backups_erased=0, remaining=[], outside=[]), **more))
+EVERY = ["--everywhere", "--match", "-", "--as", USER]
+ex("redact.everywhere-look", "redact", "3製品で消す前に見る。KBPを読めないので、残して進めるなら承知が要る", EVERY + ["--dry-run", "--op", "01QAP8QZ00Q3V6Z9C2F5J8M1RT"],
+   {"found": FOUND, "erased": False, "pending": False, "backups_erased": 0, "outside": STAYS, "needs_count": False, "needs": ["kbp_unread"],
+    "products": [SIDE("wmh", state="read", count=3, found=[], outside=[]), SIDE("kbp", state="unavailable", why="KBPに届かない"), SIDE("acz", state="read", count=4, found=FOUND, outside=STAYS)]},
+   env="human", opid="01QAP8QZ00Q3V6Z9C2F5J8M1RT")
+ex("redact.everywhere-unfinished", "redact", "3製品で消した。KBPは読めないので残っている。同じ文字列と同じ操作IDで続ける", EVERY + ["--reason", "鍵を貼り付けていた", "--accept-unread", "kbp", "--op", "01QAP8QZ00W4A7D0G3K6N9R2VX"],
+   {"found": FOUND, "erased": True, "pending": True, "backups_erased": 9, "outside": STAYS,
+    "products": [DONE("wmh", 3, backups_erased=2), SIDE("kbp", state="waiting", shown=0, why="KBPに届かない"), DONE("acz", 4, found=FOUND, backups_erased=9, outside=STAYS)]},
+   env="human", opid="01QAP8QZ00W4A7D0G3K6N9R2VX", warnings=[{"code": "erasure_unfinished", "message": "KBP：まだ消し終えていない（KBPに届かない）。同じ文字列と `--op 01QAP8QZ00W4A7D0G3K6N9R2VX` で続ける"}])
+ex("redact.everywhere-unsure", "redact", "続きに渡した文字列が、残っているWMHで見つからない。呼ばずに残し、終わったことにしない", EVERY + ["--op", "01QAP8QZ00W4A7D0G3K6N9R2VX"],
+   {"found": FOUND, "erased": True, "pending": True, "backups_erased": 9, "outside": STAYS,
+    "products": [SIDE("wmh", state="waiting", shown=3, why="初めは3件あったが、この文字列では見つからない。違う文字列かもしれない", unsure=True), DONE("kbp", 1), DONE("acz", 4, found=FOUND, backups_erased=9, outside=STAYS)]},
+   env="human", opid="01QAP8QZ00W4A7D0G3K6N9R2VX", warnings=[{"code": "erasure_unfinished", "message": "WMH：まだ消し終えていない（初めは3件あったが、この文字列では見つからない）。正しい文字列と `--op 01QAP8QZ00W4A7D0G3K6N9R2VX` で続ける"}])
 ex("redact.outside-threads", "redact", "会話のほかの所にもある。設定のように参照のないものは、ref が null になる", ["--match", "-", "--dry-run", "--as", USER, "--op", "01QAP8QZ00T5C8Y1V4X7J2M9QE"],
    {"found": [{"ref": th(WORK, "14"), "field": "approval", "count": 1}, {"ref": None, "field": "setting", "count": 1}], "erased": False, "pending": False, "backups_erased": 0,
     "outside": [{"kind": "provider_history", "place": "claude", "at": at(10, 5)}]},
@@ -253,6 +279,25 @@ ex("backup-restore.tried", "backup restore", "戻す前に試す。何も変え�
    dict(BACK, position=None, previous_place=None, database="readable", resync=True), env="human", opid="01QAP8V5T0B7D9G2J4M6Q8S1VX")
 ex("backup-restore.cannot-reapply", "backup restore", "控えの後に消したものと、送れなくしたものの記録が、すべては分からない", [B1] + ME("01QAP8V5T0K8M1Q4S7V0Y3B6EF"),
    error=("blocked", "控えの後に消したものと、送れなくしたものを、すべては確かめられない（控えの後の記録が途切れている）。承知の上なら続けられる", ["backup restore --accept-loss"]), env="human", opid="01QAP8V5T0K8M1Q4S7V0Y3B6EF")
+WB, KB, KBP0 = "01QAP8R1C0D4G7K0N3R6V9Y2BE", "01QAP8R1C0E5H8M1Q4T7X0A3CF", "01QAP30VM0F6J9N2R5V8Z1C4GH"
+WSIDE = {"product": "wmh", "id": WB, "at": at(10, 45), "position": "01QAP30VM0WSGZ9J9NX2JTGCT9:120", "version": "0.1.0", "minutes_apart": 0, "missing": None}
+NONE = {"product": "kbp", "id": None, "at": None, "position": None, "version": None, "minutes_apart": None, "missing": "busy"}
+SET = dict(ASKED, products=[WSIDE, NONE])
+ex("backup-create.set", "backup create", "つないだWMHとKBPの控えも一緒に取る。KBPは使用中で取れなかったが、組は残す", ME("01QAP8R1C0J2M5Q8S1V4Y7B0DG"), {"backup": SET}, env="human", opid="01QAP8R1C0J2M5Q8S1V4Y7B0DG",
+   warnings=[{"code": "backup_failed", "message": "KBPの控えを取れなかった（使用中）"}])
+ex("backup-verify.set", "backup verify", "組の全部を確かめる。KBPは届かないので、よいかは分からない", [B2], {"backup": SET, "good": True, "problems": [],
+   "products": [{"product": "wmh", "good": True, "problems": [], "nearest": None}, {"product": "kbp", "good": None, "problems": ["KBPに届かないので、確かめられない"], "nearest": None}]}, env="human")
+ex("backup-restore.only-needed", "backup restore", "組にWMHの控えがあるのに、--only がない。何も戻さない", [B2] + ME("01QAP8V5T0P5S8W1Z4C7F0J3MQ"),
+   error=("invalid_input", "この控えには、WMHの控えも入っている。何を戻すかを `--only` で選ぶ。KBPの分は取れていない。選ぶと、前の控え（2030-03-31T10:45:00.000Z）で戻す。何も戻していない",
+          ["backup restore --only wmh,kbp,acz", "backup restore --only acz"]), env="human", opid="01QAP8V5T0P5S8W1Z4C7F0J3MQ", missing=[{"field": "only", "message": "全部なら `--only wmh,kbp,acz`、ACZだけなら `--only acz`"}])
+THEIRS = {"in_set": True, "minutes_apart": 0, "position": None, "numbers": "carried", "reapplied": {"visibility": 3, "redacted": 1}, "previous_place": None, "complete": True, "relink": False, "accept_loss": False}
+TRY_W = dict({"product": "wmh", "state": "tried", "backup": {"id": WB, "at": at(10, 45)}}, **THEIRS)
+TRY_K = dict({"product": "kbp", "state": "tried", "backup": {"id": KBP0, "at": "2030-03-31T10:45:00.000Z"}}, **dict(THEIRS, in_set=False, minutes_apart=-1440, reapplied={"visibility": 0, "redacted": 0}, accept_loss=True))
+ex("backup-restore.set-tried", "backup restore", "3製品を戻す前に試す。KBPは組の分がなく、前の日の控えで戻すので、承知が要る", [B2, "--only", "wmh,kbp,acz", "--dry-run"] + ME("01QAP8V5T0R6V9Y2B5E8H1M4NS"),
+   dict(BACK, backup=SET, position=None, previous_place=None, database="readable", resync=True, products=[TRY_W, TRY_K]), env="human", opid="01QAP8V5T0R6V9Y2B5E8H1M4NS")
+ONLY_W = dict(TRY_W, state="restored", position="01QAP8V5T0WS4X7A0D3G6K9PRT:120", previous_place="backups/wmh-20300401-1140.sqlite3")
+ex("backup-restore.set-without-acz", "backup restore", "WMHだけを戻す。ACZの項目は null になる", [B2, "--only", "wmh"] + ME("01QAP8V5T0T8X1A4D7G0K3N6QV"),
+   dict({k: None for k in BACK}, backup=SET, products=[ONLY_W]), env="human", opid="01QAP8V5T0T8X1A4D7G0K3N6QV")
 ex("export.ok", "export", "すべての会話と設定を、新しいフォルダに書き出す。bytes と sha256 は、その中の acz.jsonl のもの", ["--to", "外付けの保存場所/acz-20300401"] + ME("01QAP8W2J0C4F7H0K3N6R9T2WZ"),
    {"place": "外付けの保存場所/acz-20300401", "at": at(10, 50), "schema": 1, "objects": 412, "bytes": 268114, "sha256": "cd" * 32,
     "counts": {"thread": 6, "turn": 84, "profile": 4}, "results": 3, "attachments": 1, "lost": [],

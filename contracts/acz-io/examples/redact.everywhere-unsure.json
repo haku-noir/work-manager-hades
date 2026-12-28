@@ -1,0 +1,133 @@
+{
+ "name": "redact.everywhere-unsure",
+ "op": "redact",
+ "about": "続きに渡した文字列が、残っているWMHで見つからない。呼ばずに残し、終わったことにしない",
+ "env": {
+  "ACZ_FOR": "human"
+ },
+ "argv": [
+  "acz",
+  "redact",
+  "--everywhere",
+  "--match",
+  "-",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--op",
+  "01QAP8QZ00W4A7D0G3K6N9R2VX",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00W4A7D0G3K6N9R2VX",
+  "data": {
+   "found": [
+    {
+     "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=7",
+     "field": "utterance",
+     "count": 1
+    },
+    {
+     "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=7",
+     "field": "tool_result",
+     "count": 2
+    },
+    {
+     "ref": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=14",
+     "field": "message",
+     "count": 1
+    }
+   ],
+   "erased": true,
+   "pending": true,
+   "backups_erased": 9,
+   "outside": [
+    {
+     "kind": "provider_history",
+     "place": "claude",
+     "at": "2030-04-01T10:29:00.000Z"
+    },
+    {
+     "kind": "workspace_file",
+     "place": "写真整理アプリ: .env",
+     "at": null
+    }
+   ],
+   "products": [
+    {
+     "product": "wmh",
+     "state": "waiting",
+     "shown": 3,
+     "why": "初めは3件あったが、この文字列では見つからない。違う文字列かもしれない",
+     "unsure": true
+    },
+    {
+     "product": "kbp",
+     "state": "done",
+     "shown": 1,
+     "count": 1,
+     "found": [],
+     "pending": false,
+     "backups_erased": 0,
+     "remaining": [],
+     "outside": []
+    },
+    {
+     "product": "acz",
+     "state": "done",
+     "shown": 4,
+     "count": 4,
+     "found": [
+      {
+       "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=7",
+       "field": "utterance",
+       "count": 1
+      },
+      {
+       "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=7",
+       "field": "tool_result",
+       "count": 2
+      },
+      {
+       "ref": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=14",
+       "field": "message",
+       "count": 1
+      }
+     ],
+     "pending": false,
+     "backups_erased": 9,
+     "remaining": [],
+     "outside": [
+      {
+       "kind": "provider_history",
+       "place": "claude",
+       "at": "2030-04-01T10:29:00.000Z"
+      },
+      {
+       "kind": "workspace_file",
+       "place": "写真整理アプリ: .env",
+       "at": null
+      }
+     ]
+    }
+   ]
+  },
+  "warnings": [
+   {
+    "code": "erasure_unfinished",
+    "message": "WMH：まだ消し終えていない（初めは3件あったが、この文字列では見つからない）。正しい文字列と `--op 01QAP8QZ00W4A7D0G3K6N9R2VX` で続ける"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}
