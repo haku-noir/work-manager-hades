@@ -151,7 +151,7 @@ fn shows(view: &DbView, reader: &Reader, kind: EventKind, obj: Obj) -> Result<Sh
         );
     Ok(match (kind, view.object(obj)?) {
         // 控えから戻して、対象が失われていることもある
-        (EventKind::Redacted, _) | (EventKind::Visibility, Some(_)) => Shown::All,
+        (EventKind::Redacted | EventKind::Visibility, _) => Shown::All,
         (_, Some(object)) if audience_of(view, &object)?.readable(reader) => Shown::All,
         (_, Some(object)) if judged => Shown::Except(object.made().op),
         (_, Some(_)) => Shown::Nothing,
