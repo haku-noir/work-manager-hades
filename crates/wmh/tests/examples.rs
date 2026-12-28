@@ -79,7 +79,7 @@ fn even(mut reply: Value) -> Value {
 
 /// 絞り込んで読むので、`withheld` を `null` にする例（WMH-17）。例では、まだ0になっているものがある。ここに挙げた
 /// 例は、0でも `null` でも、返事が `null` であることを確かめる
-const NARROWED: [&str; 9] = [
+const NARROWED: [&str; 10] = [
     // --state
     "list.already-limited",
     "list.paged",
@@ -92,6 +92,7 @@ const NARROWED: [&str; 9] = [
     "grant-list.ok",
     // --type
     "changes.acceptance",
+    "changes.after-restore",
     "changes.visibility",
 ];
 
@@ -753,6 +754,66 @@ fn a_judgment_on_a_closed_question_is_told_like_the_example() {
     let from = format!(":{start}");
     let mut got = play(&place, &replaced(&wanted, &[(":416", &from)]));
     let mut wanted = wanted["stdout"].clone();
+    for own in [&mut got, &mut wanted] {
+        own["data"]["position"] = Value::Null;
+        let items = own["data"]["items"].as_array_mut().unwrap();
+        items.iter_mut().for_each(|own| own["at"] = Value::Null);
+    }
+    assert_eq!(got, wanted);
+}
+
+/// 控えの後に作って、消した文書と厳しくした文書は、戻すと失われ、参照だけが出る（WMH-17、37）。文書の参照、位置、
+/// 時刻は選べない。消した件の時刻は、戻した時ではなく、消した時。
+///
+/// 例の世界では、60分に人が報告 R8 の公開範囲を緩めている。初めから読むと、この1件も返るが、例にはない
+#[test]
+fn a_change_of_a_lost_object_after_a_restore_matches_the_example() {
+    let place = Place::new();
+    World::full(&place);
+    let wanted = example("changes.after-restore");
+    let items = wanted["stdout"]["data"]["items"].as_array().unwrap();
+    let text = |at: usize, key: &str| items[at][key].as_str().unwrap();
+    let human = place.with(&[("WMH_FOR", "human")]);
+    let person = common::world::reference("U");
+    let by = ["--as", person.as_str()];
+    let made = human.ok("backup create", &by, None);
+    let backup = made["data"]["backup"]["id"].as_str().unwrap();
+    let doc = json!({"title": "控えの後の文書", "body": "控えの後の本文"});
+    let [erased, closed] = [(); 2].map(|()| human.make("doc add", &by, doc.clone()));
+    let target = format!("{erased}@1");
+    let args = ["--target", &target, "--reason", "誤って書いた"];
+    let args = [&args[..], &by[..], &["--op", text(0, "op")]].concat();
+    human.ok("redact", &args, None);
+    let shut = json!({"ai": {"all": "deny"}, "linked": false}).to_string();
+    let args = [&[closed.as_str()], &by[..]].concat();
+    human.ok("visibility", &args, Some(&shut));
+    let start = format!("{}:0", common::world::GENERATION);
+    let args = [&by[..], &["--type", "redacted", "--after", &start]].concat();
+    let told = human.ok("changes", &args, None);
+    let erased_at = told["data"]["items"].as_array().unwrap().last().unwrap()["at"].clone();
+
+    // 戻した件の操作IDは、戻す操作のもの
+    let args = [&by[..], &["--backup", backup, "--op", text(1, "op")]].concat();
+    human.ok("backup restore", &args, None);
+    let now = human.ok("changes", &by, None);
+    let now = now["data"]["position"].as_str().unwrap();
+    let generation = now.split_once(':').unwrap().0;
+
+    // 例の世代と、例の文書の参照を、ここでのものに替える
+    let old = wanted["stdout"]["data"]["position"].as_str().unwrap();
+    let old = old.split_once(':').unwrap().0;
+    let docs = [0, 1].map(|at| text(at, "ref").split('@').next().unwrap());
+    let pairs = [(old, generation), (docs[0], &erased), (docs[1], &closed)];
+    let wanted = replaced(&wanted, &pairs);
+    let mut got = play(&place, &wanted);
+    let loosened = got["data"]["items"].as_array_mut().unwrap().remove(0);
+    let report = common::world::reference("R8");
+    assert_eq!(
+        (&loosened["ref"], &loosened["type"]),
+        (&json!(report), &json!("visibility"))
+    );
+    assert_eq!(got["data"]["items"][0]["at"], erased_at);
+    let mut wanted = narrowed(wanted)["stdout"].clone();
     for own in [&mut got, &mut wanted] {
         own["data"]["position"] = Value::Null;
         let items = own["data"]["items"].as_array_mut().unwrap();
