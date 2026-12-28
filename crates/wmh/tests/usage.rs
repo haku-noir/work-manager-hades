@@ -4262,6 +4262,41 @@ fn wmh_17_37_a_closing_of_a_lost_object_reaches_everyone() {
     );
 }
 
+/// WMH-10、37。済んだ操作IDで戻しを試すと、同じ入力なら最初の返事を返し、違う入力なら断る。どちらも何も変えない
+#[test]
+fn wmh_10_37_a_done_restore_tried_again_gives_the_first_reply() {
+    let (place, person, _) = team();
+    let human = place.with(&HUMAN);
+    let by = ["--as", person.as_str()];
+    let backup = || human.ok("backup create", &by, None)["data"]["backup"]["id"].take();
+    let [first, second] = [backup(), backup()];
+    let args = [&by[..], &["--backup", first.as_str().unwrap(), "--op", OP]].concat();
+    let done = human.ok("backup restore", &args, None);
+    assert!(done["data"]["position"].is_string(), "{done}");
+    let position = || human.ok("changes", &by, None)["data"]["position"].take();
+    let before = position();
+
+    let dry = [&args[..], &["--dry-run"]].concat();
+    assert_eq!(human.ok("backup restore", &dry, None), done);
+    // 控えが違っても、`--accept-loss` を足しただけでも、違う入力
+    let second = [
+        &by[..],
+        &[
+            "--backup",
+            second.as_str().unwrap(),
+            "--op",
+            OP,
+            "--dry-run",
+        ],
+    ]
+    .concat();
+    let loss = [&args[..], &["--accept-loss", "--dry-run"]].concat();
+    for other in [second, loss] {
+        human.refused("backup restore", &other, None, "op_mismatch");
+    }
+    assert_eq!(position(), before);
+}
+
 /// WMH-37、41。試すと、戻したときと同じ形で、どの控えに戻り、何を当て直すかを返す。まだ決まらないものは
 /// `null`。人の権利と、断り方も、戻すときと同じ。DBも控えも記録も、何も変えない
 #[test]

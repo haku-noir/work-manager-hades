@@ -933,7 +933,11 @@ impl World {
                     linked: None,
                     reason: None,
                 };
-                self.plain("U", 60, Op::Visibility(loosen));
+                let with = With {
+                    op: Some("h-loosen-R8"),
+                    ..With::default()
+                };
+                self.act("U", 60, with, &Wanted::default(), Op::Visibility(loosen));
             }
             // 下のT9を作った後で、実行する。番号は、題を直さなくても合う
             "T9" => self.run("E6"),

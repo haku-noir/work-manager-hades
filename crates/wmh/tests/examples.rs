@@ -762,10 +762,9 @@ fn a_judgment_on_a_closed_question_is_told_like_the_example() {
     assert_eq!(got, wanted);
 }
 
-/// 控えの後に作って、消した文書と厳しくした文書は、戻すと失われ、参照だけが出る（WMH-17、37）。文書の参照、位置、
-/// 時刻は選べない。消した件の時刻は、戻した時ではなく、消した時。
-///
-/// 例の世界では、60分に人が報告 R8 の公開範囲を緩めている。初めから読むと、この1件も返るが、例にはない
+/// 控えの後に作って、消した文書と厳しくした文書は、戻すと失われ、参照だけが出る（WMH-17、37）。控えより前の、
+/// 公開範囲の変化も一緒に返る。文書の参照、位置、失われた2件の時刻は選べない。消した件の時刻は、戻した時ではなく、
+/// 消した時
 #[test]
 fn a_change_of_a_lost_object_after_a_restore_matches_the_example() {
     let place = Place::new();
@@ -782,7 +781,7 @@ fn a_change_of_a_lost_object_after_a_restore_matches_the_example() {
     let [erased, closed] = [(); 2].map(|()| human.make("doc add", &by, doc.clone()));
     let target = format!("{erased}@1");
     let args = ["--target", &target, "--reason", "誤って書いた"];
-    let args = [&args[..], &by[..], &["--op", text(0, "op")]].concat();
+    let args = [&args[..], &by[..], &["--op", text(1, "op")]].concat();
     human.ok("redact", &args, None);
     let shut = json!({"ai": {"all": "deny"}, "linked": false}).to_string();
     let args = [&[closed.as_str()], &by[..]].concat();
@@ -793,7 +792,7 @@ fn a_change_of_a_lost_object_after_a_restore_matches_the_example() {
     let erased_at = told["data"]["items"].as_array().unwrap().last().unwrap()["at"].clone();
 
     // 戻した件の操作IDは、戻す操作のもの
-    let args = [&by[..], &["--backup", backup, "--op", text(1, "op")]].concat();
+    let args = [&by[..], &["--backup", backup, "--op", text(2, "op")]].concat();
     human.ok("backup restore", &args, None);
     let now = human.ok("changes", &by, None);
     let now = now["data"]["position"].as_str().unwrap();
@@ -802,22 +801,18 @@ fn a_change_of_a_lost_object_after_a_restore_matches_the_example() {
     // 例の世代と、例の文書の参照を、ここでのものに替える
     let old = wanted["stdout"]["data"]["position"].as_str().unwrap();
     let old = old.split_once(':').unwrap().0;
-    let docs = [0, 1].map(|at| text(at, "ref").split('@').next().unwrap());
+    let docs = [1, 2].map(|at| text(at, "ref").split('@').next().unwrap());
     let pairs = [(old, generation), (docs[0], &erased), (docs[1], &closed)];
     let wanted = replaced(&wanted, &pairs);
     let mut got = play(&place, &wanted);
-    let loosened = got["data"]["items"].as_array_mut().unwrap().remove(0);
-    let report = common::world::reference("R8");
-    assert_eq!(
-        (&loosened["ref"], &loosened["type"]),
-        (&json!(report), &json!("visibility"))
-    );
-    assert_eq!(got["data"]["items"][0]["at"], erased_at);
+    assert_eq!(got["data"]["items"][1]["at"], erased_at);
     let mut wanted = narrowed(wanted)["stdout"].clone();
     for own in [&mut got, &mut wanted] {
         own["data"]["position"] = Value::Null;
         let items = own["data"]["items"].as_array_mut().unwrap();
-        items.iter_mut().for_each(|own| own["at"] = Value::Null);
+        items[1..]
+            .iter_mut()
+            .for_each(|own| own["at"] = Value::Null);
     }
     assert_eq!(got, wanted);
 }
