@@ -4,7 +4,7 @@
  "about": "エージェントが担当を足そうとした",
  "env": {
   "KBP_FOR": "ai:claude",
-  "KBP_ACTOR": "name:利用者"
+  "KBP_ACTOR": "name:架空の担当"
  },
  "argv": [
   "kbp",

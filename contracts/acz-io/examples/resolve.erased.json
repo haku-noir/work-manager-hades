@@ -1,0 +1,57 @@
+{
+ "name": "resolve.erased",
+ "op": "resolve",
+ "about": "利用者が削除した会話。題は返さず、削除した時の値だけを、索引と人に返す。使う側は、前に確かめた値と厳しい方を使う",
+ "env": {
+  "ACZ_FOR": "index"
+ },
+ "argv": [
+  "acz",
+  "resolve",
+  "acz:thread/01QAP30VM0GQ6T1MZB0W4K7E2D#turn=3",
+  "acz:thread/01QAP30VM0GQ6T1MZB0W4K7E2D#turn=4",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "acz:thread/01QAP30VM0GQ6T1MZB0W4K7E2D#turn=3",
+     "status": "lost",
+     "ai": {
+      "all": "allow",
+      "except": {}
+     },
+     "external": "none",
+     "note": "利用者が削除した"
+    },
+    {
+     "ref": "acz:thread/01QAP30VM0GQ6T1MZB0W4K7E2D#turn=4",
+     "status": "lost",
+     "ai": {
+      "all": "allow",
+      "except": {
+       "codex": "deny"
+      }
+     },
+     "external": "none",
+     "note": "利用者が削除した"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

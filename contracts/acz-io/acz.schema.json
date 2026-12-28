@@ -465,6 +465,35 @@
    ],
    "additionalProperties": false
   },
+  "item_erased": {
+   "type": "object",
+   "properties": {
+    "ref": {
+     "$ref": "#/$defs/acz_ref"
+    },
+    "status": {
+     "const": "lost"
+    },
+    "ai": {
+     "$ref": "#/$defs/ai"
+    },
+    "external": {
+     "$ref": "#/$defs/external"
+    },
+    "note": {
+     "type": "string",
+     "maxLength": 240,
+     "pattern": "^[^\\n\\r]*$"
+    }
+   },
+   "required": [
+    "ai",
+    "external",
+    "ref",
+    "status"
+   ],
+   "additionalProperties": false
+  },
   "item": {
    "anyOf": [
     {
@@ -472,6 +501,9 @@
     },
     {
      "$ref": "#/$defs/item_lost"
+    },
+    {
+     "$ref": "#/$defs/item_erased"
     },
     {
      "$ref": "#/$defs/item_closed"

@@ -41,7 +41,8 @@ DEFS = {
                    {"turns": {"type": "array", "items": R("turn_mark")}, "actor": MAYBE(R("actor_ref")), "hidden": HIDDEN}),
     "item_closed": obj({"ref": R("any_ref"), "status": {"enum": ["not_found", "withheld", "foreign", "unavailable"]}}, None, False),
     "item_lost": obj({"ref": R("acz_ref"), "status": {"const": "lost"}}, {"note": LINE(240)}, False),
-    "item": {"anyOf": [R("item_ok"), R("item_lost"), R("item_closed")]},
+    "item_erased": obj({"ref": R("acz_ref"), "status": {"const": "lost"}, "ai": R("ai"), "external": R("external")}, {"note": LINE(240)}, False),
+    "item": {"anyOf": [R("item_ok"), R("item_lost"), R("item_erased"), R("item_closed")]},
     "speaker": obj({"kind": {"enum": ["person", "agent", "thread", "system"]}}, {"name": S, "actor": MAYBE(R("actor_ref")), "thread": R("thread_ref"), "message": R("acz_ref")}, False),
     "utterance": obj({"no": {"type": "integer", "minimum": 1}, "at": R("time"), "speaker": R("speaker"), "text": S, "masked": I}, None, False),
     "turn_ok": obj({"no": {"type": "integer", "minimum": 1}, "status": {"enum": ["ok", "undone"]}, "state": TURN, "ai": R("ai"),
@@ -150,6 +151,9 @@ NO_TITLE = {"code": "title_withheld", "message": "題は、送れないTurnを�
 ex("resolve.title-hidden", "resolve", "Turnは送れるが、会話の題は、全部のTurnを合わせた値に従うので送れない。題を種類の名前に替え、hidden に示す", [th(LEAD, "4")],
    {"items": [item(th(LEAD, "4"), "会話", "completed", when=at(9, 26), actor=A_LEAD, turns=[mark(4)], hidden=["title"])]}, env="ai:codex",
    warnings=[dict(NO_TITLE, ref=th(LEAD, "4"))])
+ex("resolve.erased", "resolve", "利用者が削除した会話。題は返さず、削除した時の値だけを、索引と人に返す。使う側は、前に確かめた値と厳しい方を使う", [th(GONE, "3"), th(GONE, "4")],
+   {"items": [{"ref": th(GONE, "3"), "status": "lost", "ai": ALLOW, "external": "none", "note": "利用者が削除した"},
+              {"ref": th(GONE, "4"), "status": "lost", "ai": NOCODEX, "external": "none", "note": "利用者が削除した"}]}, env="index")
 ex("resolve.lost-turn", "resolve", "控えから戻して失われたTurn。値も一緒に失われたので、題も値も返さない。使う側は、前に確かめた値を使う。戻した後のTurnは、ずっと大きい番号になる", [th(LEAD, "19"), th(LEAD, "1019")],
    {"items": [{"ref": th(LEAD, "19"), "status": "lost", "note": "控えから戻したときに失われた"},
               item(th(LEAD, "1019"), "撮った日で並べ替える", "completed", NOCODEX, when=at(12, 5), actor=A_LEAD, turns=[mark(1019, ai=NOCODEX)])]})

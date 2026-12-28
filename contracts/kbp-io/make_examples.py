@@ -671,7 +671,7 @@ ex("redact.look", "redact", "消す前に、同じ文字列のある所を一覧
 ex("redact.ok", "redact", "本文、写し、索引、KBPの控えから消す。ほかの場所のものと、その文章が書かれた会話は、一覧で知らせる", ["--match", "-", "--reason", "鍵を貼り付けていた"], {"found": spots, "erased": True, "pending": False,
    "backups_erased": 7, "outside": outside}, who="U", reader="human", warnings=[("revoke_secret", "AIに送った分は消えない。鍵そのものを無効にしてください")])
 ex("redact.pending", "redact", "使用中で直せない控えがある。本文は消したが、残っている場所を remaining に示す。次の操作でやり直す", ["--match", "-", "--reason", "鍵を貼り付けていた"], {"found": spots, "erased": True, "pending": True,
-   "backups_erased": 6, "outside": outside, "remaining": ["控え kbp-20300401-0930.sqlite3（使用中）"]}, who="U", reader="human", warnings=[("revoke_secret", "AIに送った分は消えない。鍵そのものを無効にしてください")])
+   "backups_erased": 6, "outside": outside, "remaining": ["backups/kbp-20300401-0930.sqlite3"]}, who="U", reader="human", warnings=[("revoke_secret", "AIに送った分は消えない。鍵そのものを無効にしてください")])
 ex("redact.count-needed", "redact", "短い文字列を、件数を確かめずに消そうとした。何も消さない", ["--match", "-", "--reason", "暗証の番号を書いていた"], error=err("blocked",
    "短い文字列なので、消す前に件数を確かめる。今は2件に当たる。--dry-run で見て、--count で渡す", rule="KBP-21", next=["redact --dry-run"]), who="U", reader="human")
 ex("redact.op-mismatch", "redact", "消した後に、同じ文字列がまた書かれた。同じ操作IDで送り直しても、消さない", ["--match", "-", "--reason", "鍵を貼り付けていた"], error=err("op_mismatch",
@@ -690,7 +690,7 @@ alone, auto = "name:利用者", "name:ACZの自動処理"
 ex("actor-add.automation", "actor add", "KBPだけを使う領域で、利用者が、索引のために読む自動処理の担当を足す", [], {"items": [{"ref": auto, "state": "active", "version": None, "rev": None, "made": True}]}, who=alone, reader="human",
    given={"name": "ACZの自動処理", "kind": "automation"})
 ex("actor-add.taken", "actor add", "同じ名前の担当がもういる", [], error=err("blocked", "同じ担当がもういる", rule="KBP-40"), who=alone, reader="human", given={"name": "ACZの自動処理", "kind": "automation"})
-ex("actor-add.agent", "actor add", "エージェントが担当を足そうとした", [], error=err("needs_person", "人が本人として行うときだけできる"), who=alone, given={"name": "別の担当", "kind": "agent"})
+ex("actor-add.agent", "actor add", "エージェントが担当を足そうとした", [], error=err("needs_person", "人が本人として行うときだけできる"), who="name:架空の担当", given={"name": "別の担当", "kind": "agent"})
 ex("actor-list.alone", "actor list", "KBPだけを使う領域の担当。automation は、WMHを読むときに使う担当か", [], {"items": [{"ref": alone, "actor_kind": "person", "linked_to": None, "automation": False},
    {"ref": auto, "actor_kind": "automation", "linked_to": None, "automation": False}]}, who=alone, reader="human")
 ex("actor-link.first", "actor link", "後からWMHにつなぐ。最初は、利用者が自分の名前を自分のWMHの担当に結び、WMHを読む自動処理の担当も渡す", [], {"items": [{"ref": alone, "state": "active", "version": None, "rev": None, "made": False},
