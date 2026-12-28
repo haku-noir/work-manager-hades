@@ -138,8 +138,8 @@ defs.update({
     "data_backup": obj({"backup": ref("backup")}),
     "data_backups": obj({"backups": arr(ref("backup"))}),
     "data_verify": obj({"backup": ref("backup"), "good": B, "problems": arr(S)}),
-    "data_restore": obj({"backup": ref("backup"), "position": S, "numbers": enum("carried", "skipped"), "reapplied": obj({"visibility": N, "redacted": N}),
-                         "previous_place": null(S)}),
+    "data_restore": obj({"backup": ref("backup"), "position": null(S), "numbers": enum("carried", "skipped"), "reapplied": obj({"visibility": N, "redacted": N}),
+                         "previous_place": null(S)}, {"database": enum("readable", "broken", "missing"), "resync": {"const": True}}),
     "data_export": obj({"place": S, "at": ref("time"), "schema": N, "objects": N, "bytes": N, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}),
     # ---- 変化（WMHと同じ形） ----
     "data_changes": obj({"position": {"type": "string", "pattern": "^%s:[0-9]+$" % ULID}, "items": arr(obj({

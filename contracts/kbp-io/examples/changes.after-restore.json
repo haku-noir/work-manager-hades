@@ -1,0 +1,55 @@
+{
+ "name": "changes.after-restore",
+ "op": "changes",
+ "about": "控えから戻した後に、初めから読む。控えの後に作って、消したものと厳しくしたものは、もう開けないが、参照だけが出る",
+ "env": {
+  "KBP_FOR": "index",
+  "KBP_ACTOR": "wmh:actor/01QAP386009DMAPE27ZVD7TV32"
+ },
+ "argv": [
+  "kbp",
+  "changes",
+  "--after",
+  "01QAP8QZ00Z9EXTKHHWNB2ME8J:0",
+  "--type",
+  "redacted,visibility",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "position": "01QAP8QZ00Z9EXTKHHWNB2ME8J:114",
+   "items": [
+    {
+     "ref": "kbp:knowledge/01QAP8QZ00F7GYYMP8TE468D6E@1",
+     "type": "redacted",
+     "source": null,
+     "actor": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "op": "01QAP8QZ00HHN680MW5HN7W1A7",
+     "at": "2030-04-01T10:40:00.000Z"
+    },
+    {
+     "ref": "kbp:knowledge/01QAP8QZ001XD2JMD6Y5HRFVEP@1",
+     "type": "visibility",
+     "source": null,
+     "actor": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "op": "01QAP8QZ002GXD27695ZBFCPD4",
+     "at": "2030-04-01T10:40:00.000Z"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": null,
+   "next": null
+  }
+ }
+}

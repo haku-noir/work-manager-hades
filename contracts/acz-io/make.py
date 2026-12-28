@@ -217,6 +217,10 @@ ex("changes.limited", "changes", "上限で切れたとき。position は、返�
 ex("changes.wait-timeout", "changes", "待っても変化がなかった", ["--after", GEN + ":57", "--wait", "30"], {"position": GEN + ":57", "items": []}, env="index")
 ex("changes.resync", "changes", "控えから戻した後。全体を読み直す", ["--after", OLDGEN + ":41"],
    error=("resync", "渡された位置は、控えから戻す前のもの。全体を読み直してください", ["resolve", "changes"]), env="index")
+ex("changes.after-restore", "changes", "控えから戻した後に、初めから読む。控えの後のTurnか会話の分は、番号を示せないので、first_turn が null になる", ["--after", "01QAP8V5T0X2K7M4C9R1H6W3ZE:0", "--type", "redacted,visibility"],
+   {"position": "01QAP8V5T0X2K7M4C9R1H6W3ZE:62", "items": [
+       {"ref": th(LEAD), "type": "redacted", "first_turn": None, "source": None, "actor": USER, "op": "01QAP8QZ00M6V3H9Q2E7J5S0YD", "at": at(10, 41)},
+       {"ref": th(PLAIN), "type": "visibility", "first_turn": None, "source": None, "actor": USER, "op": "01QAP7QH50X8D2J6C0V4P9S3EG", "at": at(10, 22)}]}, env="index", more=(0, None, None))
 
 FOUND = [{"ref": th(LEAD, "7"), "field": "utterance", "count": 1}, {"ref": th(LEAD, "7"), "field": "tool_result", "count": 2},
          {"ref": th(WORK, "14"), "field": "message", "count": 1}]

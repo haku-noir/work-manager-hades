@@ -99,7 +99,7 @@
 
 ### `changes` の種類
 
-形と読み方は、WMHの `changes` と同じ。`source` は、対象の発端。変更案なら、書いた会話が分かる。この件には題も文も値もないので、`source` を返すかは、`index` で読むときも、発端の `ai` だけで決める。会話の `external` はいつも `none` なので、`external` も比べると、いつも伏せることになるため。例は `changes.ok`。
+形と読み方は、WMHの `changes` と同じ。控えから戻して、対象ごと失われたものの消去と、厳しくしたことも、参照だけで出る（例は `changes.after-restore`）。`source` は、対象の発端。変更案なら、書いた会話が分かる。この件には題も文も値もないので、`source` を返すかは、`index` で読むときも、発端の `ai` だけで決める。会話の `external` はいつも `none` なので、`external` も比べると、いつも伏せることになるため。例は `changes.ok`。
 
 | `type` | いつ |
 |---|---|
@@ -178,7 +178,7 @@
 - `init` に渡した管理者がWMHにいなければ `not_found`、活動を終えていれば `not_permitted`、渡した自動処理の担当でWMHを読めなければ `invalid_input` で断る（例は `init.admin-unknown`、`init.automation-is-agent`）。
 - 代わりに記録できるのは、エージェントだけ。人が別の人の代わりに記録しようとすれば `not_permitted` で断る。`why` が `hidden_high_impact` の変更案は、差し戻しと却下も代わりに記録できない（約束の3章。例は `proposal-reject.proxy-hidden`）。伏せたエージェントが、利用者への問いを消せないようにするため。人は、採用（元に戻す）か却下（伏せたまま）で終える。差し戻しは使えず、`blocked` で断る。待っているこの変更案は、知識ごとに一つだけで、決める前にまた伏せられたら、新しい版になる。決めた後に伏せられたら、別の変更案ができる。
 - 変更案の更新番号は、対象の知識の公開範囲が緩んだときも1つ上がる。見た後に、狭まる所が増えることがあるため。古い番号を `--expect` に渡した採用と却下は `conflict` になる。
-- `init`、`backup`、`export` の形は、WMHと同じ。`backup` の `by` は作り手で、自動なら `null`。`export` は人だけが使える。
+- `init`、`backup`、`export` の形は、WMHと同じ。`backup restore` の `--dry-run` も同じで、`position` と `previous_place` を `null` にし、`database` と `resync` を付ける（例は `backup-restore.tried`）。済んだ操作を試したときの返し方も、WMHと同じ。`backup` の `by` は作り手で、自動なら `null`。`export` は人だけが使える。
 - 控えを作る間と、控えから戻す間は、ほかの変更を待たせ、上限を過ぎたら `busy` で断る（例は `capture.busy`）。
 
 ## 4　会話の値のファイル

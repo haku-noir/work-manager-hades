@@ -1,0 +1,56 @@
+{
+ "name": "changes.after-restore",
+ "op": "changes",
+ "about": "控えから戻した後に、初めから読む。控えの後に作って、消したものと厳しくしたものは、もう開けないが、参照だけが出る",
+ "env": {
+  "WMH_FOR": "index"
+ },
+ "argv": [
+  "wmh",
+  "changes",
+  "--after",
+  "01QAP30VM09JYV99AG1JR64RTE:0",
+  "--type",
+  "redacted,visibility",
+  "--as",
+  "wmh:actor/01QAP386009DMAPE27ZVD7TV32",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "position": "01QAP30VM09JYV99AG1JR64RTE:414",
+   "items": [
+    {
+     "ref": "wmh:doc/01QAP85N20CXVDPT7PGAEDM088@1",
+     "type": "redacted",
+     "source": null,
+     "actor": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "op": "01QAP8Z9C0WRCVX9WQRP7E2DHS",
+     "at": "2030-04-01T10:44:00.000Z"
+    },
+    {
+     "ref": "wmh:doc/01QAP87FN0T51539CPTAF0JZBK",
+     "type": "visibility",
+     "source": null,
+     "actor": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "op": "01QAP913Z0P8R0BYKDZN8ATY2K",
+     "at": "2030-04-01T10:45:00.000Z"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": null,
+   "next": null
+  }
+ }
+}

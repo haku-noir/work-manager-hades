@@ -1,0 +1,56 @@
+{
+ "name": "changes.after-restore",
+ "op": "changes",
+ "about": "控えから戻した後に、初めから読む。控えの後のTurnか会話の分は、番号を示せないので、first_turn が null になる",
+ "env": {
+  "ACZ_FOR": "index"
+ },
+ "argv": [
+  "acz",
+  "changes",
+  "--after",
+  "01QAP8V5T0X2K7M4C9R1H6W3ZE:0",
+  "--type",
+  "redacted,visibility",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "position": "01QAP8V5T0X2K7M4C9R1H6W3ZE:62",
+   "items": [
+    {
+     "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y",
+     "type": "redacted",
+     "first_turn": null,
+     "source": null,
+     "actor": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "op": "01QAP8QZ00M6V3H9Q2E7J5S0YD",
+     "at": "2030-04-01T10:41:00.000Z"
+    },
+    {
+     "ref": "acz:thread/01QAP30VM0K5V9C3R8N2X6J1TF",
+     "type": "visibility",
+     "first_turn": null,
+     "source": null,
+     "actor": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "op": "01QAP7QH50X8D2J6C0V4P9S3EG",
+     "at": "2030-04-01T10:22:00.000Z"
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": null,
+   "next": null
+  }
+ }
+}

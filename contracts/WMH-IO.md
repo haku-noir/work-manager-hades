@@ -94,7 +94,7 @@
 - `next` の `tasks` の `returned` は、差し戻されたまま、まだ報告し直していない報告。ないときは、項目ごと付かない。例は `next.returned`。
 - 目標の `achievement` の `goal_version` は、達成を確定したときの目標の版。`note` は、`goal achieve` に添えた注記。例は `show.goal-achieved`。
 - 位置は「世代:通し番号」。控えから戻すと世代が変わり、通し番号は控えの続きになる。当て直した公開範囲と消去も、1件ずつ変化として続きに記録する。
-- 控えから戻して、対象ごと失われたものの消去は、参照だけの `redacted` として `changes` に出る。発端の `source` は `null` で、`history` は開けない。
+- 控えから戻して、対象ごと失われたものの消去は、参照だけの `redacted` として `changes` に出る。公開範囲を厳しくしたことも、参照だけの `visibility` として出る。`ref` に版は付かず、同じ対象は1つにまとめる。発端の `source` は `null` で、`history` は開けない。例は `changes.after-restore`。
 - 始めに全体を読むときは、先に `changes` で位置を取り、一覧を読み、その位置から続ける。読んでいる間の変化を落とさない。
 
 ### 会話の値のファイル
@@ -247,7 +247,7 @@
 - `init` に、操作する人の指定は要らない。
 - `grant take-over` は、管理者が権利を引き取る、WMHだけの操作。
 - `backup restore` の返事の `numbers` は、すべての対象で番号を引き継げたら `carried`、一つでも飛ばしたら `skipped`。`previous_place` は、戻す前の内容の控え。読めなかったときは、移したファイルのフォルダ。DBのファイルがなければ `null`。`complete` は、控えの後に厳しくした公開範囲と、消した本文を当て直すのに要る記録が、そろっていたか。偽になるのは、`accept_loss` を付けたときだけ。
-- `backup restore` の `--dry-run` では、戻すまで決まらない `position` と `previous_place` を `null` にする。今のDBが読めるかを `database`（`readable`、`broken`、`missing`）に示し、戻すと前の位置が使えなくなるので `resync` を真にする。この二つは、試したときだけ付く。例は `backup-restore.tried`、`backup-restore.tried-broken`。
+- `backup restore` の `--dry-run` では、戻すまで決まらない `position` と `previous_place` を `null` にする。今のDBが読めるかを `database`（`readable`、`broken`、`missing`）に示し、戻すと前の位置が使えなくなるので `resync` を真にする。この二つは、試したときだけ付く。例は `backup-restore.tried`、`backup-restore.tried-broken`。もう済んだ操作のIDを、そのときと同じ入力で渡して試すと、最初の返事を返す。`position` が入っていれば、済んでいる。入力が違えば（`accept_loss` だけでも）`op_mismatch` で断る。
 - `redact` で消せるのは、管理者と、その文章を書いた人。
 - `redact` の返事の `outside` の `kind` は、`backup_copy`（ほかの場所の控え）、`export`（書き出したファイル）、`broken`（壊れて移したDB）。
 - 「公開範囲」は `ai`、`external`、`derived_from`。後から変えるときは `visibility` を使う。`derived_from` には内容の元を並べ、ほかの製品の参照には、その値も一緒に渡す。

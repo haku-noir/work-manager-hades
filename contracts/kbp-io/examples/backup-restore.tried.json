@@ -1,0 +1,59 @@
+{
+ "name": "backup-restore.tried",
+ "op": "backup restore",
+ "about": "戻す前に試す。何も変えない。戻すまで決まらない position と previous_place は null",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "backup",
+  "restore",
+  "--dry-run",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ008MKH4HQ719SCCGKC",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "backup": "01QAP4QSE0PWY8JFT8KC5XTYX2"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ008MKH4HQ719SCCGKC",
+  "data": {
+   "backup": {
+    "id": "01QAP4QSE0PWY8JFT8KC5XTYX2",
+    "at": "2030-04-01T09:30:00.000Z",
+    "by": null,
+    "place": "backups/kbp-20300401-0930.sqlite3",
+    "schema": 1,
+    "position": "01QAP30VM075HTQ8CENW45A0EK:31",
+    "objects": 12
+   },
+   "position": null,
+   "numbers": "carried",
+   "reapplied": {
+    "visibility": 2,
+    "redacted": 1
+   },
+   "previous_place": null,
+   "database": "readable",
+   "resync": true
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

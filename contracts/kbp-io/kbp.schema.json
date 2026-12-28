@@ -3005,7 +3005,14 @@
      "$ref": "#/$defs/backup"
     },
     "position": {
-     "type": "string"
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
     },
     "numbers": {
      "enum": [
@@ -3040,6 +3047,16 @@
        "type": "null"
       }
      ]
+    },
+    "database": {
+     "enum": [
+      "readable",
+      "broken",
+      "missing"
+     ]
+    },
+    "resync": {
+     "const": true
     }
    },
    "required": [
