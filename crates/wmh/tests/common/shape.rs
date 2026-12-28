@@ -12,7 +12,7 @@ use super::contract;
 const NOTES: [&str; 1] = ["description"];
 
 /// 約束の形にないが、足している項目。並びの番号は除いて書く
-const ADDED: [&str; 1] = ["$.data.events.grant"];
+const ADDED: [&str; 0] = [];
 
 /// 返事の全体が、`op` の形と、終了コードの表に合うか
 ///

@@ -299,6 +299,15 @@ impl World {
         self.act(ACTORS[by], minute, With::default(), &Wanted::default(), op)
     }
 
+    /// `step` と同じで、操作IDを、例の名前のものにする
+    pub fn step_named(&mut self, by: usize, minute: u64, name: &str, op: Op) -> wmh_store::Reply {
+        let with = With {
+            op: Some(name),
+            ..With::default()
+        };
+        self.act(ACTORS[by], minute, with, &Wanted::default(), op)
+    }
+
     /// 例の対象を1つ、例の時刻と発端で作る
     fn add(&mut self, by: &str, key: &str, op: Op) -> wmh_store::Reply {
         let wanted = Wanted::objects(&[key]);
@@ -716,7 +725,12 @@ impl World {
                 ..Wanted::default()
             };
             let minute = own["minute"].as_u64().unwrap();
-            self.act(from, minute, With::default(), &wanted, Op::GrantGive(give));
+            // 例の履歴と、操作IDまで合わせる権利
+            let with = With {
+                op: (own["key"] == "g1").then_some("hg1"),
+                ..With::default()
+            };
+            self.act(from, minute, with, &wanted, Op::GrantGive(give));
         }
     }
 

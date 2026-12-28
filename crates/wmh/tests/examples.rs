@@ -9,6 +9,8 @@ use std::fs::{self, File};
 use common::world::World;
 use common::{Place, contract};
 use serde_json::{Value, json};
+use wmh_rules::ids::Ulid;
+use wmh_rules::{GrantRevoke, Op};
 
 fn example(name: &str) -> Value {
     contract(&format!("wmh-io/examples/{name}.json"))
@@ -893,6 +895,31 @@ fn history_matches_the_examples() {
         events.retain(|own| !["edited", "rights"].contains(&own["type"].as_str().unwrap()));
         assert_eq!(got, example["stdout"], "{name}");
     }
+}
+
+/// 任せて取り消した権利の件は、すべての項目を比べる。取り消しは、例の時刻と操作IDで行う。
+///
+/// 取り消しの件の `ref` だけは、例と違う。例には版がないが、この時の作業は第2版で、版を持つ対象の参照には版を付ける
+#[test]
+fn history_of_rights_matches_the_example() {
+    let place = Place::new();
+    let mut world = World::full(&place);
+    let example = example("history.rights");
+    let given = &example["stdout"]["data"]["events"][0]["grant"]["id"];
+    let revoke = GrantRevoke {
+        grant: Ulid::parse(given.as_str().unwrap()).unwrap(),
+        expect: None,
+        reason: Some("担当を替える".into()),
+    };
+    world.step_named(0, 100, "hg2", Op::GrantRevoke(revoke));
+
+    let mut got = play(&place, &example);
+    let events = got["data"]["events"].as_array_mut().unwrap();
+    events.retain(|own| own["type"] == "rights");
+    let mut wanted = example["stdout"].clone();
+    let revoked = &mut wanted["data"]["events"][1]["ref"];
+    *revoked = format!("{}@2", revoked.as_str().unwrap()).into();
+    assert_eq!(got, wanted);
 }
 
 #[test]
