@@ -1,7 +1,7 @@
 {
  "bundle": "0.9-r15",
  "files": {
-  "ACZ-IO.md": "25548b6b9a6c046e51bd3d36c8452a19850ff3bfd03f81cb5fbe6c2a38d5453f",
+  "ACZ-IO.md": "5c715553c6d3b9ebdd70d4224a23975a1ba25277a30f4534dab4fe88134f7966",
   "COMMON-CONTRACT.md": "712424d67d727be90c251e3d6f532483743d29a9f4026c70590248531b020aaf",
   "COMMON-DESIGN.md": "6fea1077c897b0dd3367dc071b7d4ce650dff816305a3ee9276571201363b763",
   "KBP-IO.md": "6bf7ecf460e75d69e32ac708a9235a43808c776db4bd851f9a306b946afd8426",
@@ -305,7 +305,7 @@
   "wmh-io/examples/grant-take-over.ok.json": "3002efdcc23739fe85025e2897ad1ec7eeeea70ea2f97f9fb377a8d0563578ee",
   "wmh-io/examples/history.ok.json": "98ab36b9758385b32f5da234077360a67ee7e18f25edb27e28b041337b485616",
   "wmh-io/examples/history.report-returned.json": "c46f822cd7d24a37806e773577e390159f9edb3d19c5531e250472ae522be460",
-  "wmh-io/examples/history.rights.json": "f2596f78fc03f83c3de21fec919e87e48640059d50e62fce33b29d26046e9f1a",
+  "wmh-io/examples/history.rights.json": "856f0ed0fd6ed5b2e953beca42356555f697451f87d1978d16ef5fee92f30160",
   "wmh-io/examples/inbox.agent.json": "0766504d7939d2b0bd47143fd7054aa07b7d8fd7202798e2e1ab98a58520562d",
   "wmh-io/examples/inbox.person.json": "1330ca80065020085c27535e79b873a12c7b51efe12e67cb4105581ada7502ca",
   "wmh-io/examples/init.ok.json": "0705f399a9afc6d8656e251c0e11bfeec8d5471005c3cbc32e33bb7848a94b61",
@@ -434,7 +434,7 @@
   "wmh-io/examples/visibility.person-loosens.json": "a5bfaeee1522aa8989e92b9008fbcab4f77d7a703602e7d7097e4c8ebc2079f6",
   "wmh-io/examples/visibility.report.json": "5dc9ee4bac9ba3a2502ba9230d9e07b7ad78c56e77a7baa53c2d108683116c0f",
   "wmh-io/examples/visibility.stricter.json": "c43a84f22d61ef33b41fced3d321a78414984548388e46f29fc457b25a134639",
-  "wmh-io/make_examples.py": "7635606e19d6c4b966023b77cbab1b6bd6f4f759b0e1637a278f6cc37fea6769",
+  "wmh-io/make_examples.py": "026bbde2c8219914227cbdf3af19c50212f71e6fac90fb6b30f4257b12396b8f",
   "wmh-io/make_schema.py": "d3c8f7c19d3b17e74563b20a483efb7cf590f44308155a6c1584e7c82d5e8c05",
   "wmh-io/ops.json": "c8d232fa5328de9136a87ac5c3400383bc3a882b4158d605830c2bb617736569",
   "wmh-io/print_inputs.py": "6058b3029c7fa77e03385a6cfaaa24b1df8f9ce634d0c6f9f0c3edeceaf203fa",

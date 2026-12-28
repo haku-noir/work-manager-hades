@@ -523,10 +523,11 @@ def told(g):
     return {k: v for k, v in grant(g).items() if k in ("id", "right", "to", "may_delegate", "on_behalf_of")}
 
 
+# T1は、起票した20分に依頼して第1版になり、60分の直しで第2版になった。
 G1 = next(g for g in GRANTS if g[0] == "g1")
 example("history.rights", "任せて、後で取り消した権利の履歴。取り消した後でも、何をだれに任せたかを、中身で返す", [r(G1[1])], {"ref": r(G1[1]), "events": [
-    dict(event(G1[6], "rights", r(G1[1]), G1[3], "hg1", None, None, ulid("g1", G1[6])), grant=told(G1)),
-    dict(event(100, "rights", r(G1[1]), G1[3], "hg2", None, ulid("g1", G1[6]), None, "担当を替える"), grant=told(G1))]}, env=CLAUDE)
+    dict(event(G1[6], "rights", r(G1[1], 1), G1[3], "hg1", None, None, ulid("g1", G1[6])), grant=told(G1)),
+    dict(event(100, "rights", r(G1[1], 2), G1[3], "hg2", None, ulid("g1", G1[6]), None, "担当を替える"), grant=told(G1))]}, env=CLAUDE)
 example("grant-list.ok", "任せた権利の一覧", ["--to", r("L")], {"grants": sorted((grant(g) for g in GRANTS if g[4] == "L"), key=lambda g: g["id"])}, env=CLAUDE, more=UNTOLD)
 
 # ==== 変更の操作（成功） ====
