@@ -897,9 +897,7 @@ fn history_matches_the_examples() {
     }
 }
 
-/// 任せて取り消した権利の件は、すべての項目を比べる。取り消しは、例の時刻と操作IDで行う。
-///
-/// 取り消しの件の `ref` だけは、例と違う。例には版がないが、この時の作業は第2版で、版を持つ対象の参照には版を付ける
+/// 任せて取り消した権利の件は、すべての項目を比べる。取り消しは、例の時刻と操作IDで行う
 #[test]
 fn history_of_rights_matches_the_example() {
     let place = Place::new();
@@ -916,10 +914,7 @@ fn history_of_rights_matches_the_example() {
     let mut got = play(&place, &example);
     let events = got["data"]["events"].as_array_mut().unwrap();
     events.retain(|own| own["type"] == "rights");
-    let mut wanted = example["stdout"].clone();
-    let revoked = &mut wanted["data"]["events"][1]["ref"];
-    *revoked = format!("{}@2", revoked.as_str().unwrap()).into();
-    assert_eq!(got, wanted);
+    assert_eq!(got, example["stdout"]);
 }
 
 #[test]

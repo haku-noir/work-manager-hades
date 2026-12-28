@@ -797,7 +797,11 @@ impl World {
         let with = named("h1", own["source"].as_str());
         let by = words(key, "by").unwrap();
         self.act(&by, minute, with, &wanted(first), Op::TaskAdd(add));
-        self.grants(key);
+        // T1は、依頼して第1版になった後で任せる。ほかは、下書きのうちに任せる
+        let entrusted_later = key == "T1";
+        if !entrusted_later {
+            self.grants(key);
+        }
         if version.is_none() {
             return;
         }
@@ -833,6 +837,9 @@ impl World {
                 &Wanted::default(),
                 Op::TaskTake(step()),
             );
+        }
+        if entrusted_later {
+            self.grants(key);
         }
         // 初めの版で行った実行
         let runs = keys(&own["runs"]);
