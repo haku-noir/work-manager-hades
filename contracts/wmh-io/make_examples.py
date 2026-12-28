@@ -508,8 +508,9 @@ example("changes.wait-timeout", "待っても変化がなかったとき", ["--a
         actor="U", env={"WMH_FOR": "human"})
 example("changes.resync", "控えから復元した後。全体を読み直す", ["--after", ulid("old-generation", 0) + ":350"],
         error=err("resync", "渡された位置は、復元する前のもの。全体を読み直してください", nxt=["list", "changes"]), actor="U", env={"WMH_FOR": "human"})
-example("changes.after-restore", "控えから戻した後に、初めから読む。控えの後に作って、消したものと厳しくしたものは、もう開けないが、参照だけが出る", ["--after", ulid("restored-generation", 0) + ":0", "--type", "redacted,visibility"], {
+example("changes.after-restore", "控えから戻した後に、初めから読む。控えの後に作って、消したものと厳しくしたものは、もう開けないが、参照だけが出る。控えより前の、もう済んだ変化も一緒に返る", ["--after", ulid("restored-generation", 0) + ":0", "--type", "redacted,visibility"], {
     "position": ulid("restored-generation", 0) + ":414", "items": [
+        {"ref": r("R8"), "type": "visibility", "source": W["R8"]["source"], "actor": r("U"), "op": ulid("h-loosen-R8", 60), "at": at(60)},
         {"ref": "wmh:doc/" + ulid("lost-doc-1", 90) + "@1", "type": "redacted", "source": None, "actor": r("U"), "op": ulid("h15", 104), "at": at(104)},
         {"ref": "wmh:doc/" + ulid("lost-doc-2", 91), "type": "visibility", "source": None, "actor": r("U"), "op": ulid("h16", 105), "at": at(105)}]}, actor="X", env=INDEX, more=UNTOLD)
 example("project-list.ok", "Projectの一覧", [], {"items": [item("P")]}, env=CLAUDE)

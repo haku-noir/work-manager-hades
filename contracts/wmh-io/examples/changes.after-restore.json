@@ -1,7 +1,7 @@
 {
  "name": "changes.after-restore",
  "op": "changes",
- "about": "控えから戻した後に、初めから読む。控えの後に作って、消したものと厳しくしたものは、もう開けないが、参照だけが出る",
+ "about": "控えから戻した後に、初めから読む。控えの後に作って、消したものと厳しくしたものは、もう開けないが、参照だけが出る。控えより前の、もう済んだ変化も一緒に返る",
  "env": {
   "WMH_FOR": "index"
  },
@@ -28,6 +28,14 @@
   "data": {
    "position": "01QAP30VM09JYV99AG1JR64RTE:414",
    "items": [
+    {
+     "ref": "wmh:report/01QAP602G0XGC5F5EQ279WTTTP",
+     "type": "visibility",
+     "source": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=10",
+     "actor": "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+     "op": "01QAP6EQ80KM5C2VFQYMG2Y3F6",
+     "at": "2030-04-01T10:00:00.000Z"
+    },
     {
      "ref": "wmh:doc/01QAP85N20CXVDPT7PGAEDM088@1",
      "type": "redacted",
