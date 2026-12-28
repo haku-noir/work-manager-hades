@@ -10,6 +10,7 @@ use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::{Audience, Given, Reader, View, audience_of, caller};
 use wmh_store::{DbView, Position, Recorded, Shown};
 
+use super::grants::content;
 use super::page::{self, Item, Page, actor_ref, broken, is_limited, versions};
 use super::{deliver, is_ai, limit, parse};
 use crate::call::Call;
@@ -213,7 +214,7 @@ pub fn history(call: &Call) -> Result<Reply, Refusal> {
         let (mut events, mut values) = (Vec::new(), vec![audience.ai.clone()]);
         for own in own.items {
             let mut page = Page::new(view, &reader, &audience);
-            events.push(event(&mut page, own)?);
+            events.push(event(view, &mut page, own)?);
             for value in page.values {
                 if !values.contains(&value) {
                     values.push(value);
@@ -244,8 +245,14 @@ pub fn history(call: &Call) -> Result<Reply, Refusal> {
 }
 
 /// 履歴の1件。`source` は、その操作の発端
-fn event(page: &mut Page, own: Recorded) -> Result<Json, Refusal> {
+fn event(view: &DbView, page: &mut Page, own: Recorded) -> Result<Json, Refusal> {
     let (event, act) = (own.event, own.act);
+    // 権利か許可を任せた変化と、終わらせた変化は、`from` か `to` が、その番号
+    let handed = match (event.kind, &event.from, &event.to) {
+        (EventKind::Rights, Some(Value::Record(id)), _)
+        | (EventKind::Rights, _, Some(Value::Record(id))) => Some(*id),
+        _ => None,
+    };
     // `link` で結んだものは、参照の行を指す
     let links = event.kind == EventKind::Link && event.field == Some(Field::Reference);
     let mut value = json!({
@@ -257,6 +264,12 @@ fn event(page: &mut Page, own: Recorded) -> Result<Json, Refusal> {
     });
     if let Some(field) = event.field {
         value["field"] = field.name().into();
+    }
+    // 控えから戻して、行が失われていることもある。中身が分からなければ、付けない
+    if let Some(id) = handed
+        && let Some((own, _)) = view.handed(id)?
+    {
+        value["grant"] = content(&own);
     }
     if let Some(proxy) = page.proxy(act, Some(event.obj))? {
         value["proxy"] = proxy.into();

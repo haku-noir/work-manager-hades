@@ -2947,6 +2947,227 @@ fn wmh_17_changes_show_only_what_the_reader_may_know() {
     assert_eq!(own, [row("visibility", &open)]);
 }
 
+// ---- 履歴に示す権利の中身 ----
+
+/// 履歴の、権利の変化
+fn rights_of(caller: &common::Caller, on: &str, more: &[&str]) -> Vec<Value> {
+    let got = caller.ok("history", &[&[on][..], more].concat(), None);
+    let all = got["data"]["events"].as_array().unwrap().iter();
+    for own in all.clone() {
+        assert!(
+            own["type"] == "rights" || own.get("grant").is_none(),
+            "{own}"
+        );
+    }
+    all.filter(|own| own["type"] == "rights").cloned().collect()
+}
+
+/// `grant list` の1件のうち、履歴にも示す中身
+fn handed(list: &Value, id: &str) -> Value {
+    let all = list["data"]["grants"].as_array().unwrap();
+    let own = all.iter().find(|own| own["id"] == id).unwrap();
+    let names = ["id", "right", "to", "may_delegate", "on_behalf_of"];
+    Value::Object(
+        names
+            .map(|name| (name.to_owned(), own[name].clone()))
+            .into_iter()
+            .collect(),
+    )
+}
+
+/// WMH-9、17、22、25。権利と許可を任せた変化と、取り消した変化に、`grant list` と同じ名前と値の中身を付ける。
+/// 取り消した後も同じ。引き取りには付けない
+#[test]
+fn wmh_9_history_tells_what_was_entrusted() {
+    let (place, person, agent) = team();
+    let (human, claude) = (place.with(&HUMAN), place.with(&CLAUDE));
+    let me = ["--as", person.as_str()];
+    let index = json!({"name": "索引作り", "kind": "automation"});
+    let index = human.make("actor add", &me, index);
+    let goal = human.make("goal add", &me, json!({"title": "架空の目標"}));
+    let task = human.make("task add", &me, ready_task(json!({"all": "allow"})));
+    let give = |on: &str, right: &str, more: &[&str]| {
+        let args = [on, "--as", &person, "--right", right, "--to", &agent];
+        let got = human.ok("grant give", &[&args[..], more].concat(), None);
+        got["data"]["grant"].as_str().unwrap().to_owned()
+    };
+    let given = [
+        (&task, "manage", give(&task, "manage", &["--may-delegate"])),
+        (&task, "plan", give(&task, "plan", &[])),
+        (&task, "accept", give(&task, "accept", &["--may-delegate"])),
+        (&goal, "achieve", give(&goal, "achieve", &[])),
+        (&task, "answer", give(&task, "answer", &[])),
+        (&task, "own-results", give(&task, "own-results", &[])),
+    ];
+    // 人の判断を、エージェントが代理で記録したもの
+    let source = format!("acz:thread/{OP}#turn=1");
+    let args = [
+        goal.as_str(),
+        "--as",
+        &agent,
+        "--decided-by",
+        &person,
+        "--source",
+        &source,
+        "--right",
+        "plan",
+        "--to",
+        &agent,
+    ];
+    let proxied = claude.ok("grant give", &args, None)["data"]["grant"].take();
+    let proxied = (&goal, "plan", proxied.as_str().unwrap().to_owned());
+    let given: Vec<_> = given.into_iter().chain([proxied]).collect();
+
+    let list = human.ok("grant list", &me, None);
+    let wanted: Vec<Value> = given.iter().map(|own| handed(&list, &own.2)).collect();
+    for ((_, right, id), own) in given.iter().zip(&wanted) {
+        assert_eq!((&own["right"], &own["id"]), (&json!(right), &json!(id)));
+    }
+    assert_eq!(wanted[4]["on_behalf_of"], json!(person));
+    assert_eq!(wanted[5]["may_delegate"], json!(false));
+
+    let indexed = [&["--as", index.as_str()][..]].concat();
+    let readers = [
+        ("human", &me[..]),
+        ("ai:codex", &[][..]),
+        ("index", &indexed[..]),
+    ];
+    let check = |ended: &[usize]| {
+        for (reader, who) in readers {
+            let own = place.with(&[("WMH_FOR", reader)]);
+            for on in [&task, &goal] {
+                let got = rights_of(&own, on, who);
+                let mine = given.iter().enumerate().filter(|own| own.1.0 == on);
+                let (to, from): (Vec<_>, Vec<_>) =
+                    got.iter().partition(|own| own["from"].is_null());
+                let mine: Vec<_> = mine.collect();
+                assert_eq!(to.len(), mine.len(), "{reader} {got:?}");
+                for ((at, (_, _, id)), own) in mine.iter().copied().zip(to) {
+                    assert_eq!(
+                        (&own["to"], &own["grant"]),
+                        (&json!(id), &wanted[at]),
+                        "{reader}"
+                    );
+                }
+                let mine = ended.iter().filter(|at| given[**at].0 == on);
+                let mine: Vec<_> = mine.collect();
+                assert_eq!(from.len(), mine.len(), "{reader} {got:?}");
+                for (at, own) in mine.into_iter().zip(from) {
+                    let told = (&own["from"], &own["grant"]);
+                    assert_eq!(told, (&json!(given[*at].2), &wanted[*at]), "{reader}");
+                }
+            }
+        }
+    };
+    check(&[]);
+    // 取り消した後も、同じ中身を返す
+    for at in [2, 5] {
+        let (on, _, id) = &given[at];
+        let own = human.ok("show", &[on, "--as", &person], None);
+        let rev = own["data"]["items"][0]["rev"].to_string();
+        let args = ["--grant", id, "--expect", &rev, "--as", &person];
+        human.ok("grant revoke", &args, None);
+    }
+    check(&[2, 5]);
+
+    // 人向けには、何の権利を、誰に任せたか、取り消したかを、1件で読める
+    let out = human.run(&["history", &task, "--as", &person], None);
+    let lines: Vec<&str> = out.stdout.lines().map(str::trim).collect();
+    let line = |head: &str, right: &str| {
+        let start = format!("{head}: right: {right}  to: {agent}");
+        lines.iter().filter(|own| own.starts_with(&start)).count()
+    };
+    assert_eq!(
+        (line("任せた", "accept"), line("取り消した", "accept")),
+        (1, 1),
+        "{out}"
+    );
+    assert_eq!(
+        (line("任せた", "plan"), line("取り消した", "plan")),
+        (1, 0),
+        "{out}"
+    );
+    assert_eq!(line("取り消した", "own-results"), 1, "{out}");
+
+    // 引き取りは、前と後の決定権者だけで、権利の中身はない
+    let mut input = ready_task(json!({"all": "allow"}));
+    input["requester"] = agent.as_str().into();
+    let theirs = claude.make("task add", &["--as", &agent], input);
+    human.ok("grant take-over", &[&theirs, "--as", &person], None);
+    let got = rights_of(&human, &theirs, &me);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(
+        (&got[0]["from"], &got[0]["to"]),
+        (&json!(agent), &json!(person))
+    );
+    assert_eq!(got[0].get("grant"), None);
+}
+
+/// 控えから戻した後の履歴は、戻した内容の権利を示す。権利の行がなくても、落ちずに、中身を付けない
+#[test]
+fn wmh_9_history_after_a_restore_tells_what_is_left() {
+    let (place, person, agent) = team();
+    let human = place.with(&HUMAN);
+    let me = ["--as", person.as_str()];
+    let task = human.make("task add", &me, ready_task(json!({"all": "allow"})));
+    let give = |right: &str| {
+        let args = [
+            task.as_str(),
+            "--as",
+            &person,
+            "--right",
+            right,
+            "--to",
+            &agent,
+        ];
+        let got = human.ok("grant give", &args, None);
+        got["data"]["grant"].as_str().unwrap().to_owned()
+    };
+    let (plan, own) = (give("plan"), give("own-results"));
+    let made = human.ok("backup create", &me, None);
+    give("accept");
+    let id = made["data"]["backup"]["id"].as_str().unwrap();
+    human.ok(
+        "backup restore",
+        &[&me[..], &["--backup", id]].concat(),
+        None,
+    );
+    let told = || {
+        let got = rights_of(&human, &task, &me);
+        let part = |own: &Value| {
+            (
+                own["to"].as_str().unwrap().to_owned(),
+                own["grant"]["right"].clone(),
+            )
+        };
+        got.iter().map(part).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        told(),
+        [
+            (plan.clone(), json!("plan")),
+            (own.clone(), json!("own-results"))
+        ]
+    );
+
+    let conn = rusqlite::Connection::open(place.db()).unwrap();
+    let triggers = "SELECT group_concat('DROP TRIGGER ' || name, ';') FROM sqlite_schema
+                    WHERE type = 'trigger'";
+    let triggers: String = conn.query_row(triggers, [], |row| row.get(0)).unwrap();
+    conn.execute_batch(&format!(
+        "{triggers}; PRAGMA foreign_keys = OFF;
+         DELETE FROM grants; DELETE FROM own_result_permits"
+    ))
+    .unwrap();
+    drop(conn);
+    assert_eq!(told(), [(plan, Value::Null), (own, Value::Null)]);
+    assert!(
+        rights_of(&human, &task, &me)
+            .iter()
+            .all(|own| own.get("grant").is_none())
+    );
+}
+
 /// 履歴の、文章、結んだ相手、公開範囲の値
 #[test]
 fn history_tells_what_changed() {

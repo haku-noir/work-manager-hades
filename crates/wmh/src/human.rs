@@ -137,7 +137,7 @@ pub fn body(operation: &Operation, reply: &Reply) -> Option<String> {
             );
         }
         "history" => {
-            all("events").iter().for_each(|own| page.item(0, own));
+            all("events").iter().for_each(|own| page.past(own));
             page.none("履歴はない");
         }
         "changes" => {
@@ -323,6 +323,21 @@ impl Page {
             all.push("effective: いいえ".into());
         }
         self.row(1, &all);
+    }
+
+    /// 履歴の1件。任せた権利と、取り消した権利は、何を誰にかを、1行にする
+    fn past(&mut self, own: &Value) {
+        let mut rest = own.clone();
+        let grant = rest.as_object_mut().and_then(|own| own.remove("grant"));
+        self.item(0, &rest);
+        if let Some(grant) = grant {
+            let head = match own["from"].is_null() {
+                true => "任せた",
+                false => "取り消した",
+            };
+            let names = ["right", "to", "may_delegate", "on_behalf_of"];
+            self.line(1, &format!("{head}: {}", words(&grant, &names).join("  ")));
+        }
     }
 
     /// 自分の番のもの

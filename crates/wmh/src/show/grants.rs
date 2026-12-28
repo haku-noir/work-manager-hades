@@ -1,6 +1,6 @@
 //! 任せた権利と許可の一覧。
 
-use serde_json::json;
+use serde_json::{Value, json};
 use wmh_rules::ids::{ActorId, Ulid};
 use wmh_rules::refs::{Kind, Obj, Ref};
 use wmh_rules::rows::Handed;
@@ -12,6 +12,18 @@ use crate::call::Call;
 use crate::refusal::Refusal;
 use crate::reply::{Reply, reference};
 use crate::stamp::rfc3339;
+
+/// 権利か許可の中身。`grant list` と `history` で、名前と値を同じにする
+pub(super) fn content(own: &Handed) -> Value {
+    let (power, may_delegate, asked) = match own {
+        Handed::Grant(own) => (Power::Right(own.right), own.may_delegate, own.on_behalf_of),
+        Handed::Permit(_) => (Power::OwnResults, false, None),
+    };
+    json!({
+        "id": own.id().to_string(), "right": power.name(), "to": actor_ref(own.to()),
+        "may_delegate": may_delegate, "on_behalf_of": asked.map(actor_ref),
+    })
+}
 
 /// 取り消していないものを、IDの順に返す。題も理由も含まない。送れない対象の分は、総数だけを
 /// 示す（WMH-17）。`--to` を付けたときは、だれに任せたかが分かるので、0件でも数を示さない
@@ -55,20 +67,17 @@ pub fn grants(call: &Call) -> Result<Reply, Refusal> {
         let mut grants = Vec::new();
         for own in &all {
             let on = Obj::from(own.on());
-            let (power, may_delegate, asked, act) = match own {
-                Handed::Grant(own) => {
-                    let power = Power::Right(own.right);
-                    (power, own.may_delegate, own.on_behalf_of, own.act)
-                }
-                Handed::Permit(own) => (Power::OwnResults, false, None, own.act),
+            let act = match own {
+                Handed::Grant(own) => own.act,
+                Handed::Permit(own) => own.act,
             };
-            grants.push(json!({
-                "id": own.id().to_string(), "target": reference(on, None), "right": power.name(),
-                "from": actor_ref(own.from()), "to": actor_ref(own.to()),
-                "may_delegate": may_delegate, "on_behalf_of": asked.map(actor_ref),
-                "effective": in_force(view, own.id())?, "at": rfc3339(act.at),
-                "proxy": page.proxy(act, Some(on))?,
-            }));
+            let mut value = content(own);
+            value["target"] = reference(on, None).into();
+            value["from"] = actor_ref(own.from()).into();
+            value["effective"] = in_force(view, own.id())?.into();
+            value["at"] = rfc3339(act.at).into();
+            value["proxy"] = json!(page.proxy(act, Some(on))?);
+            grants.push(value);
         }
         reply.data = json!({"grants": grants});
         Ok::<_, Refusal>(())
