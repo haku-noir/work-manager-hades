@@ -3947,6 +3947,100 @@ fn wmh_36_a_version_lost_by_a_restore_is_told() {
     }
 }
 
+/// WMH-17、37。控えの後に厳しくした対象が、戻して失われても、どの相手も、変化を読めば、参照だけは分かる。どう絞っても、
+/// 1件ずつ読んでも同じ。書き出しもできる
+#[test]
+fn wmh_17_37_a_closing_of_a_lost_object_reaches_everyone() {
+    let (place, person, agent) = team();
+    let human = place.with(&HUMAN);
+    let by = ["--as", person.as_str()];
+    let reader = json!({"name": "索引作り", "kind": "automation"});
+    let reader = human.make("actor add", &by, reader);
+    let open = json!({"all": "allow", "except": {}});
+    let kept = human.make("task add", &by, ready_task(open.clone()));
+    let made = human.ok("backup create", &by, None);
+    let backup = made["data"]["backup"]["id"].as_str().unwrap();
+    let sourced = [&by[..], &["--source", "url:https://example.com/plan"]].concat();
+    let lost = human.make("task add", &sourced, ready_task(open));
+    for own in [&kept, &lost] {
+        let args = [&[own.as_str()], &by[..]].concat();
+        let shut = json!({"ai": no_codex()}).to_string();
+        human.ok("visibility", &args, Some(&shut));
+    }
+    let args = [&by[..], &["--backup", backup]].concat();
+    let tried = human.ok(
+        "backup restore",
+        &[&args[..], &["--dry-run"]].concat(),
+        None,
+    );
+    let done = human.ok("backup restore", &args, None);
+    // 当て直した数は、戻した内容にあるものだけ
+    for own in [&tried, &done] {
+        assert_eq!(
+            own["data"]["reapplied"],
+            json!({"visibility": 1, "redacted": 0})
+        );
+    }
+
+    let codex = [("WMH_FOR", "ai:codex")];
+    for (env, who) in [
+        (HUMAN, &person),
+        (codex, &agent),
+        ([("WMH_FOR", "index")], &reader),
+    ] {
+        let caller = place.with(&env);
+        let now = caller.ok("changes", &["--as", who], None)["data"]["position"].take();
+        let (generation, _) = now.as_str().unwrap().split_once(':').unwrap();
+        for kinds in [
+            &["--type", "visibility"][..],
+            &["--type", "redacted,visibility"],
+            &[],
+        ] {
+            for limit in ["200", "1"] {
+                let (mut after, mut found) = (format!("{generation}:0"), Vec::new());
+                loop {
+                    let args = ["--as", who, "--after", &after, "--limit", limit];
+                    let own = caller.ok("changes", &[&args[..], kinds].concat(), None);
+                    found.extend(own["data"]["items"].as_array().unwrap().clone());
+                    match own["more"]["next"].as_str() {
+                        Some(next) => after = next.into(),
+                        None => break,
+                    }
+                }
+                found.retain(|own| own["type"] == "visibility");
+                let refs: Vec<&Value> = found.iter().map(|own| &own["ref"]).collect();
+                assert_eq!(
+                    refs,
+                    [&json!(format!("{kept}@1")), &json!(lost)],
+                    "{env:?} {kinds:?}"
+                );
+                let wanted = json!({
+                    "ref": lost, "type": "visibility", "source": null, "actor": person,
+                    "op": done["op"], "at": found[1]["at"],
+                });
+                assert_eq!(found[1], wanted);
+                assert_eq!(found[0]["at"], found[1]["at"]);
+            }
+        }
+    }
+    human.refused("history", &[&[&*lost], &by[..]].concat(), None, "not_found");
+    let state = human.ok("resolve", &[&[&*lost], &by[..]].concat(), None);
+    assert_eq!(state["data"]["items"][0]["status"], "not_found");
+    human.ok("export", &[&by[..], &["--to", "all.jsonl"]].concat(), None);
+    let text = fs::read_to_string(place.dir.join("all.jsonl")).unwrap();
+    let own = text
+        .lines()
+        .map(|own| serde_json::from_str::<Value>(own).unwrap());
+    let own: Vec<Value> = own
+        .filter(|own| own["type"] == "event" && own["of"] == *lost)
+        .collect();
+    assert_eq!(own.len(), 1);
+    assert_eq!(
+        (&own[0]["kind"], &own[0]["from"], &own[0]["to"]),
+        (&json!("visibility"), &Value::Null, &Value::Null)
+    );
+}
+
 /// WMH-37、41。試すと、戻したときと同じ形で、どの控えに戻り、何を当て直すかを返す。まだ決まらないものは
 /// `null`。人の権利と、断り方も、戻すときと同じ。DBも控えも記録も、何も変えない
 #[test]

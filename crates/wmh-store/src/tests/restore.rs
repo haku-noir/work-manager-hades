@@ -25,6 +25,8 @@ use crate::{Backup, DbView, Input, Position, Restored, Source};
 
 mod preview;
 
+mod lost;
+
 type Done = Result<Option<Restored>, ChangeError>;
 
 /// 先に試して、何も変えずに、戻したときと同じに答えることを確かめてから、戻す

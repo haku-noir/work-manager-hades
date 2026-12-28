@@ -387,6 +387,7 @@ impl Store {
             fixed.covers.extend(own.covers().map(Into::into));
         }
         known.retell(&tx, &act, &erasures, &mut fixed)?;
+        known.tell_lost(&tx, &act)?;
         match &live {
             Some(conn) => carry(conn, &tx)?,
             None => notes::adopt(&tx, known.limit.clone()?)?,
@@ -922,6 +923,53 @@ impl Known<'_> {
         Ok(())
     }
 
+    /// 控えの後に厳しくしたのに、戻した内容にない対象を、参照だけの変化で知らせる。緩い値のまま写しを持つ相手は、
+    /// 対象がなくなったことからは、送れなくなったことが分からない（WMH-17、37）。
+    ///
+    /// 前の値は分からないので、前後の値は付けない
+    fn tell_lost(&self, tx: &Transaction, act: &Acting) -> Result<(), StoreError> {
+        let mut lines: BTreeMap<Obj, Vec<&Value>> = BTreeMap::new();
+        for line in self.after.iter().filter(|own| own["kind"] == "shut") {
+            let obj = match Ref::parse(line["obj"].as_str().ok_or_else(broken)?) {
+                Some(Ref::Wmh(obj, None, None)) => obj,
+                _ => return Err(broken()),
+            };
+            lines.entry(obj).or_default().push(line);
+        }
+        for (obj, own) in lines {
+            if DbView(tx).object(obj)?.is_some() {
+                continue;
+            }
+            let closed = own.into_iter().map(closed_in);
+            if self.is_loosened(obj, &closed.collect::<Result<Vec<_>, _>>()?)? {
+                continue;
+            }
+            // 記録がそろわずに、読める行をすべて当てるときは、控えの前の行も混ざる。戻した内容にない対象の変化は、
+            // 前に戻したときに足したものだけなので、それがあれば重ねない
+            let sql = "SELECT EXISTS (SELECT 1 FROM events
+                       WHERE kind = ?1 AND obj_kind = ?2 AND obj_id = ?3)";
+            let kind = EventKind::Visibility;
+            let own = (kind.name(), obj.kind.name(), obj.id.to_string());
+            if self.whole || !tx.query_row(sql, own, |row| row.get(0))? {
+                act.tell(tx, kind, obj, None, None, None)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 信じられる今のDBで、`closed` の不可が、もう一つも残っていないか。後から人が緩めたもの
+    fn is_loosened(&self, obj: Obj, closed: &[Audience]) -> Result<bool, StoreError> {
+        let now = self.present(obj)?.filter(|_| self.is_current());
+        let Some(now) = now.as_ref().and_then(own_audience) else {
+            return Ok(false);
+        };
+        let open = |own: &Audience| {
+            own.external.max(now.external) == External::Public
+                && Audience::newly_closed(now, own).ai == own.ai
+        };
+        Ok(closed.iter().all(open))
+    }
+
     fn has_text(&self, id: &str) -> Result<bool, StoreError> {
         let sql = "SELECT EXISTS (SELECT 1 FROM texts WHERE id = ?1)";
         match &self.now {
@@ -981,14 +1029,16 @@ fn shut_in(lines: &[Value], obj: Obj) -> Result<Vec<Audience>, StoreError> {
     let all = lines
         .iter()
         .filter(|line| line["kind"] == "shut" && line["obj"] == *own);
-    all.map(|line| {
-        let external = line["external"].as_str().and_then(External::from_name);
-        let (ai, external) = read_ai_value(&line["ai"])
-            .zip(external)
-            .ok_or_else(broken)?;
-        Ok(Audience { ai, external })
-    })
-    .collect()
+    all.map(closed_in).collect()
+}
+
+/// `shut` の行の、新しく送れなくなった分
+fn closed_in(line: &Value) -> Result<Audience, StoreError> {
+    let external = line["external"].as_str().and_then(External::from_name);
+    let (ai, external) = read_ai_value(&line["ai"])
+        .zip(external)
+        .ok_or_else(broken)?;
+    Ok(Audience { ai, external })
 }
 
 /// 戻す操作

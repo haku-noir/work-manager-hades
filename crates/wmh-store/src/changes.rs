@@ -170,9 +170,9 @@ impl DbView<'_> {
     fn recorded(&self, sql: &str, given: impl Params) -> Result<Vec<Recorded>, StoreError> {
         let mut items = self.all(sql, given, recorded)?;
         for item in &mut items {
-            // 消したという変化は、戻した内容にない対象のものもある。発端は分からない
-            let erased = item.event.kind == EventKind::Redacted;
-            if !erased || self.object(item.event.obj)?.is_some() {
+            // 消したことと、厳しくしたことの変化は、戻した内容にない対象のものもある。発端は分からない
+            let kinds = [EventKind::Redacted, EventKind::Visibility];
+            if !kinds.contains(&item.event.kind) || self.object(item.event.obj)?.is_some() {
                 item.origin = self.origin(item.event.obj)?;
             }
         }
