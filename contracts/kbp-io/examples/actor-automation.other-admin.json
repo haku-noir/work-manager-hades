@@ -1,0 +1,49 @@
+{
+ "name": "actor-automation.other-admin",
+ "op": "actor automation",
+ "about": "KBPの初めの管理者とは違う、WMHの今の管理者が替える。この人は、WMHの例には出てこない",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "actor",
+  "automation",
+  "--as",
+  "wmh:actor/01QAP3FGC033DJHY4GZRWFNGQX",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00NEF4FY5CVJQRCRQZ",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "actor": "wmh:actor/01QAP3BV6033TKGKARQJRVQ85W"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ00NEF4FY5CVJQRCRQZ",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:actor/01QAP3BV6033TKGKARQJRVQ85W",
+     "state": "active",
+     "version": null,
+     "rev": null,
+     "made": true
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

@@ -1,0 +1,49 @@
+{
+ "name": "actor-automation.ok",
+ "op": "actor automation",
+ "about": "WMHを、自動処理の担当ができる前の控えに戻した後に、新しい担当に替える。返すのは、新しい担当。WMHの記録は、すべて読み直す",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "actor",
+  "automation",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ000YYR8SR01D9DP9P3",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "actor": "wmh:actor/01QAP3BV6033TKGKARQJRVQ85W"
+ },
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": "01QAP8QZ000YYR8SR01D9DP9P3",
+  "data": {
+   "items": [
+    {
+     "ref": "wmh:actor/01QAP3BV6033TKGKARQJRVQ85W",
+     "state": "active",
+     "version": null,
+     "rev": null,
+     "made": true
+    }
+   ]
+  },
+  "warnings": [],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

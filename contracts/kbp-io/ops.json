@@ -238,6 +238,15 @@
    "stage": "first"
   },
   {
+   "op": "actor automation",
+   "type": "change",
+   "args": [],
+   "input": "input_actor_automation",
+   "data": "data_changed",
+   "expect": false,
+   "stage": "first"
+  },
+  {
    "op": "init",
    "type": "change",
    "args": [],

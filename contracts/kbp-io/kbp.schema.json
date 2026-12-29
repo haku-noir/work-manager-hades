@@ -3537,6 +3537,19 @@
    ],
    "additionalProperties": true
   },
+  "input_actor_automation": {
+   "type": "object",
+   "properties": {
+    "actor": {
+     "type": "string",
+     "pattern": "^wmh:actor/[0-9A-HJKMNP-TV-Z]{26}$"
+    }
+   },
+   "required": [
+    "actor"
+   ],
+   "additionalProperties": true
+  },
   "input_export": {
    "type": "object",
    "properties": {

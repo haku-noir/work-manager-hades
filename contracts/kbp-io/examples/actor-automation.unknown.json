@@ -1,0 +1,40 @@
+{
+ "name": "actor-automation.unknown",
+ "op": "actor automation",
+ "about": "渡された担当が、WMHにいない",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "actor",
+  "automation",
+  "--as",
+  "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00JERF57ACZ2M8308Q",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "actor": "wmh:actor/01QAP3DNS0CE1B7K482G9BEYZW"
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00JERF57ACZ2M8308Q",
+  "error": {
+   "rule": null,
+   "refs": [],
+   "missing": [],
+   "next": [],
+   "code": "not_found",
+   "message": "その担当はいない"
+  }
+ }
+}

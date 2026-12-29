@@ -1,0 +1,55 @@
+{
+ "name": "open.reread-pending",
+ "op": "open",
+ "about": "変わったと知っているWMHの文書を、WMHに届かず、まだ読み直せていない。ないのではなく、今は返せない",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "open",
+  "wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 3,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": null,
+  "error": {
+   "rule": null,
+   "refs": [],
+   "missing": [],
+   "next": [
+    "open",
+    "sync"
+   ],
+   "code": "unavailable",
+   "message": "読み直し終えていない。WMHに届くようになってから開き直すか、wmh show wmh:doc/01QAP5DRJ0PYFMEZVD8D8HC5AV@2 で開ける。相手が控えから戻った後なら、sync も要る"
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

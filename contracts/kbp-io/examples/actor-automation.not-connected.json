@@ -1,0 +1,42 @@
+{
+ "name": "actor-automation.not-connected",
+ "op": "actor automation",
+ "about": "WMHにつないでいない領域で替えようとした",
+ "env": {
+  "KBP_FOR": "human"
+ },
+ "argv": [
+  "kbp",
+  "actor",
+  "automation",
+  "--as",
+  "name:利用者",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00EVE5CKW2ECTS9W9G",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "actor": "wmh:actor/01QAP3BV6033TKGKARQJRVQ85W"
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00EVE5CKW2ECTS9W9G",
+  "error": {
+   "rule": "KBP-42",
+   "refs": [],
+   "missing": [],
+   "next": [
+    "actor link"
+   ],
+   "code": "blocked",
+   "message": "WMHにつないでいないので、付け替える自動処理の担当がない"
+  }
+ }
+}

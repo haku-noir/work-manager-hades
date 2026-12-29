@@ -1,0 +1,39 @@
+{
+ "name": "actor-automation.needs-person",
+ "op": "actor automation",
+ "about": "エージェントが替えようとした",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16"
+ },
+ "argv": [
+  "kbp",
+  "actor",
+  "automation",
+  "--input",
+  "-",
+  "--op",
+  "01QAP8QZ00MC0VWKWWANTE9RPP",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": {
+  "actor": "wmh:actor/01QAP3BV6033TKGKARQJRVQ85W"
+ },
+ "exit": 1,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": "01QAP8QZ00MC0VWKWWANTE9RPP",
+  "error": {
+   "rule": null,
+   "refs": [],
+   "missing": [],
+   "next": [],
+   "code": "needs_person",
+   "message": "人が本人として行うときだけできる"
+  }
+ }
+}

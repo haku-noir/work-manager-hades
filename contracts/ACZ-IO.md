@@ -68,7 +68,7 @@
   - `lost_threads`：控えの後に作った会話。なくなる。
   - `lost_turns`：なくなる応答の番号の範囲（`thread`、`first`、`last`）。`lost_results` は、全文が欠けているツールの結果の数。
   - `changed`：控えの後に変わっていた、設定の表の名前。控えの時点に戻るので、利用者が見直す。`repositories` は、公開の区分とpushの方針を選び直すリポジトリ。
-  - `reapplied`：当て直した数。`visibility` と `redacted` のほかに、`frozen`、`push_denied`、`browsers`、`settings`、`actors`、`rewound`（取り消したTurn）。
+  - `reapplied`：当て直した数。`visibility` と `redacted` のほかに、`frozen`、`push_denied`、`browsers`、`settings`、`actors`、`rewound`（取り消したTurn）。書き直した記録の数で、対象の数とは限らない（会話を1つ厳しくすると、会話、Turn、入力で3になる）。製品どうしで比べない。
   - `processes_left`：止めきれずに残ったプロセスの番号。試したときは付かない。
 - **`export` は、フォルダに書く。** `bytes` と `sha256` は、その中の `acz.jsonl` のもの。種類ごとの件数を `counts` に、横に写した結果と添付の数を `results` と `attachments` に、失われていて写せなかったものを `lost` に示す。`notice` は、後の消去が届かないことの知らせ。
 
@@ -104,7 +104,7 @@
 |---|---|
 | `visibility` | 値が変わった。`first_turn` に、変わった最初のTurnの番号を示す。それより前のTurnは変わっていない。控えから戻した会話に、そのTurnがもうないときと、会話ごとないときは `null`。**`null` なら、会話の全部** |
 | `redacted` | 利用者が文章を消した。`first_turn` に、消した最初のTurnの番号を示す。同じ文章は後のTurnにもあり得るので、写しを持つ側は、`first_turn` 以降のTurnから写したものを見直す。題だけを消したときと、控えから戻した会話に、消したTurnがもうないときと、会話ごとないときは `null`。**`null` なら、会話の全部を見直す** |
-| `lost` | Threadを削除した |
+| `lost` | Threadを削除した。その前に消した文章があれば、控えから戻した後も、`redacted` が出る |
 
 元の資料が厳しくなって自動で変わったものの `actor` は、WMHにつないでいるときはACZの自動処理の担当、つないでいないときは `null`。人かエージェントが変えたものには、その人を入れる。担当は、名前ではなく、参照と種別（`automation`）で見分ける。
 

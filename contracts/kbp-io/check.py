@@ -200,8 +200,8 @@ def meaning(ex, defs):
 
 
 SECRET_TITLES = ["預かった写真は、別の場所で試す", "預かった写真の一覧"]
-PERSON_ONLY = {"review", "redact", "export", "backup restore", "actor add", "actor link"}
-CHANGES = {"capture", "visibility", "init", "export", "backup create", "backup restore", "proposal accept", "proposal return", "proposal reject", "review", "redact", "actor add", "actor link"}
+PERSON_ONLY = {"review", "redact", "export", "backup restore", "actor add", "actor link", "actor automation"}
+CHANGES = {"capture", "visibility", "init", "export", "backup create", "backup restore", "proposal accept", "proposal return", "proposal reject", "review", "redact", "actor add", "actor link", "actor automation"}
 
 
 def problems(ex, defs, ops, exits):
