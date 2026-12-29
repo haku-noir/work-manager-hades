@@ -70,7 +70,7 @@ judgment = obj({"result": enum("accepted", "returned", "rejected", "withdrawn"),
                {"reason": null(S), "proxy": null(enum("unreviewed", "confirmed", "rejected")), "by_author": B, "record": ref("ulid")})
 part = obj({"name": S, "bytes": N}, {"text": S, "items": arr({"type": "object"}), "ref": ref("any_ref")})
 evidence = obj({"id": ref("ulid"), "ref": ref("evidence_ref"), "role": ROLE, "depth": DEPTH, "excerpt": null(S), "note": null(S),
-                "now": enum("same", "changed", "missing", "unknown"), "ai": ref("ai")})
+                "now": enum("same", "changed", "missing", "unknown"), "ai": ref("ai")}, {"hidden": arr(S)})
 defs.update({
     "heading_knowledge": obj(head_k),
     "heading_document": obj(head_d, tool),

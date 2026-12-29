@@ -8,7 +8,7 @@
 |---|---|
 | `kbp-io/kbp.schema.json` | 形の定義（JSON Schema）。返事の外側、操作ごとの `data` と入力 |
 | `kbp-io/ops.json` | 操作の一覧。読む・変えるの別、引数、使う形、`--expect` の要否、断る記号と終了コードの対応 |
-| `kbp-io/examples/*.json` | 例149件。一つのファイルに一回の呼び出し。名前は `操作.場面.json` |
+| `kbp-io/examples/*.json` | 例167件。一つのファイルに一回の呼び出し。名前は `操作.場面.json` |
 | `kbp-io/visibility-cases.json` | 公開範囲の計算の試験データ。3製品が、同じ答えになることを確かめる |
 | `kbp-io/check.py`、`test_check.py` | 例が形と約束に合うかを確かめる。検査が誤りを見つけるかも、壊した例で確かめる |
 | `kbp-io/cross_check.py` | WMHとACZの例と突き合わせる。同じ案件の参照か、共通の部分の形が同じか |
@@ -129,7 +129,7 @@
 | `conversation_stricter` | `match` が、会話の今の値より厳しい知識を返した。会話は、これから、そのプロバイダに送れなくなる |
 | `stricter_applied` | 会話の値か、元にした資料に合わせて、公開範囲を厳しくした |
 | `value_file_failed` | 会話の値のファイルを読めないか、書き足せなかった。制限のあるものは返していない |
-| `stale_source` | WMHかACZに届かず、最後に確かめた値で答えた。操作する人を、最後に確かめた状態で決めたときも付ける（例は `capture.actor-remembered`） |
+| `stale_source` | WMHかACZに届かず、最後に確かめた値で答えた。変わったか消えたと知っていて確かめ終えていないものは、AIに返していない（約束の4章と5章。例は `resolve.source-pending`、`show.index-source-pending`、`open.level4-excerpt-pending`）。操作する人を、最後に確かめた状態で決めたときも付ける（例は `capture.actor-remembered`） |
 | `product_mismatch` | WMHかACZの約束の版が合わず、読んでいない。更新する製品を示す。操作する人は、最後に確かめた状態で決める |
 | `collection_unreadable` | 取り込み元が読めず、前の索引で答えた |
 | `index_stale` | `search` が、取り込み元をまだ読めていないか、時間内に読み直せなかった。まだ読めていない取り込み元の文書は探せておらず、ほかは前の索引で答えた。WMHの記録のうち、変わったと知っていて読み直し終えていないものは、古い文を出さないように、だれにも返していない。`open` では `unavailable` になる（例は `open.reread-pending`）。索引にないものは `not_found`、送れないものは `withheld`。WMHに届かないときは、`stale_source` も付く。`sync` で読み直す |

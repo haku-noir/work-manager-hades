@@ -8,7 +8,7 @@
 |---|---|
 | `acz-io/acz.schema.json` | 形の定義（JSON Schema） |
 | `acz-io/ops.json` | 操作の一覧と、断る記号と終了コードの対応 |
-| `acz-io/examples/*.json` | 例48件。一つのファイルに一回の呼び出し |
+| `acz-io/examples/*.json` | 例60件。一つのファイルに一回の呼び出し |
 | `acz-io/check.py` | 例が形と約束に合うかを確かめる。標準のPythonだけで動く |
 | `acz-io/make.py` | 上の3つを作る |
 
@@ -32,7 +32,7 @@
 ### 決め足したこと
 
 - **値**：`#turn` を付けた参照の値は、そのTurnの値。Threadだけの参照の値は、全部のTurnを合わせた値で、最も厳しい。題と要点も同じ値に従う。
-- **題だけを送れないとき**（Turnは送れるが、会話には送れないTurnがある）は、題を伏せ、`hidden` に `title` を示す。`resolve` では、題を種類の名前（「会話」）に替える。`thread read` では、`title` を `null` にする。`warnings` の `title_withheld` も付ける。`index` でも、題の値が、一緒に返すTurnの値のどれかより厳しければ、同じにする。例は `resolve.title-hidden`、`thread-read.index-title-hidden`。
+- **題だけを送れないとき**（Turnは送れるが、会話には送れないTurnがある）は、題を伏せ、`hidden` に `title` を示す。`resolve` では、題を種類の名前（「会話」）に替える。`thread read` では、`title` を `null` にする。`warnings` の `title_withheld` も付ける。`index` でも、題の値が、一緒に返すTurnの値のどれかより厳しければ、同じにする。例は `resolve.title-hidden`、`thread-read.index-title-hidden`、`resolve.index-source-pending`、`thread-read.ai-source-pending`。
 - **`hidden` を置く所**は、`resolve` の1件、`thread read` の `data`（題）、Turnの直下（発言の中の参照）。伏せたものがなければ、項目ごと省く。会話に題がないだけのときも、`thread read` の `title` は `null` になり、`hidden` は付かない。
 - **送れないTurn**は、番号と `withheld` だけを返す。前後の番号がずれないようにするため。全部が送れなければ `withheld` で断る。まだ送っていないTurnも同じ。利用者が「届けない」と決めた依頼や返信の番号は、中身のない `interrupted` として残る（約束の4章の、残る限界）。
 - **発言**は、利用者、エージェント、ほかのThread、ACZの4種。ほかのThreadからの依頼には、送り手のTurnとメッセージの参照を付ける。ツールの呼び出しと結果は含まない。送り手のTurnの値が、届いたTurnの値より厳しければ、送り手のTurnの参照を省き、届いたTurnの `hidden` に `utterances.0.speaker.thread` の形で示す。数字は、`utterances` の中の並び（0から）。例は `thread-read.sender-hidden`。
@@ -82,7 +82,7 @@
 
 - `missing` は、`unavailable`（届かない）、`product_mismatch`（約束の版が合わない）、`unknown`（返事がなく、分からない）、`no_data`、`busy`、`refused`、`no_actor`（自動処理の担当がない）、`unreadable`。つないでいなかった製品は、並べない。一つが取れなくても `backup create` は成功し、`warnings` の `backup_failed` で示す。
 - **`good` が `null` なら、確かめられていない。「よい」と読まない。** `data.good` と `data.problems` は、ACZの控えのもの。
-- `in_set` が偽なら、組の分がなく、それより前の、最も近い控えで戻す。`relink` が真なら、使う控えの中に、今の利用者か自動処理の担当がいないので、戻した後につなぎ直す。`accept_loss` が真なら、その製品を戻すのに `--accept-loss` が要る。
+- `in_set` が偽なら、組の分がなく、それより前の、最も近い控えで戻す。ただし、**前の控えBへ時刻Rに戻したことがあれば、Rより後に取った組を戻すときは、Bより後、Rまでに取った控えを候補から外す**（Rの後の控えがなければBそのものを使う）。捨てた期間（BからRまで）の中の組を意図的に選んだときは、その期間の控えを使える。ACZが知らない単体での戻しによって、選んだ控えの世代が今の世代と違うと分かったときは、捨てた内容が戻ることがある旨の警告文を示す。`relink` が真なら、使う控えの中に、今の利用者か自動処理の担当がいないので、戻した後につなぎ直す。`accept_loss` が真なら、その製品を戻すのに `--accept-loss` が要る。
 - 組の分が取れていない製品も、つないであれば `--only` で選べる。断る文に、前の控えで戻すことと、その時刻を示す。つないでいなかった製品、知らない名前、重なり、空は `invalid_input`。
 - 書いた順によらず、WMH、KBP、ACZの順に戻す。初めに全部を試し、一つでも通らなければ、何も戻さない。
 - 途中で止まれば `ok` は偽で、文に、戻し終えた製品と、まだの製品を示す。**同じ指定と同じ操作IDで、続きから戻す。**

@@ -1,0 +1,64 @@
+{
+ "name": "resolve.source-pending",
+ "op": "resolve",
+ "about": "元の会話の公開範囲が変わったと知っていて、まだ確かめられない。AIには前の値で返さず unavailable にする",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "resolve",
+  "kbp:knowledge/01QAP6P1M0F3AADN9MSQ0EH7WR@1",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "kbp:knowledge/01QAP6P1M0F3AADN9MSQ0EH7WR@1",
+     "status": "unavailable",
+     "note": "元の記録の公開範囲を確かめ直しているため、確認待ちのものは返していない"
+    }
+   ]
+  },
+  "warnings": [
+   {
+    "code": "stale_source",
+    "message": "変化を、まだ読み終えていない。ACZの記録の公開範囲と変化は、2030-04-01T10:20:00.000Z に確かめたもので答えた。元の記録の公開範囲を確かめ直しているため、確認待ちのものは返していない"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

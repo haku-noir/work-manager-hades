@@ -1,0 +1,132 @@
+{
+ "name": "open.level4-excerpt-pending",
+ "op": "open",
+ "about": "消去の通知を受けた根拠の原本を確かめ直している間は、抜粋を伏せて stale_source で知らせる",
+ "env": {
+  "KBP_FOR": "ai:claude",
+  "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
+  "KBP_AI": "@run/thread-K/ai.jsonl"
+ },
+ "argv": [
+  "kbp",
+  "open",
+  "kbp:knowledge/01QAP6P1M0F3AADN9MSQ0EH7WR@1",
+  "--level",
+  "4",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "level": 4,
+   "heading": {
+    "ref": "kbp:knowledge/01QAP6P1M0F3AADN9MSQ0EH7WR@1",
+    "title": "撮影日のない写真が、一定の割合で混ざる",
+    "summary": "手元の1000枚のうち34枚には、撮影日の記録がなかった",
+    "kind": "finding",
+    "works": [],
+    "topics": [
+     "撮影日"
+    ],
+    "applies_when": "撮った日を使う機能を考えるとき",
+    "has_exceptions": false,
+    "has_conflict": false,
+    "support": "hypothesis",
+    "state": "current",
+    "impact": "normal",
+    "marks": [],
+    "version": 1,
+    "current_version": 1,
+    "updated_at": "2030-04-01T10:10:00.000Z",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    },
+    "external": "none"
+   },
+   "parts": [
+    {
+     "name": "evidence",
+     "bytes": 219,
+     "items": [
+      {
+       "id": "01QAP32P70XT31CM1DT20Z7WJG",
+       "ref": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=13",
+       "role": "origin",
+       "depth": "checked",
+       "excerpt": null,
+       "note": null,
+       "now": "same",
+       "ai": {
+        "all": "allow",
+        "except": {}
+       },
+       "hidden": [
+        "excerpt"
+       ]
+      }
+     ]
+    }
+   ],
+   "next": [
+    {
+     "level": 5,
+     "ref": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=13",
+     "label": "原本",
+     "bytes": null
+    }
+   ],
+   "restricted": []
+  },
+  "warnings": [
+   {
+    "code": "stale_source",
+    "message": "変化を、まだ読み終えていない。ACZの記録の公開範囲と変化は、2030-04-01T10:20:00.000Z に確かめたもので答えた。抜粋は原本を確かめ直している途中なので、一時的に伏せている"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ },
+ "ai_file": {
+  "before": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ],
+  "after": [
+   {
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "kbp:knowledge/01QAP6P1M0F3AADN9MSQ0EH7WR@1",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   },
+   {
+    "ref": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=13",
+    "ai": {
+     "all": "allow",
+     "except": {}
+    }
+   }
+  ]
+ }
+}

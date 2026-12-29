@@ -891,6 +891,12 @@
     },
     "ai": {
      "$ref": "#/$defs/ai"
+    },
+    "hidden": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
     }
    },
    "required": [

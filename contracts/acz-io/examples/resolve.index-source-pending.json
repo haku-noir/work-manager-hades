@@ -1,0 +1,81 @@
+{
+ "name": "resolve.index-source-pending",
+ "op": "resolve",
+ "about": "公開範囲の確認中も、index へは未確認の対象を除いた自分の側の値と stale_source で答える。会話全体が未確認のため題を伏せる",
+ "env": {
+  "ACZ_FOR": "index"
+ },
+ "argv": [
+  "acz",
+  "resolve",
+  "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=11",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 0,
+ "stdout": {
+  "contract": "0.9",
+  "ok": true,
+  "space": "main",
+  "op": null,
+  "data": {
+   "items": [
+    {
+     "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=11",
+     "status": "ok",
+     "title": "会話",
+     "summary": null,
+     "state": "waiting",
+     "version": null,
+     "current_version": null,
+     "changed": false,
+     "rev": 1,
+     "replaced_by": null,
+     "updated_at": "2030-04-01T09:57:00.000Z",
+     "ai": {
+      "all": "allow",
+      "except": {
+       "codex": "deny"
+      }
+     },
+     "external": "none",
+     "actor": "wmh:actor/01QAP34GT0EBFWZC64E2P2AQ6Y",
+     "turns": [
+      {
+       "no": 11,
+       "state": "waiting",
+       "undone": false,
+       "ai": {
+        "all": "allow",
+        "except": {
+         "codex": "deny"
+        }
+       }
+      }
+     ],
+     "hidden": [
+      "title"
+     ]
+    }
+   ]
+  },
+  "warnings": [
+   {
+    "code": "stale_source",
+    "message": "公開範囲を確認中です。確かめられた範囲の値を返します"
+   },
+   {
+    "code": "title_withheld",
+    "message": "会話全体の公開範囲に従い、題を伏せています",
+    "ref": "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=11"
+   }
+  ],
+  "more": {
+   "limited": 0,
+   "withheld": 0,
+   "next": null
+  }
+ }
+}

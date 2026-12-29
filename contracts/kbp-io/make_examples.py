@@ -255,15 +255,23 @@ ex("resolve.old-refs", "resolve", "旧い参照と、裸のID。今の参照を 
               {"ref": "ad:thread/ffff00001111#seq=3..3", "status": "not_found", "note": "この会話は、写しに入れていない"}]}, who="L", session=START)
 ex("resolve.unavailable", "resolve", "取り込み元のフォルダが読めない。索引にあるものとしては返さず、今は確かめられないと示す", [G1],
    {"items": [{"ref": G1, "status": "unavailable", "note": "写真整理アプリのフォルダを読めない。最後に読めたのは " + at(76)}]}, who="K", session=START)
+PENDING_NOTE = "元の記録の公開範囲を確かめ直しているため、確認待ちのものは返していない"
+ex("resolve.source-pending", "resolve", "元の会話の公開範囲が変わったと知っていて、まだ確かめられない。AIには前の値で返さず unavailable にする", [kref("K2")],
+   {"items": [{"ref": kref("K2"), "status": "unavailable", "note": PENDING_NOTE}]}, who="K", session=START,
+   warnings=[("stale_source", "変化を、まだ読み終えていない。ACZの記録の公開範囲と変化は、" + at(80) + " に確かめたもので答えた。" + PENDING_NOTE)])
 k1 = K["K1"]
-ex("resolve.internal", "resolve", "内部の異常", [kref("K1")], error=err("internal", "内部の異常。結果を作れなかった"), who="K", session=START)
-ex("resolve.lost-version", "resolve", "控えから戻して失われた版。中身と一緒に値も失われたので、題も値も返さない。使う側は、前に確かめた値を使う", [kref("K7", 4), kref("K7")], {"items": [
-   {"ref": kref("K7", 4), "status": "lost", "note": "控えから戻したときに失われた。今の版は第3版"}, k_item("K7")]}, who="K", session=START)
-ex("show.knowledge", "show", "知識の全体", [kref("K1")], {"items": [k_item("K1", detail={
+k1_detail = {
     "kind": k1["kind"], "applies_when": k1["applies_when"], "not_when": k1["not_when"], "env_note": k1["env_note"], "exceptions": k1["exceptions"],
     "checked_scope": k1["checked_scope"], "body": k1["body"], "works": k1["works"], "topics": k1["topics"], "cues": k1["cues"], "support": k1["support"],
     "impact": k1["impact"], "marks": k1["marks"], "relations": [{"kind": "supersedes", "ref": kref("K4")}], "evidence_counts": counts("K1"),
-    "created_by": wmh(k1["by"]), "created_at": k1["created"]})]}, who="K", session=START)
+    "created_by": wmh(k1["by"]), "created_at": k1["created"]}
+ex("resolve.internal", "resolve", "内部の異常", [kref("K1")], error=err("internal", "内部の異常。結果を作れなかった"), who="K", session=START)
+ex("resolve.lost-version", "resolve", "控えから戻して失われた版。中身と一緒に値も失われたので、題も値も返さない。使う側は、前に確かめた値を使う", [kref("K7", 4), kref("K7")], {"items": [
+   {"ref": kref("K7", 4), "status": "lost", "note": "控えから戻したときに失われた。今の版は第3版"}, k_item("K7")]}, who="K", session=START)
+ex("show.knowledge", "show", "知識の全体", [kref("K1")], {"items": [k_item("K1", detail=k1_detail)]}, who="K", session=START)
+ex("show.index-source-pending", "show", "index で読むとき、確認待ちの1件だけを前の値なしの unavailable とし、ほかの対象は今までどおり返す", [kref("K2"), kref("K1")],
+   {"items": [{"ref": kref("K2"), "status": "unavailable", "note": PENDING_NOTE}, k_item("K1", detail=k1_detail)]}, who="X", reader="index",
+   warnings=[("stale_source", PENDING_NOTE)])
 ex("show.superseded", "show", "置き換えられた知識。当時の本文と、置き換え先を返す", [kref("K4")], {"items": [k_item("K4", detail={
     "kind": "method", "applies_when": K["K4"]["applies_when"], "not_when": K["K4"]["not_when"], "env_note": "", "exceptions": [], "checked_scope": K["K4"]["checked_scope"],
     "body": K["K4"]["body"], "works": K["K4"]["works"], "topics": K["K4"]["topics"], "cues": [], "support": "confirmed", "impact": "normal", "marks": [],
@@ -410,6 +418,12 @@ for reader, who, name, about, more_args in (
     ex(name, "open", about, [kref("K1"), "--level", "4"] + more_args, {"level": 4, "heading": head_k("K1"), "parts": [part("evidence", items=rows)], "next": [
         {"level": 5, "ref": r["ref"], "label": "原本", "bytes": None} for r in rows], "restricted": [{"ref": r["ref"], "ai": r["ai"]} for r in apart]},
        who=who, reader=reader, session=START, withheld=len(k1["evidence"]) - len(sent))
+hidden_ev = [dict(ev(r, "ai:claude"), excerpt=None, hidden=["excerpt"]) for r in K["K2"]["evidence"]]
+ex("open.level4-excerpt-pending", "open", "消去の通知を受けた根拠の原本を確かめ直している間は、抜粋を伏せて stale_source で知らせる", [kref("K2"), "--level", "4"],
+   {"level": 4, "heading": head_k("K2"), "parts": [part("evidence", items=hidden_ev)], "next": [
+       {"level": 5, "ref": r["ref"], "label": "原本", "bytes": None} for r in hidden_ev], "restricted": []},
+   who="K", reader="ai:claude", session=START,
+   warnings=[("stale_source", "変化を、まだ読み終えていない。ACZの記録の公開範囲と変化は、" + at(80) + " に確かめたもので答えた。抜粋は原本を確かめ直している途中なので、一時的に伏せている")])
 g_sec = sections("G1")
 ex("open.level5-git", "open", "Gitの文書の該当箇所と、その前後", [sec_ref(G1, "元の写真"), "--level", "5"], {"level": 5, "heading": head_d("G1"), "parts": [
     part("section", g_sec[2][1], ref=sec_ref(G1, "元の写真")), part("before", g_sec[1][1], ref=sec_ref(G1, "読み取りの順"))],

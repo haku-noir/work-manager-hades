@@ -162,6 +162,10 @@ NO_TITLE = {"code": "title_withheld", "message": "題は、送れないTurnを�
 ex("resolve.title-hidden", "resolve", "Turnは送れるが、会話の題は、全部のTurnを合わせた値に従うので送れない。題を種類の名前に替え、hidden に示す", [th(LEAD, "4")],
    {"items": [item(th(LEAD, "4"), "会話", "completed", when=at(9, 26), actor=A_LEAD, turns=[mark(4)], hidden=["title"])]}, env="ai:codex",
    warnings=[dict(NO_TITLE, ref=th(LEAD, "4"))])
+ex("resolve.index-source-pending", "resolve", "公開範囲の確認中も、index へは未確認の対象を除いた自分の側の値と stale_source で答える。会話全体が未確認のため題を伏せる", [th(LEAD, "11")],
+   {"items": [item(th(LEAD, "11"), "会話", "waiting", NOCODEX, when=at(9, 57), actor=A_LEAD, turns=[mark(11, "waiting", NOCODEX)], hidden=["title"])]}, env="index",
+   warnings=[{"code": "stale_source", "message": "公開範囲を確認中です。確かめられた範囲の値を返します"},
+             {"code": "title_withheld", "message": "会話全体の公開範囲に従い、題を伏せています", "ref": th(LEAD, "11")}])
 ex("resolve.erased", "resolve", "利用者が削除した会話。題は返さず、削除した時の値だけを、索引と人に返す。使う側は、前に確かめた値と厳しい方を使う", [th(GONE, "3"), th(GONE, "4")],
    {"items": [{"ref": th(GONE, "3"), "status": "lost", "ai": ALLOW, "external": "none", "note": "利用者が削除した"},
               {"ref": th(GONE, "4"), "status": "lost", "ai": NOCODEX, "external": "none", "note": "利用者が削除した"}]}, env="index")
@@ -199,6 +203,8 @@ ex("thread-read.lost-turn", "thread read", "範囲の中に、控えから戻し
 ex("thread-read.reader-changed", "thread read", "codex の担当が、引数で claude を名乗った", [th(LEAD, "11"), "--for", "ai:claude"], env="ai:codex", rule="ACZ-28",
    error=("not_permitted", "読む相手は ai:codex として渡されている。引数では、ほかの相手に替えられない", []))
 ex("thread-read.withheld", "thread read", "全部が送れない", [th(LEAD, "11")], error=("withheld", "この会話は、codexに送れません", []), env="ai:codex")
+ex("thread-read.ai-source-pending", "thread read", "公開範囲を確認中の対象を元に持つTurnが範囲にあるため、AIからの読み取りは unavailable で断る", [th(LEAD, "11")],
+   error=("unavailable", "公開範囲を確認中です。時間を置いて、もう一度試してください", []), env="ai:claude")
 ex("thread-read.not-found", "thread read", "存在しない", [th(PLAIN[:-1] + "Z", "1")], error=("not_found", "見つかりません", []))
 ex("thread-read.bad-range", "thread read", "範囲の書き方が違う", ["acz:thread/" + DIR + "#turn=9-3"], error=("invalid_input", "範囲の終わりが、始まりより前です", []))
 ex("changes.start", "changes", "今の位置だけを知る。全体を読む前に呼ぶ", [], {"position": GEN + ":57", "items": []}, env="index")

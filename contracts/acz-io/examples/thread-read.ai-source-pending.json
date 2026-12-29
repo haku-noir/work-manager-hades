@@ -1,0 +1,33 @@
+{
+ "name": "thread-read.ai-source-pending",
+ "op": "thread read",
+ "about": "公開範囲を確認中の対象を元に持つTurnが範囲にあるため、AIからの読み取りは unavailable で断る",
+ "env": {
+  "ACZ_FOR": "ai:claude"
+ },
+ "argv": [
+  "acz",
+  "thread",
+  "read",
+  "acz:thread/01QAP30VM0P3WHJWZ8S2GTZJ0Y#turn=11",
+  "--space",
+  "main",
+  "--json"
+ ],
+ "input": null,
+ "exit": 3,
+ "stdout": {
+  "contract": "0.9",
+  "ok": false,
+  "space": "main",
+  "op": null,
+  "error": {
+   "code": "unavailable",
+   "message": "公開範囲を確認中です。時間を置いて、もう一度試してください",
+   "rule": null,
+   "refs": [],
+   "missing": [],
+   "next": []
+  }
+ }
+}
